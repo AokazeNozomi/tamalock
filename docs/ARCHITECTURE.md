@@ -1,75 +1,108 @@
 # Tamalock Architecture & Security Design
 
-## 1. High-Level Structure
+## 1. Repository & Package Layout
 
-```
+Tamalock uses a single Dart vault core paired with minimal native platform bridges and standalone reusable UI/FFI packages:
+
+```text
 tamalock/
-├── lib/                          # Flutter UI (iPhone & adaptive iPadOS)
-│   ├── models/                   # Box, VaultItem, UnlockPolicy, StorageMode
-│   ├── services/                 # MethodChannel bridge to TamalockPlugin
-│   ├── state/                    # VaultController (ChangeNotifier)
-│   ├── theme/                    # Dark-first adaptive Apple-inspired theme
-│   └── screens/                  # VaultHome, BoxBrowser, PhotoViewer, VideoPlayer, Settings
-└── ios/
-    ├── Packages/TamalockCore/     # Shared Swift Package (CryptoKit + Vault Engine)
-    │   ├── Sources/TamalockCore/  # Shared across Runner, FileProvider (M3), FPUI (M3), ShareExt (M3)
-    │   └── Tests/TamalockCoreTests/
-    └── Runner/                   # Flutter host app + native iOS bridge
-        ├── TamalockPlugin.swift   # MethodChannel handler, PHPicker, DocumentPicker, Share Sheet
-        ├── EncryptedVideoPlayer.swift # AVAssetResourceLoaderDelegate + AVPlayerViewController
-        └── PrivacyOverlay.swift  # App Switcher blur protection
+├── lib/
+│   ├── core/                     # Hybrid PQ vault engine (Argon2id, ML-KEM-1024/X25519, TML2, CRDT metadata)
+│   ├── data/                     # Local vault repository, preferences, platform bridges & drop/share services
+│   ├── domain/                   # Domain models & use cases (batch import, lock, organize)
+│   ├── reader/                   # Encrypted CBZ/CBR/CB7/PDF readers & ASS/SRT/VTT/LRC subtitle parser
+│   ├── services/                 # RAM-only authenticated EncryptedMediaLoopbackServer
+│   ├── theme/                    # Monochrome Liquid Glass Light + Dark ThemeData
+│   └── ui/                       # Adaptive Flutter shell, workspace, readers, media players & settings
+├── packages/
+│   ├── adaptive_fold_kit/        # Domain-neutral fold/hinge layout engine, AdaptiveGlassColors & GlassIcon
+│   ├── liquid_glass_media/       # Liquid Glass audio/video docks, scrubbers, lyrics, captions & clip decks
+│   ├── manga_reader_kit/         # Adaptive spread engine, book-leaf scrubbers & tabletop reader deck
+│   └── tamalock_native_ffi/      # Native C11 Argon2id, in-memory libarchive (CBR/CB7) & libheif bindings
+├── ios/
+│   ├── Packages/TamalockCore/    # Minimal Swift mirror (crypto + .tamalock I/O + TamalockGlassUI) for extensions
+│   ├── Runner/                   # iOS/iPadOS host app, ApplePlatformBridge, opaque PrivacyOverlay
+│   ├── TamalockFileProvider/     # NSFileProviderReplicatedExtension (Files app)
+│   ├── TamalockFileProviderUI/   # Inline biometric/password unlock sheet for Files picker
+│   └── TamalockShareExtension/   # Save to Tamalock share sheet
+├── macos/                        # macOS host app + Finder FileProvider, FileProviderUI & Share Extension
+├── android/                      # Kotlin bridge, StrongBox/TEE biometrics, SAF DocumentsProvider, foldables
+├── windows/                      # Win32/C++ bridge, Windows Hello/DPAPI, single-instance IPC, SMTC
+├── linux/                        # GTK3/C++ bridge, XDG Portals, fprintd/libsecret, D-Bus auto-lock, MPRIS2
+└── test/vectors/                 # Cross-language golden vectors (Dart ↔ Swift ↔ Kotlin parity)
 ```
 
-## 2. Cryptographic Specification (`LBOX` v1)
+---
+
+## 2. Cryptographic Specification (`.tamalock` v2 / `TML2`)
 
 ### 2.1 Box Master Key (BMK) & Key Slots
-Every box generates a fresh 256-bit random **Box Master Key (`BMK`)** via `SymmetricKey(size: .bits256)`.
-`BMK` is never stored in plaintext. Instead, `box.json` stores one or more `KeySlot` entries that wrap `BMK` using AES-256-GCM:
+Every box generates a fresh 256-bit random **Box Master Key (`BMK`)**. `BMK` is never stored in plaintext. Instead, `manifest.tml` contains one or more authenticated `VaultKeySlot` entries wrapping `BMK` with AES-256-GCM under canonical slot AAD `tamalock.v2.slot:<boxId>:<slotId>`:
 
-| Policy | Key Slots in `box.json` | Unlock Requirement |
-|---|---|---|
-| `passwordOnly` | `[password]` | Password (optional + Key File) |
-| `biometricOnly` | `[biometric]` | Face ID / Touch ID Secure Enclave Keychain item (optional + Key File) |
-| `biometricOrPassword` | `[biometric, password]` | Either Biometric OR Password (plus optional independent or required Key File) |
-| `biometricAndPassword` | `[composite(biometric + password)]` | **Cryptographically requires BOTH**: `KEK = HKDF-SHA256(ikm: KEK_password \|\| KEK_biometric [\|\| KEK_keyfile], salt: slotSalt, info: "tamalock.composite.v1")` |
+| Slot Kind (`wireValue`) | Cryptographic Construction | Purpose |
+| --- | --- | --- |
+| `password_argon2id` | RFC 9106 **Argon2id** (`m = 64 MiB`, `t = 3`, `p = 4`, 32-byte salt, 32-byte KEK) implemented in portable C11 (`tamalock_argon2id.c`) with volatile zeroization | Primary cross-platform password unlock |
+| `hybrid_mlkem1024_x25519` | NIST FIPS 203 **ML-KEM-1024** + RFC 7748 **X25519** hybrid encapsulation combined via `HKDF-SHA-512(ikm: ss_pq \|\| ss_x, salt: slotSalt, info: "tamalock.v2.hybrid.mlkem1024+x25519" \|\| ct_pq \|\| epk_x)` | Hardware-backed biometric unlock per device (compact 96-byte deterministic seed sealed in platform hardware keystore) |
 
-- **Password KDF**: PBKDF2-HMAC-SHA256 (`600,000` iterations, 32-byte random salt). Slot metadata stores `kdfAlgorithm` and `iterations` for future migration (e.g., Argon2id).
-- **Biometric Secret**: 32 random bytes stored in iOS Keychain (`kSecClassGenericPassword`, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, `SecAccessControl` with `.biometryCurrentSet`).
-- **Key File**: `SHA256(keyFileBytes)` mixed via HKDF-SHA256 with the slot salt.
+- Changing a box password re-wraps `BMK` in the password slot without re-encrypting stored media blobs.
+- All key derivation and chunk encryption runs in background isolates/threads so UI rendering stays responsive.
 
-### 2.2 Chunked File Container (`LBOX` v1)
-Each stored file blob (`blobs/<itemId>.lbox`) and thumbnail (`blobs/thumb_<itemId>.lbox`) uses a fixed-chunk AEAD format enabling O(1) random-access range reads for video streaming and large comics:
+### 2.2 Domain-Separated Subkeys (`HKDF-SHA-512`)
+All per-object keys are derived from `BMK` via `HKDF-SHA-512` with explicit domain separation:
 
-- **Header (48 bytes)**:
-  - `magic`: `4 bytes` (`"LBOX"`)
-  - `version`: `1 byte` (`0x01`)
-  - `reserved`: `3 bytes` (`0x00, 0x00, 0x00`)
-  - `chunkSize`: `UInt32` big-endian (default `262144` = 256 KiB)
-  - `plaintextSize`: `UInt64` big-endian
-  - `fileId`: `16 bytes` (UUID bytes)
-  - `headerPadding`: `12 bytes` (reserved for future flags/header MAC)
-- **Per-File Key**: `fileKey = HKDF-SHA256(ikm: BMK, salt: fileId, info: "tamalock.file.v1")`
+- **Box header**: `tamalock.v2.header` (AAD: `tamalock.v2.header:<boxId>`)
+- **Item blob key & nonce key**: `tamalock.v2.item:<itemUuid>` and `tamalock.v2.item-nonce:<itemUuid>`
+- **Thumbnail**: `tamalock.v2.thumb:<itemUuid>`
+- **Subtitle track**: `tamalock.v2.sub:<subUuid>`
+- **Device metadata log**: `tamalock.v2.meta:<deviceUuid>` (AAD: `tamalock.v2.meta:<boxId>:<deviceUuid>`)
+
+### 2.3 Chunked Blob Container (`TML2`)
+Every item blob (`items/<uuid>.tmi`) uses a fixed-chunk AEAD container enabling O(1) random-access byte-range decryption for streaming video, lossless audio, and large comic archives:
+
+- **Header (48 bytes, big-endian)**:
+  - `magic`: `4 bytes` (`"TML2"`)
+  - `version`: `1 byte` (`0x02`)
+  - `reserved`: `3 bytes` (strictly `0x00`)
+  - `chunkSize`: `uint32` (default `65536` = 64 KiB; validated within `64 B .. 4 MiB`)
+  - `plaintextSize`: `uint64` (validated `<= 1 TiB`)
+  - `itemUuid`: `16 bytes` (RFC 4122 UUID)
+  - `trailingReserved`: `12 bytes` (strictly `0x00`)
 - **Per-Chunk Encryption** (`chunkIndex = 0, 1, ...`):
-  - `nonce` (12 bytes): `HKDF` / XOR-derived deterministic unique 96-bit nonce from `fileId[0..<4] || UInt64(chunkIndex)`
-  - `AAD` (25 bytes): `fileId (16 bytes) || UInt64(chunkIndex) (8 bytes) || isFinal (1 byte)`
-  - Ciphertext stored on disk per chunk: `ciphertext (len == chunkPlaintext.count) || gcmTag (16 bytes)`
-  - Because overhead is strictly 16 bytes per chunk, byte offset `p` maps directly to chunk `i = p / chunkSize` at file offset `48 + i * (chunkSize + 16)`.
+  - Cipher: **AES-256-GCM** with 16-byte authentication tag.
+  - Empty files (`plaintextSize == 0`) carry 1 authenticated 0-byte final chunk so truncation or empty-file forgery cannot bypass authentication.
+  - Byte offset `p` maps directly to chunk `i = p / chunkSize` at offset `48 + i * (chunkSize + 16)`.
 
-### 2.3 Encrypted Manifest
-- `manifest.enc` is encrypted using the same `LBOX` v1 container format with a deterministic manifest `fileId`.
-- Stores all folder structures, item display names, MIME types, media dimensions/duration, comic metadata/reading progress, and creation dates.
-- Unencrypted `box.json` stores only box ID, display name, unlock policy, key slots, storage mode, and timestamps.
+### 2.4 Zero-Plaintext `.tamalock` Directory Bundle
+```text
+<boxUuid>.tamalock/
+├── manifest.tml               # Versioned key slots + AES-256-GCM encrypted box header (bounded read, symlink-rejected)
+├── items/<itemUuid>.tmi       # TML2 chunked AES-256-GCM media/archive/file blobs
+├── thumbs/<itemUuid>.tmt      # Encrypted thumbnail blobs
+├── subs/<subUuid>.tms         # Encrypted sidecar/imported subtitle tracks
+└── meta/<deviceUuid>.tmm      # Per-device encrypted CRDT/LWW metadata logs (conflict-free sync)
+```
 
-## 3. Storage & Sync Architecture
-- **Shared Root**: App Group container `group.com.aokazenozomi.tamalock` (falling back to app Documents directory in unsigned local simulator environments), marked `isExcludedFromBackup = true` so unencrypted device backups do not copy local-only vaults.
-- **Optional iCloud Sync**: Per-box `storageMode` (`local` vs. `icloud`). When enabled, encrypted box directory (`box.json`, `manifest.enc`, `blobs/*.lbox`) is stored in / synced with the iCloud Ubiquity container via `NSFileCoordinator` — Apple servers only ever see AES-256-GCM ciphertext.
-- **Portable Backup**: Export/Import `.tamalock` encrypted archive bundles containing the already-encrypted box files.
+- **Zero Plaintext on Disk**: Box names, file names, nested folder paths, collections, reading progress, bookmarks, clip ranges, and EXIF metadata are never written in plaintext to disk or synced paths.
+- **Path Safety & Atomic I/O**: Every identifier (`boxId`, `itemId`, `subId`, `deviceId`) is validated against strict UUID rules before path construction; symlinks are rejected and writes commit atomically.
+- **Cross-Language Parity**: `test/vectors/pq_vault_vectors.json` enforces byte-for-byte parity across Dart (`lib/core/`), Swift (`ios/Packages/TamalockCore`), and Kotlin (`android/`).
 
-## 4. Video Streaming (Zero Plaintext on Disk)
-- Custom URL scheme `tamalock-stream://<boxId>/<itemId>.<ext>` attached to `AVURLAsset`.
-- `TamalockResourceLoaderDelegate` satisfies `AVAssetResourceLoadingContentInformationRequest` (UTType, total plaintext length, `isByteRangeAccessSupported = true`) and `AVAssetResourceLoadingDataRequest` by reading exact byte ranges via `ChunkedCipher.readRange(...)` directly from encrypted `.lbox` blobs in memory.
-- Presented with native `AVPlayerViewController` (supports PiP, AirPlay, hardware HEVC decoding, iPad full-screen gestures).
+---
 
-## 5. Upcoming Milestones
-- **M2 — Manga & Comic Reader**: Clean-room Flutter reader inspired by Aidoku (iPad double-page/auto-spread, wide-spread isolation, RTL/LTR/Webtoon, cover offset, CBZ/ZIP, CBR/RAR, CB7/7z, PDF, folders).
-- **M3 — File Provider & Share Extensions**: `NSFileProviderReplicatedExtension` (one domain per box) + `FPUIActionExtensionViewController` inline unlock inside iOS Files / document picker + Share Extension to save directly into a box.
+## 3. Zero-Plaintext Media Playback & Readers
+
+- **Video & Lossless Audio**: `EncryptedMediaLoopbackServer` serves decrypted byte ranges directly from RAM over `127.0.0.1` using per-session bearer tokens and strict CORS/origin validation, feeding `media_kit` (`libmpv` + `libass`) with O(1) seeking and zero temporary plaintext files. Locking a box immediately invalidates active sessions.
+- **Comics, Manga & PDF**: Encrypted CBZ/ZIP, CBR/RAR, CB7/7z, and PDF documents decode on demand in memory (`libarchive`/`SWCompression`/`UnrarKit`/`pdfrx_engine`) with adaptive single-page, double-page, wide-spread isolation, RTL/LTR/Webtoon modes, and foldable Tabletop/Book Pose layouts.
+
+---
+
+## 4. Platform Integration Matrix
+
+| Capability | iOS / iPadOS | macOS | Android | Windows | Linux |
+| --- | --- | --- | --- | --- | --- |
+| **Biometric / Hardware Key Slot** | Secure Enclave Keychain (`biometryCurrentSet`) | Touch ID / Secure Enclave Keychain | Android Keystore (StrongBox / TEE) + `BiometricPrompt` | Windows Hello + TPM CNG / DPAPI | Password default; hardware `fprintd` / `polkit` presence gate |
+| **OS File Integration** | `TamalockFileProvider` + `FileProviderUI` | Finder `FileProvider` + `FileProviderUI` | SAF `TamalockDocumentsProvider` | Single-instance Explorer IPC + COM dialogs | XDG Desktop Portals (`GtkFileChooserNative`) |
+| **Share / Save Target** | `TamalockShareExtension` | macOS Share Extension | `ShareReceiverActivity` | `--save-files` single-instance named pipe | Desktop action + drag-and-drop |
+| **Sync & Portability** | Built-in iCloud Drive + local | Built-in iCloud Drive + local | Generic Synced Folder (SAF) + local | Generic Synced Folder + local | Generic Synced Folder + local |
+| **Privacy & Auto-Lock** | Opaque `PrivacyOverlay` + fold/background lock | Opaque `MacPrivacyOverlay` + sleep/lock | `FLAG_SECURE` + hinge-angle Lock on Fold | Screen-capture guard + Win+L session lock | D-Bus `login1` / `ScreenSaver` auto-lock |
+| **System Media Controls** | `MPNowPlayingInfoCenter` | `MPNowPlayingInfoCenter` | `MediaPlaybackService` (`MediaSession`) | Windows SMTC | D-Bus `MPRIS2` |
+| **Cross-Process Sessions** | Keychain Access Group (`TMSS1`/`TMSS2`) | Keychain Access Group (`TMSS1`/`TMSS2`) | In-process `AndroidSessionKeyHolder` | In-process RAM session | In-process RAM session |

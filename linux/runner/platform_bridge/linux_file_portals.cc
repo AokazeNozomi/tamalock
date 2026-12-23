@@ -102,9 +102,9 @@ bool HasPrefix(const std::string& s, const char* prefix) {
   return s.size() >= len && s.compare(0, len, prefix) == 0;
 }
 
-bool EndsWithLockboxCaseInsensitive(const std::string& s) {
+bool EndsWithTamalockCaseInsensitive(const std::string& s) {
   constexpr const char* kSuffix = ".tamalock";
-  constexpr size_t kLen = 8;
+  const size_t kLen = std::strlen(kSuffix);
   if (s.size() < kLen) return false;
   return ToLowerAscii(s.substr(s.size() - kLen)) == kSuffix;
 }
@@ -644,7 +644,7 @@ void OnExportBundleResponse(GtkNativeDialog* native,
     if (lstat(src.c_str(), &src_st) == 0 && !S_ISLNK(src_st.st_mode) &&
         S_ISDIR(src_st.st_mode)) {
       std::string safe_name = SanitizeExportFilename(suggested, "Tamalock");
-      if (!EndsWithLockboxCaseInsensitive(safe_name)) {
+      if (!EndsWithTamalockCaseInsensitive(safe_name)) {
         safe_name += ".tamalock";
       }
 

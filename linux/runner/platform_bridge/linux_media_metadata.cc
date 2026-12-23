@@ -45,7 +45,7 @@ std::string ExtensionOf(const std::string& path) {
   return ToLowerAscii(base.substr(dot + 1));
 }
 
-bool EndsWithLockboxBundleExt(const std::string& path) {
+bool EndsWithTamalockBundleExt(const std::string& path) {
   return ExtensionOf(path) == "tamalock";
 }
 
@@ -121,7 +121,7 @@ void CollectRegularFilesRecursive(const std::string& dir_path,
     if (S_ISLNK(st.st_mode)) continue;  // Never follow symlinks.
     if (S_ISREG(st.st_mode)) {
       out->push_back(std::move(child));
-    } else if (S_ISDIR(st.st_mode) && !EndsWithLockboxBundleExt(child)) {
+    } else if (S_ISDIR(st.st_mode) && !EndsWithTamalockBundleExt(child)) {
       CollectRegularFilesRecursive(child, depth + 1, out);
     }
   }
@@ -318,7 +318,7 @@ std::vector<StagedFileInfo> StagePathsForImport(
     if (S_ISLNK(st.st_mode)) continue;  // Reject symlinks.
     if (S_ISREG(st.st_mode)) {
       regular_files.push_back(raw);
-    } else if (S_ISDIR(st.st_mode) && !EndsWithLockboxBundleExt(raw)) {
+    } else if (S_ISDIR(st.st_mode) && !EndsWithTamalockBundleExt(raw)) {
       CollectRegularFilesRecursive(raw, 0, &regular_files);
     }
   }

@@ -1,5 +1,5 @@
 name: tamalock
-description: "Encrypted iOS/iPadOS photo, video, and manga vault."
+description: "Post-quantum encrypted cross-platform vault for photos, videos, audio, and comics."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev

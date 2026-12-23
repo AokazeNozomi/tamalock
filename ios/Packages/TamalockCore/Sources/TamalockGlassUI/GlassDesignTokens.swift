@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Optical design tokens for Tamalock's native SwiftUI extensions (`iOS 17+` &
-/// `macOS 14+`), matching `packages/liquid_glass_kit` Light & Dark Liquid Glass
+/// `macOS 14+`), matching `packages/adaptive_fold_kit` Light & Dark Liquid Glass
 /// specifications (`docs/DESIGN_SYSTEM.md`).
 public enum GlassDesignTokens {
     public static let sheetCornerRadius: CGFloat = 38

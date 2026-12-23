@@ -1,57 +1,62 @@
-# Tamalock
+<p align="center">
+  <img src="./assets/icon/app_icon_1024.png" alt="Tamalock" width="128" />
+</p>
 
-An encrypted iOS & iPadOS (`17.0+`) photo, video, and comic/manga vault built with Flutter and Swift (`CryptoKit`, Secure Enclave, `FileProvider`, `FileProviderUI`).
+<h1 align="center">Tamalock</h1>
 
-## Implemented Features
+<p align="center">
+  <a href="https://github.com/AokazeNozomi/tamalock/actions/workflows/ci.yml"><img src="https://github.com/AokazeNozomi/tamalock/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/platforms-iOS%20%7C%20iPadOS%20%7C%20macOS%20%7C%20Android%20%7C%20Windows%20%7C%20Linux-0a84ff" alt="Platforms" />
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-6366f1" alt="License: MITNC-1.0" /></a>
+</p>
 
-### Milestone 1 — Core Vault, Crypto & Media Viewers
-- **Encrypted Boxes**: Independently encrypted containers for photos, videos, comics, and arbitrary files.
-- **Per-Box Unlock Policies (`iOS 17.0+`)**:
-  - **Password** (`PBKDF2-HMAC-SHA256`, 600,000 iterations)
-  - **Face ID / Touch ID + Secure Enclave** (offline Keychain `biometryCurrentSet`)
-  - **Key File** (alternate unlock slot or required additional factor)
-  - **Require Both (`Face ID + Password`)**: HKDF-SHA256 composite wrapping so neither factor unlocks alone.
-- **Chunked Authenticated Container (`LBOX` v1)**:
-  - AES-256-GCM with 256 KiB fixed chunks, per-file HKDF keys, deterministic nonces, and AAD binding `(fileId, chunkIndex, isFinal)`.
-  - Encrypted manifest & thumbnails (`manifest.enc`, `thumb_*.lbox`).
-- **Zero-Plaintext Media Viewers**:
-  - Zoomable Photo Gallery decrypted in memory.
-  - Native `AVPlayerViewController` streaming decrypted byte ranges via `AVAssetResourceLoaderDelegate` (O(1) seeking, zero plaintext video written to disk).
-- **Import, Delete Originals & Share Sheet**:
-  - Native `PHPicker` + `UIDocumentPicker` import with a **Delete originals after import** toggle (default ON).
-  - iOS Share Sheet export with immediate ephemeral temp-file purge.
-- **Local-First + iCloud Sync Option & `.tamalock` Archives**:
-  - Local App Group storage by default, opt-in per-box iCloud Drive sync (`NSFileCoordinator`), and portable encrypted `.tamalock` export/import.
+**Tamalock** is an offline-first, post-quantum encrypted media vault for photos, videos, lossless audio, and comics or manga. It runs natively across **iOS**, **iPadOS**, **macOS**, **Android**, **Windows**, and **Linux** using portable `.tamalock` vault bundles.
 
-### Milestone 2 — Clean-Room Aidoku-Inspired Manga & Comic Reader
-- **Archive & Document Support**: Encrypted **CBZ/ZIP**, **CB7/7z** (`SWCompression`, in-memory), **CBR/RAR** (`UnrarKit`), **PDF** (`PDFKit`, high-DPI CoreGraphics rendering), and **image folders**.
-- **iPad-First Spread Engine**:
-  - Adaptive **Auto / Double Page / Single Page** layout.
-  - **RTL (Manga)**, **LTR (Comic)**, and **Vertical (Webtoon)** directions.
-  - **Smart wide-spread isolation** (`width / height > 1.15`) + live **Cover Offset** toggle.
-  - Automatic cover thumbnail extraction on import and encrypted reading progress in `manifest.enc`.
+## Features
 
-### Milestone 3 — iOS File Provider, Inline Picker Unlock & Share Extension
-- **`TamalockFileProvider` (`NSFileProviderReplicatedExtension`)**: Registers one `NSFileProviderDomain` per box so unlocked boxes appear directly in the iOS Files app and any app's document picker (enumeration, on-demand decryption, thumbnails, create/rename/delete, and context-menu **Tamalock**).
-- **`TamalockFileProviderUI` (`FPUIActionExtensionViewController`)**: Intercepts `NSFileProviderError.notAuthenticated` to present a native inline unlock sheet (Password, Face ID, Dual-Factor, Key File) directly inside the iOS file picker.
-- **`TamalockShareExtension`**: Encrypt and save photos, videos, comics, or files directly into any box from Photos, Safari, or Files.
-- **Cross-Process Session Bridge**: Ephemeral unlocked Box Master Keys shared via Keychain Access Group and wiped + evicted immediately when a box locks.
+- Hybrid post-quantum encryption keeps filenames, thumbnails, folders, and metadata strictly encrypted at rest.
+- Hardware-backed biometric unlock supports Face ID, Touch ID, Android Keystore, Windows Hello, and Linux fingerprint readers.
+- Zero-plaintext media streaming plays encrypted videos and lossless audio directly from memory with instant seeking.
+- Audio and video playback includes synchronized lyrics, dual-track captions, and timestamped clip bookmarks.
+- Built-in comic and manga reader handles CBZ, CBR, CB7, PDF, and adaptive double-page spreads.
+- Adaptive Liquid Glass interface supports full light and dark modes plus foldable tabletop and book postures.
+- Portable vault bundles sync conflict-free over iCloud Drive, Syncthing, Nextcloud, or any synced folder.
+- Deep OS integration brings encrypted vaults to Apple Files, Finder, Android Documents, and native share sheets.
+- Automatic privacy protection locks vaults on sleep, screen lock, or device fold and wipes keys from memory.
+- Cross-language cryptographic test vectors guarantee identical vault behavior across Dart, Swift, and Kotlin.
 
-## Credits
-- Manga reader layout and iPad double-page spread concepts are inspired by [Aidoku](https://github.com/Aidoku/Aidoku) (clean-room Flutter implementation; no GPL code copied).
+With more features on the way! Check out the [issue tracker](../../issues) to see what's planned or requested.
 
-## Development
+## Getting Started
+
+Clone the repository and run Tamalock with Flutter (`3.50.3+`):
 
 ```bash
-# Run Swift crypto & archive tests
-swift test --package-path ios/Packages/TamalockCore
-
-# Run Flutter analysis & tests
-flutter analyze && flutter test
-
-# Build real app (including all 3 iOS extensions) for simulator
-flutter build ios --simulator --no-codesign
-
-# Launch interactive UI mockup mode with sample data
-flutter run --dart-define=UI_MOCKUP=true
+git clone https://github.com/AokazeNozomi/tamalock.git
+cd tamalock
+flutter pub get && flutter run
 ```
+
+See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the cryptographic specification and [docs/DESIGN_SYSTEM.md](./docs/DESIGN_SYSTEM.md) for the Liquid Glass design system.
+
+## Support
+
+- Bug reports and feature requests can be submitted via [GitHub Issues](../../issues).
+- Security vulnerabilities should be reported privately per [SECURITY.md](./SECURITY.md).
+
+## Contributing
+
+Contributions are welcome! To verify changes locally across the workspace:
+
+```bash
+flutter analyze && flutter test
+swift test --package-path ios/Packages/TamalockCore
+```
+
+## Credits
+
+- Manga reader spread concepts are inspired by [Aidoku](https://github.com/Aidoku/Aidoku) (clean-room Flutter implementation; no GPL code copied).
+
+## License
+
+Licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](./LICENSE).
