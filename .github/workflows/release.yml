@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag name to publish (e.g. v1.0.0)"
+        description: "Tag name to publish (e.g. v0.2.0)"
         required: true
         type: string
 
@@ -126,7 +126,16 @@ jobs:
 
       - name: Build Android release APK
         run: |
-          flutter build apk --release
+          for attempt in 1 2 3; do
+            if flutter build apk --release; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Android build failed (attempt $attempt/3); retrying in 20s..."
+            sleep 20
+          done
           VER="${{ steps.meta.outputs.version }}"
           cp build/app/outputs/flutter-apk/app-release.apk "dist/Tamalock-${VER}-android.apk"
           ls -lh dist/
@@ -194,11 +203,35 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Generate SHA-256 checksums
-        working-directory: release-assets
+      - name: Generate SHA-256 checksums & release body
         run: |
+          cd release-assets
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          BASE="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+
+          MAC_ZIP="$(ls Tamalock-*-macos-arm64.zip | head -n 1)"
+          IOS_IPA="$(ls Tamalock-*-ios-unsigned.ipa | head -n 1)"
+          ANDROID_APK="$(ls Tamalock-*-android.apk | head -n 1)"
+          WIN_ZIP="$(ls Tamalock-*-windows-x64-portable.zip | head -n 1)"
+          WIN_MSIX="$(ls Tamalock-*-windows-x64.msix | head -n 1)"
+          LINUX_APPIMAGE="$(ls Tamalock-*-x86_64.AppImage | head -n 1)"
+          LINUX_TAR="$(ls Tamalock-*-linux-x86_64.tar.gz | head -n 1)"
+
+          cat > "${GITHUB_WORKSPACE}/release-body.md" <<EOF
+          Cross-platform builds for **Tamalock** — offline-first, post-quantum encrypted media vault.
+
+          ### Downloads
+          - **macOS (Apple Silicon)**: [\`${MAC_ZIP}\`](${BASE}/${MAC_ZIP}) *(unsigned — right-click → Open or remove quarantine)*
+          - **iOS / iPadOS**: [\`${IOS_IPA}\`](${BASE}/${IOS_IPA}) *(unsigned — for AltStore, SideStore, or local Xcode signing)*
+          - **Android**: [\`${ANDROID_APK}\`](${BASE}/${ANDROID_APK})
+          - **Windows (x64)**: [\`${WIN_ZIP}\`](${BASE}/${WIN_ZIP}) (portable + Explorer context menu helper) & [\`${WIN_MSIX}\`](${BASE}/${WIN_MSIX})
+          - **Linux (x86_64)**: [\`${LINUX_APPIMAGE}\`](${BASE}/${LINUX_APPIMAGE}) & [\`${LINUX_TAR}\`](${BASE}/${LINUX_TAR})
+          - **Checksums**: [\`SHA256SUMS.txt\`](${BASE}/SHA256SUMS.txt)
+          EOF
+          cat "${GITHUB_WORKSPACE}/release-body.md"
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
@@ -206,14 +239,5 @@ jobs:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: "Tamalock ${{ github.event.inputs.tag || github.ref_name }}"
           generate_release_notes: true
-          body: |
-            Cross-platform builds for **Tamalock** — offline-first, post-quantum encrypted media vault.
-
-            ### Downloads
-            - **macOS (Apple Silicon)**: `Tamalock-*-macos-arm64.zip` *(unsigned — right-click → Open or remove quarantine)*
-            - **iOS / iPadOS**: `Tamalock-*-ios-unsigned.ipa` *(unsigned — for AltStore, SideStore, or local Xcode signing)*
-            - **Android**: `Tamalock-*-android.apk`
-            - **Windows (x64)**: `Tamalock-*-windows-x64-portable.zip` (portable + Explorer context menu helper) & `Tamalock-*-windows-x64.msix`
-            - **Linux (x86_64)**: `Tamalock-*-x86_64.AppImage` & `Tamalock-*-linux-x86_64.tar.gz`
-            - **Checksums**: `SHA256SUMS.txt`
+          body_path: release-body.md
           files: release-assets/*

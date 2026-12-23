@@ -505,22 +505,61 @@ class MockVaultRepository extends VaultRepository {
   Future<List<VaultFolderNode>> listFolderTree(String boxId) async {
     final all = _itemsByBox[boxId] ?? const [];
     final folders = all.where((i) => i.isFolder).toList();
+    final thumbsByFolder = <String?, List<VaultItem>>{};
+    for (final item in all) {
+      if (item.isFolder || item.attachedToItemId != null) continue;
+      if (item.hasThumbnail && item.parentFolderId != null) {
+        thumbsByFolder
+            .putIfAbsent(item.parentFolderId, () => <VaultItem>[])
+            .add(item);
+      }
+    }
+    for (final list in thumbsByFolder.values) {
+      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }
 
     List<VaultFolderNode> build(String? parentId) {
       final matches = folders.where((f) => f.parentFolderId == parentId).toList()
         ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-      return [
-        for (final f in matches)
+      final nodes = <VaultFolderNode>[];
+      for (final f in matches) {
+        final nestedChildren = build(f.id);
+        final previews = <String>[];
+        final directThumbs = thumbsByFolder[f.id];
+        if (directThumbs != null) {
+          for (final item in directThumbs) {
+            previews.add(item.id);
+            if (previews.length == 4) break;
+          }
+        }
+        if (previews.length < 4) {
+          for (final child in nestedChildren) {
+            for (final id in child.previewItemIds) {
+              previews.add(id);
+              if (previews.length == 4) break;
+            }
+            if (previews.length == 4) break;
+          }
+        }
+        nodes.add(
           VaultFolderNode(
             id: f.id,
             name: f.name,
             parentFolderId: f.parentFolderId,
             itemCount: all
-                .where((i) => i.parentFolderId == f.id && !i.isFolder)
+                .where(
+                  (i) =>
+                      i.parentFolderId == f.id &&
+                      !i.isFolder &&
+                      i.attachedToItemId == null,
+                )
                 .length,
-            children: build(f.id),
+            previewItemIds: List<String>.unmodifiable(previews),
+            children: nestedChildren,
           ),
-      ];
+        );
+      }
+      return nodes;
     }
 
     return build(null);

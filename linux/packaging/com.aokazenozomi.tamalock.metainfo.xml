@@ -58,7 +58,12 @@
   <content_rating type="oars-1.1" />
 
   <releases>
-    <release version="1.0.0" date="2026-12-22">
+    <release version="0.2.0" date="2026-12-23">
+      <description>
+        <p>Restored liquid_glass_renderer with selectable Regular and Clear optical profiles, Liquid Glass 2x2 folder preview trays, specular media rims, and biometric buffer fix.</p>
+      </description>
+    </release>
+    <release version="0.1.0" date="2026-12-22">
       <description>
         <p>Initial cross-platform Linux release with X11/Wayland support, XDG Desktop Portals, fprintd biometric unlock, MPRIS2 playback controls, and .tamalock v2 vault portability.</p>
       </description>

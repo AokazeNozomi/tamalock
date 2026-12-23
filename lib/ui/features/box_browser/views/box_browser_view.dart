@@ -284,46 +284,58 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                     fadeBottom: false,
                     topFadeHeight: topChromeH + 16,
                     maxSigma: 12,
-                    child: MinimalistMasonryGrid(
-                      controller: _scrollController,
-                      columns: columns,
-                      spacing: 12,
-                      padding: EdgeInsets.fromLTRB(
-                        16,
-                        topChromeH + 10,
-                        16,
-                        bottomInset + (s.isSelectionMode ? 96 : 28),
+                    child: BackdropGroup(
+                      child: MinimalistMasonryGrid(
+                        controller: _scrollController,
+                        columns: columns,
+                        spacing: 12,
+                        padding: EdgeInsets.fromLTRB(
+                          16,
+                          topChromeH + 10,
+                          16,
+                          bottomInset + (s.isSelectionMode ? 96 : 28),
+                        ),
+                        itemCount: items.length,
+                        itemAspectRatio: (index) =>
+                            BrowserMasonryTile.aspectRatioFor(items[index]),
+                        itemBuilder: (ctx, index) {
+                          final item = items[index];
+                          final isSelected = s.selectedIds.contains(item.id);
+                          final folderCount = item.isFolder
+                              ? _recursiveFolderItemCount(s.folderTree, item.id)
+                              : 0;
+                          final previewIds = item.isFolder
+                              ? _recursiveFolderPreviewIds(
+                                  s.folderTree,
+                                  item.id,
+                                )
+                              : const <String>[];
+                          return BrowserMasonryTile(
+                            boxId: widget.boxId,
+                            item: item,
+                            selected: isSelected,
+                            selectionMode: s.isSelectionMode,
+                            folderItemCount: folderCount,
+                            folderPreviewItemIds: previewIds,
+                            loadThumbnail: _vm.loadThumbnail,
+                            onTap: () {
+                              if (s.isSelectionMode) {
+                                _vm.toggleSelection(item.id);
+                              } else if (item.isFolder) {
+                                _vm.openFolder(item);
+                              } else {
+                                widget.onOpenItem(item, items);
+                              }
+                            },
+                            onLongPress: () => _vm.toggleSelection(item.id),
+                            onSecondaryTapDown: (d) => _showItemContextMenu(
+                              item,
+                              items,
+                              d.globalPosition,
+                            ),
+                          );
+                        },
                       ),
-                      itemCount: items.length,
-                      itemAspectRatio: (index) =>
-                          BrowserMasonryTile.aspectRatioFor(items[index]),
-                      itemBuilder: (ctx, index) {
-                        final item = items[index];
-                        final isSelected = s.selectedIds.contains(item.id);
-                        final folderCount = item.isFolder
-                            ? _recursiveFolderItemCount(s.folderTree, item.id)
-                            : 0;
-                        return BrowserMasonryTile(
-                          boxId: widget.boxId,
-                          item: item,
-                          selected: isSelected,
-                          selectionMode: s.isSelectionMode,
-                          folderItemCount: folderCount,
-                          loadThumbnail: _vm.loadThumbnail,
-                          onTap: () {
-                            if (s.isSelectionMode) {
-                              _vm.toggleSelection(item.id);
-                            } else if (item.isFolder) {
-                              _vm.openFolder(item);
-                            } else {
-                              widget.onOpenItem(item, items);
-                            }
-                          },
-                          onLongPress: () => _vm.toggleSelection(item.id),
-                          onSecondaryTapDown: (d) =>
-                              _showItemContextMenu(item, items, d.globalPosition),
-                        );
-                      },
                     ),
                   ),
                 Positioned(
@@ -436,12 +448,28 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
 }
 
 int _recursiveFolderItemCount(List<VaultFolderNode> nodes, String targetId) {
+  final node = _findFolderNode(nodes, targetId);
+  return node == null ? 0 : _sumNodeItems(node);
+}
+
+List<String> _recursiveFolderPreviewIds(
+  List<VaultFolderNode> tree,
+  String folderId,
+) {
+  final node = _findFolderNode(tree, folderId);
+  if (node == null || node.previewItemIds.isEmpty) return const [];
+  return node.previewItemIds.length <= 4
+      ? node.previewItemIds
+      : node.previewItemIds.sublist(0, 4);
+}
+
+VaultFolderNode? _findFolderNode(List<VaultFolderNode> nodes, String targetId) {
   for (final n in nodes) {
-    if (n.id == targetId) return _sumNodeItems(n);
-    final nested = _recursiveFolderItemCount(n.children, targetId);
-    if (nested > 0) return nested;
+    if (n.id == targetId) return n;
+    final nested = _findFolderNode(n.children, targetId);
+    if (nested != null) return nested;
   }
-  return 0;
+  return null;
 }
 
 int _sumNodeItems(VaultFolderNode node) {

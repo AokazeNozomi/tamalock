@@ -171,4 +171,72 @@ void main() {
     final flatCenterY = tester.getCenter(find.text('Empty Box')).dy;
     expect(flatCenterY, closeTo(445.0, 2.0));
   });
+
+  testWidgets('FannedFolderCard renders 0, 1, and 4 previews with Semantics label', (
+    tester,
+  ) async {
+    Future<void> pumpFolder({
+      required List<Widget> previews,
+      Widget? emptyEmblem,
+      required int itemCount,
+    }) async {
+      await tester.pumpWidget(
+        GlassTheme(
+          data: const GlassThemeData(),
+          child: MaterialApp(
+            theme: ThemeData.dark(),
+            home: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 180,
+                  child: FannedFolderCard(
+                    title: 'Trips',
+                    itemCount: itemCount,
+                    previews: previews,
+                    emptyEmblem: emptyEmblem,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    // 0 previews — empty emblem
+    await pumpFolder(
+      previews: const [],
+      emptyEmblem: const Icon(Icons.folder, key: ValueKey('empty-emblem')),
+      itemCount: 0,
+    );
+    expect(find.byKey(const ValueKey('empty-emblem')), findsOneWidget);
+    expect(find.bySemanticsLabel('Trips, 0 items'), findsOneWidget);
+    expect(find.text('Trips'), findsOneWidget);
+    expect(find.text('0'), findsOneWidget);
+
+    // 1 preview — full-bleed single image
+    await pumpFolder(
+      previews: const [ColoredBox(key: ValueKey('p0'), color: Colors.blue)],
+      itemCount: 1,
+    );
+    expect(find.byKey(const ValueKey('p0')), findsOneWidget);
+    expect(find.bySemanticsLabel('Trips, 1 items'), findsOneWidget);
+
+    // 4 previews — 2x2 mosaic
+    await pumpFolder(
+      previews: const [
+        ColoredBox(key: ValueKey('m0'), color: Colors.red),
+        ColoredBox(key: ValueKey('m1'), color: Colors.green),
+        ColoredBox(key: ValueKey('m2'), color: Colors.blue),
+        ColoredBox(key: ValueKey('m3'), color: Colors.amber),
+      ],
+      itemCount: 4,
+    );
+    for (var i = 0; i < 4; i++) {
+      expect(find.byKey(ValueKey('m$i')), findsOneWidget);
+    }
+    expect(find.bySemanticsLabel('Trips, 4 items'), findsOneWidget);
+    expect(find.text('4'), findsOneWidget);
+  });
 }

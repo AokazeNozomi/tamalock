@@ -55,17 +55,19 @@ class VaultSidebar extends StatelessWidget {
     return SizedBox(
       width: width,
       child: GlassContainer(
-        shape: const LiquidRoundedSuperellipse(borderRadius: 28),
+        // 32pt outer superellipse - 12pt padding = 20pt concentric radius for
+        // the 40pt top leading pill and newKey circle.
+        shape: const LiquidRoundedSuperellipse(borderRadius: 32),
         role: GlassSurfaceRole.sidebar,
         useOwnLayer: true,
         child: InheritedGlassSurfaceStyle(
           surfaceStyle: GlassSurfaceStyle.solid,
           child: Padding(
             padding: EdgeInsets.fromLTRB(
-              14,
-              defaultTargetPlatform == TargetPlatform.macOS ? 36 : 14,
-              14,
-              14,
+              12,
+              defaultTargetPlatform == TargetPlatform.macOS ? 36 : 12,
+              12,
+              12,
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

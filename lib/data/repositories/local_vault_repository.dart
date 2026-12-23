@@ -772,10 +772,19 @@ class LocalVaultRepository extends VaultRepository {
     final allItems = session.index.allItems;
 
     final countByFolder = <String?, int>{};
+    final thumbsByFolder = <String?, List<VaultItemRecord>>{};
     for (final item in allItems) {
       if (item.attachedToItemId != null) continue;
       countByFolder[item.parentFolderId] =
           (countByFolder[item.parentFolderId] ?? 0) + 1;
+      if (item.hasThumbnail && item.parentFolderId != null) {
+        thumbsByFolder
+            .putIfAbsent(item.parentFolderId, () => <VaultItemRecord>[])
+            .add(item);
+      }
+    }
+    for (final list in thumbsByFolder.values) {
+      list.sort((a, b) => b.createdAtMs.compareTo(a.createdAtMs));
     }
 
     final childrenByParent = <String?, List<VaultFolderRecord>>{};
@@ -793,16 +802,38 @@ class LocalVaultRepository extends VaultRepository {
     List<VaultFolderNode> buildChildren(String? parentId) {
       final children = childrenByParent[parentId];
       if (children == null || children.isEmpty) return const [];
-      return [
-        for (final f in children)
+      final nodes = <VaultFolderNode>[];
+      for (final f in children) {
+        final nestedChildren = buildChildren(f.id);
+        final previews = <String>[];
+        final directThumbs = thumbsByFolder[f.id];
+        if (directThumbs != null) {
+          for (final item in directThumbs) {
+            previews.add(item.id);
+            if (previews.length == 4) break;
+          }
+        }
+        if (previews.length < 4) {
+          for (final child in nestedChildren) {
+            for (final id in child.previewItemIds) {
+              previews.add(id);
+              if (previews.length == 4) break;
+            }
+            if (previews.length == 4) break;
+          }
+        }
+        nodes.add(
           VaultFolderNode(
             id: f.id,
             name: f.name,
             parentFolderId: f.parentFolderId,
             itemCount: countByFolder[f.id] ?? 0,
-            children: buildChildren(f.id),
+            previewItemIds: List<String>.unmodifiable(previews),
+            children: nestedChildren,
           ),
-      ];
+        );
+      }
+      return nodes;
     }
 
     return buildChildren(null);

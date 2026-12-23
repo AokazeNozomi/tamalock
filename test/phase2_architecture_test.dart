@@ -197,6 +197,91 @@ void main() {
     );
 
     test(
+      'LocalVaultRepository.listFolderTree populates recursive previewItemIds capped at 4',
+      () async {
+        final tmp = await Directory.systemTemp.createTemp('tamalock_previews_');
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+
+        final store = TamalockBundleStore(
+          localRootDir: Directory('${tmp.path}/local'),
+          iCloudRootDir: Directory('${tmp.path}/icloud'),
+          deviceId: 'test-device-previews',
+          defaultArgon2Params: const Argon2idParams(
+            memoryKiB: 1024,
+            iterations: 1,
+            parallelism: 1,
+          ),
+        );
+        final repo = LocalVaultRepository(
+          platformBridge: ApplePlatformBridge(),
+          storeOverride: store,
+        );
+        await repo.initialize();
+
+        final box = await repo.createBox(
+          name: 'Gallery',
+          unlockPolicy: UnlockPolicy.passwordOnly,
+          password: 'pw',
+        );
+        final parent = await repo.createFolder(boxId: box.id, name: 'Parent');
+        final child = await repo.createFolder(
+          boxId: box.id,
+          name: 'Child',
+          parentFolderId: parent.id,
+        );
+
+        final pngBytes = Uint8List.fromList(<int>[
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+          0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+          0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+          0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+          0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41,
+          0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+          0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+          0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+          0x44, 0xAE, 0x42, 0x60, 0x82,
+        ]);
+
+        Future<VaultItem> importComic(String name, String folderId) async {
+          final f = File('${tmp.path}/$name')
+            ..writeAsBytesSync(buildMinimalTestZip({'001.png': pngBytes}));
+          await Future<void>.delayed(const Duration(milliseconds: 2));
+          return repo.importStagedFile(
+            boxId: box.id,
+            parentFolderId: folderId,
+            file: StagedImportFile(
+              path: f.path,
+              name: name,
+              kind: VaultItemKind.comic,
+              mimeType: 'application/vnd.comicbook+zip',
+            ),
+          );
+        }
+
+        final direct1 = await importComic('d1.cbz', parent.id);
+        final direct2 = await importComic('d2.cbz', parent.id);
+        final nested1 = await importComic('n1.cbz', child.id);
+        final nested2 = await importComic('n2.cbz', child.id);
+        final nested3 = await importComic('n3.cbz', child.id);
+
+        final tree = await repo.listFolderTree(box.id);
+        final parentNode = tree.single;
+        final childNode = parentNode.children.single;
+
+        expect(childNode.previewItemIds, [nested3.id, nested2.id, nested1.id]);
+        expect(parentNode.previewItemIds.length, 4);
+        expect(parentNode.previewItemIds, [
+          direct2.id,
+          direct1.id,
+          nested3.id,
+          nested2.id,
+        ]);
+      },
+    );
+
+    test(
       'TamalockBundleStore supports biometricOnly creation without a password',
       () async {
         final tmp = await Directory.systemTemp.createTemp('tamalock_bio_only_');

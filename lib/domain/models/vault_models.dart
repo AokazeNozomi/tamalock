@@ -340,6 +340,7 @@ class VaultFolderNode {
     required this.name,
     this.parentFolderId,
     this.itemCount = 0,
+    this.previewItemIds = const [],
     this.children = const [],
   });
 
@@ -347,6 +348,7 @@ class VaultFolderNode {
   final String name;
   final String? parentFolderId;
   final int itemCount;
+  final List<String> previewItemIds;
   final List<VaultFolderNode> children;
 }
 

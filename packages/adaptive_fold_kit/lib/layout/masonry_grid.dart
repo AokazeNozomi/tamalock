@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../components/pinch_column_zoom.dart';
+import '../icons/glass_icons.dart';
 import '../theme/adaptive_glass_colors.dart';
 
 @immutable
@@ -276,108 +278,172 @@ class _VirtualizedMasonryContentState
   }
 }
 
-/// Fanned folder card (`16pt` continuous corners, subtle top-right item count
-/// pill, bottom scrim title).
+/// iOS 26 Liquid Glass Folder Tray (`22pt` continuous superellipse outer glass
+/// shell with `9pt` inset padding and concentric `13pt` (`22 - 9`) superellipse
+/// 1–4 image mosaic + bottom title & tabular count).
 class FannedFolderCard extends StatelessWidget {
   const FannedFolderCard({
     super.key,
     required this.title,
     required this.itemCount,
-    required this.frontPreview,
+    this.frontPreview,
+    this.previews = const [],
+    this.emptyEmblem,
     this.onTap,
     this.aspectRatio = 0.86,
   });
 
+  static const double outerRadius = 22;
+  static const double outerPadding = 9;
+  static const double innerRadius = outerRadius - outerPadding; // 13
+
   final String title;
   final int itemCount;
-  final Widget frontPreview;
+  final Widget? frontPreview;
+  final List<Widget> previews;
+  final Widget? emptyEmblem;
   final VoidCallback? onTap;
   final double aspectRatio;
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = AdaptiveGlassColors.of(context);
 
-    final card = AspectRatio(
-      aspectRatio: aspectRatio,
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: colors.cardBorder, width: 0.75),
-          boxShadow: [
-            BoxShadow(
-              color: isDark
-                  ? const Color(0x55000000)
-                  : const Color(0x1E000000),
-              blurRadius: 14,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            frontPreview,
-            Positioned(
-              right: 8,
-              top: 8,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.54),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  '$itemCount',
-                  style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(10, 22, 10, 9),
-                decoration: const BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [Color(0x00000000), Color(0xB8000000)],
-                  ),
-                ),
-                child: Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: -0.15,
-                    color: Colors.white,
-                  ),
+    final card = GlassContainer(
+      role: GlassSurfaceRole.chrome,
+      useOwnLayer: true,
+      useBackdropGroup: true,
+      shape: const LiquidRoundedSuperellipse(borderRadius: outerRadius),
+      padding: const EdgeInsets.fromLTRB(
+        outerPadding,
+        outerPadding,
+        outerPadding,
+        10,
+      ),
+      child: AspectRatio(
+        aspectRatio: aspectRatio,
+        child: InheritedGlassSurfaceStyle(
+          surfaceStyle: GlassSurfaceStyle.solid,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: _buildMosaic(colors)),
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 3),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: -0.15,
+                          color: colors.labelPrimary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '$itemCount',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: colors.labelSecondary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
 
     if (onTap == null) {
-      return Semantics(label: '$title, $itemCount items', child: card);
+      return Semantics(
+        label: '$title, $itemCount items',
+        excludeSemantics: true,
+        child: card,
+      );
     }
     return Semantics(
       button: true,
       label: '$title, $itemCount items',
+      excludeSemantics: true,
       child: GestureDetector(onTap: onTap, child: card),
+    );
+  }
+
+  Widget _buildMosaic(AdaptiveGlassColors colors) {
+    final shown = previews.take(4).toList(growable: false);
+    final innerBorderRadius = BorderRadius.circular(innerRadius);
+
+    if (shown.isEmpty) {
+      if (frontPreview != null) {
+        return ClipRSuperellipse(
+          borderRadius: innerBorderRadius,
+          child: SizedBox.expand(child: frontPreview),
+        );
+      }
+      return DecoratedBox(
+        decoration: ShapeDecoration(
+          color: colors.trackFill,
+          shape: RoundedSuperellipseBorder(borderRadius: innerBorderRadius),
+        ),
+        child: Center(
+          child:
+              emptyEmblem ??
+              GlassIcon.folder(size: 28, color: colors.labelSecondary),
+        ),
+      );
+    }
+    if (shown.length == 1) {
+      return ClipRSuperellipse(
+        borderRadius: innerBorderRadius,
+        child: SizedBox.expand(child: shown.first),
+      );
+    }
+
+    Widget cell(int index) {
+      if (index < shown.length) {
+        return Expanded(
+          child: ClipRSuperellipse(
+            borderRadius: innerBorderRadius,
+            child: SizedBox.expand(child: shown[index]),
+          ),
+        );
+      }
+      return Expanded(
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            color: colors.trackFill,
+            shape: RoundedSuperellipseBorder(borderRadius: innerBorderRadius),
+          ),
+          child: const SizedBox.expand(),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Expanded(
+          child: Row(
+            children: [cell(0), const SizedBox(width: 5), cell(1)],
+          ),
+        ),
+        const SizedBox(height: 5),
+        Expanded(
+          child: Row(
+            children: [cell(2), const SizedBox(width: 5), cell(3)],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -401,31 +467,33 @@ class GlassSelectionHalo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = AdaptiveGlassColors.of(context).accent;
+    final radius = BorderRadius.circular(borderRadius);
+    final checkInset = (borderRadius - 12).clamp(6.0, 10.0);
+
     return AnimatedScale(
       duration: const Duration(milliseconds: 160),
       curve: Curves.easeOutCubic,
       scale: selected ? 0.96 : 1.0,
       child: Stack(
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(borderRadius),
-            child: child,
-          ),
+          ClipRSuperellipse(borderRadius: radius, child: child),
           if (selected)
             Positioned.fill(
               child: IgnorePointer(
                 child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(borderRadius),
-                    border: Border.all(color: accent, width: 2.5),
+                  decoration: ShapeDecoration(
+                    shape: RoundedSuperellipseBorder(
+                      borderRadius: radius,
+                      side: BorderSide(color: accent, width: 2.5),
+                    ),
                   ),
                 ),
               ),
             ),
           if (selectionMode)
             Positioned(
-              right: 8,
-              bottom: 8,
+              right: checkInset,
+              bottom: checkInset,
               child: IgnorePointer(
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 150),
