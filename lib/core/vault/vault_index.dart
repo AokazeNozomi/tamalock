@@ -272,6 +272,7 @@ final class VaultIndexInMemory {
   final LwwTable<String, bool> _wideSpreads = LwwTable();
   final LwwTable<String, ClipBookmarkRecord> _clipBookmarks = LwwTable();
   final LwwTable<String, SubtitleTrackRecord> _subtitles = LwwTable();
+  final LwwTable<String, List<String>> _manualOrders = LwwTable();
   Set<String>? _activeCollectionIdsCache;
 
   Set<String> get _activeCollectionIds =>
@@ -411,6 +412,12 @@ final class VaultIndexInMemory {
             updatedAtMs: ts.wallMs,
           ),
         );
+      case SetManualOrderOp():
+        _manualOrders.putIfNewer(
+          op.targetId,
+          ts,
+          List.unmodifiable(op.orderedIds),
+        );
     }
   }
 
@@ -498,6 +505,9 @@ final class VaultIndexInMemory {
       _subtitles.activeValues.where((s) => s.itemId == itemId).toList()
         ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
 
+  List<String> manualOrderForFolder(String? parentFolderId) =>
+      _manualOrders.get(parentFolderId?.toLowerCase() ?? '__root__') ?? const [];
+
   /// Collects all descendant folder IDs and item IDs under [folderId] for
   /// complete recursive folder deletion.
   ({Set<String> folderIds, Set<String> itemIds, Set<String> subIds})
@@ -583,6 +593,7 @@ final class VaultIndexInMemory {
     _wideSpreads.clear();
     _clipBookmarks.clear();
     _subtitles.clear();
+    _manualOrders.clear();
     _activeCollectionIdsCache = null;
   }
 }

@@ -134,7 +134,8 @@ public struct MergedVaultState: Sendable {
                 clips.putIfNewer(op.targetId, ts: op.ts, value: p.label)
             }
         case .upsertCollection, .deleteCollection, .setItemCollections,
-             .upsertPageBookmark, .setWideSpreadOverride, .attachSubtitleTrack:
+             .upsertPageBookmark, .setWideSpreadOverride, .attachSubtitleTrack,
+             .setManualOrder:
             break
         }
     }

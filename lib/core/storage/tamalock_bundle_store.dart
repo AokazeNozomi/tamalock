@@ -1687,6 +1687,28 @@ final class TamalockBundleStore {
     ]);
   }
 
+  Future<void> setManualOrder({
+    required String boxId,
+    required String? parentFolderId,
+    required List<String> orderedIds,
+  }) async {
+    final session = requireUnlocked(boxId);
+    final targetId = parentFolderId?.toLowerCase() ?? '__root__';
+    final seen = <String>{};
+    final deduped = <String>[
+      for (final id in orderedIds)
+        if (seen.add(id)) id,
+    ];
+    await _commitOps(session, [
+      SetManualOrderOp(
+        opId: VaultUuid.generateV4(),
+        timestamp: session.clock.tick(),
+        targetId: targetId,
+        orderedIds: deduped,
+      ),
+    ]);
+  }
+
   Future<ClipBookmarkRecord> upsertClipBookmark({
     required String boxId,
     String? clipId,

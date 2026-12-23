@@ -14,6 +14,7 @@ public enum VaultMetaOpKind: String, Codable, Sendable {
     case setWideSpreadOverride = "set_wide_spread_override"
     case upsertClipBookmark = "upsert_clip_bookmark"
     case attachSubtitleTrack = "attach_subtitle_track"
+    case setManualOrder = "set_manual_order"
 }
 
 // MARK: - Strongly-Typed CRDT Operation Payloads
@@ -134,6 +135,14 @@ public struct SubtitleTrackPayload: Codable, Equatable, Sendable {
     public let deleted: Bool?
 }
 
+public struct SetManualOrderPayload: Codable, Equatable, Sendable {
+    public let orderedIds: [String]
+
+    public init(orderedIds: [String]) {
+        self.orderedIds = orderedIds
+    }
+}
+
 public enum VaultMetaOpPayload: Equatable, Sendable {
     case upsertFolder(UpsertFolderPayload)
     case deleteFolder
@@ -147,6 +156,7 @@ public enum VaultMetaOpPayload: Equatable, Sendable {
     case setWideSpreadOverride(WideSpreadOverridePayload)
     case upsertClipBookmark(ClipBookmarkPayload)
     case attachSubtitleTrack(SubtitleTrackPayload)
+    case setManualOrder(SetManualOrderPayload)
 
     public var kind: VaultMetaOpKind {
         switch self {
@@ -162,6 +172,7 @@ public enum VaultMetaOpPayload: Equatable, Sendable {
         case .setWideSpreadOverride: return .setWideSpreadOverride
         case .upsertClipBookmark: return .upsertClipBookmark
         case .attachSubtitleTrack: return .attachSubtitleTrack
+        case .setManualOrder: return .setManualOrder
         }
     }
 }
@@ -201,6 +212,7 @@ public struct VaultMetaOp: Codable, Equatable, Sendable {
         case .setWideSpreadOverride(let p): return "wide_spread:\(targetId):\(p.pageIndex)"
         case .upsertClipBookmark: return "clip_bm:\(targetId)"
         case .attachSubtitleTrack: return "sub:\(targetId)"
+        case .setManualOrder: return "manual_order:\(targetId)"
         }
     }
 
@@ -240,6 +252,8 @@ public struct VaultMetaOp: Codable, Equatable, Sendable {
             self.body = .upsertClipBookmark(try c.decode(ClipBookmarkPayload.self, forKey: .payload))
         case .attachSubtitleTrack:
             self.body = .attachSubtitleTrack(try c.decode(SubtitleTrackPayload.self, forKey: .payload))
+        case .setManualOrder:
+            self.body = .setManualOrder(try c.decode(SetManualOrderPayload.self, forKey: .payload))
         }
     }
 
@@ -262,6 +276,7 @@ public struct VaultMetaOp: Codable, Equatable, Sendable {
         case .setWideSpreadOverride(let p): try c.encode(p, forKey: .payload)
         case .upsertClipBookmark(let p): try c.encode(p, forKey: .payload)
         case .attachSubtitleTrack(let p): try c.encode(p, forKey: .payload)
+        case .setManualOrder(let p): try c.encode(p, forKey: .payload)
         }
     }
 }

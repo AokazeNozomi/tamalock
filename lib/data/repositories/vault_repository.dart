@@ -114,7 +114,17 @@ abstract class VaultRepository extends ChangeNotifier {
     required String boxId,
     String? parentFolderId,
   });
-  Future<List<VaultFolderNode>> listFolderTree(String boxId);
+  Future<List<VaultFolderNode>> listFolderTree(
+    String boxId, {
+    BrowserSortMode sortMode = BrowserSortMode.newest,
+  });
+  List<String> manualOrderForFolder(String boxId, String? parentFolderId) =>
+      const [];
+  Future<void> setManualOrder({
+    required String boxId,
+    required String? parentFolderId,
+    required List<String> orderedIds,
+  }) async {}
   Future<VaultItem> createFolder({
     required String boxId,
     required String name,

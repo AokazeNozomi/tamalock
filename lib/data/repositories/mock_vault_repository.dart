@@ -33,6 +33,7 @@ class MockVaultRepository extends VaultRepository {
   final Map<String, List<VaultClipBookmark>> _clipBookmarksByKey = {};
   final Map<String, List<VaultSubtitleTrack>> _subtitlesByKey = {};
   final Map<String, Uint8List> _subtitleBytesById = {};
+  final Map<String, List<String>> _manualOrdersByKey = {};
   final Map<String, int> _metadataRevisions = {};
   bool _isInitialized = false;
   int _idSeq = 1;
@@ -501,33 +502,71 @@ class MockVaultRepository extends VaultRepository {
         .toList();
   }
 
+  String _manualOrderKey(String boxId, String? parentFolderId) =>
+      '${boxId.toLowerCase()}::${parentFolderId?.toLowerCase() ?? '__root__'}';
+
   @override
-  Future<List<VaultFolderNode>> listFolderTree(String boxId) async {
+  List<String> manualOrderForFolder(String boxId, String? parentFolderId) =>
+      _manualOrdersByKey[_manualOrderKey(boxId, parentFolderId)] ?? const [];
+
+  @override
+  Future<void> setManualOrder({
+    required String boxId,
+    required String? parentFolderId,
+    required List<String> orderedIds,
+  }) async {
+    final seen = <String>{};
+    final deduped = List<String>.unmodifiable([
+      for (final id in orderedIds)
+        if (seen.add(id)) id,
+    ]);
+    _manualOrdersByKey[_manualOrderKey(boxId, parentFolderId)] = deduped;
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+  }
+
+  @override
+  Future<List<VaultFolderNode>> listFolderTree(
+    String boxId, {
+    BrowserSortMode sortMode = BrowserSortMode.newest,
+  }) async {
     final all = _itemsByBox[boxId] ?? const [];
     final folders = all.where((i) => i.isFolder).toList();
-    final thumbsByFolder = <String?, List<VaultItem>>{};
+    final itemsByFolder = <String?, List<VaultItem>>{};
     for (final item in all) {
       if (item.isFolder || item.attachedToItemId != null) continue;
-      if (item.hasThumbnail && item.parentFolderId != null) {
-        thumbsByFolder
-            .putIfAbsent(item.parentFolderId, () => <VaultItem>[])
-            .add(item);
-      }
-    }
-    for (final list in thumbsByFolder.values) {
-      list.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      itemsByFolder
+          .putIfAbsent(item.parentFolderId, () => <VaultItem>[])
+          .add(item);
     }
 
     List<VaultFolderNode> build(String? parentId) {
-      final matches = folders.where((f) => f.parentFolderId == parentId).toList()
-        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      final matches = folders.where((f) => f.parentFolderId == parentId).toList();
+      final parentOrder = sortMode == BrowserSortMode.manual
+          ? manualOrderForFolder(boxId, parentId)
+          : const <String>[];
+      final sortedFolders = sortVaultItems(
+        matches,
+        sortMode: sortMode,
+        manualOrder: parentOrder,
+        foldersFirst: false,
+      );
       final nodes = <VaultFolderNode>[];
-      for (final f in matches) {
+      for (final f in sortedFolders) {
         final nestedChildren = build(f.id);
+        final folderOrder = sortMode == BrowserSortMode.manual
+            ? manualOrderForFolder(boxId, f.id)
+            : const <String>[];
+        final directItems = itemsByFolder[f.id] ?? const <VaultItem>[];
+        final sortedDirect = sortVaultItems(
+          directItems,
+          sortMode: sortMode,
+          manualOrder: folderOrder,
+          foldersFirst: false,
+        );
         final previews = <String>[];
-        final directThumbs = thumbsByFolder[f.id];
-        if (directThumbs != null) {
-          for (final item in directThumbs) {
+        for (final item in sortedDirect) {
+          if (item.hasThumbnail) {
             previews.add(item.id);
             if (previews.length == 4) break;
           }
@@ -546,14 +585,7 @@ class MockVaultRepository extends VaultRepository {
             id: f.id,
             name: f.name,
             parentFolderId: f.parentFolderId,
-            itemCount: all
-                .where(
-                  (i) =>
-                      i.parentFolderId == f.id &&
-                      !i.isFolder &&
-                      i.attachedToItemId == null,
-                )
-                .length,
+            itemCount: directItems.length,
             previewItemIds: List<String>.unmodifiable(previews),
             children: nestedChildren,
           ),

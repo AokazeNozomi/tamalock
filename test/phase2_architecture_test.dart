@@ -282,6 +282,222 @@ void main() {
     );
 
     test(
+      'LocalVaultRepository persists SetManualOrderOp across lock/unlock and builds sort-aware folder previews',
+      () async {
+        final tmp = await Directory.systemTemp.createTemp('tamalock_manual_order_');
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+
+        final localDir = Directory('${tmp.path}/local');
+        final iCloudDir = Directory('${tmp.path}/icloud');
+        final store = TamalockBundleStore(
+          localRootDir: localDir,
+          iCloudRootDir: iCloudDir,
+          deviceId: 'test-device-order',
+          defaultArgon2Params: const Argon2idParams(
+            memoryKiB: 1024,
+            iterations: 1,
+            parallelism: 1,
+          ),
+        );
+        final repo = LocalVaultRepository(
+          platformBridge: ApplePlatformBridge(),
+          storeOverride: store,
+        );
+        await repo.initialize();
+
+        final box = await repo.createBox(
+          name: 'Sort Vault',
+          unlockPolicy: UnlockPolicy.passwordOnly,
+          password: 'pw',
+        );
+        final folder = await repo.createFolder(boxId: box.id, name: 'Album');
+
+        final pngBytes = Uint8List.fromList(<int>[
+          0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+          0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+          0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+          0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+          0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41,
+          0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+          0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+          0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+          0x44, 0xAE, 0x42, 0x60, 0x82,
+        ]);
+
+        Future<VaultItem> importComic(String name, {int extraPadBytes = 0}) async {
+          final entries = <String, Uint8List>{
+            '001.png': pngBytes,
+            if (extraPadBytes > 0) 'pad.txt': Uint8List(extraPadBytes),
+          };
+          final f = File('${tmp.path}/$name')
+            ..writeAsBytesSync(buildMinimalTestZip(entries));
+          await Future<void>.delayed(const Duration(milliseconds: 3));
+          return repo.importStagedFile(
+            boxId: box.id,
+            parentFolderId: folder.id,
+            file: StagedImportFile(
+              path: f.path,
+              name: name,
+              kind: VaultItemKind.comic,
+              mimeType: 'application/vnd.comicbook+zip',
+            ),
+          );
+        }
+
+        // Oldest, name middle, largest size
+        final bravo = await importComic('Bravo.cbz', extraPadBytes: 512);
+        // Middle age, name first, smallest size
+        final alpha = await importComic('Alpha.cbz');
+        // Newest, name last, medium size
+        final charlie = await importComic('Charlie.cbz', extraPadBytes: 128);
+
+        expect(
+          (await repo.listFolderTree(box.id, sortMode: BrowserSortMode.newest))
+              .single
+              .previewItemIds
+              .first,
+          charlie.id,
+        );
+        expect(
+          (await repo.listFolderTree(box.id, sortMode: BrowserSortMode.oldest))
+              .single
+              .previewItemIds
+              .first,
+          bravo.id,
+        );
+        expect(
+          (await repo.listFolderTree(box.id, sortMode: BrowserSortMode.nameAsc))
+              .single
+              .previewItemIds
+              .first,
+          alpha.id,
+        );
+        expect(
+          (await repo.listFolderTree(box.id, sortMode: BrowserSortMode.nameDesc))
+              .single
+              .previewItemIds
+              .first,
+          charlie.id,
+        );
+        expect(
+          (await repo.listFolderTree(box.id, sortMode: BrowserSortMode.largest))
+              .single
+              .previewItemIds
+              .first,
+          bravo.id,
+        );
+
+        // Persist manual order (with a duplicate id to verify deduplication)
+        await repo.setManualOrder(
+          boxId: box.id,
+          parentFolderId: folder.id,
+          orderedIds: [alpha.id, charlie.id, bravo.id, alpha.id],
+        );
+        expect(
+          repo.manualOrderForFolder(box.id, folder.id),
+          [alpha.id, charlie.id, bravo.id],
+        );
+        expect(
+          (await repo.listFolderTree(box.id, sortMode: BrowserSortMode.manual))
+              .single
+              .previewItemIds,
+          [alpha.id, charlie.id, bravo.id],
+        );
+
+        // Lock, reload into a fresh store/repository instance, and unlock
+        await repo.lockBox(box.id);
+        final reloadedStore = TamalockBundleStore(
+          localRootDir: localDir,
+          iCloudRootDir: iCloudDir,
+          deviceId: 'test-device-order',
+          defaultArgon2Params: const Argon2idParams(
+            memoryKiB: 1024,
+            iterations: 1,
+            parallelism: 1,
+          ),
+        );
+        final reloadedRepo = LocalVaultRepository(
+          platformBridge: ApplePlatformBridge(),
+          storeOverride: reloadedStore,
+        );
+        await reloadedRepo.initialize();
+        await reloadedRepo.unlockBox(boxId: box.id, password: 'pw');
+
+        expect(
+          reloadedRepo.manualOrderForFolder(box.id, folder.id),
+          [alpha.id, charlie.id, bravo.id],
+        );
+        expect(
+          (await reloadedRepo.listFolderTree(
+            box.id,
+            sortMode: BrowserSortMode.manual,
+          )).single.previewItemIds,
+          [alpha.id, charlie.id, bravo.id],
+        );
+
+        // Reorder via BoxBrowserViewModel inside the folder
+        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        await prefs.load();
+        final vm = BoxBrowserViewModel(
+          vaultRepository: reloadedRepo,
+          preferencesRepository: prefs,
+          batchImportUseCase: BatchImportUseCase(vaultRepository: reloadedRepo),
+          moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+            vaultRepository: reloadedRepo,
+          ),
+          boxId: box.id,
+        );
+        addTearDown(vm.dispose);
+        await vm.load();
+        vm.openFolder(vm.visibleItems.singleWhere((i) => i.id == folder.id));
+        await vm.load();
+        // Starts in `newest` order: [charlie, alpha, bravo].
+        expect(vm.visibleItems.map((i) => i.id).toList(), [
+          charlie.id,
+          alpha.id,
+          bravo.id,
+        ]);
+        // Reordering from `newest` switches to `manual`: dragging bravo onto
+        // alpha moves bravo into alpha's slot -> [charlie, bravo, alpha].
+        await vm.reorderItem(draggedId: bravo.id, targetId: alpha.id);
+        expect(vm.state.sortMode, BrowserSortMode.manual);
+        expect(vm.visibleItems.map((i) => i.id).toList(), [
+          charlie.id,
+          bravo.id,
+          alpha.id,
+        ]);
+        expect(
+          vm.state.folderTree.single.previewItemIds.first,
+          charlie.id,
+        );
+
+        await vm.moveItemToFront(alpha.id);
+        expect(vm.visibleItems.map((i) => i.id).toList(), [
+          alpha.id,
+          charlie.id,
+          bravo.id,
+        ]);
+        expect(
+          vm.state.folderTree.single.previewItemIds.first,
+          alpha.id,
+        );
+
+        await vm.reorderItem(draggedId: bravo.id, targetId: alpha.id);
+        expect(vm.visibleItems.map((i) => i.id).toList(), [
+          bravo.id,
+          alpha.id,
+          charlie.id,
+        ]);
+        expect(
+          vm.state.folderTree.single.previewItemIds.first,
+          bravo.id,
+        );
+      },
+    );
+
+    test(
       'TamalockBundleStore supports biometricOnly creation without a password',
       () async {
         final tmp = await Directory.systemTemp.createTemp('tamalock_bio_only_');

@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../motion/liquid_morph_physics.dart';
@@ -337,8 +336,11 @@ class _GlassPopoverState extends State<GlassPopover>
         offset: Offset(state.triggerPushDx, state.triggerPushDy),
         child: Transform.scale(
           scale: state.triggerImpactScale,
-          child: LiquidGlassVisibility(
-            visibility: showInline ? 1.0 : 0.0,
+          child: Visibility(
+            visible: showInline,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
             child: trigger,
           ),
         ),

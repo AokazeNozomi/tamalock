@@ -1,6 +1,6 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../components/pinch_column_zoom.dart';
@@ -26,8 +26,8 @@ class _MasonryPlacement {
   double get bottom => top + height;
 }
 
-/// Pure-Flutter **viewport-virtualized** Minimalist Masonry Grid (`16pt`
-/// continuous corners, balanced shortest-column packing) with optional
+/// Pure-Flutter **viewport-virtualized** Minimalist Masonry Grid (balanced
+/// shortest-column packing) with an optional scroll-along [header] widget and
 /// two-finger pinch-to-zoom column density (`minColumns..maxColumns`).
 class MinimalistMasonryGrid extends StatefulWidget {
   const MinimalistMasonryGrid({
@@ -44,6 +44,9 @@ class MinimalistMasonryGrid extends StatefulWidget {
     this.padding = EdgeInsets.zero,
     this.controller,
     this.physics,
+    this.header,
+    this.headerHeight = 0,
+    this.headerSpacing = 14,
   });
 
   final int itemCount;
@@ -58,6 +61,9 @@ class MinimalistMasonryGrid extends StatefulWidget {
   final EdgeInsetsGeometry padding;
   final ScrollController? controller;
   final ScrollPhysics? physics;
+  final Widget? header;
+  final double headerHeight;
+  final double headerSpacing;
 
   @override
   State<MinimalistMasonryGrid> createState() => _MinimalistMasonryGridState();
@@ -135,21 +141,37 @@ class _MinimalistMasonryGridState extends State<MinimalistMasonryGrid> {
         }
 
         final ctrl = _controller;
+        final hasHeader = widget.header != null;
+        final topOffset =
+            resolvedPadding.top +
+            (hasHeader ? widget.headerHeight + widget.headerSpacing : 0.0);
+
+        final masonryContent = _VirtualizedMasonryContent(
+          controller: ctrl,
+          placements: placements,
+          usableWidth: usableWidth,
+          totalContentHeight: totalContentHeight,
+          viewportHeight: viewportHeight,
+          topOffset: topOffset,
+          cacheExtent: widget.cacheExtent,
+          itemBuilder: widget.itemBuilder,
+        );
 
         return SingleChildScrollView(
           controller: ctrl,
           physics: widget.physics ?? const BouncingScrollPhysics(),
           padding: resolvedPadding,
-          child: _VirtualizedMasonryContent(
-            controller: ctrl,
-            placements: placements,
-            usableWidth: usableWidth,
-            totalContentHeight: totalContentHeight,
-            viewportHeight: viewportHeight,
-            topPadding: resolvedPadding.top,
-            cacheExtent: widget.cacheExtent,
-            itemBuilder: widget.itemBuilder,
-          ),
+          child: hasHeader
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    widget.header!,
+                    if (widget.itemCount > 0)
+                      SizedBox(height: widget.headerSpacing),
+                    if (widget.itemCount > 0) masonryContent,
+                  ],
+                )
+              : masonryContent,
         );
       },
     );
@@ -171,7 +193,7 @@ class _VirtualizedMasonryContent extends StatefulWidget {
     required this.usableWidth,
     required this.totalContentHeight,
     required this.viewportHeight,
-    required this.topPadding,
+    required this.topOffset,
     required this.cacheExtent,
     required this.itemBuilder,
   });
@@ -181,7 +203,7 @@ class _VirtualizedMasonryContent extends StatefulWidget {
   final double usableWidth;
   final double totalContentHeight;
   final double viewportHeight;
-  final double topPadding;
+  final double topOffset;
   final double cacheExtent;
   final Widget Function(BuildContext context, int index) itemBuilder;
 
@@ -221,10 +243,10 @@ class _VirtualizedMasonryContentState
     final scrollOffset = widget.controller.hasClients
         ? widget.controller.offset
         : 0.0;
-    final minY = scrollOffset - widget.topPadding - widget.cacheExtent;
+    final minY = scrollOffset - widget.topOffset - widget.cacheExtent;
     final maxY =
         scrollOffset -
-        widget.topPadding +
+        widget.topOffset +
         widget.viewportHeight +
         widget.cacheExtent;
     final out = <int>[];
@@ -278,9 +300,14 @@ class _VirtualizedMasonryContentState
   }
 }
 
-/// iOS 26 Liquid Glass Folder Tray (`22pt` continuous superellipse outer glass
-/// shell with `9pt` inset padding and concentric `13pt` (`22 - 9`) superellipse
-/// 1–4 image mosaic + bottom title & tabular count).
+/// Soft-blur multi-preview masonry folder tile (`3A · Soft Blur`) combining a
+/// borderless 1–4 image smart collage (sorted by the active view sort order)
+/// clipped to the grid's continuous superellipse radius with a seamless
+/// progressive vertical frosted blur melting cleanly behind the folder glyph,
+/// title, and tabular count.
+///
+/// Uses zero `LiquidGlass` frames so grid tiles stay strictly on the content
+/// layer beneath floating navigation chrome.
 class FannedFolderCard extends StatelessWidget {
   const FannedFolderCard({
     super.key,
@@ -290,12 +317,12 @@ class FannedFolderCard extends StatelessWidget {
     this.previews = const [],
     this.emptyEmblem,
     this.onTap,
-    this.aspectRatio = 0.86,
+    this.aspectRatio = defaultAspectRatio,
+    this.cornerRadius = defaultCornerRadius,
   });
 
-  static const double outerRadius = 22;
-  static const double outerPadding = 9;
-  static const double innerRadius = outerRadius - outerPadding; // 13
+  static const double defaultAspectRatio = 0.90;
+  static const double defaultCornerRadius = 10.0;
 
   final String title;
   final int itemCount;
@@ -304,146 +331,207 @@ class FannedFolderCard extends StatelessWidget {
   final Widget? emptyEmblem;
   final VoidCallback? onTap;
   final double aspectRatio;
+  final double cornerRadius;
 
   @override
   Widget build(BuildContext context) {
     final colors = AdaptiveGlassColors.of(context);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final shown = previews.isNotEmpty
+        ? previews.take(4).toList(growable: false)
+        : (frontPreview != null ? <Widget>[frontPreview!] : const <Widget>[]);
+    final hasMedia = shown.isNotEmpty;
+    final useLightText = hasMedia || isDark;
 
-    final card = GlassContainer(
-      role: GlassSurfaceRole.chrome,
-      useOwnLayer: true,
-      useBackdropGroup: true,
-      shape: const LiquidRoundedSuperellipse(borderRadius: outerRadius),
-      padding: const EdgeInsets.fromLTRB(
-        outerPadding,
-        outerPadding,
-        outerPadding,
-        10,
-      ),
-      child: AspectRatio(
-        aspectRatio: aspectRatio,
-        child: InheritedGlassSurfaceStyle(
-          surfaceStyle: GlassSurfaceStyle.solid,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: _buildMosaic(colors)),
-              const SizedBox(height: 8),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 3),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.15,
-                          color: colors.labelPrimary,
+    final fg = useLightText ? Colors.white : colors.labelPrimary;
+    final subFg = useLightText
+        ? Colors.white.withValues(alpha: 0.82)
+        : colors.labelSecondary;
+    final labelShadows = useLightText
+        ? const [
+            Shadow(color: Color(0x99000000), blurRadius: 6),
+            Shadow(
+              color: Color(0x66000000),
+              blurRadius: 2,
+              offset: Offset(0, 0.5),
+            ),
+          ]
+        : null;
+
+    final card = AspectRatio(
+      aspectRatio: aspectRatio,
+      child: ClipRSuperellipse(
+        borderRadius: BorderRadius.circular(cornerRadius),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            _buildCollage(shown, colors),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: 62,
+              child: ShaderMask(
+                shaderCallback: (bounds) => const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Colors.white, Colors.white],
+                  stops: [0.0, 0.45, 1.0],
+                ).createShader(bounds),
+                blendMode: BlendMode.dstIn,
+                child: ClipRect(
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: useLightText
+                              ? const [Color(0x00101218), Color(0x78101218)]
+                              : const [Color(0x00F2F2F7), Color(0xB8F2F2F7)],
                         ),
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '$itemCount',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: colors.labelSecondary,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ],
-          ),
+            ),
+            Positioned(
+              left: 10,
+              right: 10,
+              bottom: 9,
+              child: Row(
+                children: [
+                  GlassIcon.folder(size: 13.5, color: fg),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.15,
+                        color: fg,
+                        shadows: labelShadows,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    '$itemCount',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: subFg,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      shadows: labelShadows,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
 
-    if (onTap == null) {
-      return Semantics(
-        label: '$title, $itemCount items',
-        excludeSemantics: true,
-        child: card,
-      );
-    }
     return Semantics(
-      button: true,
+      button: onTap != null,
       label: '$title, $itemCount items',
       excludeSemantics: true,
-      child: GestureDetector(onTap: onTap, child: card),
+      child: onTap == null ? card : GestureDetector(onTap: onTap, child: card),
     );
   }
 
-  Widget _buildMosaic(AdaptiveGlassColors colors) {
-    final shown = previews.take(4).toList(growable: false);
-    final innerBorderRadius = BorderRadius.circular(innerRadius);
-
+  Widget _buildCollage(List<Widget> shown, AdaptiveGlassColors colors) {
     if (shown.isEmpty) {
-      if (frontPreview != null) {
-        return ClipRSuperellipse(
-          borderRadius: innerBorderRadius,
-          child: SizedBox.expand(child: frontPreview),
-        );
-      }
       return DecoratedBox(
-        decoration: ShapeDecoration(
-          color: colors.trackFill,
-          shape: RoundedSuperellipseBorder(borderRadius: innerBorderRadius),
-        ),
-        child: Center(
-          child:
-              emptyEmblem ??
-              GlassIcon.folder(size: 28, color: colors.labelSecondary),
+        decoration: BoxDecoration(color: colors.cardFill),
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 24),
+          child: Center(
+            child:
+                emptyEmblem ??
+                GlassIcon.folder(size: 28, color: colors.labelSecondary),
+          ),
         ),
       );
     }
+
     if (shown.length == 1) {
-      return ClipRSuperellipse(
-        borderRadius: innerBorderRadius,
-        child: SizedBox.expand(child: shown.first),
-      );
+      return SizedBox.expand(child: shown.first);
     }
 
-    Widget cell(int index) {
-      if (index < shown.length) {
-        return Expanded(
-          child: ClipRSuperellipse(
-            borderRadius: innerBorderRadius,
-            child: SizedBox.expand(child: shown[index]),
-          ),
-        );
-      }
-      return Expanded(
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            color: colors.trackFill,
-            shape: RoundedSuperellipseBorder(borderRadius: innerBorderRadius),
-          ),
-          child: const SizedBox.expand(),
+    const gap = 2.0;
+
+    if (shown.length == 2) {
+      return ColoredBox(
+        color: colors.cardFill,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: SizedBox.expand(child: shown[0])),
+            const SizedBox(width: gap),
+            Expanded(child: SizedBox.expand(child: shown[1])),
+          ],
         ),
       );
     }
 
-    return Column(
-      children: [
-        Expanded(
-          child: Row(
-            children: [cell(0), const SizedBox(width: 5), cell(1)],
-          ),
+    if (shown.length == 3) {
+      return ColoredBox(
+        color: colors.cardFill,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(child: SizedBox.expand(child: shown[0])),
+            const SizedBox(width: gap),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: SizedBox.expand(child: shown[1])),
+                  const SizedBox(height: gap),
+                  Expanded(child: SizedBox.expand(child: shown[2])),
+                ],
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 5),
-        Expanded(
-          child: Row(
-            children: [cell(2), const SizedBox(width: 5), cell(3)],
+      );
+    }
+
+    return ColoredBox(
+      color: colors.cardFill,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: SizedBox.expand(child: shown[0])),
+                const SizedBox(width: gap),
+                Expanded(child: SizedBox.expand(child: shown[1])),
+              ],
+            ),
           ),
-        ),
-      ],
+          const SizedBox(height: gap),
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: SizedBox.expand(child: shown[2])),
+                const SizedBox(width: gap),
+                Expanded(child: SizedBox.expand(child: shown[3])),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

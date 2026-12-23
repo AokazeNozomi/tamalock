@@ -110,7 +110,8 @@ enum VaultMetaOpKind {
   upsertPageBookmark('upsert_page_bookmark'),
   setWideSpreadOverride('set_wide_spread_override'),
   upsertClipBookmark('upsert_clip_bookmark'),
-  attachSubtitleTrack('attach_subtitle_track');
+  attachSubtitleTrack('attach_subtitle_track'),
+  setManualOrder('set_manual_order');
 
   const VaultMetaOpKind(this.wireValue);
   final String wireValue;
@@ -264,6 +265,14 @@ sealed class VaultMetaOp {
         format: (p['format'] as String?) ?? 'vtt',
         source: (p['source'] as String?) ?? 'imported',
         deleted: (p['deleted'] as bool?) ?? false,
+      ),
+      VaultMetaOpKind.setManualOrder => SetManualOrderOp(
+        opId: opId,
+        timestamp: ts,
+        targetId: targetId,
+        orderedIds: ((p['orderedIds'] as List?) ?? const [])
+            .map((e) => e.toString())
+            .toList(),
       ),
     };
   }
@@ -589,6 +598,24 @@ final class AttachSubtitleTrackOp extends VaultMetaOp {
     'source': source,
     'deleted': deleted,
   };
+}
+
+final class SetManualOrderOp extends VaultMetaOp {
+  const SetManualOrderOp({
+    required super.opId,
+    required super.timestamp,
+    required super.targetId,
+    required this.orderedIds,
+  });
+
+  final List<String> orderedIds;
+
+  @override
+  VaultMetaOpKind get kind => VaultMetaOpKind.setManualOrder;
+  @override
+  String get compactionKey => 'manual_order:$targetId';
+  @override
+  Map<String, dynamic> encodePayload() => {'orderedIds': orderedIds};
 }
 
 /// Append-friendly encrypted per-device metadata log (`meta/<device-uuid>.tmm`).

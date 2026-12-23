@@ -8,13 +8,13 @@ import '../../../../domain/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 
 /// Minimalist Masonry tile card supporting:
-/// - iOS 26 Liquid Glass folder trays (`FannedFolderCard`, `22pt` superellipse)
-///   with up to 4 decrypted thumbnail previews
-/// - `2:3` comic covers with Aidoku bottom scrim title + thin progress bar
-/// - Borderless native-aspect photos & videos with specular Fresnel inner-rims
-///   and frosted glass duration pills
-/// - Compact `1:1` audio tiles with waveform emblem & duration pill
-/// - Apple Photos-style concentric sapphire `GlassSelectionHalo` on selected items.
+/// - Editorial frosted-bar masonry folder tiles (`FannedFolderCard`, matching
+///   the grid's zoom-responsive superellipse `cornerRadius`)
+/// - `2:3` comic covers with soft bottom gradient title + slim progress bar
+/// - Pure, borderless full-bleed photos & videos with Apple Photos–style
+///   tabular white duration numerals
+/// - Compact `1:1` audio tiles with waveform emblem & tabular duration
+/// - Apple Photos–style concentric sapphire `GlassSelectionHalo` on selected items.
 class BrowserMasonryTile extends StatelessWidget {
   const BrowserMasonryTile({
     super.key,
@@ -27,6 +27,7 @@ class BrowserMasonryTile extends StatelessWidget {
     required this.onLongPress,
     this.folderItemCount = 0,
     this.folderPreviewItemIds = const [],
+    this.cornerRadius = 10.0,
     this.onSecondaryTapDown,
   });
 
@@ -39,10 +40,11 @@ class BrowserMasonryTile extends StatelessWidget {
   final VoidCallback onLongPress;
   final int folderItemCount;
   final List<String> folderPreviewItemIds;
+  final double cornerRadius;
   final GestureTapDownCallback? onSecondaryTapDown;
 
   static double aspectRatioFor(VaultItem item) {
-    if (item.isFolder) return 0.86;
+    if (item.isFolder) return FannedFolderCard.defaultAspectRatio;
     return switch (item.kind) {
       VaultItemKind.comic => 2 / 3,
       VaultItemKind.audio || VaultItemKind.file => 1.0,
@@ -68,17 +70,19 @@ class BrowserMasonryTile extends StatelessWidget {
             title: item.name,
             itemCount: folderItemCount,
             previews: previewWidgets,
+            cornerRadius: cornerRadius,
           )
         : _MediaItemCard(
             boxId: boxId,
             item: item,
+            cornerRadius: cornerRadius,
             loadThumbnail: loadThumbnail,
           );
 
     return GlassSelectionHalo(
       selected: selected,
       selectionMode: selectionMode,
-      borderRadius: item.isFolder ? FannedFolderCard.outerRadius : 16,
+      borderRadius: cornerRadius,
       child: GestureDetector(
         onTap: onTap,
         onLongPress: onLongPress,
@@ -93,11 +97,13 @@ class _MediaItemCard extends StatelessWidget {
   const _MediaItemCard({
     required this.boxId,
     required this.item,
+    required this.cornerRadius,
     required this.loadThumbnail,
   });
 
   final String boxId;
   final VaultItem item;
+  final double cornerRadius;
   final Future<Uint8List?> Function(String itemId) loadThumbnail;
 
   @override
@@ -113,7 +119,7 @@ class _MediaItemCard extends StatelessWidget {
     };
 
     return ClipRSuperellipse(
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(cornerRadius),
       child: AspectRatio(
         aspectRatio: aspect,
         child: Stack(
@@ -129,9 +135,26 @@ class _MediaItemCard extends StatelessWidget {
             else if ((item.isVideo || item.isAudio) &&
                 item.formattedDuration != null)
               Positioned(
-                right: 6,
-                bottom: 6,
-                child: _DurationGlassPill(label: item.formattedDuration!),
+                right: 8,
+                bottom: 7,
+                child: Text(
+                  item.formattedDuration!,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    height: 1.0,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                    shadows: [
+                      Shadow(color: Color(0xBB000000), blurRadius: 6),
+                      Shadow(
+                        color: Color(0x88000000),
+                        blurRadius: 2,
+                        offset: Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             if (item.kind == VaultItemKind.file)
               Positioned(
@@ -149,129 +172,10 @@ class _MediaItemCard extends StatelessWidget {
                   ),
                 ),
               ),
-            Positioned.fill(
-              child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _MediaSpecularRimPainter(
-                    isDark: isDark,
-                    borderRadius: 16,
-                  ),
-                ),
-              ),
-            ),
           ],
         ),
       ),
     );
-  }
-}
-
-class _DurationGlassPill extends StatelessWidget {
-  const _DurationGlassPill({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    // Height 20pt -> 10pt capsule radius; positioned at 6pt inset inside a 16pt
-    // superellipse tile so innerRadius (10) + inset (6) == outerRadius (16).
-    return SizedBox(
-      height: 20,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: const Color(0x7814161D),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0x48FFFFFF), width: 0.75),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  Color(0x28FFFFFF),
-                  Color(0x00FFFFFF),
-                  Color(0x18000000),
-                ],
-                stops: [0.0, 0.45, 1.0],
-              ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 7),
-              child: Center(
-                widthFactor: 1.0,
-                child: Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    height: 1.0,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                    shadows: [
-                      Shadow(
-                        color: Color(0x66000000),
-                        blurRadius: 2,
-                        offset: Offset(0, 0.5),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MediaSpecularRimPainter extends CustomPainter {
-  const _MediaSpecularRimPainter({
-    required this.isDark,
-    required this.borderRadius,
-  });
-
-  final bool isDark;
-  final double borderRadius;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.isEmpty) return;
-    const strokeWidth = 0.9;
-    final rect = Offset.zero & size;
-    final rsuperellipse = RSuperellipse.fromRectAndRadius(
-      rect.deflate(strokeWidth / 2),
-      Radius.circular(borderRadius - strokeWidth / 2),
-    );
-    final paint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = strokeWidth
-      ..shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: isDark
-            ? const [
-                Color(0x44FFFFFF),
-                Color(0x10FFFFFF),
-                Color(0x28FFFFFF),
-              ]
-            : const [
-                Color(0x66FFFFFF),
-                Color(0x10FFFFFF),
-                Color(0x18000000),
-              ],
-        stops: const [0.0, 0.48, 1.0],
-      ).createShader(rect);
-    canvas.drawRSuperellipse(rsuperellipse, paint);
-  }
-
-  @override
-  bool shouldRepaint(covariant _MediaSpecularRimPainter oldDelegate) {
-    return oldDelegate.isDark != isDark ||
-        oldDelegate.borderRadius != borderRadius;
   }
 }
 
@@ -296,32 +200,32 @@ class _ComicCoverOverlay extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0x00000000), Color(0xCC000000)],
+            colors: [Color(0x00000000), Color(0x9A000000)],
           ),
         ),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 22, 10, 9),
+          padding: const EdgeInsets.fromLTRB(10, 22, 10, 8),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
                 item.displayTitle,
-                maxLines: 2,
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  fontSize: 12.5,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                   height: 1.2,
                   color: Colors.white,
                 ),
               ),
               if (frac > 0) ...[
-                const SizedBox(height: 6),
+                const SizedBox(height: 5),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(999),
                   child: SizedBox(
-                    height: 2.5,
+                    height: 2,
                     child: LinearProgressIndicator(
                       value: frac,
                       backgroundColor: const Color(0x40FFFFFF),

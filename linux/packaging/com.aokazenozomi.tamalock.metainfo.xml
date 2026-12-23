@@ -58,6 +58,11 @@
   <content_rating type="oars-1.1" />
 
   <releases>
+    <release version="0.3.0" date="2026-12-23">
+      <description>
+        <p>Redesigned seamless borderless photo masonry with top-chrome bleed, 3A Soft Blur multi-image folder collages, concentric Sort &amp; Filter popover with encrypted CRDT Manual ordering, morphing menu handoff fix, and macOS/desktop trackpad pinch-to-zoom.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-23">
       <description>
         <p>Restored liquid_glass_renderer with selectable Regular and Clear optical profiles, Liquid Glass 2x2 folder preview trays, specular media rims, and biometric buffer fix.</p>

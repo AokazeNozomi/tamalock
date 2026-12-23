@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
@@ -7,14 +9,7 @@ import '../../../../domain/models/vault_models.dart';
 import '../../../../domain/use_cases/batch_import_use_case.dart';
 import '../../../../domain/use_cases/move_and_organize_items_use_case.dart';
 
-enum BrowserSortMode {
-  newest('Newest'),
-  nameAsc('Name A–Z'),
-  largest('Size');
-
-  const BrowserSortMode(this.label);
-  final String label;
-}
+export '../../../../domain/models/vault_models.dart' show BrowserSortMode;
 
 @immutable
 class FolderCrumb {
@@ -128,6 +123,7 @@ class BoxBrowserViewModel extends ChangeNotifier {
   List<VaultItem>? _cacheSourceItems;
   String? _cacheSearchQuery;
   String? _cacheActiveCollectionId;
+  String? _cacheFolderId;
   VaultItemKind? _cacheTypeFilter;
   BrowserSortMode? _cacheSortMode;
   int _cacheMetadataRevision = -1;
@@ -143,10 +139,12 @@ class BoxBrowserViewModel extends ChangeNotifier {
 
   List<VaultItem> get visibleItems {
     final rev = vaultRepository.metadataRevision(boxId);
+    final folderId = _state.currentFolderId;
     if (_cachedVisibleItems != null &&
         identical(_cacheSourceItems, _state.items) &&
         _cacheSearchQuery == _state.searchQuery &&
         _cacheActiveCollectionId == _state.activeCollectionId &&
+        _cacheFolderId == folderId &&
         _cacheTypeFilter == _state.typeFilter &&
         _cacheSortMode == _state.sortMode &&
         _cacheMetadataRevision == rev) {
@@ -167,32 +165,19 @@ class BoxBrowserViewModel extends ChangeNotifier {
       return true;
     }).toList();
 
-    if (_state.sortMode == BrowserSortMode.nameAsc) {
-      final lowerById = {
-        for (final item in filtered) item.id: item.name.toLowerCase(),
-      };
-      filtered.sort((a, b) {
-        if (a.isFolder && !b.isFolder) return -1;
-        if (!a.isFolder && b.isFolder) return 1;
-        return lowerById[a.id]!.compareTo(lowerById[b.id]!);
-      });
-    } else {
-      filtered.sort((a, b) {
-        if (a.isFolder && !b.isFolder) return -1;
-        if (!a.isFolder && b.isFolder) return 1;
-        return switch (_state.sortMode) {
-          BrowserSortMode.newest => b.createdAt.compareTo(a.createdAt),
-          BrowserSortMode.largest => b.sizeBytes.compareTo(a.sizeBytes),
-          BrowserSortMode.nameAsc => 0,
-        };
-      });
-    }
+    final sorted = sortVaultItems(
+      filtered,
+      sortMode: _state.sortMode,
+      manualOrder: vaultRepository.manualOrderForFolder(boxId, folderId),
+      foldersFirst: true,
+    );
 
-    final result = List<VaultItem>.unmodifiable(filtered);
+    final result = List<VaultItem>.unmodifiable(sorted);
     _cachedVisibleItems = result;
     _cacheSourceItems = _state.items;
     _cacheSearchQuery = _state.searchQuery;
     _cacheActiveCollectionId = _state.activeCollectionId;
+    _cacheFolderId = folderId;
     _cacheTypeFilter = _state.typeFilter;
     _cacheSortMode = _state.sortMode;
     _cacheMetadataRevision = rev;
@@ -222,7 +207,10 @@ class BoxBrowserViewModel extends ChangeNotifier {
         parentFolderId: _state.currentFolderId,
       );
       if (_disposed || box?.isUnlocked != true) return;
-      final tree = await vaultRepository.listFolderTree(boxId);
+      final tree = await vaultRepository.listFolderTree(
+        boxId,
+        sortMode: _state.sortMode,
+      );
       if (_disposed || box?.isUnlocked != true) return;
       final cols = vaultRepository.collectionsForBox(boxId);
       final validIds = items.map((i) => i.id).toSet();
@@ -286,6 +274,87 @@ class BoxBrowserViewModel extends ChangeNotifier {
   void setSortMode(BrowserSortMode mode) {
     if (_state.sortMode == mode) return;
     _state = _state.copyWith(sortMode: mode);
+    _invalidateVisibleCache();
+    _safeNotify();
+    unawaited(_refreshFolderTreeForSort(mode));
+  }
+
+  Future<void> _refreshFolderTreeForSort(BrowserSortMode mode) async {
+    if (_disposed || box?.isUnlocked != true) return;
+    try {
+      final tree = await vaultRepository.listFolderTree(boxId, sortMode: mode);
+      if (_disposed || box?.isUnlocked != true || _state.sortMode != mode) {
+        return;
+      }
+      _state = _state.copyWith(folderTree: tree);
+      _safeNotify();
+    } catch (_) {
+      // Keep the previous tree if the box locked or refresh failed mid-flight.
+    }
+  }
+
+  Future<void> reorderItem({
+    required String draggedId,
+    required String targetId,
+  }) async {
+    if (draggedId == targetId) return;
+    final folderId = _state.currentFolderId;
+    final sorted = sortVaultItems(
+      _state.items,
+      sortMode: _state.sortMode,
+      manualOrder: vaultRepository.manualOrderForFolder(boxId, folderId),
+      foldersFirst: true,
+    );
+    final draggedIndex = sorted.indexWhere((i) => i.id == draggedId);
+    final targetIndex = sorted.indexWhere((i) => i.id == targetId);
+    if (draggedIndex < 0 || targetIndex < 0) return;
+    if (sorted[draggedIndex].isFolder != sorted[targetIndex].isFolder) return;
+
+    final ids = sorted.map((i) => i.id).toList();
+    final moved = ids.removeAt(draggedIndex);
+    ids.insert(targetIndex, moved);
+    await _applyManualOrder(folderId, ids);
+  }
+
+  Future<void> moveItemToFront(String itemId) async {
+    final folderId = _state.currentFolderId;
+    final sorted = sortVaultItems(
+      _state.items,
+      sortMode: _state.sortMode,
+      manualOrder: vaultRepository.manualOrderForFolder(boxId, folderId),
+      foldersFirst: true,
+    );
+    final itemIndex = sorted.indexWhere((i) => i.id == itemId);
+    if (itemIndex < 0) return;
+    final isFolder = sorted[itemIndex].isFolder;
+    final insertIndex = sorted.indexWhere((i) => i.isFolder == isFolder);
+    if (insertIndex < 0) return;
+
+    final ids = sorted.map((i) => i.id).toList();
+    final moved = ids.removeAt(itemIndex);
+    ids.insert(insertIndex, moved);
+    await _applyManualOrder(folderId, ids);
+  }
+
+  Future<void> _applyManualOrder(
+    String? folderId,
+    List<String> nextOrder,
+  ) async {
+    _state = _state.copyWith(sortMode: BrowserSortMode.manual);
+    _invalidateVisibleCache();
+    await vaultRepository.setManualOrder(
+      boxId: boxId,
+      parentFolderId: folderId,
+      orderedIds: nextOrder,
+    );
+    if (_disposed || box?.isUnlocked != true) return;
+    final tree = await vaultRepository.listFolderTree(
+      boxId,
+      sortMode: BrowserSortMode.manual,
+    );
+    if (_disposed || box?.isUnlocked != true) return;
+    _invalidateVisibleCache();
+    _state = _state.copyWith(folderTree: tree);
     _safeNotify();
   }
 

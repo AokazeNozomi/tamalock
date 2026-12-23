@@ -766,49 +766,96 @@ class LocalVaultRepository extends VaultRepository {
   }
 
   @override
-  Future<List<VaultFolderNode>> listFolderTree(String boxId) async {
+  List<String> manualOrderForFolder(String boxId, String? parentFolderId) {
+    final store = _store;
+    if (store == null || !store.isUnlocked(boxId)) return const [];
+    return store
+        .requireUnlocked(boxId)
+        .index
+        .manualOrderForFolder(parentFolderId);
+  }
+
+  @override
+  Future<void> setManualOrder({
+    required String boxId,
+    required String? parentFolderId,
+    required List<String> orderedIds,
+  }) async {
+    await _requireStore.setManualOrder(
+      boxId: boxId,
+      parentFolderId: parentFolderId,
+      orderedIds: orderedIds,
+    );
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+  }
+
+  @override
+  Future<List<VaultFolderNode>> listFolderTree(
+    String boxId, {
+    BrowserSortMode sortMode = BrowserSortMode.newest,
+  }) async {
     final session = _requireStore.requireUnlocked(boxId);
     final allFolders = session.index.allFolders;
     final allItems = session.index.allItems;
 
-    final countByFolder = <String?, int>{};
-    final thumbsByFolder = <String?, List<VaultItemRecord>>{};
+    final itemsByFolder = <String?, List<VaultItem>>{};
     for (final item in allItems) {
       if (item.attachedToItemId != null) continue;
-      countByFolder[item.parentFolderId] =
-          (countByFolder[item.parentFolderId] ?? 0) + 1;
-      if (item.hasThumbnail && item.parentFolderId != null) {
-        thumbsByFolder
-            .putIfAbsent(item.parentFolderId, () => <VaultItemRecord>[])
-            .add(item);
-      }
-    }
-    for (final list in thumbsByFolder.values) {
-      list.sort((a, b) => b.createdAtMs.compareTo(a.createdAtMs));
+      itemsByFolder
+          .putIfAbsent(item.parentFolderId, () => <VaultItem>[])
+          .add(_itemFromRecord(item, session.index));
     }
 
-    final childrenByParent = <String?, List<VaultFolderRecord>>{};
-    for (final folder in allFolders) {
+    final childrenByParent = <String?, List<VaultItem>>{};
+    for (final f in allFolders) {
       childrenByParent
-          .putIfAbsent(folder.parentFolderId, () => <VaultFolderRecord>[])
-          .add(folder);
-    }
-    for (final list in childrenByParent.values) {
-      list.sort(
-        (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-      );
+          .putIfAbsent(f.parentFolderId, () => <VaultItem>[])
+          .add(
+            VaultItem(
+              id: f.id,
+              parentFolderId: f.parentFolderId,
+              kind: VaultItemKind.folder,
+              name: f.name,
+              mimeType: 'inode/directory',
+              sizeBytes: 0,
+              createdAt: DateTime.fromMillisecondsSinceEpoch(
+                f.createdAtMs,
+                isUtc: true,
+              ),
+              hasThumbnail: false,
+            ),
+          );
     }
 
     List<VaultFolderNode> buildChildren(String? parentId) {
-      final children = childrenByParent[parentId];
-      if (children == null || children.isEmpty) return const [];
+      final rawChildren = childrenByParent[parentId];
+      if (rawChildren == null || rawChildren.isEmpty) return const [];
+      final parentOrder = sortMode == BrowserSortMode.manual
+          ? session.index.manualOrderForFolder(parentId)
+          : const <String>[];
+      final sortedChildren = sortVaultItems(
+        rawChildren,
+        sortMode: sortMode,
+        manualOrder: parentOrder,
+        foldersFirst: false,
+      );
       final nodes = <VaultFolderNode>[];
-      for (final f in children) {
+      for (final f in sortedChildren) {
         final nestedChildren = buildChildren(f.id);
+        final folderOrder = sortMode == BrowserSortMode.manual
+            ? session.index.manualOrderForFolder(f.id)
+            : const <String>[];
+        final directItems = itemsByFolder[f.id] ?? const <VaultItem>[];
+        final sortedDirect = sortVaultItems(
+          directItems,
+          sortMode: sortMode,
+          manualOrder: folderOrder,
+          foldersFirst: false,
+        );
         final previews = <String>[];
-        final directThumbs = thumbsByFolder[f.id];
-        if (directThumbs != null) {
-          for (final item in directThumbs) {
+        for (final item in sortedDirect) {
+          if (item.hasThumbnail) {
             previews.add(item.id);
             if (previews.length == 4) break;
           }
@@ -827,7 +874,7 @@ class LocalVaultRepository extends VaultRepository {
             id: f.id,
             name: f.name,
             parentFolderId: f.parentFolderId,
-            itemCount: countByFolder[f.id] ?? 0,
+            itemCount: directItems.length,
             previewItemIds: List<String>.unmodifiable(previews),
             children: nestedChildren,
           ),

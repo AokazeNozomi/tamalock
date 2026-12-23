@@ -61,6 +61,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   late BoxBrowserViewModel _vm;
   final ScrollController _scrollController = ScrollController();
   StreamSubscription<List<StagedImportFile>>? _dropSub;
+  int? _columnOverride;
 
   @override
   void initState() {
@@ -149,6 +150,12 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
           icon: GlassIcon.checkmark(size: 15),
           onPressed: () => _vm.toggleSelection(item.id),
         ),
+        if (_vm.state.sortMode == BrowserSortMode.manual)
+          GlassConfirmationDialogAction(
+            label: 'Move to Front',
+            icon: GlassIcon.filterSort(size: 15),
+            onPressed: () => _vm.moveItemToFront(item.id),
+          ),
         if (!item.isFolder)
           GlassConfirmationDialogAction(
             label: 'Export…',
@@ -239,9 +246,30 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
         return LayoutBuilder(
           builder: (context, constraints) {
             final paneW = constraints.maxWidth;
-            final columns = paneW >= 960
+            final defaultColumns = paneW >= 960
                 ? 5
                 : (paneW >= 680 ? 4 : (paneW >= 440 ? 3 : 2));
+            final effectiveColumns = (_columnOverride ?? defaultColumns).clamp(
+              2,
+              8,
+            );
+            final spacing = effectiveColumns <= 3
+                ? 8.0
+                : (effectiveColumns <= 5 ? 4.0 : 2.5);
+            final cornerRadius = effectiveColumns <= 3
+                ? 14.0
+                : (effectiveColumns <= 5 ? 10.0 : 6.0);
+            final mediaItems = items
+                .where((i) => !i.isFolder)
+                .toList(growable: false);
+            final enableManualReorder =
+                s.sortMode == BrowserSortMode.manual && !s.isSelectionMode;
+            final folderIds = enableManualReorder
+                ? {for (final i in items) if (i.isFolder) i.id}
+                : const <String>{};
+            final mediaIds = enableManualReorder
+                ? {for (final i in mediaItems) i.id}
+                : const <String>{};
 
             return Stack(
               fit: StackFit.expand,
@@ -279,69 +307,97 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                     ),
                   )
                 else
-                  GlassScrollEdgeEffect(
-                    style: GlassScrollEdgeStyle.blur,
-                    fadeBottom: false,
-                    topFadeHeight: topChromeH + 16,
-                    maxSigma: 12,
-                    child: BackdropGroup(
-                      child: MinimalistMasonryGrid(
-                        controller: _scrollController,
-                        columns: columns,
-                        spacing: 12,
-                        padding: EdgeInsets.fromLTRB(
-                          16,
-                          topChromeH + 10,
-                          16,
-                          bottomInset + (s.isSelectionMode ? 96 : 28),
+                  BackdropGroup(
+                    child: MinimalistMasonryGrid(
+                      controller: _scrollController,
+                      columns: effectiveColumns,
+                      onColumnsChanged: (next) =>
+                          setState(() => _columnOverride = next),
+                      spacing: spacing,
+                      padding: EdgeInsets.fromLTRB(
+                        14,
+                        6,
+                        14,
+                        bottomInset + (s.isSelectionMode ? 96 : 120),
+                      ),
+                      itemCount: items.length,
+                      itemAspectRatio: (index) =>
+                          BrowserMasonryTile.aspectRatioFor(items[index]),
+                      itemBuilder: (ctx, index) {
+                        final item = items[index];
+                        final isSelected = s.selectedIds.contains(item.id);
+                        final folderCount = item.isFolder
+                            ? _recursiveFolderItemCount(s.folderTree, item.id)
+                            : 0;
+                        final previewIds = item.isFolder
+                            ? _recursiveFolderPreviewIds(s.folderTree, item.id)
+                            : const <String>[];
+
+                        final tile = BrowserMasonryTile(
+                          boxId: widget.boxId,
+                          item: item,
+                          selected: isSelected,
+                          selectionMode: s.isSelectionMode,
+                          cornerRadius: cornerRadius,
+                          folderItemCount: folderCount,
+                          folderPreviewItemIds: previewIds,
+                          loadThumbnail: _vm.loadThumbnail,
+                          onTap: () {
+                            if (s.isSelectionMode) {
+                              _vm.toggleSelection(item.id);
+                            } else if (item.isFolder) {
+                              _vm.openFolder(item);
+                            } else {
+                              widget.onOpenItem(item, mediaItems);
+                            }
+                          },
+                          onLongPress: () => _vm.toggleSelection(item.id),
+                          onSecondaryTapDown: (d) =>
+                              _showItemContextMenu(item, mediaItems, d.globalPosition),
+                        );
+
+                        if (!enableManualReorder) return tile;
+
+                        return _ManualReorderTile(
+                          itemId: item.id,
+                          sameKindIds: item.isFolder ? folderIds : mediaIds,
+                          borderRadius: cornerRadius,
+                          onAccept: (draggedId) => _vm.reorderItem(
+                            draggedId: draggedId,
+                            targetId: item.id,
+                          ),
+                          child: tile,
+                        );
+                      },
+                    ),
+                  ),
+                if (items.isNotEmpty)
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    height: topSafe + 72,
+                    child: IgnorePointer(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.black.withValues(
+                                alpha: isDark ? 0.42 : 0.16,
+                              ),
+                              Colors.black.withValues(alpha: 0.0),
+                            ],
+                          ),
                         ),
-                        itemCount: items.length,
-                        itemAspectRatio: (index) =>
-                            BrowserMasonryTile.aspectRatioFor(items[index]),
-                        itemBuilder: (ctx, index) {
-                          final item = items[index];
-                          final isSelected = s.selectedIds.contains(item.id);
-                          final folderCount = item.isFolder
-                              ? _recursiveFolderItemCount(s.folderTree, item.id)
-                              : 0;
-                          final previewIds = item.isFolder
-                              ? _recursiveFolderPreviewIds(
-                                  s.folderTree,
-                                  item.id,
-                                )
-                              : const <String>[];
-                          return BrowserMasonryTile(
-                            boxId: widget.boxId,
-                            item: item,
-                            selected: isSelected,
-                            selectionMode: s.isSelectionMode,
-                            folderItemCount: folderCount,
-                            folderPreviewItemIds: previewIds,
-                            loadThumbnail: _vm.loadThumbnail,
-                            onTap: () {
-                              if (s.isSelectionMode) {
-                                _vm.toggleSelection(item.id);
-                              } else if (item.isFolder) {
-                                _vm.openFolder(item);
-                              } else {
-                                widget.onOpenItem(item, items);
-                              }
-                            },
-                            onLongPress: () => _vm.toggleSelection(item.id),
-                            onSecondaryTapDown: (d) => _showItemContextMenu(
-                              item,
-                              items,
-                              d.globalPosition,
-                            ),
-                          );
-                        },
                       ),
                     ),
                   ),
                 Positioned(
                   top: topSafe + 10,
-                  left: 16,
-                  right: 16,
+                  left: 14,
+                  right: 14,
                   child: BrowserTopBar(
                     state: s,
                     showSidebarButton: widget.showSidebarButton,
@@ -478,4 +534,92 @@ int _sumNodeItems(VaultFolderNode node) {
     total += _sumNodeItems(c);
   }
   return total;
+}
+
+class _ManualReorderTile extends StatelessWidget {
+  const _ManualReorderTile({
+    required this.itemId,
+    required this.sameKindIds,
+    required this.borderRadius,
+    required this.onAccept,
+    required this.child,
+  });
+
+  final String itemId;
+  final Set<String> sameKindIds;
+  final double borderRadius;
+  final ValueChanged<String> onAccept;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AdaptiveGlassColors.of(context);
+    final shape = RoundedSuperellipseBorder(
+      borderRadius: BorderRadius.circular(borderRadius),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final hasTightSize =
+            constraints.hasBoundedWidth && constraints.hasBoundedHeight;
+        final feedbackChild = hasTightSize
+            ? SizedBox.fromSize(size: constraints.biggest, child: child)
+            : ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 220, maxHeight: 220),
+                child: child,
+              );
+
+        return DragTarget<String>(
+          onWillAcceptWithDetails: (details) =>
+              details.data != itemId && sameKindIds.contains(details.data),
+          onAcceptWithDetails: (details) => onAccept(details.data),
+          builder: (context, candidateData, rejectedData) {
+            final isHovering = candidateData.isNotEmpty;
+            final draggable = LongPressDraggable<String>(
+              data: itemId,
+              dragAnchorStrategy: pointerDragAnchorStrategy,
+              feedback: IgnorePointer(
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Transform.scale(scale: 1.04, child: feedbackChild),
+                ),
+              ),
+              childWhenDragging: DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: colors.trackFill,
+                  shape: shape,
+                ),
+                child: const SizedBox.expand(),
+              ),
+              child: child,
+            );
+
+            if (!isHovering) return draggable;
+
+            return Stack(
+              fit: StackFit.passthrough,
+              children: [
+                draggable,
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: ShapeDecoration(
+                        shape: RoundedSuperellipseBorder(
+                          borderRadius: BorderRadius.circular(borderRadius),
+                          side: const BorderSide(
+                            color: AppTheme.accentBlue,
+                            width: 2.5,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
 }

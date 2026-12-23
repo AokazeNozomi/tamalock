@@ -535,6 +535,89 @@ class VaultSubtitleTrack {
   final String source;
 }
 
+enum BrowserSortMode {
+  newest('Newest'),
+  oldest('Oldest'),
+  nameAsc('Name A–Z'),
+  nameDesc('Name Z–A'),
+  largest('Size'),
+  manual('Manual');
+
+  const BrowserSortMode(this.label);
+  final String label;
+}
+
+/// Deterministic sorting shared across repositories, folder preview builders,
+/// and [BoxBrowserViewModel].
+List<VaultItem> sortVaultItems(
+  List<VaultItem> items, {
+  required BrowserSortMode sortMode,
+  List<String> manualOrder = const [],
+  bool foldersFirst = true,
+}) {
+  final sorted = List<VaultItem>.from(items);
+  if (sorted.length <= 1) return sorted;
+
+  final manualRank = sortMode == BrowserSortMode.manual && manualOrder.isNotEmpty
+      ? <String, int>{
+          for (var i = 0; i < manualOrder.length; i++) manualOrder[i]: i,
+        }
+      : null;
+  final lowerById = sortMode != BrowserSortMode.largest
+      ? <String, String>{
+          for (final item in sorted) item.id: item.name.toLowerCase(),
+        }
+      : null;
+
+  int compareNewest(VaultItem a, VaultItem b) {
+    final c = b.createdAt.compareTo(a.createdAt);
+    if (c != 0) return c;
+    final n = lowerById![a.id]!.compareTo(lowerById[b.id]!);
+    if (n != 0) return n;
+    return a.id.compareTo(b.id);
+  }
+
+  sorted.sort((a, b) {
+    if (foldersFirst) {
+      if (a.isFolder && !b.isFolder) return -1;
+      if (!a.isFolder && b.isFolder) return 1;
+    }
+    return switch (sortMode) {
+      BrowserSortMode.newest => compareNewest(a, b),
+      BrowserSortMode.oldest => () {
+        final c = a.createdAt.compareTo(b.createdAt);
+        if (c != 0) return c;
+        final n = lowerById![a.id]!.compareTo(lowerById[b.id]!);
+        if (n != 0) return n;
+        return a.id.compareTo(b.id);
+      }(),
+      BrowserSortMode.nameAsc => () {
+        final c = lowerById![a.id]!.compareTo(lowerById[b.id]!);
+        return c != 0 ? c : a.id.compareTo(b.id);
+      }(),
+      BrowserSortMode.nameDesc => () {
+        final c = lowerById![b.id]!.compareTo(lowerById[a.id]!);
+        return c != 0 ? c : a.id.compareTo(b.id);
+      }(),
+      BrowserSortMode.largest => () {
+        final c = b.sizeBytes.compareTo(a.sizeBytes);
+        if (c != 0) return c;
+        final d = b.createdAt.compareTo(a.createdAt);
+        return d != 0 ? d : a.id.compareTo(b.id);
+      }(),
+      BrowserSortMode.manual => () {
+        final ra = manualRank?[a.id];
+        final rb = manualRank?[b.id];
+        if (ra != null && rb != null) return ra.compareTo(rb);
+        if (ra != null) return -1;
+        if (rb != null) return 1;
+        return compareNewest(a, b);
+      }(),
+    };
+  });
+  return sorted;
+}
+
 String formatByteSize(int sizeBytes) {
   if (sizeBytes < 1024) return '$sizeBytes B';
   if (sizeBytes < 1024 * 1024) {

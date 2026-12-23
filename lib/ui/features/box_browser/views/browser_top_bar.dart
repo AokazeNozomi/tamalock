@@ -460,41 +460,8 @@ class _BrowserActionPlatter extends StatelessWidget {
         ? AppTheme.labelPrimary
         : const Color(0xFF1C1C1E);
 
-    final filterAndSortItems = [
-      GlassMenuItem(
-        title: 'All Types',
-        icon: GlassIcon.filterSort(size: 15, color: labelPrimary),
-        isSelected: typeFilter == null,
-        onTap: () => onTypeFilterChanged(null),
-      ),
-      for (final kind in const [
-        VaultItemKind.photo,
-        VaultItemKind.video,
-        VaultItemKind.audio,
-        VaultItemKind.comic,
-        VaultItemKind.file,
-      ])
-        GlassMenuItem(
-          title: switch (kind) {
-            VaultItemKind.photo => 'Photos',
-            VaultItemKind.video => 'Videos',
-            VaultItemKind.audio => 'Audio',
-            VaultItemKind.comic => 'Comics & PDFs',
-            VaultItemKind.file => 'Files',
-            VaultItemKind.folder => 'Folders',
-          },
-          icon: GlassIcon.filterSort(size: 15, color: labelPrimary),
-          isSelected: typeFilter == kind,
-          onTap: () => onTypeFilterChanged(kind),
-        ),
-      for (final mode in BrowserSortMode.values)
-        GlassMenuItem(
-          title: 'Sort: ${mode.label}',
-          icon: GlassIcon.filterSort(size: 15, color: labelPrimary),
-          isSelected: sortMode == mode,
-          onTap: () => onSortChanged(mode),
-        ),
-    ];
+    final isFilteredOrSorted =
+        typeFilter != null || sortMode != BrowserSortMode.newest;
 
     final moreItems = [
       GlassMenuItem(
@@ -516,10 +483,12 @@ class _BrowserActionPlatter extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          GlassMenu(
-            menuWidth: 224,
-            menuBorderRadius: 24,
+          GlassPopover(
+            popoverWidth: 256,
+            popoverBorderRadius: 32,
+            alignment: GlassMenuAlignment.bottomCenter,
             useRootOverlay: true,
+            semanticLabel: 'Filter & Sort',
             triggerBuilder: (_, toggle) => Semantics(
               button: true,
               label: 'Filter & Sort',
@@ -532,7 +501,7 @@ class _BrowserActionPlatter extends StatelessWidget {
                   child: Center(
                     child: GlassIcon.filterSort(
                       size: 17,
-                      color: typeFilter != null
+                      color: isFilteredOrSorted
                           ? AppTheme.accentBlue
                           : labelPrimary,
                     ),
@@ -540,7 +509,18 @@ class _BrowserActionPlatter extends StatelessWidget {
                 ),
               ),
             ),
-            items: filterAndSortItems,
+            contentBuilder: (ctx, close) => _FilterSortPopoverContent(
+              sortMode: sortMode,
+              typeFilter: typeFilter,
+              onSortChanged: (mode) {
+                onSortChanged(mode);
+                close();
+              },
+              onTypeFilterChanged: (kind) {
+                onTypeFilterChanged(kind);
+                close();
+              },
+            ),
           ),
           Semantics(
             button: true,
@@ -579,6 +559,226 @@ class _BrowserActionPlatter extends StatelessWidget {
             items: moreItems,
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _FilterSortPopoverContent extends StatelessWidget {
+  const _FilterSortPopoverContent({
+    required this.sortMode,
+    required this.typeFilter,
+    required this.onSortChanged,
+    required this.onTypeFilterChanged,
+  });
+
+  final BrowserSortMode sortMode;
+  final VaultItemKind? typeFilter;
+  final ValueChanged<BrowserSortMode> onSortChanged;
+  final ValueChanged<VaultItemKind?> onTypeFilterChanged;
+
+  static const _filterOptions = <(VaultItemKind?, String)>[
+    (null, 'All'),
+    (VaultItemKind.photo, 'Photos'),
+    (VaultItemKind.video, 'Videos'),
+    (VaultItemKind.audio, 'Audio'),
+    (VaultItemKind.comic, 'Comics'),
+    (VaultItemKind.file, 'Files'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final colors = AdaptiveGlassColors.of(context);
+    final headerShadow = Shadow(
+      color: isDark ? const Color(0x66000000) : const Color(0x28FFFFFF),
+      blurRadius: 4,
+      offset: const Offset(0, 0.5),
+    );
+
+    return InheritedGlassSurfaceStyle(
+      surfaceStyle: GlassSurfaceStyle.solid,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 8, bottom: 6),
+              child: Text(
+                'Sort',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: colors.labelPrimary.withValues(alpha: 0.72),
+                  shadows: [headerShadow],
+                ),
+              ),
+            ),
+            for (final mode in BrowserSortMode.values)
+              _SortModeRow(
+                label: mode.label,
+                selected: sortMode == mode,
+                isDark: isDark,
+                colors: colors,
+                onTap: () => onSortChanged(mode),
+              ),
+            const SizedBox(height: 14),
+            Padding(
+              padding: const EdgeInsets.only(left: 8, bottom: 8),
+              child: Text(
+                'Filter',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: colors.labelPrimary.withValues(alpha: 0.72),
+                  shadows: [headerShadow],
+                ),
+              ),
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final (kind, label) in _filterOptions)
+                  _FilterCapsulePill(
+                    label: label,
+                    selected: typeFilter == kind,
+                    isDark: isDark,
+                    colors: colors,
+                    onTap: () => onTypeFilterChanged(kind),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SortModeRow extends StatelessWidget {
+  const _SortModeRow({
+    required this.label,
+    required this.selected,
+    required this.isDark,
+    required this.colors,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool isDark;
+  final AdaptiveGlassColors colors;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final textShadow = Shadow(
+      color: isDark ? const Color(0x66000000) : const Color(0x28FFFFFF),
+      blurRadius: 4,
+      offset: const Offset(0, 0.5),
+    );
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: ShapeDecoration(
+            color: selected ? colors.selectedFill : Colors.transparent,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(18),
+            ),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                    letterSpacing: -0.15,
+                    color: colors.labelPrimary,
+                    shadows: [textShadow],
+                  ),
+                ),
+              ),
+              if (selected)
+                GlassIcon.checkmark(size: 14, color: AppTheme.accentBlue),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FilterCapsulePill extends StatelessWidget {
+  const _FilterCapsulePill({
+    required this.label,
+    required this.selected,
+    required this.isDark,
+    required this.colors,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final bool isDark;
+  final AdaptiveGlassColors colors;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final fillColor = selected
+        ? AppTheme.accentBlue.withValues(alpha: isDark ? 0.78 : 0.88)
+        : colors.trackFill;
+    final textColor = selected ? Colors.white : colors.labelPrimary;
+    final textShadow = Shadow(
+      color: isDark ? const Color(0x66000000) : const Color(0x28FFFFFF),
+      blurRadius: 4,
+      offset: const Offset(0, 0.5),
+    );
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          height: 32,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: ShapeDecoration(
+            color: fillColor,
+            shape: RoundedSuperellipseBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+          ),
+          child: Center(
+            widthFactor: 1.0,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                letterSpacing: -0.1,
+                color: textColor,
+                shadows: selected ? null : [textShadow],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
