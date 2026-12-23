@@ -189,7 +189,9 @@ class TamalockPlatformBridge {
           'Failed to create 96-byte PQ biometric seed.',
         );
       }
-      return bytes;
+      // Copy out of the BinaryMessenger buffer (unmodifiable on iOS/Android)
+      // so callers can zeroize the Dart-owned seed in place.
+      return Uint8List.fromList(bytes);
     } on PlatformException catch (e) {
       final code = e.code.toLowerCase();
       if (code == 'biometric_key_missing') {
@@ -220,7 +222,9 @@ class TamalockPlatformBridge {
           'Biometric PQ seed not found in secure storage.',
         );
       }
-      return bytes;
+      // Copy out of the BinaryMessenger buffer (unmodifiable on iOS/Android)
+      // so callers can zeroize the Dart-owned seed in place.
+      return Uint8List.fromList(bytes);
     } on PlatformException catch (e) {
       final code = e.code.toLowerCase();
       if (code == 'biometric_key_missing') {

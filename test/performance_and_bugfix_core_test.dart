@@ -572,4 +572,71 @@ void main() {
       },
     );
   });
+
+  group('Unmodifiable Platform Buffer Zeroize Safety', () {
+    test(
+      'PqCrypto.zeroize and biometric create/unlock succeed on unmodifiable Uint8List views',
+      () async {
+        final readonly = Uint8List.fromList([1, 2, 3, 4]).asUnmodifiableView();
+        expect(() => PqCrypto.zeroize(readonly), returnsNormally);
+
+        final root = await Directory.systemTemp.createTemp('tamalock_unmod_');
+        try {
+          final unmodBio = _UnmodifiableBiometricStore();
+          final store = TamalockBundleStore(
+            localRootDir: root,
+            deviceId: VaultUuid.generateV4(),
+            biometricStore: unmodBio,
+            defaultArgon2Params: const Argon2idParams(
+              memoryKiB: 1024,
+              iterations: 1,
+              parallelism: 1,
+            ),
+          );
+          final session = await store.createBox(
+            name: 'Art References',
+            password: 'correct-horse-battery',
+            enableBiometricPq: true,
+          );
+          expect(session.manifest.hasBiometricPqSlot, isTrue);
+
+          store.lockBox(session.boxId);
+          final unlocked = await store.unlockWithBiometric(
+            boxId: session.boxId,
+          );
+          expect(unlocked.header.name, 'Art References');
+        } finally {
+          await root.delete(recursive: true);
+        }
+      },
+    );
+  });
+}
+
+final class _UnmodifiableBiometricStore implements BiometricPqSeedStore {
+  final Map<String, Uint8List> _seeds = {};
+
+  @override
+  Future<Uint8List> createSeed96(String account) async {
+    final seed = PqCrypto.randomBytes(PqCrypto.hybridSeedLength);
+    _seeds[account] = Uint8List.fromList(seed);
+    return seed.asUnmodifiableView();
+  }
+
+  @override
+  Future<Uint8List> fetchSeed96(
+    String account, {
+    required String reason,
+  }) async {
+    final seed = _seeds[account];
+    if (seed == null) {
+      throw const VaultCryptoException('biometric_key_missing', 'Missing');
+    }
+    return Uint8List.fromList(seed).asUnmodifiableView();
+  }
+
+  @override
+  Future<void> deleteSeed96(String account) async {
+    _seeds.remove(account);
+  }
 }

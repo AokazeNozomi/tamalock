@@ -152,9 +152,15 @@ abstract final class PqCrypto {
   static final AesGcm _aesGcm = AesGcm.with256bits();
   static final X25519 _x25519 = X25519();
 
-  /// Overwrites [bytes] in place with zeros.
+  /// Overwrites [bytes] in place with zeros when mutable.
   static void zeroize(Uint8List bytes) {
-    bytes.fillRange(0, bytes.length, 0);
+    if (bytes.isEmpty) return;
+    try {
+      bytes.fillRange(0, bytes.length, 0);
+    } on UnsupportedError {
+      // Unmodifiable views (e.g. engine BinaryMessenger buffers) cannot be
+      // overwritten in place; callers copy mutable buffers at the boundary.
+    }
   }
 
   /// Generates [count] cryptographically secure random bytes.
