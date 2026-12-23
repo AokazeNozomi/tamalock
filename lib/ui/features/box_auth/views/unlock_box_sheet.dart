@@ -208,23 +208,21 @@ class _UnlockBoxFormViewState extends State<_UnlockBoxFormView> {
             ],
             const SizedBox(height: 18),
             AutofillGroup(
-              child: GlassTextField(
+              child: GlassPasswordField(
                 controller: _passwordController,
                 placeholder: 'Password',
-                obscureText: true,
                 enabled: !s.isUnlocking,
                 shape: _capsuleShape,
                 height: 52,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 12,
-                ),
+                padding: showFaceId
+                    ? const EdgeInsets.fromLTRB(18, 0, 7, 0)
+                    : const EdgeInsets.fromLTRB(18, 0, 12, 0),
                 autofillHints: const [AutofillHints.password],
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => _submitPassword(),
-                suffixIcon: showFaceId
+                extraTrailing: showFaceId
                     ? GlassIconButton(
-                        size: 36,
+                        size: 38,
                         semanticLabel: _vm.canEnrollBiometricOnUnlock
                             ? 'Enable $bioName'
                             : bioName,

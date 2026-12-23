@@ -103,7 +103,14 @@ class GlassTextField extends StatelessWidget {
               ),
               decoration: InputDecoration(
                 isDense: true,
+                filled: false,
+                fillColor: Colors.transparent,
                 border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
+                errorBorder: InputBorder.none,
+                focusedErrorBorder: InputBorder.none,
                 contentPadding: EdgeInsets.zero,
                 hintText: placeholder,
                 hintStyle: TextStyle(
@@ -121,18 +128,26 @@ class GlassTextField extends StatelessWidget {
       ],
     );
 
+    final resolvedPadding = padding.resolve(Directionality.of(context));
+    final effectivePadding = height != null
+        ? EdgeInsets.only(
+            left: resolvedPadding.left,
+            right: resolvedPadding.right,
+          )
+        : padding;
+
     if (effectiveStyle == GlassSurfaceStyle.solid) {
       final fillColor =
-          isDark ? const Color(0x3A080A10) : const Color(0x10000000);
+          isDark ? const Color(0x16FFFFFF) : const Color(0x0D000000);
       final borderColor =
-          isDark ? const Color(0x22FFFFFF) : const Color(0x16000000);
+          isDark ? const Color(0x1AFFFFFF) : const Color(0x12000000);
       return Container(
         height: height,
-        padding: padding,
+        padding: effectivePadding,
         alignment: height != null ? Alignment.center : null,
         decoration: ShapeDecoration(
           shape: shape.copyWith(
-            side: BorderSide(color: borderColor, width: 0.65),
+            side: BorderSide(color: borderColor, width: 0.5),
           ),
           color: fillColor,
         ),
@@ -142,7 +157,7 @@ class GlassTextField extends StatelessWidget {
 
     return GlassContainer(
       height: height,
-      padding: padding,
+      padding: effectivePadding,
       alignment: height != null ? Alignment.center : null,
       shape: shape,
       role: GlassSurfaceRole.chrome,
@@ -163,7 +178,7 @@ class GlassPasswordField extends StatefulWidget {
     this.autofocus = false,
     this.enabled = true,
     this.height,
-    this.padding = const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+    this.padding,
     this.shape = const LiquidRoundedSuperellipse(borderRadius: 24),
     this.surfaceStyle,
     this.autofillHints = const [AutofillHints.password],
@@ -171,6 +186,7 @@ class GlassPasswordField extends StatefulWidget {
     this.onChanged,
     this.onSubmitted,
     this.useOwnLayer = false,
+    this.extraTrailing,
   });
 
   final TextEditingController? controller;
@@ -179,7 +195,7 @@ class GlassPasswordField extends StatefulWidget {
   final bool autofocus;
   final bool enabled;
   final double? height;
-  final EdgeInsetsGeometry padding;
+  final EdgeInsetsGeometry? padding;
   final LiquidShape shape;
   final GlassSurfaceStyle? surfaceStyle;
   final Iterable<String>? autofillHints;
@@ -187,6 +203,10 @@ class GlassPasswordField extends StatefulWidget {
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
   final bool useOwnLayer;
+
+  /// Optional trailing control (e.g. a `38×38` circular biometric unlock
+  /// button) placed concentrically beside the password visibility toggle.
+  final Widget? extraTrailing;
 
   @override
   State<GlassPasswordField> createState() => _GlassPasswordFieldState();
@@ -201,6 +221,45 @@ class _GlassPasswordFieldState extends State<GlassPasswordField> {
     final iconColor =
         isDark ? const Color(0xFFA0A0A8) : const Color(0xFF6A6E75);
 
+    final eyeToggle = Semantics(
+      button: true,
+      label: _obscure ? 'Show password' : 'Hide password',
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap:
+            widget.enabled ? () => setState(() => _obscure = !_obscure) : null,
+        child: SizedBox(
+          width: 34,
+          height: 34,
+          child: Center(
+            child: Icon(
+              _obscure
+                  ? Icons.visibility_outlined
+                  : Icons.visibility_off_outlined,
+              size: 19,
+              color: iconColor,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final effectivePadding = widget.padding ??
+        (widget.extraTrailing != null
+            ? const EdgeInsets.fromLTRB(18, 0, 7, 0)
+            : const EdgeInsets.symmetric(horizontal: 16, vertical: 12));
+
+    final trailing = widget.extraTrailing != null
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              eyeToggle,
+              const SizedBox(width: 4),
+              widget.extraTrailing!,
+            ],
+          )
+        : eyeToggle;
+
     return GlassTextField(
       controller: widget.controller,
       focusNode: widget.focusNode,
@@ -209,7 +268,7 @@ class _GlassPasswordFieldState extends State<GlassPasswordField> {
       autofocus: widget.autofocus,
       enabled: widget.enabled,
       height: widget.height,
-      padding: widget.padding,
+      padding: effectivePadding,
       shape: widget.shape,
       surfaceStyle: widget.surfaceStyle,
       autofillHints: widget.autofillHints,
@@ -217,21 +276,7 @@ class _GlassPasswordFieldState extends State<GlassPasswordField> {
       onChanged: widget.onChanged,
       onSubmitted: widget.onSubmitted,
       useOwnLayer: widget.useOwnLayer,
-      suffixIcon: Semantics(
-        button: true,
-        label: _obscure ? 'Show password' : 'Hide password',
-        child: Padding(
-          padding: const EdgeInsets.all(2),
-          child: Icon(
-            _obscure
-                ? Icons.visibility_outlined
-                : Icons.visibility_off_outlined,
-            size: 19,
-            color: iconColor,
-          ),
-        ),
-      ),
-      onSuffixTap: () => setState(() => _obscure = !_obscure),
+      suffixIcon: trailing,
     );
   }
 }

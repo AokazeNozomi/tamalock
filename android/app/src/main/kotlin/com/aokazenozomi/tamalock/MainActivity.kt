@@ -32,12 +32,14 @@ import io.flutter.embedding.engine.FlutterEngine
 class MainActivity : FlutterFragmentActivity(), AndroidPlatformBridge.ActivityLaunchers, SensorEventListener {
 
     private lateinit var pickVisualMediaLauncher: ActivityResultLauncher<PickVisualMediaRequest>
+    private lateinit var takePictureLauncher: ActivityResultLauncher<Uri>
     private lateinit var openDocumentLauncher: ActivityResultLauncher<Intent>
     private lateinit var openDocumentTreeLauncher: ActivityResultLauncher<Intent>
     private lateinit var intentSenderLauncher: ActivityResultLauncher<IntentSenderRequest>
     private lateinit var shareChooserLauncher: ActivityResultLauncher<Intent>
 
     private var pendingVisualMediaCallback: ((List<Uri>) -> Unit)? = null
+    private var pendingTakePictureCallback: ((Boolean) -> Unit)? = null
     private var pendingOpenDocumentCallback: ((ActivityResult) -> Unit)? = null
     private var pendingOpenTreeCallback: ((ActivityResult) -> Unit)? = null
     private var pendingIntentSenderCallback: ((ActivityResult) -> Unit)? = null
@@ -66,6 +68,14 @@ class MainActivity : FlutterFragmentActivity(), AndroidPlatformBridge.ActivityLa
             val cb = pendingVisualMediaCallback
             pendingVisualMediaCallback = null
             cb?.invoke(uris)
+        }
+
+        takePictureLauncher = registerForActivityResult(
+            ActivityResultContracts.TakePicture(),
+        ) { success ->
+            val cb = pendingTakePictureCallback
+            pendingTakePictureCallback = null
+            cb?.invoke(success)
         }
 
         openDocumentLauncher = registerForActivityResult(
@@ -195,6 +205,24 @@ class MainActivity : FlutterFragmentActivity(), AndroidPlatformBridge.ActivityLa
         } catch (e: Exception) {
             pendingVisualMediaCallback = null
             onLaunchError("picker_unavailable", e.message ?: "Unable to launch photo picker.")
+        }
+    }
+
+    override fun launchTakePicture(
+        outputUri: Uri,
+        callback: (Boolean) -> Unit,
+        onLaunchError: (code: String, message: String) -> Unit,
+    ) {
+        if (pendingTakePictureCallback != null) {
+            onLaunchError("picker_busy", "Camera capture is already active.")
+            return
+        }
+        pendingTakePictureCallback = callback
+        try {
+            takePictureLauncher.launch(outputUri)
+        } catch (e: Exception) {
+            pendingTakePictureCallback = null
+            onLaunchError("camera_unavailable", e.message ?: "Unable to launch camera.")
         }
     }
 

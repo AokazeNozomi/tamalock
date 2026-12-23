@@ -200,7 +200,7 @@ class _CompactBoxesPopoverContentState
             const SizedBox(width: 10),
             GlassMenu(
               menuWidth: 214,
-              menuBorderRadius: 26,
+              menuBorderRadius: 30,
               useRootOverlay: true,
               triggerBuilder: (_, toggle) => GlassIconButton(
                 size: 44,

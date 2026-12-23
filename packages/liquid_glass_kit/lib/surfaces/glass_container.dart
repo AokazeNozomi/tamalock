@@ -35,6 +35,7 @@ class GlassContainer extends StatelessWidget {
     this.useBackdropGroup = false,
     this.backdropKey,
     this.surfaceStyle,
+    this.prominentSheen = false,
   });
 
   /// Content painted above the glass or solid surface.
@@ -97,6 +98,11 @@ class GlassContainer extends StatelessWidget {
   /// Overrides [InheritedGlassSurfaceStyle.of] for this container.
   final GlassSurfaceStyle? surfaceStyle;
 
+  /// Paints a subtle top-to-bottom luminous specular sheen and crisp top rim
+  /// highlight when rendering in [GlassSurfaceStyle.solid] mode (matching
+  /// Apple's `.buttonStyle(.glassProminent)` inside sheets and dialogs).
+  final bool prominentSheen;
+
   @override
   Widget build(BuildContext context) {
     final effectiveStyle = surfaceStyle ?? InheritedGlassSurfaceStyle.of(context);
@@ -143,19 +149,48 @@ class GlassContainer extends StatelessWidget {
     if (effectiveStyle == GlassSurfaceStyle.solid) {
       final fillColor = tintColor ??
           (isDark ? const Color(0x16FFFFFF) : const Color(0x12000000));
-      final borderColor =
-          isDark ? const Color(0x1FFFFFFF) : const Color(0x14000000);
-      final borderedShape = shape.copyWith(
-        side: BorderSide(color: borderColor, width: 0.5),
-      );
-      surface = DecoratedBox(
-        decoration: ShapeDecoration(
-          shape: borderedShape,
-          color: fillColor,
-          shadows: shadows,
-        ),
-        child: content,
-      );
+      if (prominentSheen) {
+        final sheenShape = shape.copyWith(
+          side: const BorderSide(color: Color(0x44FFFFFF), width: 0.65),
+        );
+        surface = DecoratedBox(
+          decoration: ShapeDecoration(
+            shape: shape,
+            color: fillColor,
+            shadows: shadows,
+          ),
+          child: DecoratedBox(
+            decoration: ShapeDecoration(
+              shape: sheenShape,
+              gradient: const LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Color(0x2EFFFFFF),
+                  Color(0x00FFFFFF),
+                  Color(0x14000000),
+                ],
+                stops: [0.0, 0.52, 1.0],
+              ),
+            ),
+            child: content,
+          ),
+        );
+      } else {
+        final borderColor =
+            isDark ? const Color(0x1FFFFFFF) : const Color(0x14000000);
+        final borderedShape = shape.copyWith(
+          side: BorderSide(color: borderColor, width: 0.5),
+        );
+        surface = DecoratedBox(
+          decoration: ShapeDecoration(
+            shape: borderedShape,
+            color: fillColor,
+            shadows: shadows,
+          ),
+          child: content,
+        );
+      }
     } else {
       final theme = GlassTheme.of(context);
       final reduceTransparency = GlassTheme.reduceTransparencyOf(context);

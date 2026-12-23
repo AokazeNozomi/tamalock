@@ -3,6 +3,10 @@ package com.aokazenozomi.tamalock
 import android.app.Activity
 import android.content.ContentResolver
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -17,20 +21,26 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
+import androidx.exifinterface.media.ExifInterface
 import androidx.fragment.app.FragmentActivity
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.nio.file.Files
+import java.text.SimpleDateFormat
 import java.util.Arrays
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
 
 /**
  * Unified Android MethodChannel handler implementing:
@@ -49,6 +59,11 @@ class AndroidPlatformBridge(
         fun launchPickVisualMedia(
             request: PickVisualMediaRequest,
             callback: (List<Uri>) -> Unit,
+            onLaunchError: (code: String, message: String) -> Unit,
+        )
+        fun launchTakePicture(
+            outputUri: Uri,
+            callback: (Boolean) -> Unit,
             onLaunchError: (code: String, message: String) -> Unit,
         )
         fun launchOpenDocument(
@@ -415,6 +430,7 @@ class AndroidPlatformBridge(
             "setBlockScreenCapture" -> handleSetBlockScreenCapture(call, safeResult)
             "pickSyncedFolder" -> handlePickSyncedFolder(safeResult)
             "pickPhotos" -> handlePickPhotos(safeResult)
+            "captureFromCamera" -> handleCaptureFromCamera(safeResult)
             "deletePhotoAssets" -> handleDeletePhotoAssets(call, safeResult)
             "pickFiles" -> handlePickFiles(call, safeResult)
             "pickBundle" -> handlePickBundle(safeResult)
@@ -457,6 +473,7 @@ class AndroidPlatformBridge(
             "deviceId" to deviceId,
             "supportsSyncedFolderConfig" to true,
             "supportsPhotoLibrary" to true,
+            "supportsCamera" to activity.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY),
             "supportsDeletePhotoOriginals" to (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R),
             "supportsFoldPostures" to true,
             "supportsScreenCaptureBlock" to true,
@@ -714,6 +731,174 @@ class AndroidPlatformBridge(
             },
             onLaunchError = { code, msg -> result.error(code, msg, null) },
         )
+    }
+
+    private fun handleCaptureFromCamera(result: SafeResult) {
+        if (!activity.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+            result.success(emptyList<Map<String, Any?>>())
+            return
+        }
+        val cameraDir = File(activity.cacheDir, "tamalock_camera").apply { mkdirs() }
+        val outFile = File(cameraDir, "Capture_${UUID.randomUUID()}.jpg")
+        val contentUri = try {
+            fileProviderUri(outFile)
+        } catch (e: Exception) {
+            outFile.delete()
+            result.error("camera_unavailable", e.message ?: "Unable to prepare camera output.", null)
+            return
+        }
+
+        launchers.launchTakePicture(
+            outputUri = contentUri,
+            callback = { success ->
+                if (!success) {
+                    executeIo { outFile.delete() }
+                    result.success(emptyList<Map<String, Any?>>())
+                    return@launchTakePicture
+                }
+                stageCapturedPhotoAsync(outFile, result)
+            },
+            onLaunchError = { code, msg ->
+                executeIo { outFile.delete() }
+                result.error(code, msg, null)
+            },
+        )
+    }
+
+    private fun stageCapturedPhotoAsync(outFile: File, result: SafeResult) {
+        val appContext = activity.applicationContext
+        val stagingDir = File(
+            File(appContext.noBackupFilesDir, "import_staging"),
+            UUID.randomUUID().toString(),
+        )
+        val stagingCanonical = try {
+            stagingDir.canonicalPath
+        } catch (_: Exception) {
+            stagingDir.absolutePath
+        }
+        ShareReceiverActivity.activeStagingDirs.add(stagingCanonical)
+
+        executeIo(onRejected = {
+            outFile.delete()
+            ShareReceiverActivity.activeStagingDirs.remove(stagingCanonical)
+            result.success(emptyList<Map<String, Any?>>())
+        }) {
+            try {
+                if (!outFile.exists() || outFile.length() == 0L || isSymlink(outFile)) {
+                    result.success(emptyList<Map<String, Any?>>())
+                    return@executeIo
+                }
+                stagingDir.mkdirs()
+                val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                val displayName = "Capture_$stamp.jpg"
+                val stagedFile = File(stagingDir, "${UUID.randomUUID().toString().take(8)}_$displayName")
+                FileInputStream(outFile).use { input ->
+                    FileOutputStream(stagedFile).use { output ->
+                        val buffer = ByteArray(COPY_BUFFER_BYTES)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            if (read > 0) output.write(buffer, 0, read)
+                        }
+                        output.flush()
+                    }
+                }
+                val entry = LinkedHashMap<String, Any?>()
+                entry["path"] = stagedFile.absolutePath
+                entry["name"] = displayName
+                entry["kind"] = "photo"
+                entry["mimeType"] = "image/jpeg"
+                entry["deleteAfterImport"] = true
+                extractCapturedPhotoMeta(stagedFile)?.let { (w, h, thumb) ->
+                    if (w != null) entry["width"] = w
+                    if (h != null) entry["height"] = h
+                    if (thumb != null) entry["thumbnailBytes"] = thumb
+                }
+                result.success(listOf(entry))
+            } catch (_: Exception) {
+                deleteRecursivelyNoFollow(stagingDir)
+                result.success(emptyList<Map<String, Any?>>())
+            } finally {
+                outFile.delete()
+                ShareReceiverActivity.activeStagingDirs.remove(stagingCanonical)
+            }
+        }
+    }
+
+    private fun extractCapturedPhotoMeta(file: File): Triple<Int?, Int?, ByteArray?>? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val rawW = bounds.outWidth
+            val rawH = bounds.outHeight
+            if (rawW <= 0 || rawH <= 0) return null
+
+            val orientation = try {
+                ExifInterface(file.absolutePath).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            } catch (_: Exception) {
+                ExifInterface.ORIENTATION_NORMAL
+            }
+            val rotated90 = orientation == ExifInterface.ORIENTATION_ROTATE_90 ||
+                orientation == ExifInterface.ORIENTATION_ROTATE_270 ||
+                orientation == ExifInterface.ORIENTATION_TRANSPOSE ||
+                orientation == ExifInterface.ORIENTATION_TRANSVERSE
+            val finalW = if (rotated90) rawH else rawW
+            val finalH = if (rotated90) rawW else rawH
+
+            var sample = 1
+            val longest = max(rawW, rawH)
+            while ((longest / (sample * 2)) >= MediaMetadataHelper.MAX_THUMBNAIL_DIMENSION) {
+                sample *= 2
+            }
+            val decoded = BitmapFactory.decodeFile(
+                file.absolutePath,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                },
+            )
+            val thumbBytes = decoded?.let { bmp ->
+                try {
+                    val matrix = Matrix()
+                    val oriented = when (orientation) {
+                        ExifInterface.ORIENTATION_ROTATE_90 -> { matrix.postRotate(90f); Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true) }
+                        ExifInterface.ORIENTATION_ROTATE_180 -> { matrix.postRotate(180f); Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true) }
+                        ExifInterface.ORIENTATION_ROTATE_270 -> { matrix.postRotate(270f); Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true) }
+                        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> { matrix.postScale(-1f, 1f); Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true) }
+                        ExifInterface.ORIENTATION_FLIP_VERTICAL -> { matrix.postScale(1f, -1f); Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true) }
+                        ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.postRotate(90f); matrix.postScale(-1f, 1f); Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true) }
+                        ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.postRotate(270f); matrix.postScale(-1f, 1f); Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true) }
+                        else -> bmp
+                    }
+                    try {
+                        val (targetW, targetH) = MediaMetadataHelper.computeBoundedThumbnailSize(oriented.width, oriented.height)
+                        val scaled = if (targetW > 0 && targetH > 0 && (targetW != oriented.width || targetH != oriented.height)) {
+                            Bitmap.createScaledBitmap(oriented, targetW, targetH, true)
+                        } else {
+                            oriented
+                        }
+                        try {
+                            ByteArrayOutputStream().use { out ->
+                                scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+                                out.toByteArray()
+                            }
+                        } finally {
+                            if (scaled !== oriented) scaled.recycle()
+                        }
+                    } finally {
+                        if (oriented !== bmp) oriented.recycle()
+                    }
+                } finally {
+                    bmp.recycle()
+                }
+            }
+            Triple(finalW, finalH, thumbBytes)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun handleDeletePhotoAssets(call: MethodCall, result: SafeResult) {
@@ -1255,7 +1440,10 @@ class AndroidPlatformBridge(
         if (cacheChildren != null) {
             for (child in cacheChildren) {
                 val name = child.name
-                if (name.startsWith("tamalock_share") || name.startsWith("tamalock_bundle_")) {
+                if (name.startsWith("tamalock_share") ||
+                    name.startsWith("tamalock_bundle_") ||
+                    name == "tamalock_camera"
+                ) {
                     deleteRecursivelyNoFollow(child)
                 }
             }

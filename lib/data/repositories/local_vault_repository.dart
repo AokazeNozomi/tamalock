@@ -337,6 +337,7 @@ class LocalVaultRepository extends VaultRepository {
         syncedFolderPath: normalized,
         supportsSyncedFolderConfig: _capabilities.supportsSyncedFolderConfig,
         supportsPhotoLibrary: _capabilities.supportsPhotoLibrary,
+        supportsCamera: _capabilities.supportsCamera,
         supportsDeletePhotoOriginals: _capabilities.supportsDeletePhotoOriginals,
         supportsFoldPostures: _capabilities.supportsFoldPostures,
         supportsScreenCaptureBlock: _capabilities.supportsScreenCaptureBlock,
@@ -1134,6 +1135,10 @@ class LocalVaultRepository extends VaultRepository {
   Future<List<StagedImportFile>> pickPhotosForImport({
     required bool deleteOriginals,
   }) => _bridge.pickPhotos(deleteOriginals: deleteOriginals);
+
+  @override
+  Future<List<StagedImportFile>> captureFromCameraForImport() =>
+      _bridge.captureFromCamera();
 
   @override
   Future<List<StagedImportFile>> pickFilesForImport() => _bridge.pickFiles();

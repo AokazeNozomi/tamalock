@@ -181,6 +181,71 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Option'), findsNothing);
     });
+
+    testWidgets(
+      'inPlaceMorph anchors over trigger corner with section header and leading checkmark',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapApp(
+            Align(
+              alignment: Alignment.topLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 40, top: 80),
+                child: GlassMenu(
+                  inPlaceMorph: true,
+                  menuAlignment: GlassMenuAlignment.bottomLeft,
+                  menuWidth: 220,
+                  menuSemanticLabel: 'In-Place Sort Menu',
+                  triggerBuilder: (_, toggle) => GlassButton(
+                    label: 'Sort',
+                    height: 44,
+                    onTap: toggle,
+                  ),
+                  items: [
+                    const GlassMenuSectionHeader(title: 'Sort By'),
+                    GlassMenuItem(
+                      title: 'Date Added',
+                      isSelected: true,
+                      onTap: () {},
+                    ),
+                    GlassMenuItem(
+                      title: 'Title',
+                      onTap: () {},
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final triggerRect = tester.getRect(find.byType(GlassButton));
+        await tester.tap(find.text('Sort'));
+        await tester.pumpAndSettle();
+
+        final menuRect = tester.getRect(
+          find.bySemanticsLabel('In-Place Sort Menu'),
+        );
+        expect(menuRect.left, closeTo(triggerRect.left, 0.5));
+        expect(menuRect.top, closeTo(triggerRect.top - 4.0, 0.5));
+
+        expect(find.text('Sort By'), findsOneWidget);
+        final checkRect = tester.getRect(find.byIcon(Icons.check_rounded));
+        final selectedTitleRect = tester.getRect(find.text('Date Added'));
+        expect(checkRect.center.dx, lessThan(selectedTitleRect.left));
+
+        final selectedContainer = tester.widget<AnimatedContainer>(
+          find
+              .ancestor(
+                of: find.text('Date Added'),
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        final shapeDec = selectedContainer.decoration! as ShapeDecoration;
+        expect(shapeDec.color, Colors.transparent);
+      },
+    );
   });
 
   group('GlassPopover', () {
@@ -494,6 +559,108 @@ void main() {
       expect(pickerTapped, isTrue);
     });
 
+    testWidgets(
+      'GlassTextField disables inherited filled theme and preserves 38x38 suffixIcon',
+      (tester) async {
+        const suffixKey = Key('biometric-suffix');
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(800, 900),
+              highContrast: true,
+            ),
+            child: MaterialApp(
+              theme: ThemeData(
+                brightness: Brightness.dark,
+                inputDecorationTheme: const InputDecorationTheme(
+                  filled: true,
+                  fillColor: Colors.red,
+                ),
+              ),
+              home: GlassTheme(
+                data: const GlassThemeData(profile: GlassOpticalProfile.clear),
+                child: const Scaffold(
+                  body: Center(
+                    child: InheritedGlassSurfaceStyle(
+                      surfaceStyle: GlassSurfaceStyle.solid,
+                      child: SizedBox(
+                        width: 300,
+                        child: GlassTextField(
+                          height: 52,
+                          padding: EdgeInsets.fromLTRB(18, 12, 7, 12),
+                          placeholder: 'Name',
+                          suffixIcon: SizedBox(
+                            key: suffixKey,
+                            width: 38,
+                            height: 38,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final field = tester.widget<TextField>(find.byType(TextField));
+        expect(field.decoration?.filled, isFalse);
+        expect(field.decoration?.fillColor, Colors.transparent);
+        expect(field.decoration?.enabledBorder, InputBorder.none);
+        expect(field.decoration?.focusedBorder, InputBorder.none);
+        expect(field.decoration?.disabledBorder, InputBorder.none);
+        expect(field.decoration?.errorBorder, InputBorder.none);
+
+        final suffixSize = tester.getSize(find.byKey(suffixKey));
+        expect(suffixSize, const Size(38, 38));
+      },
+    );
+
+    testWidgets(
+      'GlassPasswordField toggles visibility and keeps extraTrailing 38x38',
+      (tester) async {
+        const bioKey = Key('bio-btn');
+        var bioTapped = false;
+        await tester.pumpWidget(
+          _wrapApp(
+            InheritedGlassSurfaceStyle(
+              surfaceStyle: GlassSurfaceStyle.solid,
+              child: SizedBox(
+                width: 320,
+                child: GlassPasswordField(
+                  height: 52,
+                  placeholder: 'Master Password',
+                  extraTrailing: GestureDetector(
+                    key: bioKey,
+                    onTap: () => bioTapped = true,
+                    child: const SizedBox(
+                      width: 38,
+                      height: 38,
+                      child: Icon(Icons.face_rounded),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        TextField field() => tester.widget<TextField>(find.byType(TextField));
+        expect(field().obscureText, isTrue);
+        expect(tester.getSize(find.byKey(bioKey)), const Size(38, 38));
+
+        await tester.tap(find.byIcon(Icons.visibility_outlined));
+        await tester.pumpAndSettle();
+        expect(field().obscureText, isFalse);
+
+        await tester.tap(find.byKey(bioKey));
+        await tester.pumpAndSettle();
+        expect(bioTapped, isTrue);
+        expect(field().obscureText, isFalse);
+      },
+    );
+
     testWidgets('GlassGroupedSection forces solid well for GlassListTile',
         (tester) async {
       var tapped = false;
@@ -596,6 +763,192 @@ void main() {
         await tester.tap(find.text('Dismiss Host'));
         await tester.pumpAndSettle();
         expect(find.text('Dismiss Host'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'GlassMenu inPlaceMorph unmounts inline GlassIconButton and continuously morphs from orb to menu',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapApp(
+            Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 24, right: 24),
+                child: GlassMenu(
+                  inPlaceMorph: true,
+                  menuWidth: 236,
+                  menuAlignment: GlassMenuAlignment.bottomRight,
+                  semanticLabel: 'Morph Menu',
+                  triggerBuilder: (_, toggle) => GlassIconButton(
+                    size: 44,
+                    semanticLabel: 'Morph Trigger',
+                    icon: const Icon(Icons.filter_list_rounded),
+                    onPressed: toggle,
+                  ),
+                  items: [
+                    GlassMenuItem(title: 'Newest', isSelected: true, onTap: () {}),
+                    GlassMenuItem(title: 'Oldest', onTap: () {}),
+                  ],
+                ),
+              ),
+            ),
+            highContrast: false,
+          ),
+        );
+
+        expect(find.byType(GlassIconButton), findsOneWidget);
+        final triggerRect = tester.getRect(find.byType(GlassIconButton));
+        expect(triggerRect.size, const Size(44, 44));
+
+        // Tap trigger to start the in-place single-body morph
+        await tester.tap(find.byType(GlassIconButton));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 55));
+
+        // Inline GlassIconButton MUST be unmounted (not Opacity(0)) so its
+        // LiquidGlass.grouped shape is completely unregistered while open.
+        expect(find.byType(GlassIconButton), findsNothing);
+
+        // Mid-morph: single morphing glass surface is strictly between 44 and 236
+        final morphingRect = tester.getRect(find.byType(LiquidGlass).first);
+        expect(morphingRect.width, greaterThan(triggerRect.width));
+        expect(morphingRect.width, lessThan(236.0));
+        // Originating right edge stays pinned during expansion
+        expect(morphingRect.right, closeTo(triggerRect.right, 1.5));
+
+        await tester.pumpAndSettle();
+        expect(find.byType(GlassIconButton), findsNothing);
+        final settledRect = tester.getRect(find.byType(LiquidGlass).first);
+        expect(settledRect.width, closeTo(236.0, 1.0));
+        expect(settledRect.right, closeTo(triggerRect.right, 1.5));
+
+        // Dismissing restores the inline GlassIconButton seamlessly
+        await tester.tap(find.text('Oldest'));
+        await tester.pumpAndSettle();
+        expect(find.byType(GlassIconButton), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'GlassMenu inPlaceMorph with morphSourceKey expands from enclosing pill and reports overlay activity',
+      (tester) async {
+        final pillKey = GlobalKey();
+        final activeEvents = <bool>[];
+        var overlayActive = false;
+
+        await tester.pumpWidget(
+          _wrapApp(
+            StatefulBuilder(
+              builder: (context, setState) {
+                final row = Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: Icon(Icons.search_rounded),
+                    ),
+                    const SizedBox(width: 8),
+                    GlassMenu(
+                      inPlaceMorph: true,
+                      morphSourceKey: pillKey,
+                      menuWidth: 236,
+                      menuAlignment: GlassMenuAlignment.bottomRight,
+                      semanticLabel: 'Pill Morph Menu',
+                      onOverlayActiveChanged: (active) {
+                        activeEvents.add(active);
+                        setState(() => overlayActive = active);
+                      },
+                      morphPlaceholderBuilder: (_) => const Center(
+                        child: Icon(Icons.more_horiz_rounded),
+                      ),
+                      triggerBuilder: (_, toggle) => GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: toggle,
+                        child: const SizedBox(
+                          width: 36,
+                          height: 36,
+                          child: Icon(Icons.more_horiz_rounded),
+                        ),
+                      ),
+                      items: [
+                        GlassMenuItem(
+                          title: 'Newest',
+                          isSelected: true,
+                          onTap: () {},
+                        ),
+                        GlassMenuItem(title: 'Oldest', onTap: () {}),
+                      ],
+                    ),
+                  ],
+                );
+
+                return Align(
+                  alignment: Alignment.topRight,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 24, right: 24),
+                    child: SizedBox(
+                      key: pillKey,
+                      width: 116,
+                      height: 44,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          if (!overlayActive)
+                            const Positioned.fill(
+                              child: GlassContainer(child: SizedBox.expand()),
+                            ),
+                          IgnorePointer(
+                            ignoring: overlayActive,
+                            child: Opacity(
+                              opacity: overlayActive ? 0 : 1,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                ),
+                                child: row,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            highContrast: false,
+          ),
+        );
+
+        final pillRect = tester.getRect(find.byKey(pillKey));
+        expect(pillRect.size, const Size(116, 44));
+        expect(activeEvents, isEmpty);
+
+        // Open menu from the trailing icon inside the grouped pill.
+        await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+        await tester.pump();
+        expect(activeEvents, [true]);
+
+        // Advance to mid-morph (55ms): surface expands from 116 toward 236
+        // with the pill's right edge pinned.
+        await tester.pump(const Duration(milliseconds: 55));
+        final morphingRect = tester.getRect(find.byType(LiquidGlass).first);
+        expect(morphingRect.width, greaterThan(116.0));
+        expect(morphingRect.width, lessThan(236.0));
+        expect(morphingRect.right, closeTo(pillRect.right, 1.5));
+
+        await tester.pumpAndSettle();
+        final settledRect = tester.getRect(find.byType(LiquidGlass).first);
+        expect(settledRect.width, closeTo(236.0, 1.0));
+        expect(settledRect.right, closeTo(pillRect.right, 1.5));
+        expect(activeEvents, [true]);
+
+        // Dismiss via menu item and verify callback fires after settle.
+        await tester.tap(find.text('Oldest'));
+        await tester.pumpAndSettle();
+        expect(activeEvents, [true, false]);
       },
     );
   });

@@ -49,6 +49,14 @@ class GlassIcon extends StatelessWidget {
     String? semanticLabel,
   }) => GlassIcon._(_drawPhotoLibrary, key: key, size: size, color: color, semanticLabel: semanticLabel);
 
+  /// Camera (`camera`)
+  factory GlassIcon.camera({
+    Key? key,
+    double size = 18,
+    Color? color,
+    String? semanticLabel,
+  }) => GlassIcon._(_drawCamera, key: key, size: size, color: color, semanticLabel: semanticLabel);
+
   /// Notched `gearshape` (Settings)
   factory GlassIcon.gear({
     Key? key,
@@ -391,6 +399,37 @@ void _drawPhotoLibrary(Canvas canvas, Size size, Color color) {
     ..lineTo(16.6 * s, 13.4 * s)
     ..lineTo(18.2 * s, 15.2 * s);
   canvas.drawPath(ridge, p);
+}
+
+void _drawCamera(Canvas canvas, Size size, Color color) {
+  final s = size.width / 24.0;
+  final p = _strokePaint(color, 1.75 * s);
+  final body = Path()
+    ..moveTo(5.2 * s, 7.2 * s)
+    ..lineTo(7.8 * s, 7.2 * s)
+    ..lineTo(8.9 * s, 5.2 * s)
+    ..quadraticBezierTo(9.2 * s, 4.6 * s, 9.9 * s, 4.6 * s)
+    ..lineTo(14.1 * s, 4.6 * s)
+    ..quadraticBezierTo(14.8 * s, 4.6 * s, 15.1 * s, 5.2 * s)
+    ..lineTo(16.2 * s, 7.2 * s)
+    ..lineTo(18.8 * s, 7.2 * s)
+    ..quadraticBezierTo(21.2 * s, 7.2 * s, 21.2 * s, 9.6 * s)
+    ..lineTo(21.2 * s, 16.8 * s)
+    ..quadraticBezierTo(21.2 * s, 19.2 * s, 18.8 * s, 19.2 * s)
+    ..lineTo(5.2 * s, 19.2 * s)
+    ..quadraticBezierTo(2.8 * s, 19.2 * s, 2.8 * s, 16.8 * s)
+    ..lineTo(2.8 * s, 9.6 * s)
+    ..quadraticBezierTo(2.8 * s, 7.2 * s, 5.2 * s, 7.2 * s)
+    ..close();
+  canvas.drawPath(body, p);
+  canvas.drawCircle(Offset(12.0 * s, 13.0 * s), 3.4 * s, p);
+  canvas.drawCircle(
+    Offset(17.7 * s, 10.2 * s),
+    0.9 * s,
+    Paint()
+      ..color = color
+      ..style = PaintingStyle.fill,
+  );
 }
 
 void _drawGear(Canvas canvas, Size size, Color color) {

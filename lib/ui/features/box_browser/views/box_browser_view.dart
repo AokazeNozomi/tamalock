@@ -287,22 +287,20 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                     topClearance: topChromeH,
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 28),
-                      child: GlassEmptyState(
-                        emblem: GlassIcon.photoLibrary(
-                          size: 32,
-                          color: colors.labelPrimary,
-                        ),
-                        title: s.currentFolder != null
-                            ? 'Empty Folder'
-                            : 'Empty Box',
-                        subtitle: widget
-                                .vaultRepository
-                                .capabilities
-                                .supportsPhotoLibrary
-                            ? 'Import from Photo Library or Files to encrypt directly inside.'
-                            : 'Import Files or drag and drop items to encrypt directly inside.',
-                        linkActionLabel: 'Import Files',
-                        onLinkAction: _vm.importFiles,
+                      child: _EmptyBoxContent(
+                        isFolder: s.currentFolder != null,
+                        supportsPhotoLibrary: widget
+                            .vaultRepository
+                            .capabilities
+                            .supportsPhotoLibrary,
+                        supportsCamera: widget
+                            .vaultRepository
+                            .capabilities
+                            .supportsCamera,
+                        onImportPhotos: _vm.importPhotos,
+                        onImportFromCamera: _vm.importFromCamera,
+                        onImportFiles: _vm.importFiles,
+                        onCreateFolder: _promptCreateFolder,
                       ),
                     ),
                   )
@@ -405,6 +403,10 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                         .vaultRepository
                         .capabilities
                         .supportsPhotoLibrary,
+                    supportsCamera: widget
+                        .vaultRepository
+                        .capabilities
+                        .supportsCamera,
                     onShowSidebar: widget.onShowSidebar,
                     onPopFolder: _vm.popFolder,
                     onSelectCollection: _vm.selectCollection,
@@ -416,6 +418,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                     onOpenBoxSettings: widget.onOpenBoxSettings,
                     onLockBox: widget.onLockBox,
                     onImportPhotos: _vm.importPhotos,
+                    onImportFromCamera: _vm.importFromCamera,
                     onImportFiles: _vm.importFiles,
                     onCreateFolder: _promptCreateFolder,
                     onClearSelection: _vm.clearSelection,
@@ -534,6 +537,149 @@ int _sumNodeItems(VaultFolderNode node) {
     total += _sumNodeItems(c);
   }
   return total;
+}
+
+class _EmptyBoxContent extends StatelessWidget {
+  const _EmptyBoxContent({
+    required this.isFolder,
+    required this.supportsPhotoLibrary,
+    required this.supportsCamera,
+    required this.onImportPhotos,
+    required this.onImportFromCamera,
+    required this.onImportFiles,
+    required this.onCreateFolder,
+  });
+
+  final bool isFolder;
+  final bool supportsPhotoLibrary;
+  final bool supportsCamera;
+  final VoidCallback onImportPhotos;
+  final VoidCallback onImportFromCamera;
+  final VoidCallback onImportFiles;
+  final VoidCallback onCreateFolder;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = AdaptiveGlassColors.of(context);
+    final isDesktop = !supportsPhotoLibrary && !supportsCamera;
+
+    return GlassEmptyState(
+      emblem: isFolder
+          ? GlassIcon.folder(size: 32, color: colors.labelPrimary)
+          : GlassIcon.photoLibrary(size: 32, color: colors.labelPrimary),
+      title: isFolder ? 'Empty Folder' : 'Empty Box',
+      subtitle: isDesktop ? 'Drag and drop files here' : null,
+      action: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 320),
+        child: GlassLayer(
+          role: GlassSurfaceRole.chrome,
+          useBackdropGroup: true,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (supportsPhotoLibrary) ...[
+                GlassButton(
+                  label: 'Photo Library',
+                  icon: GlassIcon.photoLibrary(size: 18, color: Colors.white),
+                  style: GlassButtonStyle.prominent,
+                  height: 48,
+                  width: double.infinity,
+                  shape: const LiquidRoundedSuperellipse(borderRadius: 24),
+                  onTap: onImportPhotos,
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: supportsCamera
+                      ? [
+                          Expanded(
+                            child: GlassButton(
+                              label: 'Camera',
+                              icon: GlassIcon.camera(
+                                size: 17,
+                                color: colors.labelPrimary,
+                              ),
+                              height: 44,
+                              shape: const LiquidRoundedSuperellipse(
+                                borderRadius: 22,
+                              ),
+                              onTap: onImportFromCamera,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: GlassButton(
+                              label: 'Files',
+                              icon: GlassIcon.document(
+                                size: 17,
+                                color: colors.labelPrimary,
+                              ),
+                              height: 44,
+                              shape: const LiquidRoundedSuperellipse(
+                                borderRadius: 22,
+                              ),
+                              onTap: onImportFiles,
+                            ),
+                          ),
+                        ]
+                      : [
+                          Expanded(
+                            child: GlassButton(
+                              label: 'Files',
+                              icon: GlassIcon.document(
+                                size: 17,
+                                color: colors.labelPrimary,
+                              ),
+                              height: 44,
+                              shape: const LiquidRoundedSuperellipse(
+                                borderRadius: 22,
+                              ),
+                              onTap: onImportFiles,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: GlassButton(
+                              label: 'New Folder',
+                              icon: GlassIcon.folder(
+                                size: 17,
+                                color: colors.labelPrimary,
+                              ),
+                              height: 44,
+                              shape: const LiquidRoundedSuperellipse(
+                                borderRadius: 22,
+                              ),
+                              onTap: onCreateFolder,
+                            ),
+                          ),
+                        ],
+                ),
+              ] else ...[
+                GlassButton(
+                  label: 'Files',
+                  icon: GlassIcon.document(size: 18, color: Colors.white),
+                  style: GlassButtonStyle.prominent,
+                  height: 48,
+                  width: double.infinity,
+                  shape: const LiquidRoundedSuperellipse(borderRadius: 24),
+                  onTap: onImportFiles,
+                ),
+                const SizedBox(height: 10),
+                GlassButton(
+                  label: 'New Folder',
+                  icon: GlassIcon.folder(size: 17, color: colors.labelPrimary),
+                  height: 44,
+                  width: double.infinity,
+                  shape: const LiquidRoundedSuperellipse(borderRadius: 22),
+                  onTap: onCreateFolder,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ManualReorderTile extends StatelessWidget {

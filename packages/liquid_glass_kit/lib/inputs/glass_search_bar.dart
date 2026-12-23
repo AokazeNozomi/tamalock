@@ -147,7 +147,14 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
                 cursorColor: GlassTheme.of(context).accentColor,
                 decoration: InputDecoration(
                   isDense: true,
+                  filled: false,
+                  fillColor: Colors.transparent,
                   border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  disabledBorder: InputBorder.none,
+                  errorBorder: InputBorder.none,
+                  focusedErrorBorder: InputBorder.none,
                   contentPadding: EdgeInsets.zero,
                   hintText: widget.placeholder,
                   hintStyle: TextStyle(

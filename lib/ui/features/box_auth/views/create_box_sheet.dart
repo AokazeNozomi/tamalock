@@ -125,28 +125,26 @@ class _CreateBoxFormViewState extends State<_CreateBoxFormView> {
               enabled: !s.isSubmitting,
               shape: _capsuleShape,
               height: 52,
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 18),
               textInputAction: TextInputAction.next,
             ),
             const SizedBox(height: 10),
             AutofillGroup(
-              child: GlassTextField(
+              child: GlassPasswordField(
                 controller: _passwordController,
                 placeholder: 'Password',
-                obscureText: true,
                 enabled: !s.isSubmitting,
                 shape: _capsuleShape,
                 height: 52,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 12,
-                ),
+                padding: _vm.biometry.isAvailable
+                    ? const EdgeInsets.fromLTRB(18, 0, 7, 0)
+                    : const EdgeInsets.fromLTRB(18, 0, 12, 0),
                 autofillHints: const [AutofillHints.newPassword],
                 textInputAction: TextInputAction.done,
                 onSubmitted: (_) => _submit(),
-                suffixIcon: _vm.biometry.isAvailable
+                extraTrailing: _vm.biometry.isAvailable
                     ? GlassIconButton(
-                        size: 36,
+                        size: 38,
                         semanticLabel: _vm.biometry.displayName,
                         surfaceStyle: GlassSurfaceStyle.solid,
                         tintColor: s.enableBiometric
@@ -164,11 +162,11 @@ class _CreateBoxFormViewState extends State<_CreateBoxFormView> {
                     : null,
               ),
             ),
-            const SizedBox(height: 10),
-            if (_vm.hasSyncedStorage)
+            if (_vm.hasSyncedStorage) ...[
+              const SizedBox(height: 10),
               GlassMenu(
                 menuWidth: 240,
-                menuBorderRadius: 26,
+                menuBorderRadius: 30,
                 useRootOverlay: true,
                 triggerBuilder: (_, toggle) => GlassButton.custom(
                   height: 48,
@@ -221,16 +219,8 @@ class _CreateBoxFormViewState extends State<_CreateBoxFormView> {
                     onTap: () => _vm.setStorageMode(StorageMode.local),
                   ),
                 ],
-              )
-            else
-              GlassPicker(
-                value: localDeviceLabel,
-                semanticLabel: 'Storage location: $localDeviceLabel',
-                icon: locationIcon,
-                height: 48,
-                shape: _capsuleShape,
-                surfaceStyle: GlassSurfaceStyle.solid,
               ),
+            ],
             if (s.errorMessage != null) ...[
               const SizedBox(height: 10),
               Text(

@@ -30,6 +30,8 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Tamalock uses the camera to capture photos and videos directly into your encrypted boxes without saving them to Photos.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Tamalock uses Face ID to unlock your encrypted boxes.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

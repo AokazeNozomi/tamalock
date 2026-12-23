@@ -197,6 +197,7 @@ abstract class VaultRepository extends ChangeNotifier {
   Future<List<StagedImportFile>> pickPhotosForImport({
     required bool deleteOriginals,
   });
+  Future<List<StagedImportFile>> captureFromCameraForImport();
   Future<List<StagedImportFile>> pickFilesForImport();
   Future<VaultItem> importStagedFile({
     required String boxId,

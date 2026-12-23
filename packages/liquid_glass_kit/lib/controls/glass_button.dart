@@ -236,6 +236,7 @@ class _GlassButtonState extends State<GlassButton> {
         surfaceStyle: effectiveSurfaceStyle,
         useOwnLayer: widget.useOwnLayer,
         grouped: widget.grouped,
+        prominentSheen: widget.style == GlassButtonStyle.prominent,
         child: interactiveContent,
       );
     }

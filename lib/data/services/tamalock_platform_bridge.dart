@@ -20,6 +20,7 @@ class PlatformVaultEnvironment {
     this.cloudSyncKind,
     this.supportsSyncedFolderConfig,
     this.supportsPhotoLibrary,
+    this.supportsCamera,
     this.supportsDeletePhotoOriginals,
     this.supportsFoldPostures,
     this.supportsScreenCaptureBlock,
@@ -36,6 +37,7 @@ class PlatformVaultEnvironment {
   final CloudSyncKind? cloudSyncKind;
   final bool? supportsSyncedFolderConfig;
   final bool? supportsPhotoLibrary;
+  final bool? supportsCamera;
   final bool? supportsDeletePhotoOriginals;
   final bool? supportsFoldPostures;
   final bool? supportsScreenCaptureBlock;
@@ -78,6 +80,7 @@ class PlatformVaultEnvironment {
       syncedFolderPath: resolvedSyncedPath,
       supportsSyncedFolderConfig: supportsSyncedFolderConfig ?? !isApple,
       supportsPhotoLibrary: supportsPhotoLibrary ?? (isIos || isAndroid),
+      supportsCamera: supportsCamera ?? (isIos || isAndroid),
       supportsDeletePhotoOriginals:
           supportsDeletePhotoOriginals ?? (isIos || isAndroid),
       supportsFoldPostures: supportsFoldPostures ?? (isIos || isAndroid),
@@ -169,6 +172,7 @@ class TamalockPlatformBridge {
           : null,
       supportsSyncedFolderConfig: map['supportsSyncedFolderConfig'] as bool?,
       supportsPhotoLibrary: map['supportsPhotoLibrary'] as bool?,
+      supportsCamera: map['supportsCamera'] as bool?,
       supportsDeletePhotoOriginals: map['supportsDeletePhotoOriginals'] as bool?,
       supportsFoldPostures: map['supportsFoldPostures'] as bool?,
       supportsScreenCaptureBlock: map['supportsScreenCaptureBlock'] as bool?,
@@ -418,6 +422,18 @@ class TamalockPlatformBridge {
         .cast<Map<dynamic, dynamic>>()
         .map(StagedImportFile.fromMap)
         .toList();
+  }
+
+  Future<List<StagedImportFile>> captureFromCamera() async {
+    try {
+      final list = await _channel.invokeListMethod<dynamic>('captureFromCamera');
+      return (list ?? const [])
+          .cast<Map<dynamic, dynamic>>()
+          .map(StagedImportFile.fromMap)
+          .toList();
+    } on MissingPluginException {
+      return const [];
+    }
   }
 
   Future<bool> deletePhotoAssets(List<String> assetIds) async {

@@ -14,6 +14,7 @@ export 'overlays/glass_context_menu.dart';
 export 'overlays/glass_dialog.dart';
 export 'overlays/glass_menu.dart';
 export 'overlays/glass_modal_sheet.dart';
+export 'overlays/glass_morph_overlay.dart' show GlassMorphContainer;
 export 'overlays/glass_popover.dart';
 export 'surfaces/glass_container.dart';
 export 'theme/glass_layer.dart';

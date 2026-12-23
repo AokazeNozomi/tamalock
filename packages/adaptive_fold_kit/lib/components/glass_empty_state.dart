@@ -12,6 +12,7 @@ class GlassEmptyState extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.emblemSize = 76,
+    this.action,
     this.linkActionLabel,
     this.onLinkAction,
   });
@@ -20,6 +21,7 @@ class GlassEmptyState extends StatelessWidget {
   final String title;
   final String? subtitle;
   final double emblemSize;
+  final Widget? action;
   final String? linkActionLabel;
   final VoidCallback? onLinkAction;
 
@@ -61,6 +63,10 @@ class GlassEmptyState extends StatelessWidget {
               color: colors.labelSecondary,
             ),
           ),
+        ],
+        if (action != null) ...[
+          const SizedBox(height: 22),
+          action!,
         ],
         if (linkActionLabel != null && onLinkAction != null) ...[
           const SizedBox(height: 14),

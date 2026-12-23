@@ -7,11 +7,14 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:tamalock/data/repositories/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
+import 'package:tamalock/data/services/apple_platform_bridge.dart';
 import 'package:tamalock/data/services/preferences_service.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
 import 'package:tamalock/domain/use_cases/move_and_organize_items_use_case.dart';
 import 'package:tamalock/theme/app_theme.dart';
+import 'package:tamalock/ui/features/box_auth/views/create_box_sheet.dart';
+import 'package:tamalock/ui/features/box_auth/views/unlock_box_sheet.dart';
 import 'package:tamalock/ui/features/box_browser/views/box_browser_view.dart';
 import 'package:tamalock/ui/features/box_browser/views/browser_item_cards.dart';
 
@@ -102,6 +105,35 @@ class _PreviewMockVaultRepository extends MockVaultRepository {
       _testPng;
 }
 
+class _TrackingMockVaultRepository extends MockVaultRepository {
+  _TrackingMockVaultRepository({required super.capabilities})
+    : super(seeded: false);
+
+  int pickPhotosCalls = 0;
+  int captureCameraCalls = 0;
+  int pickFilesCalls = 0;
+
+  @override
+  Future<List<StagedImportFile>> pickPhotosForImport({
+    bool deleteOriginals = false,
+  }) async {
+    pickPhotosCalls++;
+    return const [];
+  }
+
+  @override
+  Future<List<StagedImportFile>> captureFromCameraForImport() async {
+    captureCameraCalls++;
+    return const [];
+  }
+
+  @override
+  Future<List<StagedImportFile>> pickFilesForImport() async {
+    pickFilesCalls++;
+    return const [];
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -177,7 +209,7 @@ void main() {
   );
 
   testWidgets(
-    'Filter & Sort GlassPopover displays all 6 sort modes, filter pills, updates folder cover preview, and enables Manual drag-to-reorder',
+    'Filter & Sort GlassMenu renders section headers, all 6 sort modes, all 6 filter items, updates folder cover preview, and enables Manual drag-to-reorder',
     (tester) async {
       tester.view.physicalSize = const Size(1024, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -254,14 +286,34 @@ void main() {
       );
       expect(folderTile().folderPreviewItemIds.first, equals(newestItem.id));
 
-      // Open Filter & Sort GlassPopover
+      // Open Filter & Sort in-place GlassMenu
       await tester.tap(find.bySemanticsLabel('Filter & Sort'));
       await tester.pumpAndSettle();
 
-      expect(find.text('Sort'), findsOneWidget);
-      expect(find.text('Filter'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(GlassMenuSectionHeader),
+          matching: find.text('Sort'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(GlassMenuSectionHeader),
+          matching: find.text('Filter'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(GlassMenuDivider), findsOneWidget);
+
       for (final mode in BrowserSortMode.values) {
-        expect(find.text(mode.label), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(GlassMenuItem),
+            matching: find.text(mode.label),
+          ),
+          findsOneWidget,
+        );
       }
       for (final label in const [
         'All',
@@ -273,24 +325,34 @@ void main() {
       ]) {
         expect(
           find.descendant(
-            of: find.byType(Wrap),
+            of: find.byType(GlassMenuItem),
             matching: find.text(label),
           ),
           findsOneWidget,
         );
       }
 
-      // Selecting Oldest updates folder preview cover to oldestItem and closes popover
-      await tester.tap(find.text('Oldest'));
+      // Selecting Oldest updates folder preview cover to oldestItem and closes menu
+      await tester.tap(
+        find.descendant(
+          of: find.byType(GlassMenuItem),
+          matching: find.text('Oldest'),
+        ),
+      );
       await tester.pumpAndSettle();
-      expect(find.text('Sort'), findsNothing);
+      expect(find.byType(GlassMenuSectionHeader), findsNothing);
       expect(folderTile().folderPreviewItemIds.first, equals(oldestItem.id));
 
       // Selecting Manual enables LongPressDraggable + DragTarget
       expect(find.byType(LongPressDraggable<String>), findsNothing);
       await tester.tap(find.bySemanticsLabel('Filter & Sort'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Manual'));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(GlassMenuItem),
+          matching: find.text('Manual'),
+        ),
+      );
       await tester.pumpAndSettle();
 
       expect(find.byType(LongPressDraggable<String>), findsOneWidget);
@@ -304,6 +366,413 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Move to Front'), findsOneWidget);
       expect(find.text('Select'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'showCreateBoxSheet uses GlassPasswordField with 38x38 Face ID button and hides local-only storage picker',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final localRepo = MockVaultRepository(
+        seeded: false,
+        capabilities: const VaultCapabilities(
+          biometryKind: BiometryKind.faceID,
+          isICloudAvailable: false,
+          cloudSyncKind: CloudSyncKind.none,
+        ),
+      );
+      await localRepo.initialize();
+
+      await tester.pumpWidget(
+        wrapApp(
+          Builder(
+            builder: (context) => Center(
+              child: TextButton(
+                onPressed: () => showCreateBoxSheet(
+                  context: context,
+                  vaultRepository: localRepo,
+                ),
+                child: const Text('Open Create'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open Create'));
+      await tester.pumpAndSettle();
+
+      // Local-only storage picker pill ('On This iPad' / GlassPicker) is omitted
+      expect(find.byType(GlassPicker), findsNothing);
+      expect(find.text('On This iPad'), findsNothing);
+
+      // Password field starts obscured and toggles via 'Show password'
+      TextField passwordField() => tester.widget<TextField>(
+        find.descendant(
+          of: find.byType(GlassPasswordField),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(passwordField().obscureText, isTrue);
+      await tester.tap(find.bySemanticsLabel('Show password'));
+      await tester.pumpAndSettle();
+      expect(passwordField().obscureText, isFalse);
+
+      // Face ID button is an exact 38x38 circle (zero vertical squishing)
+      final faceIdFinder = find.ancestor(
+        of: find.bySemanticsLabel('Face ID'),
+        matching: find.byType(GlassIconButton),
+      );
+      expect(tester.getSize(faceIdFinder), equals(const Size(38, 38)));
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'showCreateBoxSheet shows storage picker menu when hasSyncedStorage is true',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final syncedRepo = MockVaultRepository(
+        seeded: false,
+        capabilities: const VaultCapabilities(
+          biometryKind: BiometryKind.faceID,
+          isICloudAvailable: true,
+          cloudSyncKind: CloudSyncKind.icloud,
+        ),
+      );
+      await syncedRepo.initialize();
+
+      await tester.pumpWidget(
+        wrapApp(
+          Builder(
+            builder: (context) => Center(
+              child: TextButton(
+                onPressed: () => showCreateBoxSheet(
+                  context: context,
+                  vaultRepository: syncedRepo,
+                ),
+                child: const Text('Open Create Synced'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open Create Synced'));
+      await tester.pumpAndSettle();
+
+      final menuFinder = find.byType(GlassMenu);
+      expect(menuFinder, findsOneWidget);
+      expect(tester.widget<GlassMenu>(menuFinder).menuBorderRadius, equals(30));
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'showUnlockBoxSheet uses GlassPasswordField toggle and exact 38x38 Face ID button',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = MockVaultRepository(
+        seeded: false,
+        capabilities: const VaultCapabilities(
+          biometryKind: BiometryKind.faceID,
+          isICloudAvailable: true,
+          cloudSyncKind: CloudSyncKind.icloud,
+        ),
+      );
+      await repo.initialize();
+      final box = await repo.createBox(
+        name: 'Locked Vault',
+        unlockPolicy: UnlockPolicy.biometricOrPassword,
+        password: 'pw',
+      );
+      await repo.lockBox(box.id);
+      final locked = repo.boxes.singleWhere((b) => b.id == box.id);
+
+      await tester.pumpWidget(
+        wrapApp(
+          Builder(
+            builder: (context) => Center(
+              child: TextButton(
+                onPressed: () => showUnlockBoxSheet(
+                  context: context,
+                  vaultRepository: repo,
+                  box: locked,
+                ),
+                child: const Text('Open Unlock'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open Unlock'));
+      await tester.pumpAndSettle();
+
+      TextField passwordField() => tester.widget<TextField>(
+        find.descendant(
+          of: find.byType(GlassPasswordField),
+          matching: find.byType(TextField),
+        ),
+      );
+      expect(passwordField().obscureText, isTrue);
+      await tester.tap(find.bySemanticsLabel('Show password'));
+      await tester.pumpAndSettle();
+      expect(passwordField().obscureText, isFalse);
+
+      final faceIdFinder = find.ancestor(
+        of: find.bySemanticsLabel('Face ID'),
+        matching: find.byType(GlassIconButton),
+      );
+      expect(tester.getSize(faceIdFinder), equals(const Size(38, 38)));
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.iOS),
+  );
+
+  testWidgets(
+    'Grouped action pill unmounts background glass while Filter & Sort menu is open, morphs from pill rect, and restores glass on dismiss',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = MockVaultRepository(seeded: true);
+      await repo.initialize();
+      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      await prefs.load();
+
+      await tester.pumpWidget(
+        wrapApp(
+          BoxBrowserView(
+            vaultRepository: repo,
+            preferencesRepository: prefs,
+            batchImportUseCase: BatchImportUseCase(vaultRepository: repo),
+            moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+              vaultRepository: repo,
+            ),
+            boxId: 'box-manga',
+            onOpenItem: (_, _) {},
+            onOpenBoxSettings: () {},
+            onLockBox: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final pillGlassFinder = find.byKey(
+        const ValueKey('browser-action-pill-glass'),
+      );
+      expect(pillGlassFinder, findsOneWidget);
+      final pillRect = tester.getRect(pillGlassFinder);
+
+      await tester.tap(find.bySemanticsLabel('Filter & Sort'));
+      await tester.pumpAndSettle();
+
+      // Background GlassContainer is unmounted while open (zero ghost glass)
+      expect(pillGlassFinder, findsNothing);
+
+      // Menu platter anchors directly over the pill's right edge and top - 4
+      final platterFinder = find.ancestor(
+        of: find.byType(GlassMenuSectionHeader).first,
+        matching: find.byType(LiquidGlass),
+      );
+      expect(platterFinder, findsOneWidget);
+      final platterRect = tester.getRect(platterFinder);
+      expect(platterRect.right, closeTo(pillRect.right, 1.0));
+      expect(platterRect.top, closeTo(pillRect.top - 4.0, 1.0));
+
+      // Dismiss by tapping outside the menu platter
+      await tester.tapAt(const Offset(20, 400));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(GlassMenuSectionHeader), findsNothing);
+      expect(pillGlassFinder, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Empty Box with Photo Library and Camera shows Photo Library, Camera, and Files buttons plus Camera in import menu',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = _TrackingMockVaultRepository(
+        capabilities: const VaultCapabilities(
+          biometryKind: BiometryKind.faceID,
+          isICloudAvailable: true,
+          supportsPhotoLibrary: true,
+          supportsCamera: true,
+        ),
+      );
+      await repo.initialize();
+      final box = await repo.createBox(
+        name: 'Empty Mobile',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      await prefs.load();
+
+      await tester.pumpWidget(
+        wrapApp(
+          BoxBrowserView(
+            vaultRepository: repo,
+            preferencesRepository: prefs,
+            batchImportUseCase: BatchImportUseCase(vaultRepository: repo),
+            moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+              vaultRepository: repo,
+            ),
+            boxId: box.id,
+            onOpenItem: (_, _) {},
+            onOpenBoxSettings: () {},
+            onLockBox: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Empty Box'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(GlassEmptyState),
+          matching: find.text('Photo Library'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(GlassEmptyState),
+          matching: find.text('Camera'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(GlassEmptyState),
+          matching: find.text('Files'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(GlassEmptyState),
+          matching: find.text('Photo Library'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.pickPhotosCalls, equals(1));
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(GlassEmptyState),
+          matching: find.text('Camera'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.captureCameraCalls, equals(1));
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(GlassEmptyState),
+          matching: find.text('Files'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(repo.pickFilesCalls, equals(1));
+
+      // Top-right import menu also lists Camera
+      await tester.tap(find.bySemanticsLabel('Import or New Folder'));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(GlassMenuItem),
+          matching: find.text('Camera'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Empty Box on desktop shows Files and New Folder without Photo Library or Camera',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = _TrackingMockVaultRepository(
+        capabilities: const VaultCapabilities(
+          biometryKind: BiometryKind.none,
+          isICloudAvailable: false,
+          supportsPhotoLibrary: false,
+          supportsCamera: false,
+        ),
+      );
+      await repo.initialize();
+      final box = await repo.createBox(
+        name: 'Empty Desktop',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      await prefs.load();
+
+      await tester.pumpWidget(
+        wrapApp(
+          BoxBrowserView(
+            vaultRepository: repo,
+            preferencesRepository: prefs,
+            batchImportUseCase: BatchImportUseCase(vaultRepository: repo),
+            moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+              vaultRepository: repo,
+            ),
+            boxId: box.id,
+            onOpenItem: (_, _) {},
+            onOpenBoxSettings: () {},
+            onLockBox: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Empty Box'), findsOneWidget);
+      expect(find.text('Drag and drop files here'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(GlassEmptyState),
+          matching: find.text('Files'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(GlassEmptyState),
+          matching: find.text('New Folder'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Photo Library'), findsNothing);
+      expect(find.text('Camera'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

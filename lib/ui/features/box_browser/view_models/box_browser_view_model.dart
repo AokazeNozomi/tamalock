@@ -479,6 +479,11 @@ class BoxBrowserViewModel extends ChangeNotifier {
     return importStagedFiles(staged);
   }
 
+  Future<ImportResult?> importFromCamera() async {
+    final staged = await vaultRepository.captureFromCameraForImport();
+    return importStagedFiles(staged);
+  }
+
   Future<ImportResult?> importStagedFiles(List<StagedImportFile> staged) async {
     if (staged.isEmpty) return null;
     final res = await batchImportUseCase.importFiles(

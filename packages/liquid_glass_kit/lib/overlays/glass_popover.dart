@@ -54,6 +54,7 @@ class GlassPopover extends StatefulWidget {
     this.barrierDismissible = true,
     this.semanticLabel,
     this.controller,
+    this.inPlaceMorph = false,
     this.morphSpeed = MorphSpeed.normal,
     this.useRootOverlay = true,
   }) : assert(
@@ -105,6 +106,10 @@ class GlassPopover extends StatefulWidget {
 
   /// Optional programmatic controller.
   final GlassPopoverController? controller;
+
+  /// When `true`, expands the popover directly over the originating button's
+  /// corner instead of detaching by a gap.
+  final bool inPlaceMorph;
 
   /// Spring frequency profile for open/close morphs.
   final MorphSpeed morphSpeed;
@@ -214,6 +219,7 @@ class _GlassPopoverState extends State<GlassPopover>
       alignment: widget.alignment,
       autoAdjustToScreen: widget.autoAdjustToScreen,
       gap: 8.0,
+      inPlace: widget.inPlaceMorph,
     );
 
     _morph.setDisableAnimations(GlassTheme.reduceMotionOf(context));
@@ -268,6 +274,7 @@ class _GlassPopoverState extends State<GlassPopover>
         alignment: widget.alignment,
         autoAdjustToScreen: widget.autoAdjustToScreen,
         gap: 8.0,
+        inPlace: widget.inPlaceMorph,
       );
       if ((nextRect.height - _targetRect.height).abs() <= 0.5 &&
           (nextRect.top - _targetRect.top).abs() <= 0.5 &&
@@ -306,6 +313,7 @@ class _GlassPopoverState extends State<GlassPopover>
       targetBorderRadius: widget.popoverBorderRadius,
       onDismiss: widget.barrierDismissible ? _close : () {},
       showDismissBarrier: widget.barrierDismissible,
+      inPlace: widget.inPlaceMorph,
       semanticLabel: widget.semanticLabel,
       fitContentHeight: widget.popoverHeight == null,
       contentMaxHeight: widget.popoverHeight == null ? _maxContentHeight : null,
@@ -328,23 +336,25 @@ class _GlassPopoverState extends State<GlassPopover>
           );
 
     if (_overlayEntry != null) {
-      final finalDx = _targetRect.center.dx - _triggerRect.center.dx;
-      final finalDy = _targetRect.center.dy - _triggerRect.center.dy;
-      final state = _morph.computeState(finalDx: finalDx, finalDy: finalDy);
-      final showInline = !_isOpen && _morph.hasHandedOff;
-      trigger = Transform.translate(
-        offset: Offset(state.triggerPushDx, state.triggerPushDy),
-        child: Transform.scale(
-          scale: state.triggerImpactScale,
-          child: Visibility(
-            visible: showInline,
-            maintainSize: true,
-            maintainAnimation: true,
-            maintainState: true,
-            child: trigger,
-          ),
-        ),
-      );
+      if (widget.inPlaceMorph) {
+        // Unmount the inline LiquidGlass trigger completely so its SDF shape
+        // is unregistered from the ancestor LiquidGlassLayer while open.
+        trigger = SizedBox.fromSize(size: _triggerRect.size);
+      } else {
+        final finalDx = _targetRect.center.dx - _triggerRect.center.dx;
+        final finalDy = _targetRect.center.dy - _triggerRect.center.dy;
+        final state = _morph.computeState(finalDx: finalDx, finalDy: finalDy);
+        final showInline = !_isOpen && _morph.hasHandedOff;
+        trigger = showInline
+            ? Transform.translate(
+                offset: Offset(state.triggerPushDx, state.triggerPushDy),
+                child: Transform.scale(
+                  scale: state.triggerImpactScale,
+                  child: trigger,
+                ),
+              )
+            : SizedBox.fromSize(size: _triggerRect.size);
+      }
     }
 
     return KeyedSubtree(key: _triggerKey, child: trigger);

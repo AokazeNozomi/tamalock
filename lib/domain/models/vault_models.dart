@@ -133,6 +133,7 @@ class VaultCapabilities {
     this.syncedFolderPath,
     this.supportsSyncedFolderConfig = false,
     this.supportsPhotoLibrary = true,
+    this.supportsCamera = false,
     this.supportsDeletePhotoOriginals = true,
     this.supportsFoldPostures = true,
     this.supportsScreenCaptureBlock = false,
@@ -148,6 +149,7 @@ class VaultCapabilities {
   final String? syncedFolderPath;
   final bool supportsSyncedFolderConfig;
   final bool supportsPhotoLibrary;
+  final bool supportsCamera;
   final bool supportsDeletePhotoOriginals;
   final bool supportsFoldPostures;
   final bool supportsScreenCaptureBlock;

@@ -315,7 +315,7 @@ class _SaveToTamalockContentState extends State<_SaveToTamalockContent> {
         const SizedBox(height: 14),
         GlassMenu(
           menuWidth: 260,
-          menuBorderRadius: 24,
+          menuBorderRadius: 30,
           useRootOverlay: true,
           triggerBuilder: (_, toggle) => GlassButton.custom(
             height: 48,
@@ -381,20 +381,22 @@ class _SaveToTamalockContentState extends State<_SaveToTamalockContent> {
         ),
         const SizedBox(height: 10),
         if (!selected.isUnlocked) ...[
-          GlassTextField(
+          GlassPasswordField(
             controller: _passwordController,
             placeholder: 'Password',
-            obscureText: true,
             enabled: !_isUnlocking,
             shape: _capsuleShape,
             height: 52,
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+            padding: (selected.unlockPolicy.usesBiometric &&
+                    biometry.isAvailable)
+                ? const EdgeInsets.fromLTRB(18, 0, 7, 0)
+                : const EdgeInsets.fromLTRB(18, 0, 12, 0),
             textInputAction: TextInputAction.done,
             onSubmitted: (_) => _unlockWithPassword(),
-            suffixIcon: (selected.unlockPolicy.usesBiometric &&
+            extraTrailing: (selected.unlockPolicy.usesBiometric &&
                     biometry.isAvailable)
                 ? GlassIconButton(
-                    size: 36,
+                    size: 38,
                     semanticLabel: biometry.displayName,
                     surfaceStyle: GlassSurfaceStyle.solid,
                     icon: AppTheme.biometryIcon(

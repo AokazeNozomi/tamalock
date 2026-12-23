@@ -82,7 +82,7 @@ class VaultSidebar extends StatelessWidget {
                     const Spacer(),
                     GlassMenu(
                       menuWidth: 214,
-                      menuBorderRadius: 26,
+                      menuBorderRadius: 30,
                       useRootOverlay: true,
                       triggerBuilder: (_, toggle) => GlassIconButton(
                         size: 40,
@@ -344,7 +344,7 @@ class _SidebarBoxRow extends StatelessWidget {
                   ),
                 GlassMenu(
                   menuWidth: 196,
-                  menuBorderRadius: 24,
+                  menuBorderRadius: 30,
                   useRootOverlay: true,
                   triggerBuilder: (_, toggle) => Semantics(
                     button: true,

@@ -17,6 +17,8 @@ class MockVaultRepository extends VaultRepository {
            const VaultCapabilities(
              biometryKind: BiometryKind.faceID,
              isICloudAvailable: true,
+             supportsPhotoLibrary: true,
+             supportsCamera: true,
            ) {
     if (seeded) _seedDemoVault();
   }
@@ -785,6 +787,9 @@ class MockVaultRepository extends VaultRepository {
       height: 3024,
     ),
   ];
+
+  @override
+  Future<List<StagedImportFile>> captureFromCameraForImport() async => const [];
 
   @override
   Future<List<StagedImportFile>> pickFilesForImport() async => [

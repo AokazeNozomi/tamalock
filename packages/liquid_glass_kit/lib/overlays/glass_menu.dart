@@ -10,14 +10,19 @@ import 'glass_morph_overlay.dart';
 export 'glass_morph_overlay.dart' show GlassMenuAlignment;
 
 /// Inherited hook allowing [GlassMenuItem] to dismiss its enclosing [GlassMenu]
-/// automatically on tap while also functioning standalone inside popovers.
+/// automatically on tap and align leading checkmark/icon columns cleanly,
+/// while also functioning standalone inside popovers.
 class _GlassMenuScope extends InheritedWidget {
   const _GlassMenuScope({
     required this.onItemActivated,
+    required this.hasSelectionColumn,
+    required this.hasIconColumn,
     required super.child,
   });
 
   final VoidCallback onItemActivated;
+  final bool hasSelectionColumn;
+  final bool hasIconColumn;
 
   static _GlassMenuScope? maybeOf(BuildContext context) {
     return context.dependOnInheritedWidgetOfExactType<_GlassMenuScope>();
@@ -25,7 +30,9 @@ class _GlassMenuScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(_GlassMenuScope oldWidget) =>
-      onItemActivated != oldWidget.onItemActivated;
+      onItemActivated != oldWidget.onItemActivated ||
+      hasSelectionColumn != oldWidget.hasSelectionColumn ||
+      hasIconColumn != oldWidget.hasIconColumn;
 }
 
 /// Programmatic controller for opening, closing, or toggling a [GlassMenu].
@@ -57,9 +64,9 @@ class GlassMenuController extends ChangeNotifier {
 class GlassMenuDivider extends StatelessWidget {
   const GlassMenuDivider({
     super.key,
-    this.height = 10,
-    this.indent = 12,
-    this.endIndent = 12,
+    this.height = 12,
+    this.indent = 14,
+    this.endIndent = 14,
   });
 
   final double height;
@@ -75,7 +82,58 @@ class GlassMenuDivider extends StatelessWidget {
         child: Container(
           height: 0.5,
           margin: EdgeInsets.only(left: indent, right: endIndent),
-          color: isDark ? const Color(0x26FFFFFF) : const Color(0x16000000),
+          color: isDark ? const Color(0x1EFFFFFF) : const Color(0x14000000),
+        ),
+      ),
+    );
+  }
+}
+
+/// Quiet translucent section header rendered inside [GlassMenu] matching
+/// Apple's native iOS 27.2 `UIMenu` header anatomy.
+class GlassMenuSectionHeader extends StatelessWidget {
+  const GlassMenuSectionHeader({
+    super.key,
+    required this.title,
+    this.height = 28,
+    this.indentForSelectionColumn = true,
+  });
+
+  /// Section title label.
+  final String title;
+
+  /// Row height in logical pixels.
+  final double height;
+
+  /// Aligns the title with menu item titles when a leading selection column is
+  /// present.
+  final bool indentForSelectionColumn;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return SizedBox(
+      height: height,
+      child: Padding(
+        padding: EdgeInsets.only(
+          left: indentForSelectionColumn ? 34 : 16,
+          right: 14,
+          top: 6,
+          bottom: 2,
+        ),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              letterSpacing: -0.1,
+              color: isDark ? const Color(0x8CFFFFFF) : const Color(0x78000000),
+            ),
+          ),
         ),
       ),
     );
@@ -95,7 +153,7 @@ class GlassMenuItem extends StatefulWidget {
     this.enabled = true,
     this.onTap,
     this.height = 42,
-    this.borderRadius = 18,
+    this.borderRadius = 21,
   });
 
   /// Primary row label.
@@ -104,10 +162,11 @@ class GlassMenuItem extends StatefulWidget {
   /// Optional leading icon widget.
   final Widget? icon;
 
-  /// Optional trailing accessory (checkmark, chevron, shortcut glyph).
+  /// Optional trailing accessory (chevron, shortcut glyph).
   final Widget? trailing;
 
-  /// Marks the item as active/selected with subtle highlight and checkmark.
+  /// Marks the item as active/selected with a leading checkmark inside
+  /// [GlassMenu] or a trailing checkmark when used standalone.
   final bool isSelected;
 
   /// Styles the row in system destructive red.
@@ -147,27 +206,29 @@ class _GlassMenuItemState extends State<GlassMenuItem> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final theme = GlassTheme.of(context);
+    final menuScope = _GlassMenuScope.maybeOf(context);
     const destructiveColor = Color(0xFFFF453A);
     final baseFg = widget.isDestructive
         ? destructiveColor
         : (isDark ? const Color(0xFFF5F5F7) : const Color(0xFF14161B));
     final fg = widget.enabled ? baseFg : baseFg.withValues(alpha: 0.42);
     final highlightColor = (_pressed && _interactive)
-        ? (isDark ? const Color(0x28FFFFFF) : const Color(0x18000000))
+        ? (isDark ? const Color(0x26FFFFFF) : const Color(0x16000000))
         : (_hovered && _interactive)
-            ? (isDark ? const Color(0x18FFFFFF) : const Color(0x0F000000))
-            : (widget.isSelected
-                ? (isDark ? const Color(0x16FFFFFF) : const Color(0x0C000000))
-                : Colors.transparent);
+            ? (isDark ? const Color(0x16FFFFFF) : const Color(0x0D000000))
+            : Colors.transparent;
 
-    final effectiveTrailing = widget.trailing ??
-        (widget.isSelected
-            ? Icon(
-                Icons.check_rounded,
-                size: 16,
-                color: widget.isDestructive ? destructiveColor : theme.accentColor,
-              )
-            : null);
+    final effectiveTrailing = menuScope != null
+        ? widget.trailing
+        : (widget.trailing ??
+            (widget.isSelected
+                ? Icon(
+                    Icons.check_rounded,
+                    size: 16,
+                    color:
+                        widget.isDestructive ? destructiveColor : theme.accentColor,
+                  )
+                : null));
 
     return MouseRegion(
       cursor: _interactive ? SystemMouseCursors.click : MouseCursor.defer,
@@ -194,7 +255,10 @@ class _GlassMenuItemState extends State<GlassMenuItem> {
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 90),
             constraints: BoxConstraints(minHeight: widget.height),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: EdgeInsets.symmetric(
+              horizontal: menuScope != null ? 8 : 12,
+              vertical: 8,
+            ),
             decoration: ShapeDecoration(
               shape: RoundedSuperellipseBorder(
                 borderRadius: BorderRadius.all(
@@ -205,6 +269,23 @@ class _GlassMenuItemState extends State<GlassMenuItem> {
             ),
             child: Row(
               children: [
+                if (menuScope != null && menuScope.hasSelectionColumn) ...[
+                  SizedBox(
+                    width: 20,
+                    child: widget.isSelected
+                        ? Center(
+                            child: Icon(
+                              Icons.check_rounded,
+                              size: 15,
+                              color: widget.isDestructive
+                                  ? destructiveColor
+                                  : fg,
+                            ),
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 if (widget.icon != null) ...[
                   SizedBox(
                     width: 22,
@@ -216,6 +297,8 @@ class _GlassMenuItemState extends State<GlassMenuItem> {
                     ),
                   ),
                   const SizedBox(width: 10),
+                ] else if (menuScope != null && menuScope.hasIconColumn) ...[
+                  const SizedBox(width: 32),
                 ],
                 Expanded(
                   child: Text(
@@ -223,10 +306,9 @@ class _GlassMenuItemState extends State<GlassMenuItem> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 14.5,
-                      fontWeight:
-                          widget.isSelected ? FontWeight.w600 : FontWeight.w500,
-                      letterSpacing: -0.15,
+                      fontSize: 15.5,
+                      fontWeight: FontWeight.w400,
+                      letterSpacing: -0.2,
                       color: fg,
                     ),
                   ),
@@ -256,13 +338,17 @@ class GlassMenu extends StatefulWidget {
     this.autoAdjustToScreen = true,
     this.menuWidth = 220,
     this.menuHeight,
-    this.menuBorderRadius = 26,
-    this.itemBorderRadius = 18,
-    this.menuPadding = const EdgeInsets.all(12),
+    this.menuBorderRadius = 30,
+    this.itemBorderRadius = 21,
+    this.menuPadding = const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
     this.onClose,
     this.controller,
     this.showDismissBarrier = true,
     this.morphFromZero = false,
+    this.inPlaceMorph = true,
+    this.morphSourceKey,
+    this.onOverlayActiveChanged,
+    this.morphPlaceholderBuilder,
     this.morphSpeed = MorphSpeed.normal,
     this.useRootOverlay = true,
     this.semanticLabel,
@@ -315,6 +401,22 @@ class GlassMenu extends StatefulWidget {
   /// When `true`, morphs outward from a tiny droplet instead of trigger ghost.
   final bool morphFromZero;
 
+  /// When `true`, expands the menu directly over the originating button's
+  /// corner (matching Apple's native iOS 27.2 `UIMenu`).
+  final bool inPlaceMorph;
+
+  /// Optional key for an enclosing container (such as a grouped pill) used as
+  /// the morph origin instead of the trigger button itself.
+  final GlobalKey? morphSourceKey;
+
+  /// Called when the menu overlay becomes active (`true` on insert) and
+  /// inactive (`false` on removal).
+  final ValueChanged<bool>? onOverlayActiveChanged;
+
+  /// Optional builder for the start-of-morph placeholder widget cross-dissolved
+  /// inside the morphing surface when [inPlaceMorph] is `true`.
+  final WidgetBuilder? morphPlaceholderBuilder;
+
   /// Spring frequency profile for open/close morphs.
   final MorphSpeed morphSpeed;
 
@@ -341,8 +443,11 @@ class _GlassMenuState extends State<GlassMenu>
 
   OverlayEntry? _overlayEntry;
   bool _isOpen = false;
+  bool _reportedOverlayActive = false;
+  bool _disposed = false;
   Rect _triggerRect = Rect.zero;
   Rect _targetRect = Rect.zero;
+  Widget? _capturedTriggerIcon;
 
   @override
   void initState() {
@@ -370,6 +475,7 @@ class _GlassMenuState extends State<GlassMenu>
 
   @override
   void dispose() {
+    _disposed = true;
     widget.controller?._detach(this);
     _removeOverlay();
     _morph.removeListener(_onMorphTick);
@@ -393,7 +499,9 @@ class _GlassMenuState extends State<GlassMenu>
     }
     var rowsHeight = 0.0;
     for (final item in widget.items) {
-      if (item is GlassMenuDivider) {
+      if (item is GlassMenuSectionHeader) {
+        rowsHeight += item.height;
+      } else if (item is GlassMenuDivider) {
         rowsHeight += item.height;
       } else if (item is GlassMenuItem) {
         rowsHeight += item.height;
@@ -414,7 +522,11 @@ class _GlassMenuState extends State<GlassMenu>
   }
 
   void _open() {
-    final box = _triggerKey.currentContext?.findRenderObject() as RenderBox?;
+    final sourceBox =
+        widget.morphSourceKey?.currentContext?.findRenderObject() as RenderBox?;
+    final box = (sourceBox != null && sourceBox.hasSize)
+        ? sourceBox
+        : _triggerKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.hasSize) return;
     final overlay = Overlay.of(context, rootOverlay: widget.useRootOverlay);
     final overlayBox = overlay.context.findRenderObject() as RenderBox?;
@@ -423,7 +535,10 @@ class _GlassMenuState extends State<GlassMenu>
     final topLeft = box.localToGlobal(Offset.zero, ancestor: overlayBox);
     _triggerRect = topLeft & box.size;
 
-    final screenPadding = MediaQuery.paddingOf(context) + const EdgeInsets.all(12);
+    final screenPadding = MediaQuery.paddingOf(context) +
+        (widget.inPlaceMorph
+            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 6)
+            : const EdgeInsets.all(12));
     final viewportSize = overlayBox.size;
     final maxH = math.max(80.0, viewportSize.height - screenPadding.vertical);
     final estH = _estimateMenuHeight(maxH);
@@ -436,14 +551,20 @@ class _GlassMenuState extends State<GlassMenu>
       screenPadding: screenPadding,
       alignment: widget.menuAlignment,
       autoAdjustToScreen: widget.autoAdjustToScreen,
+      gap: 10.0,
+      inPlace: widget.inPlaceMorph,
     );
 
     _morph.setDisableAnimations(GlassTheme.reduceMotionOf(context));
     _isOpen = true;
 
-    _removeOverlay();
+    _removeOverlay(notify: false);
     _overlayEntry = OverlayEntry(builder: _buildOverlay);
     overlay.insert(_overlayEntry!);
+    if (!_reportedOverlayActive) {
+      _reportedOverlayActive = true;
+      widget.onOverlayActiveChanged?.call(true);
+    }
 
     _morph.open();
     if (mounted) setState(() {});
@@ -461,14 +582,29 @@ class _GlassMenuState extends State<GlassMenu>
     if (mounted) setState(() {});
   }
 
-  void _removeOverlay() {
+  void _removeOverlay({bool notify = true}) {
+    final hadOverlay = _overlayEntry != null;
     _overlayEntry?.remove();
     _overlayEntry = null;
+    if (hadOverlay && notify && _reportedOverlayActive) {
+      _reportedOverlayActive = false;
+      if (mounted && !_disposed) {
+        widget.onOverlayActiveChanged?.call(false);
+      }
+    }
   }
 
   Widget _buildOverlay(BuildContext overlayContext) {
+    final hasSelectionColumn = widget.items.any(
+      (item) => item is GlassMenuItem && item.isSelected,
+    );
+    final hasIconColumn = widget.items.any(
+      (item) => item is GlassMenuItem && item.icon != null,
+    );
     final menuContent = _GlassMenuScope(
       onItemActivated: _close,
+      hasSelectionColumn: hasSelectionColumn,
+      hasIconColumn: hasIconColumn,
       child: SingleChildScrollView(
         padding: widget.menuPadding,
         child: Column(
@@ -487,14 +623,22 @@ class _GlassMenuState extends State<GlassMenu>
       onDismiss: _close,
       showDismissBarrier: widget.showDismissBarrier,
       morphFromZero: widget.morphFromZero,
+      inPlace: widget.inPlaceMorph,
+      triggerIcon: _capturedTriggerIcon,
+      triggerPlaceholder: widget.morphPlaceholderBuilder?.call(overlayContext),
       semanticLabel: widget.menuSemanticLabel ?? widget.semanticLabel,
       child: menuContent,
     );
   }
 
+  static Widget? _extractTriggerIcon(Widget? widget) {
+    if (widget is GlassIconButton) return widget.icon;
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
-    Widget trigger = widget.triggerBuilder != null
+    final Widget rawTrigger = widget.triggerBuilder != null
         ? widget.triggerBuilder!(context, _toggle)
         : Semantics(
             button: true,
@@ -505,25 +649,35 @@ class _GlassMenuState extends State<GlassMenu>
               child: widget.trigger,
             ),
           );
+    _capturedTriggerIcon = _extractTriggerIcon(rawTrigger);
+
+    Widget trigger = rawTrigger;
 
     if (_overlayEntry != null && !widget.morphFromZero) {
-      final finalDx = _targetRect.center.dx - _triggerRect.center.dx;
-      final finalDy = _targetRect.center.dy - _triggerRect.center.dy;
-      final state = _morph.computeState(finalDx: finalDx, finalDy: finalDy);
-      final showInline = !_isOpen && _morph.hasHandedOff;
-      trigger = Transform.translate(
-        offset: Offset(state.triggerPushDx, state.triggerPushDy),
-        child: Transform.scale(
-          scale: state.triggerImpactScale,
-          child: Visibility(
-            visible: showInline,
-            maintainSize: true,
-            maintainAnimation: true,
-            maintainState: true,
+      if (widget.inPlaceMorph) {
+        if (widget.morphSourceKey == null) {
+          // Unmount the inline GlassIconButton completely while the morph
+          // overlay owns this orb; Opacity(0) / Visibility(maintainSize) does
+          // NOT unregister LiquidGlass.grouped shapes from the ancestor
+          // LiquidGlassLayer, which would leave a ghost button circle behind
+          // the open menu.
+          trigger = SizedBox.fromSize(size: _triggerRect.size);
+        }
+      } else {
+        // Detached menu originating from inside a shared pill group (Safari
+        // Page Menu style): keep the icon intact inside the pill while the
+        // menu pulls cleanly out below with tactile recoil on close.
+        final finalDx = _targetRect.center.dx - _triggerRect.center.dx;
+        final finalDy = _targetRect.center.dy - _triggerRect.center.dy;
+        final state = _morph.computeState(finalDx: finalDx, finalDy: finalDy);
+        trigger = Transform.translate(
+          offset: Offset(state.triggerPushDx, state.triggerPushDy),
+          child: Transform.scale(
+            scale: state.triggerImpactScale,
             child: trigger,
           ),
-        ),
-      );
+        );
+      }
     }
 
     return KeyedSubtree(key: _triggerKey, child: trigger);
@@ -540,7 +694,7 @@ class GlassPullDownButton extends StatelessWidget {
     this.icon,
     this.label,
     this.menuWidth = 220,
-    this.menuBorderRadius = 26,
+    this.menuBorderRadius = 30,
     this.menuAlignment = GlassMenuAlignment.none,
     this.semanticLabel,
     this.buttonSize = 44,

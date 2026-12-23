@@ -35,6 +35,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
     private var _comicVault: VaultManager?
     private let workQueue = DispatchQueue(label: "com.aokazenozomi.tamalock.platform", qos: .userInitiated)
     private var activePhotoDelegate: PHPickerBridgeDelegate?
+    private var activeCameraDelegate: CameraPickerBridgeDelegate?
     private var activeDocDelegate: DocumentBridgeDelegate?
     private var methodChannel: FlutterMethodChannel?
     private var pdfSessions: [String: PDFDocument] = [:]
@@ -257,6 +258,9 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
             let deleteOriginals = (args["deleteOriginals"] as? Bool) ?? false
             handlePickPhotos(deleteOriginals: deleteOriginals, result: result)
 
+        case "captureFromCamera":
+            handleCaptureFromCamera(result: result)
+
         case "deletePhotoAssets":
             let assetIds = (args["assetIds"] as? [String]) ?? []
             handleDeletePhotoAssets(assetIds: assetIds, result: result)
@@ -471,11 +475,16 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
             defaults.set(deviceId, forKey: devKey)
         }
 
+        let supportsCamera: Bool = Thread.isMainThread
+            ? UIImagePickerController.isSourceTypeAvailable(.camera)
+            : DispatchQueue.main.sync { UIImagePickerController.isSourceTypeAvailable(.camera) }
+
         var env: [String: Any] = [
             "biometryKind": biometricStore.availableBiometry().rawValue,
             "isICloudAvailable": icloudRoot != nil,
             "localBoxesPath": localRoot.path,
-            "deviceId": deviceId
+            "deviceId": deviceId,
+            "supportsCamera": supportsCamera
         ]
         if let icloudRoot {
             env["icloudBoxesPath"] = icloudRoot.path
@@ -786,6 +795,109 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
             PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in present() }
         } else {
             present()
+        }
+    }
+
+    private func handleCaptureFromCamera(result: @escaping FlutterResult) {
+        DispatchQueue.main.async {
+            guard UIImagePickerController.isSourceTypeAvailable(.camera),
+                  let presenter = Self.topViewController() else {
+                result([])
+                return
+            }
+            let delegate = CameraPickerBridgeDelegate { [weak self] info in
+                self?.activeCameraDelegate = nil
+                guard let self, let info else {
+                    result([])
+                    return
+                }
+                self.stageCapturedCameraMedia(info, result: result)
+            }
+            self.activeCameraDelegate = delegate
+            let picker = UIImagePickerController()
+            picker.sourceType = .camera
+            picker.mediaTypes = UIImagePickerController.availableMediaTypes(for: .camera)
+                ?? [UTType.image.identifier]
+            picker.allowsEditing = false
+            picker.delegate = delegate
+            presenter.present(picker, animated: true)
+        }
+    }
+
+    private func stageCapturedCameraMedia(
+        _ info: [UIImagePickerController.InfoKey: Any],
+        result: @escaping FlutterResult
+    ) {
+        workQueue.async {
+            let stageDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("tamalock_stage_\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(
+                at: stageDir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            var stageRv = URLResourceValues()
+            stageRv.isExcludedFromBackup = true
+            var mutableStageDir = stageDir
+            try? mutableStageDir.setResourceValues(stageRv)
+
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.dateFormat = "yyyyMMdd_HHmmss"
+            let stamp = formatter.string(from: Date())
+
+            do {
+                let copyURL: URL
+                let name: String
+                let isVideo: Bool
+                let mime: String
+
+                if let mediaURL = info[.mediaURL] as? URL {
+                    let vals = try? mediaURL.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+                    guard vals?.isSymbolicLink != true, vals?.isRegularFile == true else {
+                        try? FileManager.default.removeItem(at: stageDir)
+                        DispatchQueue.main.async { result([]) }
+                        return
+                    }
+                    let ext = mediaURL.pathExtension.isEmpty ? "mov" : mediaURL.pathExtension.lowercased()
+                    copyURL = stageDir.appendingPathComponent("\(UUID().uuidString).\(ext)")
+                    try FileManager.default.copyItem(at: mediaURL, to: copyURL)
+                    try? FileManager.default.removeItem(at: mediaURL)
+                    name = "Capture_\(stamp).\(ext)"
+                    isVideo = true
+                    let utType = UTType(filenameExtension: ext) ?? .movie
+                    mime = utType.preferredMIMEType ?? "video/quicktime"
+                } else if let image = info[.originalImage] as? UIImage,
+                          let jpegData = image.jpegData(compressionQuality: 0.92) {
+                    copyURL = stageDir.appendingPathComponent("\(UUID().uuidString).jpg")
+                    try jpegData.write(to: copyURL, options: [.atomic, .completeFileProtection])
+                    name = "Capture_\(stamp).jpg"
+                    isVideo = false
+                    mime = "image/jpeg"
+                } else {
+                    try? FileManager.default.removeItem(at: stageDir)
+                    DispatchQueue.main.async { result([]) }
+                    return
+                }
+
+                BundlePaths.applyFileProtection(to: copyURL)
+                let meta = MediaMetadataExtractor.extract(url: copyURL, isVideo: isVideo)
+                var entry: [String: Any] = [
+                    "path": copyURL.path,
+                    "name": name,
+                    "kind": isVideo ? "video" : "photo",
+                    "mimeType": mime,
+                    "deleteAfterImport": true
+                ]
+                if let w = meta.width { entry["width"] = w }
+                if let h = meta.height { entry["height"] = h }
+                if let d = meta.duration { entry["durationSeconds"] = d }
+                if let t = meta.thumbnail { entry["thumbnailBytes"] = FlutterStandardTypedData(bytes: t) }
+                DispatchQueue.main.async { result([entry]) }
+            } catch {
+                try? FileManager.default.removeItem(at: stageDir)
+                DispatchQueue.main.async { result([]) }
+            }
         }
     }
 
@@ -1504,6 +1616,24 @@ private final class PHPickerBridgeDelegate: NSObject, PHPickerViewControllerDele
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true) { self.completion(results) }
+    }
+}
+
+private final class CameraPickerBridgeDelegate: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    private let completion: ([UIImagePickerController.InfoKey: Any]?) -> Void
+    init(completion: @escaping ([UIImagePickerController.InfoKey: Any]?) -> Void) {
+        self.completion = completion
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true) { self.completion(nil) }
+    }
+
+    func imagePickerController(
+        _ picker: UIImagePickerController,
+        didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+    ) {
+        picker.dismiss(animated: true) { self.completion(info) }
     }
 }
 
