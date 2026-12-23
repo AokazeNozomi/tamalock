@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="./assets/icon/app_icon_1024.png" alt="Tamalock" width="128" />
+  <img src="./docs/images/hero-banner.jpg" alt="Tamalock" width="800" />
 </p>
-
-<h1 align="center">Tamalock</h1>
 
 <p align="center">
   <a href="https://github.com/AokazeNozomi/tamalock/actions/workflows/ci.yml"><img src="https://github.com/AokazeNozomi/tamalock/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -10,52 +8,45 @@
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-6366f1" alt="License: MITNC-1.0" /></a>
 </p>
 
-**Tamalock** is an offline-first, post-quantum encrypted media vault for photos, videos, lossless audio, and comics or manga. It runs natively across **iOS**, **iPadOS**, **macOS**, **Android**, **Windows**, and **Linux** using portable `.tamalock` vault bundles.
+**Tamalock** is a private, offline-first vault for your photos, videos, lossless music, and comics or manga. It runs natively across **iPhone**, **iPad**, **Mac**, **Android**, **Windows**, and **Linux** with no account, cloud lock-in, or tracking.
 
-## Features
+## Current Features
 
-- Hybrid post-quantum encryption keeps filenames, thumbnails, folders, and metadata strictly encrypted at rest.
-- Hardware-backed biometric unlock supports Face ID, Touch ID, Android Keystore, Windows Hello, and Linux fingerprint readers.
-- Zero-plaintext media streaming plays encrypted videos and lossless audio directly from memory with instant seeking.
-- Audio and video playback includes synchronized lyrics, dual-track captions, and timestamped clip bookmarks.
-- Built-in comic and manga reader handles CBZ, CBR, CB7, PDF, and adaptive double-page spreads.
-- Adaptive Liquid Glass interface supports full light and dark modes plus foldable tabletop and book postures.
-- Portable vault bundles sync conflict-free over iCloud Drive, Syncthing, Nextcloud, or any synced folder.
-- Deep OS integration brings encrypted vaults to Apple Files, Finder, Android Documents, and native share sheets.
-- Automatic privacy protection locks vaults on sleep, screen lock, or device fold and wipes keys from memory.
-- Cross-language cryptographic test vectors guarantee identical vault behavior across Dart, Swift, and Kotlin.
+- Post-quantum encryption protects every file, folder name, thumbnail, and reading bookmark at rest.
+- Unlock vaults instantly with a password, Face ID, Touch ID, Windows Hello, or fingerprint.
+- Stream encrypted videos and lossless audio directly from memory with zero unencrypted temporary files.
+- Follow synchronized lyrics, dual-language subtitles, and saved clip bookmarks in the built-in media players.
+- Read CBZ, CBR, CB7, and PDF comics or manga with double-page spreads and right-to-left mode.
+- Sync portable vaults cleanly over iCloud Drive, Syncthing, Nextcloud, or any synced folder.
+- Open and save vaulted items directly from Apple Files, Finder, Android Files, and your Share menu.
+- Clean Liquid Glass interface in light and dark mode that adapts to phones, tablets, desktops, and foldables.
+- Automatically locks your vaults when you fold your device, lock your screen, or sleep your computer.
 
-With more features on the way! Check out the [issue tracker](../../issues) to see what's planned or requested.
+With more features on the way! Check out the [issue tracker](../../issues) to see what's been requested.
 
 ## Getting Started
 
-Clone the repository and run Tamalock with Flutter (`3.50.3+`):
+Prebuilt beta releases will be posted on [GitHub Releases](../../releases). To run Tamalock locally from source:
 
 ```bash
-git clone https://github.com/AokazeNozomi/tamalock.git
-cd tamalock
+git clone https://github.com/AokazeNozomi/tamalock.git && cd tamalock
 flutter pub get && flutter run
 ```
 
-See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for the cryptographic specification and [docs/DESIGN_SYSTEM.md](./docs/DESIGN_SYSTEM.md) for the Liquid Glass design system.
+## Preview
+
+<p align="center">
+  <img src="./docs/images/preview.jpg" alt="Tamalock preview" />
+</p>
 
 ## Support
 
 - Bug reports and feature requests can be submitted via [GitHub Issues](../../issues).
-- Security vulnerabilities should be reported privately per [SECURITY.md](./SECURITY.md).
-
-## Contributing
-
-Contributions are welcome! To verify changes locally across the workspace:
-
-```bash
-flutter analyze && flutter test
-swift test --package-path ios/Packages/TamalockCore
-```
+- Security details live in [Architecture & Security](./docs/ARCHITECTURE.md) and [SECURITY.md](./SECURITY.md).
 
 ## Credits
 
-- Manga reader spread concepts are inspired by [Aidoku](https://github.com/Aidoku/Aidoku) (clean-room Flutter implementation; no GPL code copied).
+- Manga reader spread concepts are inspired by [Aidoku](https://github.com/Aidoku/Aidoku).
 
 ## License
 
