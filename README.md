@@ -3,7 +3,9 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/AokazeNozomi/tamalock/actions/workflows/release.yml"><img src="https://github.com/AokazeNozomi/tamalock/actions/workflows/release.yml/badge.svg" alt="Release" /></a>
   <a href="https://github.com/AokazeNozomi/tamalock/actions/workflows/ci.yml"><img src="https://github.com/AokazeNozomi/tamalock/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/AokazeNozomi/tamalock/releases"><img src="https://img.shields.io/github/v/release/AokazeNozomi/tamalock?color=6366f1" alt="Latest Release" /></a>
   <img src="https://img.shields.io/badge/platforms-iOS%20%7C%20iPadOS%20%7C%20macOS%20%7C%20Android%20%7C%20Windows%20%7C%20Linux-0a84ff" alt="Platforms" />
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MITNC--1.0-6366f1" alt="License: MITNC-1.0" /></a>
 </p>
@@ -26,7 +28,7 @@ With more features on the way! Check out the [issue tracker](../../issues) to se
 
 ## Getting Started
 
-Prebuilt beta releases will be posted on [GitHub Releases](../../releases). To run Tamalock locally from source:
+Download the latest build for your platform from [GitHub Releases](../../releases), or run locally from source:
 
 ```bash
 git clone https://github.com/AokazeNozomi/tamalock.git && cd tamalock
