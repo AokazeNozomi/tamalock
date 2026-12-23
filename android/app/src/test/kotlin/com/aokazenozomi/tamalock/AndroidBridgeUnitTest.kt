@@ -1,0 +1,1013 @@
+package com.aokazenozomi.tamalock
+
+import android.os.OperationCanceledException
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Before
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.file.Files
+import java.util.Base64
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+class AndroidBridgeUnitTest {
+
+    @Before
+    fun setUp() {
+        AndroidSessionKeyHolder.resetForTesting()
+        ShareReceiverActivity.registerLiveDelivery(null)
+        ShareReceiverActivity.drainPendingSharedFiles()
+    }
+
+    @After
+    fun tearDown() {
+        AndroidSessionKeyHolder.resetForTesting()
+        ShareReceiverActivity.registerLiveDelivery(null)
+        ShareReceiverActivity.drainPendingSharedFiles()
+    }
+
+    // -------------------------------------------------------------------------
+    // AndroidSessionKeyHolder tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun sessionKeyHolder_unlockCopyLockAndLockAll() {
+        val boxA = "11111111-1111-4111-8111-111111111111"
+        val boxB = "22222222-2222-4222-8222-222222222222"
+        val keyA = ByteArray(32) { (it + 1).toByte() }
+        val keyB = ByteArray(32) { (it + 41).toByte() }
+
+        AndroidSessionKeyHolder.unlock(boxA.uppercase(), "Manga Vault", keyA)
+        AndroidSessionKeyHolder.unlock(boxB, "Audio Vault", keyB)
+
+        // Mutating caller buffers must not corrupt stored session keys.
+        keyA.fill(0)
+        keyB.fill(0)
+
+        assertTrue(AndroidSessionKeyHolder.isUnlocked(boxA))
+        assertTrue(AndroidSessionKeyHolder.isUnlocked(boxB.uppercase()))
+        assertEquals(listOf(boxA, boxB), AndroidSessionKeyHolder.listUnlockedBoxIds())
+        assertEquals("Manga Vault", AndroidSessionKeyHolder.getBoxName(boxA))
+
+        val copyA = AndroidSessionKeyHolder.copyMasterKey(boxA)
+        assertNotNull(copyA)
+        assertArrayEquals(ByteArray(32) { (it + 1).toByte() }, copyA)
+
+        // Mutating returned defensive copy must not mutate internal key.
+        copyA!!.fill(99)
+        val copyA2 = AndroidSessionKeyHolder.copyMasterKey(boxA)
+        assertArrayEquals(ByteArray(32) { (it + 1).toByte() }, copyA2)
+
+        // Lock single box removes only that box.
+        AndroidSessionKeyHolder.lock(boxA.uppercase())
+        assertFalse(AndroidSessionKeyHolder.isUnlocked(boxA))
+        assertNull(AndroidSessionKeyHolder.copyMasterKey(boxA))
+        assertTrue(AndroidSessionKeyHolder.isUnlocked(boxB))
+        assertEquals(listOf(boxB), AndroidSessionKeyHolder.listUnlockedBoxIds())
+
+        // Lock all clears remaining boxes.
+        AndroidSessionKeyHolder.lockAll()
+        assertFalse(AndroidSessionKeyHolder.isUnlocked(boxB))
+        assertNull(AndroidSessionKeyHolder.copyMasterKey(boxB))
+        assertTrue(AndroidSessionKeyHolder.listUnlockedBoxIds().isEmpty())
+    }
+
+    @Test
+    fun sessionKeyHolder_zeroizesStoredReferenceOnLock() {
+        val boxId = "33333333-3333-4333-8333-333333333333"
+        val original = ByteArray(32) { 0x5A.toByte() }
+        AndroidSessionKeyHolder.unlock(boxId, "Secrets", original)
+
+        // Inspect internal map reference via reflection to prove in-place zeroization.
+        val field = AndroidSessionKeyHolder::class.java.getDeclaredField("masterKeysByBoxId")
+        field.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val internalMap = field.get(AndroidSessionKeyHolder) as Map<String, ByteArray>
+        val storedRef = internalMap[boxId]
+        assertNotNull(storedRef)
+        assertTrue(storedRef!!.all { it == 0x5A.toByte() })
+
+        AndroidSessionKeyHolder.lock(boxId)
+        assertTrue("Stored key bytes must be zeroized in-place on lock()", storedRef.all { it == 0.toByte() })
+    }
+
+    @Test
+    fun sessionKeyHolder_zeroizesAllReferencesOnLockAll() {
+        val box1 = "44444444-4444-4444-8444-444444444444"
+        val box2 = "55555555-5555-4555-8555-555555555555"
+        AndroidSessionKeyHolder.unlock(box1, "One", ByteArray(32) { 0x11 })
+        AndroidSessionKeyHolder.unlock(box2, "Two", ByteArray(32) { 0x22 })
+
+        val field = AndroidSessionKeyHolder::class.java.getDeclaredField("masterKeysByBoxId")
+        field.isAccessible = true
+        @Suppress("UNCHECKED_CAST")
+        val internalMap = field.get(AndroidSessionKeyHolder) as Map<String, ByteArray>
+        val ref1 = internalMap[box1]!!
+        val ref2 = internalMap[box2]!!
+
+        AndroidSessionKeyHolder.lockAll()
+        assertTrue(ref1.all { it == 0.toByte() })
+        assertTrue(ref2.all { it == 0.toByte() })
+        assertTrue(AndroidSessionKeyHolder.listUnlockedBoxIds().isEmpty())
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun sessionKeyHolder_rejectsWrongKeySize() {
+        AndroidSessionKeyHolder.unlock(
+            "66666666-6666-4666-8666-666666666666",
+            "Bad",
+            ByteArray(16),
+        )
+    }
+
+    @Test
+    fun sessionKeyHolder_syncDomainsUpdatesCatalogAndPreservesUnlocked() {
+        val box1 = "77777777-7777-4777-8777-777777777777"
+        val box2 = "88888888-8888-4888-8888-888888888888"
+        AndroidSessionKeyHolder.unlock(box1, "Active Box", ByteArray(32) { 7 })
+
+        AndroidSessionKeyHolder.syncDomains(
+            listOf(AndroidSessionKeyHolder.BoxMetadata(box2, "Locked Box")),
+        )
+        val knownIds = AndroidSessionKeyHolder.listKnownBoxes().map { it.id }
+        assertTrue(knownIds.contains(box2))
+        assertTrue(knownIds.contains(box1))
+    }
+
+    // -------------------------------------------------------------------------
+    // MediaMetadataHelper classification, MIME, filename & URI validation tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun mediaMetadataHelper_classifiesKindsAccurately() {
+        assertEquals("photo", MediaMetadataHelper.classifyKind("image/jpeg", "IMG_001.JPG"))
+        assertEquals("photo", MediaMetadataHelper.classifyKind("application/octet-stream", "sunset.heic"))
+        assertEquals("photo", MediaMetadataHelper.classifyKind(null, "scan.webp"))
+
+        assertEquals("video", MediaMetadataHelper.classifyKind("video/mp4", "clip.mp4"))
+        assertEquals("video", MediaMetadataHelper.classifyKind("application/octet-stream", "movie.mkv"))
+
+        assertEquals("audio", MediaMetadataHelper.classifyKind("audio/flac", "track01.flac"))
+        assertEquals("audio", MediaMetadataHelper.classifyKind(null, "voice.m4a"))
+        assertEquals("audio", MediaMetadataHelper.classifyKind(null, "podcast.opus"))
+
+        assertEquals("comic", MediaMetadataHelper.classifyKind("application/pdf", "volume1.pdf"))
+        assertEquals("comic", MediaMetadataHelper.classifyKind("application/zip", "chapter01.cbz"))
+        assertEquals("comic", MediaMetadataHelper.classifyKind("application/octet-stream", "issue02.cbr"))
+        assertEquals("comic", MediaMetadataHelper.classifyKind(null, "archive03.cb7"))
+
+        assertEquals("file", MediaMetadataHelper.classifyKind("text/plain", "notes.txt"))
+        assertEquals("file", MediaMetadataHelper.classifyKind("application/zip", "backup.zip"))
+        assertEquals("file", MediaMetadataHelper.classifyKind(null, "unknown.xyz"))
+    }
+
+    @Test
+    fun mediaMetadataHelper_infersMimeTypesWithGenericFallback() {
+        assertEquals("image/heic", MediaMetadataHelper.inferMimeType("photo.HEIC", "application/octet-stream"))
+        assertEquals("video/x-matroska", MediaMetadataHelper.inferMimeType("episode.mkv", "*/*"))
+        assertEquals("audio/flac", MediaMetadataHelper.inferMimeType("lossless.flac", null))
+        assertEquals("application/pdf", MediaMetadataHelper.inferMimeType("book.pdf", ""))
+        assertEquals("image/png", MediaMetadataHelper.inferMimeType("noext", "image/png"))
+        assertEquals("application/octet-stream", MediaMetadataHelper.inferMimeType("mystery.zzz", null))
+    }
+
+    @Test
+    fun mediaMetadataHelper_sanitizesPathTraversalAndIllegalChars() {
+        assertEquals("passwd", MediaMetadataHelper.sanitizeFileName("../../etc/passwd"))
+        assertEquals("secret.pdf", MediaMetadataHelper.sanitizeFileName("..\\..\\Windows\\secret.pdf"))
+        assertEquals("photo_2026_01_.jpg", MediaMetadataHelper.sanitizeFileName("photo:2026*01?.jpg"))
+        assertEquals("clean.txt", MediaMetadataHelper.sanitizeFileName("cl\u0000e\nan.txt"))
+        assertEquals("item.bin", MediaMetadataHelper.sanitizeFileName("..."))
+        assertEquals("item.bin", MediaMetadataHelper.sanitizeFileName("   "))
+        assertEquals("item.bin", MediaMetadataHelper.sanitizeFileName(null))
+        assertEquals("normal_file.cbz", MediaMetadataHelper.sanitizeFileName("normal_file.cbz"))
+    }
+
+    @Test
+    fun mediaMetadataHelper_truncatesLongFilenamesPreservingExtension() {
+        val longName = "a".repeat(250) + ".cbz"
+        val sanitized = MediaMetadataHelper.sanitizeFileName(longName)
+        assertTrue(sanitized.length <= 180)
+        assertTrue(sanitized.endsWith(".cbz"))
+    }
+
+    @Test
+    fun mediaMetadataHelper_computesBoundedThumbnailDimensions() {
+        assertEquals(480 to 270, MediaMetadataHelper.computeBoundedThumbnailSize(1920, 1080, 480))
+        assertEquals(360 to 480, MediaMetadataHelper.computeBoundedThumbnailSize(1500, 2000, 480))
+        assertEquals(320 to 240, MediaMetadataHelper.computeBoundedThumbnailSize(320, 240, 480))
+        assertEquals(0 to 0, MediaMetadataHelper.computeBoundedThumbnailSize(0, 100, 480))
+    }
+
+    @Test
+    fun mediaMetadataHelper_rejectsUnsafeAndOwnAuthorityUris() {
+        val pkg = "com.aokazenozomi.tamalock"
+
+        // Valid external content:// providers
+        assertTrue(
+            MediaMetadataHelper.isSafeExternalContentUri(
+                pkg,
+                "content",
+                "com.android.providers.downloads.documents",
+            ),
+        )
+        assertTrue(MediaMetadataHelper.isSafeExternalContentUri(pkg, "content", "media"))
+        assertTrue(
+            MediaMetadataHelper.isSafeExternalContentUri(
+                pkg,
+                "content",
+                "com.aokazenozomi.tamalock_other.provider",
+            ),
+        )
+
+        // Reject file:// and non-content schemes
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "file", ""))
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "file", null))
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "android.resource", pkg))
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "http", "example.com"))
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, null, "media"))
+
+        // Reject missing/blank authority
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "content", null))
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "content", ""))
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "content", "   "))
+
+        // Reject Tamalock's own package & sub-authorities (case-insensitive & userinfo bypass)
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "content", pkg))
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "content", "$pkg.fileprovider"))
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "content", "$pkg.documents"))
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "content", "COM.AOKAZENOZOMI.TAMALOCK.FILEPROVIDER"))
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "content", "attacker@$pkg.fileprovider"))
+        assertFalse(MediaMetadataHelper.isSafeExternalContentUri(pkg, "content", "$pkg:8080"))
+    }
+
+    // -------------------------------------------------------------------------
+    // BiometricKeyBridge & ShareReceiverActivity helpers
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun biometricKeyBridge_sha256HexIsDeterministicAnd64Chars() {
+        val hash1 = BiometricKeyBridge.sha256Hex("tamalock.pq.v2.box-1")
+        val hash2 = BiometricKeyBridge.sha256Hex("tamalock.pq.v2.box-1")
+        assertEquals(64, hash1.length)
+        assertEquals(hash1, hash2)
+        assertTrue(hash1.all { it in '0'..'9' || it in 'a'..'f' })
+    }
+
+    @Test
+    fun biometricKeyBridge_wrappedSeedV2RoundTripAndV1Compat() {
+        val baseAlias = "tamalock.pq.seed.abcdef0123456789"
+        val alias = "$baseAlias.staging1"
+        val iv = ByteArray(12) { (it + 1).toByte() }
+        val ct = ByteArray(96 + 16) { (it * 3).toByte() }
+
+        val encodedV2 = BiometricKeyBridge.encodeWrappedSeedV2(alias, iv, ct)
+        val parsedV2 = BiometricKeyBridge.decodeWrappedSeed(encodedV2, baseAlias)
+        assertEquals(BiometricKeyBridge.FORMAT_VERSION_V2, parsedV2.version)
+        assertEquals(alias, parsedV2.alias)
+        assertArrayEquals(iv, parsedV2.iv)
+        assertArrayEquals(ct, parsedV2.ciphertext)
+        assertEquals("$alias:v2", String(BiometricKeyBridge.aadForV2(alias), Charsets.UTF_8))
+
+        // Exact baseAlias match is also valid.
+        val encodedBase = BiometricKeyBridge.encodeWrappedSeedV2(baseAlias, iv, ct)
+        val parsedBase = BiometricKeyBridge.decodeWrappedSeed(encodedBase, baseAlias)
+        assertEquals(baseAlias, parsedBase.alias)
+
+        // Different box's alias or prefix-without-dot spoofing MUST be rejected.
+        try {
+            BiometricKeyBridge.decodeWrappedSeed(encodedV2, "tamalock.pq.seed.otherbox")
+            fail("Expected IllegalStateException when v2 alias belongs to a different box")
+        } catch (_: IllegalStateException) {
+            // Expected
+        }
+        val spoofedPrefix = BiometricKeyBridge.encodeWrappedSeedV2("${baseAlias}extra", iv, ct)
+        try {
+            BiometricKeyBridge.decodeWrappedSeed(spoofedPrefix, baseAlias)
+            fail("Expected IllegalStateException when v2 alias shares prefix without '.' separator")
+        } catch (_: IllegalStateException) {
+            // Expected
+        }
+
+        // v1 backward compatibility
+        val encodedV1 = ByteArray(2 + iv.size + ct.size)
+        encodedV1[0] = BiometricKeyBridge.FORMAT_VERSION_V1
+        encodedV1[1] = iv.size.toByte()
+        System.arraycopy(iv, 0, encodedV1, 2, iv.size)
+        System.arraycopy(ct, 0, encodedV1, 2 + iv.size, ct.size)
+
+        val fallbackAlias = "tamalock.pq.seed.legacy"
+        val parsedV1 = BiometricKeyBridge.decodeWrappedSeed(encodedV1, fallbackAlias)
+        assertEquals(BiometricKeyBridge.FORMAT_VERSION_V1, parsedV1.version)
+        assertEquals(fallbackAlias, parsedV1.alias)
+        assertArrayEquals(iv, parsedV1.iv)
+        assertArrayEquals(ct, parsedV1.ciphertext)
+    }
+
+    @Test
+    fun shareReceiverActivity_queuesPendingFilesForColdStartAndDeliversLive() {
+        val batch1 = listOf(mapOf("path" to "/tmp/a.jpg", "name" to "a.jpg", "kind" to "photo"))
+        ShareReceiverActivity.enqueueOrDeliver(batch1)
+
+        val drained = ShareReceiverActivity.drainPendingSharedFiles()
+        assertEquals(1, drained.size)
+        assertEquals("a.jpg", drained[0]["name"])
+        assertTrue(ShareReceiverActivity.drainPendingSharedFiles().isEmpty())
+
+        val delivered = ArrayList<List<Map<String, Any?>>>()
+        ShareReceiverActivity.registerLiveDelivery { delivered.add(it) }
+        val batch2 = listOf(mapOf("path" to "/tmp/b.pdf", "name" to "b.pdf", "kind" to "comic"))
+        ShareReceiverActivity.enqueueOrDeliver(batch2)
+        assertEquals(1, delivered.size)
+        assertEquals("b.pdf", delivered[0][0]["name"])
+    }
+
+    @Test
+    fun shareReceiverActivity_coldStartProtectedUntilTakePendingAndAtomicLiveBind() {
+        val stagingRoot = Files.createTempDirectory("lb_share_coldstart_").toFile()
+        val batchDir = File(stagingRoot, "batch-cold").apply { mkdirs() }
+        val stagedFile = File(batchDir, "shared.jpg").apply { writeText("img") }
+        try {
+            val coldBatch = listOf(
+                mapOf(
+                    "path" to stagedFile.absolutePath,
+                    "name" to "shared.jpg",
+                    "kind" to "photo",
+                ),
+            )
+            ShareReceiverActivity.enqueueOrDeliver(coldBatch)
+
+            // Before Dart invokes takePendingSharedFiles, pendingSharedFiles stays populated
+            // and its staging directory is protected from startup cleanupStaleShareDirs().
+            val protectedBeforeDrain = ShareReceiverActivity.protectedStagingDirPaths()
+            assertTrue(
+                "Cold-start staging directory must be protected until takePendingSharedFiles drains it",
+                protectedBeforeDrain.contains(batchDir.canonicalPath),
+            )
+
+            // Atomically drain pending files and register live delivery for subsequent warm shares.
+            val liveBatches = ArrayList<List<Map<String, Any?>>>()
+            val drained = ShareReceiverActivity.drainPendingAndRegisterLiveDelivery { files ->
+                liveBatches.add(files)
+            }
+            assertEquals(1, drained.size)
+            assertEquals("shared.jpg", drained[0]["name"])
+            assertTrue("Cold-start batch must not be double-delivered to live callback", liveBatches.isEmpty())
+            assertTrue(ShareReceiverActivity.drainPendingSharedFiles().isEmpty())
+            assertFalse(ShareReceiverActivity.protectedStagingDirPaths().contains(batchDir.canonicalPath))
+
+            // Subsequent warm share delivers immediately via the registered live callback.
+            val warmBatch = listOf(
+                mapOf("path" to "/tmp/warm.pdf", "name" to "warm.pdf", "kind" to "comic"),
+            )
+            ShareReceiverActivity.enqueueOrDeliver(warmBatch)
+            assertEquals(1, liveBatches.size)
+            assertEquals("warm.pdf", liveBatches[0][0]["name"])
+            assertTrue(ShareReceiverActivity.drainPendingSharedFiles().isEmpty())
+
+            // After detach clears live delivery, new shares queue back into pendingSharedFiles.
+            ShareReceiverActivity.registerLiveDelivery(null)
+            ShareReceiverActivity.enqueueOrDeliver(coldBatch)
+            assertTrue(ShareReceiverActivity.protectedStagingDirPaths().contains(batchDir.canonicalPath))
+        } finally {
+            AndroidPlatformBridge.deleteRecursivelyNoFollow(stagingRoot)
+        }
+    }
+
+    @Test
+    fun mediaPlaybackService_clearCachedArtworkBytesZeroizesInPlace() {
+        val raw = ByteArray(64) { 0x42.toByte() }
+        val replaceMethod = MediaPlaybackService.Companion::class.java
+            .getDeclaredMethod("replaceCachedArtworkBytes", ByteArray::class.java)
+        replaceMethod.isAccessible = true
+        replaceMethod.invoke(MediaPlaybackService.Companion, raw)
+
+        val field = MediaPlaybackService::class.java.getDeclaredField("cachedArtworkBytes")
+        field.isAccessible = true
+        val storedRef = field.get(null) as? ByteArray
+        assertNotNull(storedRef)
+        assertTrue(storedRef!!.all { it == 0x42.toByte() })
+
+        MediaPlaybackService.clearCachedArtworkBytes()
+        assertTrue("Cached artwork bytes must be zeroized in-place", storedRef.all { it == 0.toByte() })
+        assertNull(field.get(null))
+    }
+
+    // -------------------------------------------------------------------------
+    // TamalockDocumentsProvider golden vector crypto & CRDT replay parity tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun documentsProvider_hkdfSha512MatchesGoldenVectors() {
+        val vectors = loadGoldenVectors()
+        val hkdf = vectors.getJSONObject("hkdfSha512Subkeys")
+        val masterKey = hexToBytes(hkdf.getString("masterKeyHex"))
+        val itemUuid = hkdf.getString("itemUuid")
+        val subUuid = hkdf.getString("subUuid")
+        val deviceId = hkdf.getString("deviceId")
+
+        assertEquals(
+            hkdf.getString("itemKeyHex"),
+            bytesToHex(
+                TamalockDocumentsProvider.hkdfSha512(
+                    masterKey,
+                    "tamalock.v2.item:$itemUuid".toByteArray(Charsets.UTF_8),
+                    32,
+                ),
+            ),
+        )
+        assertEquals(
+            hkdf.getString("itemNoncePrefixHex"),
+            bytesToHex(
+                TamalockDocumentsProvider.hkdfSha512(
+                    masterKey,
+                    "tamalock.v2.item-nonce:$itemUuid".toByteArray(Charsets.UTF_8),
+                    4,
+                ),
+            ),
+        )
+        assertEquals(
+            hkdf.getString("thumbKeyHex"),
+            bytesToHex(
+                TamalockDocumentsProvider.hkdfSha512(
+                    masterKey,
+                    "tamalock.v2.thumb:$itemUuid".toByteArray(Charsets.UTF_8),
+                    32,
+                ),
+            ),
+        )
+        assertEquals(
+            hkdf.getString("subKeyHex"),
+            bytesToHex(
+                TamalockDocumentsProvider.hkdfSha512(
+                    masterKey,
+                    "tamalock.v2.sub:$subUuid".toByteArray(Charsets.UTF_8),
+                    32,
+                ),
+            ),
+        )
+        assertEquals(
+            hkdf.getString("metaKeyHex"),
+            bytesToHex(
+                TamalockDocumentsProvider.hkdfSha512(
+                    masterKey,
+                    "tamalock.v2.meta:$deviceId".toByteArray(Charsets.UTF_8),
+                    32,
+                ),
+            ),
+        )
+        assertEquals(
+            hkdf.getString("headerKeyHex"),
+            bytesToHex(
+                TamalockDocumentsProvider.hkdfSha512(
+                    masterKey,
+                    "tamalock.v2.header".toByteArray(Charsets.UTF_8),
+                    32,
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun documentsProvider_tml2ChunkDecryptionMatchesGoldenVectorAndRejectsTampering() {
+        val vectors = loadGoldenVectors()
+        val chunked = vectors.getJSONObject("chunkedCipherV2")
+        val masterKey = hexToBytes(chunked.getString("masterKeyHex"))
+        val itemUuid = chunked.getString("itemUuid")
+        val expectedPlaintext = Base64.getDecoder().decode(chunked.getString("plaintextB64"))
+        val encrypted = Base64.getDecoder().decode(chunked.getString("encryptedB64"))
+
+        // 1. Valid TML2 stream decrypts to exact golden plaintext
+        val out = ByteArrayOutputStream()
+        TamalockDocumentsProvider.decryptTml2Stream(
+            input = ByteArrayInputStream(encrypted),
+            fileLen = encrypted.size.toLong(),
+            expectedItemUuid = itemUuid,
+            masterKey = masterKey,
+            output = out,
+        )
+        assertArrayEquals(expectedPlaintext, out.toByteArray())
+
+        // 2. Flipping a single ciphertext byte MUST throw AEADBadTagException
+        val tampered = encrypted.copyOf()
+        tampered[tampered.size - 1] = (tampered[tampered.size - 1].toInt() xor 0x01).toByte()
+        try {
+            TamalockDocumentsProvider.decryptTml2Stream(
+                input = ByteArrayInputStream(tampered),
+                fileLen = tampered.size.toLong(),
+                expectedItemUuid = itemUuid,
+                masterKey = masterKey,
+                output = ByteArrayOutputStream(),
+            )
+            fail("Expected AEADBadTagException on tampered TML2 ciphertext")
+        } catch (_: AEADBadTagException) {
+            // Expected
+        }
+
+        // 3. Non-zero reserved header byte at offset 5..7 MUST fail
+        val badReservedLow = encrypted.copyOf()
+        badReservedLow[6] = 0x01
+        try {
+            TamalockDocumentsProvider.decryptTml2Stream(
+                input = ByteArrayInputStream(badReservedLow),
+                fileLen = badReservedLow.size.toLong(),
+                expectedItemUuid = itemUuid,
+                masterKey = masterKey,
+                output = ByteArrayOutputStream(),
+            )
+            fail("Expected IllegalStateException on non-zero header[6]")
+        } catch (_: IllegalStateException) {
+            // Expected
+        }
+
+        // 4. Non-zero reserved header byte at offset 36..47 MUST fail
+        val badReservedHigh = encrypted.copyOf()
+        badReservedHigh[40] = 0x7F
+        try {
+            TamalockDocumentsProvider.decryptTml2Stream(
+                input = ByteArrayInputStream(badReservedHigh),
+                fileLen = badReservedHigh.size.toLong(),
+                expectedItemUuid = itemUuid,
+                masterKey = masterKey,
+                output = ByteArrayOutputStream(),
+            )
+            fail("Expected IllegalStateException on non-zero header[40]")
+        } catch (_: IllegalStateException) {
+            // Expected
+        }
+
+        // 5. plaintextSize > 1 TiB MUST fail
+        val oversized = encrypted.copyOf()
+        ByteBuffer.wrap(oversized).order(ByteOrder.BIG_ENDIAN).putLong(12, (1L shl 40) + 1L)
+        try {
+            TamalockDocumentsProvider.decryptTml2Stream(
+                input = ByteArrayInputStream(oversized),
+                fileLen = oversized.size.toLong(),
+                expectedItemUuid = itemUuid,
+                masterKey = masterKey,
+                output = ByteArrayOutputStream(),
+            )
+            fail("Expected IllegalStateException on plaintextSize > 1 TiB")
+        } catch (_: IllegalStateException) {
+            // Expected
+        }
+
+        // 6. Locking the box mid-stream MUST cancel TML2 decryption immediately
+        val boxId = "99999999-9999-4999-8999-999999999999"
+        AndroidSessionKeyHolder.unlock(boxId, "LockTest", masterKey)
+        AndroidSessionKeyHolder.lock(boxId)
+        try {
+            TamalockDocumentsProvider.decryptTml2Stream(
+                input = ByteArrayInputStream(encrypted),
+                fileLen = encrypted.size.toLong(),
+                expectedItemUuid = itemUuid,
+                masterKey = masterKey,
+                output = ByteArrayOutputStream(),
+                isCanceled = { !AndroidSessionKeyHolder.isUnlocked(boxId) },
+            )
+            fail("Expected OperationCanceledException when box is locked")
+        } catch (_: OperationCanceledException) {
+            // Expected
+        }
+    }
+
+    @Test
+    fun documentsProvider_crdtMetaReplaySupportsGoldenVectorsAndExtensionDeviceIds() {
+        val vectors = loadGoldenVectors()
+        val crdt = vectors.getJSONObject("crdtMetadataLogs")
+        val boxId = crdt.getString("boxId")
+        val masterKey = hexToBytes(crdt.getString("masterKeyHex"))
+        val deviceA = crdt.getString("deviceA") // "device-iphone-17"
+        val deviceB = crdt.getString("deviceB") // "device-ipad-pro"
+        val logABytes = Base64.getDecoder().decode(crdt.getString("sealedLogAB64"))
+        val logBBytes = Base64.getDecoder().decode(crdt.getString("sealedLogBB64"))
+        val expectedFolderName = crdt.getString("expectedFolderName")
+
+        // Verify SAFE_ID_REGEX accepts device IDs and iOS/macOS extension IDs
+        assertEquals("device-iphone-17", TamalockDocumentsProvider.parseSafeId("device-iphone-17"))
+        assertEquals(
+            "11223344-5566-4777-8888-99aabbccddee-share",
+            TamalockDocumentsProvider.parseSafeId("11223344-5566-4777-8888-99aabbccddee-share"),
+        )
+        assertEquals(
+            "11223344-5566-4777-8888-99aabbccddee-fp",
+            TamalockDocumentsProvider.parseSafeId("11223344-5566-4777-8888-99aabbccddee-fp"),
+        )
+        assertNull(TamalockDocumentsProvider.parseSafeId("../escape"))
+        assertNull(TamalockDocumentsProvider.parseSafeId("-leading-dash"))
+        assertNull(TamalockDocumentsProvider.parseSafeId("a".repeat(65)))
+
+        val tmpDir = Files.createTempDirectory("lb_meta_test_").toFile()
+        try {
+            val fileA = File(tmpDir, "$deviceA.tmm").apply { writeBytes(logABytes) }
+            val fileB = File(tmpDir, "$deviceB.tmm").apply { writeBytes(logBBytes) }
+
+            val goldenIndex = TamalockDocumentsProvider.replayMetaLogFiles(
+                boxId = boxId,
+                masterKey = masterKey,
+                logFiles = listOf(fileB, fileA),
+            )
+            assertTrue(
+                "Expected golden folder '$expectedFolderName' to be replayed",
+                goldenIndex.folders.values.any { it.name == expectedFolderName },
+            )
+
+            // Now add iOS Share Extension (<uuid>-share.tmm) + FileProvider (<uuid>-fp.tmm) logs:
+            // - share extension adds two items (one regular, one attached subtitle sidecar)
+            // - fp extension deletes a third item added earlier (must NOT resurrect!)
+            val shareDeviceId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee-share"
+            val fpDeviceId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee-fp"
+            val itemKeepId = "10000000-0000-4000-8000-000000000001"
+            val itemSidecarId = "10000000-0000-4000-8000-000000000002"
+            val itemDeletedId = "10000000-0000-4000-8000-000000000003"
+
+            val shareLogJson = JSONObject().apply {
+                put("version", 2)
+                put(
+                    "ops",
+                    JSONArray().apply {
+                        put(
+                            makeOp(
+                                kind = "upsert_item",
+                                targetId = itemKeepId,
+                                wallMs = 1_700_000_000_000L,
+                                deviceId = shareDeviceId,
+                                payload = JSONObject().apply {
+                                    put("name", "shared_photo.jpg")
+                                    put("mimeType", "image/jpeg")
+                                    put("sizeBytes", 12345L)
+                                },
+                            ),
+                        )
+                        put(
+                            makeOp(
+                                kind = "upsert_item",
+                                targetId = itemSidecarId,
+                                wallMs = 1_700_000_000_001L,
+                                deviceId = shareDeviceId,
+                                payload = JSONObject().apply {
+                                    put("name", "track.srt")
+                                    put("mimeType", "application/x-subrip")
+                                    put("sizeBytes", 512L)
+                                    put("attachedToItemId", itemKeepId)
+                                },
+                            ),
+                        )
+                        put(
+                            makeOp(
+                                kind = "upsert_item",
+                                targetId = itemDeletedId,
+                                wallMs = 1_700_000_000_002L,
+                                deviceId = shareDeviceId,
+                                payload = JSONObject().apply {
+                                    put("name", "to_delete.txt")
+                                    put("mimeType", "text/plain")
+                                    put("sizeBytes", 10L)
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
+            val fpLogJson = JSONObject().apply {
+                put("version", 2)
+                put(
+                    "ops",
+                    JSONArray().apply {
+                        put(
+                            makeOp(
+                                kind = "delete_item",
+                                targetId = itemDeletedId,
+                                wallMs = 1_700_000_000_500L,
+                                deviceId = fpDeviceId,
+                                payload = JSONObject(),
+                            ),
+                        )
+                    },
+                )
+            }
+
+            val shareFile = File(tmpDir, "$shareDeviceId.tmm").apply {
+                writeBytes(sealMetaLog(boxId, shareDeviceId, masterKey, shareLogJson))
+            }
+            val fpFile = File(tmpDir, "$fpDeviceId.tmm").apply {
+                writeBytes(sealMetaLog(boxId, fpDeviceId, masterKey, fpLogJson))
+            }
+            // Symlinked .tmm log must be ignored!
+            val symlinkDeviceId = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee-sym"
+            val symlinkTarget = File(tmpDir, "outside.dat").apply { writeBytes(shareFile.readBytes()) }
+            val symlinkFile = File(tmpDir, "$symlinkDeviceId.tmm")
+            Files.createSymbolicLink(symlinkFile.toPath(), symlinkTarget.toPath())
+
+            val merged = TamalockDocumentsProvider.replayMetaLogFiles(
+                boxId = boxId,
+                masterKey = masterKey,
+                logFiles = listOf(fileA, fileB, shareFile, fpFile, symlinkFile),
+            )
+            assertNotNull(merged.items[itemKeepId])
+            assertEquals("shared_photo.jpg", merged.items[itemKeepId]!!.name)
+            assertNull(merged.items[itemKeepId]!!.attachedToItemId)
+
+            // Sidecar carries attachedToItemId so queryChildDocuments filters it out
+            assertNotNull(merged.items[itemSidecarId])
+            assertEquals(itemKeepId, merged.items[itemSidecarId]!!.attachedToItemId)
+
+            // Deleted item from <uuid>-fp.tmm must NOT be resurrected
+            assertNull(merged.items[itemDeletedId])
+        } finally {
+            AndroidPlatformBridge.deleteRecursivelyNoFollow(tmpDir)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // AndroidPlatformBridge canonical cleanupDirPath & writable dir checks
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun platformBridge_validateShareCleanupDirRejectsTraversalAndSymlinks() {
+        val sandbox = Files.createTempDirectory("lb_cache_sandbox_").toFile()
+        val cacheDir = File(sandbox, "cache").apply { mkdirs() }
+        val outsideDir = File(sandbox, "outside").apply { mkdirs() }
+        val filesDir = File(sandbox, "files").apply { mkdirs() }
+        try {
+            val validShareDir = File(cacheDir, "tamalock_share_12345").apply { mkdirs() }
+            val validNestedDir = File(File(cacheDir, "tamalock_share"), "batch-1").apply { mkdirs() }
+            val validFile = File(validShareDir, "photo.jpg").apply { writeText("ok") }
+            val otherCacheDir = File(cacheDir, "other_cache").apply { mkdirs() }
+
+            // Valid paths
+            assertNotNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, validShareDir.absolutePath))
+            assertNotNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, validNestedDir.absolutePath))
+            assertNotNull(AndroidPlatformBridge.validateShareStagedFile(cacheDir, validFile.absolutePath))
+
+            // Reject cacheDir itself, non-tamalock_share dirs, traversal, and outside dirs
+            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, cacheDir.absolutePath))
+            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, otherCacheDir.absolutePath))
+            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, outsideDir.absolutePath))
+            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, "${cacheDir.absolutePath}/tamalock_share_x/../../files"))
+            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, filesDir.absolutePath))
+            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, ""))
+
+            // Reject symlinks pointing outside cacheDir
+            val symlinkDir = File(cacheDir, "tamalock_share_symlink")
+            Files.createSymbolicLink(symlinkDir.toPath(), outsideDir.toPath())
+            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, symlinkDir.absolutePath))
+
+            val outsideFile = File(outsideDir, "secret.bin").apply { writeText("secret") }
+            assertNull(
+                AndroidPlatformBridge.validateShareStagedFile(
+                    cacheDir,
+                    File(symlinkDir, "secret.bin").absolutePath,
+                ),
+            )
+            val symlinkFile = File(validShareDir, "link.bin")
+            Files.createSymbolicLink(symlinkFile.toPath(), outsideFile.toPath())
+            assertNull(AndroidPlatformBridge.validateShareStagedFile(cacheDir, symlinkFile.absolutePath))
+        } finally {
+            AndroidPlatformBridge.deleteRecursivelyNoFollow(sandbox)
+        }
+    }
+
+    @Test
+    fun platformBridge_verifyWritableDirectoryChecksRealAccessAndCleansProbe() {
+        val tmpDir = Files.createTempDirectory("lb_writable_test_").toFile()
+        val symlinkDir = File(tmpDir.parentFile, "lb_writable_sym_${System.nanoTime()}")
+        try {
+            assertTrue(AndroidPlatformBridge.verifyWritableDirectory(tmpDir))
+            // Ensure no leftover .tamalock_probe_* file remains
+            assertTrue(tmpDir.listFiles().orEmpty().isEmpty())
+
+            // Non-existent dir rejected
+            assertFalse(AndroidPlatformBridge.verifyWritableDirectory(File(tmpDir, "missing")))
+
+            // Regular file rejected
+            val regularFile = File(tmpDir, "not_a_dir.txt").apply { writeText("hi") }
+            assertFalse(AndroidPlatformBridge.verifyWritableDirectory(regularFile))
+
+            // Symlink dir rejected
+            Files.createSymbolicLink(symlinkDir.toPath(), tmpDir.toPath())
+            assertFalse(AndroidPlatformBridge.verifyWritableDirectory(symlinkDir))
+        } finally {
+            AndroidPlatformBridge.deleteRecursivelyNoFollow(symlinkDir)
+            AndroidPlatformBridge.deleteRecursivelyNoFollow(tmpDir)
+        }
+    }
+
+    @Test
+    fun platformBridge_resolveValidatedPrimaryTreePathEnforcesAuthorityBoundaryAndSymlinks() {
+        val sandbox = Files.createTempDirectory("lb_primary_tree_").toFile()
+        val primaryRoot = File(sandbox, "primary").apply { mkdirs() }
+        val docsDir = File(primaryRoot, "Documents/Tamalock").apply { mkdirs() }
+        val outsideDir = File(sandbox, "outside").apply { mkdirs() }
+        try {
+            val validAuthority = AndroidPlatformBridge.EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY
+
+            // Valid primary root and nested folder
+            assertEquals(
+                primaryRoot.canonicalPath,
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "content",
+                    authority = validAuthority,
+                    treeDocumentId = "primary:",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+            assertEquals(
+                docsDir.canonicalPath,
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "content",
+                    authority = validAuthority,
+                    treeDocumentId = "primary:Documents/Tamalock",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+
+            // Reject non-content schemes
+            assertNull(
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "file",
+                    authority = validAuthority,
+                    treeDocumentId = "primary:Documents/Tamalock",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+            assertNull(
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = null,
+                    authority = validAuthority,
+                    treeDocumentId = "primary:Documents/Tamalock",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+
+            // Reject non-com.android.externalstorage.documents authorities
+            assertNull(
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "content",
+                    authority = "com.evil.documents",
+                    treeDocumentId = "primary:Documents/Tamalock",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+            assertNull(
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "content",
+                    authority = "com.android.providers.downloads.documents",
+                    treeDocumentId = "primary:Documents/Tamalock",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+            assertNull(
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "content",
+                    authority = "$validAuthority.spoof",
+                    treeDocumentId = "primary:Documents/Tamalock",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+
+            // Reject non-primary tree document IDs
+            assertNull(
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "content",
+                    authority = validAuthority,
+                    treeDocumentId = "home:Tamalock",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+
+            // Reject .. traversal escaping primary root
+            assertNull(
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "content",
+                    authority = validAuthority,
+                    treeDocumentId = "primary:../outside",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+            assertNull(
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "content",
+                    authority = validAuthority,
+                    treeDocumentId = "primary:Documents/../../outside",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+            assertNull(
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "content",
+                    authority = validAuthority,
+                    treeDocumentId = "primary:Documents\\..\\..\\outside",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+
+            // Reject symlink leaf or intermediate segment inside primaryRoot
+            val symLeaf = File(primaryRoot, "escape_link")
+            Files.createSymbolicLink(symLeaf.toPath(), outsideDir.toPath())
+            assertNull(
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "content",
+                    authority = validAuthority,
+                    treeDocumentId = "primary:escape_link",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+            assertNull(
+                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                    scheme = "content",
+                    authority = validAuthority,
+                    treeDocumentId = "primary:escape_link/nested",
+                    primaryRoot = primaryRoot,
+                ),
+            )
+        } finally {
+            AndroidPlatformBridge.deleteRecursivelyNoFollow(sandbox)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Test Helpers
+    // -------------------------------------------------------------------------
+
+    private fun loadGoldenVectors(): JSONObject {
+        val candidates = listOf(
+            File("../../test/vectors/pq_vault_vectors.json"),
+            File("../test/vectors/pq_vault_vectors.json"),
+            File("test/vectors/pq_vault_vectors.json"),
+        )
+        val file = candidates.firstOrNull { it.isFile }
+            ?: throw IllegalStateException(
+                "Could not locate test/vectors/pq_vault_vectors.json from cwd=${File(".").absolutePath}",
+            )
+        return JSONObject(file.readText(Charsets.UTF_8))
+    }
+
+    private fun makeOp(
+        kind: String,
+        targetId: String,
+        wallMs: Long,
+        deviceId: String,
+        payload: JSONObject,
+    ): JSONObject = JSONObject().apply {
+        put("kind", kind)
+        put("targetId", targetId)
+        put(
+            "ts",
+            JSONObject().apply {
+                put("wallMs", wallMs)
+                put("counter", 0)
+                put("deviceId", deviceId)
+            },
+        )
+        put("payload", payload)
+    }
+
+    private fun sealMetaLog(
+        boxId: String,
+        deviceId: String,
+        masterKey: ByteArray,
+        json: JSONObject,
+    ): ByteArray {
+        val metaKey = TamalockDocumentsProvider.hkdfSha512(
+            ikm = masterKey,
+            info = "tamalock.v2.meta:$deviceId".toByteArray(Charsets.UTF_8),
+            outputLength = 32,
+        )
+        val aad = "tamalock.v2.meta:$boxId:$deviceId".toByteArray(Charsets.UTF_8)
+        val nonce = ByteArray(12) { (it + 7).toByte() }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(metaKey, "AES"), GCMParameterSpec(128, nonce))
+        cipher.updateAAD(aad)
+        val ct = cipher.doFinal(json.toString().toByteArray(Charsets.UTF_8))
+        return ByteArray(nonce.size + ct.size).apply {
+            System.arraycopy(nonce, 0, this, 0, nonce.size)
+            System.arraycopy(ct, 0, this, nonce.size, ct.size)
+        }
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        val len = hex.length / 2
+        return ByteArray(len) { i ->
+            hex.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+        }
+    }
+
+    private fun bytesToHex(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(it) }
+}

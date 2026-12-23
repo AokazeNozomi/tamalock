@@ -1,0 +1,1217 @@
+#include "platform_bridge/linux_file_portals.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <set>
+#include <thread>
+#include <utility>
+
+#include "platform_bridge/linux_media_metadata.h"
+#include "platform_bridge/linux_secret_store.h"
+
+namespace tamalock {
+
+struct PortalRuntimeState {
+  std::atomic<bool> alive{true};
+  std::mutex cleanup_mutex;
+  std::set<std::string> pending_cleanup_dirs;
+
+  void TrackCleanupDir(const std::string& dir) {
+    if (dir.empty()) return;
+    std::lock_guard<std::mutex> lock(cleanup_mutex);
+    pending_cleanup_dirs.insert(dir);
+  }
+
+  void UntrackCleanupDir(const std::string& dir) {
+    if (dir.empty()) return;
+    std::lock_guard<std::mutex> lock(cleanup_mutex);
+    pending_cleanup_dirs.erase(dir);
+  }
+
+  std::vector<std::string> DrainCleanupDirs() {
+    std::lock_guard<std::mutex> lock(cleanup_mutex);
+    std::vector<std::string> dirs(pending_cleanup_dirs.begin(),
+                                  pending_cleanup_dirs.end());
+    pending_cleanup_dirs.clear();
+    return dirs;
+  }
+};
+
+namespace {
+
+void RespondSuccess(FlMethodCall* call, FlValue* value) {
+  g_autoptr(GError) error = nullptr;
+  if (!fl_method_call_respond_success(call, value, &error)) {
+    g_warning("Tamalock: failed to respond to %s: %s",
+              fl_method_call_get_name(call),
+              error ? error->message : "unknown");
+  }
+}
+
+std::string ToLowerAscii(std::string s) {
+  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+  return s;
+}
+
+std::string CanonicalPath(const std::string& path) {
+  char resolved[PATH_MAX];
+  if (realpath(path.c_str(), resolved) == nullptr) {
+    return "";
+  }
+  return std::string(resolved);
+}
+
+std::string ParentDirOf(const std::string& path) {
+  std::string trimmed = path;
+  while (trimmed.size() > 1 && trimmed.back() == '/') {
+    trimmed.pop_back();
+  }
+  const size_t pos = trimmed.find_last_of('/');
+  if (pos == std::string::npos) return "";
+  if (pos == 0) return "/";
+  return trimmed.substr(0, pos);
+}
+
+std::string BasenameOf(const std::string& path) {
+  std::string trimmed = path;
+  while (trimmed.size() > 1 && trimmed.back() == '/') {
+    trimmed.pop_back();
+  }
+  const size_t pos = trimmed.find_last_of('/');
+  if (pos == std::string::npos) return trimmed;
+  return trimmed.substr(pos + 1);
+}
+
+bool HasPrefix(const std::string& s, const char* prefix) {
+  const size_t len = std::strlen(prefix);
+  return s.size() >= len && s.compare(0, len, prefix) == 0;
+}
+
+bool EndsWithLockboxCaseInsensitive(const std::string& s) {
+  constexpr const char* kSuffix = ".tamalock";
+  constexpr size_t kLen = 8;
+  if (s.size() < kLen) return false;
+  return ToLowerAscii(s.substr(s.size() - kLen)) == kSuffix;
+}
+
+std::string RandomHexToken(size_t num_bytes) {
+  std::vector<uint8_t> raw(num_bytes, 0);
+  if (!FillSecureRandom(raw.data(), raw.size())) {
+    return "";
+  }
+  static constexpr char kHex[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(num_bytes * 2);
+  for (uint8_t b : raw) {
+    out.push_back(kHex[(b >> 4) & 0x0fU]);
+    out.push_back(kHex[b & 0x0fU]);
+  }
+  return out;
+}
+
+void RecursiveDeleteAtNoFollow(int dir_fd, int depth) {
+  if (dir_fd < 0) return;
+  if (depth > 32) {
+    close(dir_fd);
+    return;
+  }
+
+  DIR* dir = fdopendir(dir_fd);
+  if (dir == nullptr) {
+    close(dir_fd);
+    return;
+  }
+
+  const int dfd = dirfd(dir);
+  while (struct dirent* ent = readdir(dir)) {
+    if (std::strcmp(ent->d_name, ".") == 0 ||
+        std::strcmp(ent->d_name, "..") == 0) {
+      continue;
+    }
+    struct stat st {};
+    if (fstatat(dfd, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+      continue;
+    }
+    if (S_ISDIR(st.st_mode)) {
+      const int child_fd = openat(
+          dfd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      if (child_fd >= 0) {
+        RecursiveDeleteAtNoFollow(child_fd, depth + 1);
+      }
+      unlinkat(dfd, ent->d_name, AT_REMOVEDIR);
+    } else {
+      unlinkat(dfd, ent->d_name, 0);
+    }
+  }
+  closedir(dir);  // Closes dir_fd.
+}
+
+void RecursiveDeleteNoFollow(const std::string& path) {
+  if (path.empty() || path == "/") return;
+  struct stat st {};
+  if (lstat(path.c_str(), &st) != 0) return;
+
+  if (S_ISLNK(st.st_mode) || !S_ISDIR(st.st_mode)) {
+    unlink(path.c_str());
+    return;
+  }
+
+  const int fd =
+      open(path.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd >= 0) {
+    RecursiveDeleteAtNoFollow(fd, 0);
+  }
+  rmdir(path.c_str());
+}
+
+bool WriteAllBytesToPath(const std::string& dest_path,
+                         const uint8_t* data,
+                         size_t size) {
+  const int fd = open(dest_path.c_str(),
+                      O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC,
+                      0600);
+  if (fd < 0) return false;
+
+  size_t offset = 0;
+  while (offset < size) {
+    const ssize_t n = write(fd, data + offset, size - offset);
+    if (n > 0) {
+      offset += static_cast<size_t>(n);
+    } else if (n < 0 && errno == EINTR) {
+      continue;
+    } else {
+      close(fd);
+      return false;
+    }
+  }
+  fsync(fd);
+  return close(fd) == 0;
+}
+
+bool CopyFdToFd(int in_fd, int out_fd) {
+  uint8_t buf[65536];
+  bool ok = true;
+  for (;;) {
+    const ssize_t r = read(in_fd, buf, sizeof(buf));
+    if (r == 0) break;
+    if (r < 0) {
+      if (errno == EINTR) continue;
+      ok = false;
+      break;
+    }
+    size_t written = 0;
+    const size_t to_write = static_cast<size_t>(r);
+    while (written < to_write) {
+      const ssize_t w = write(out_fd, buf + written, to_write - written);
+      if (w > 0) {
+        written += static_cast<size_t>(w);
+      } else if (w < 0 && errno == EINTR) {
+        continue;
+      } else {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) break;
+  }
+
+  SecureZeroize(buf, sizeof(buf));
+  if (ok) {
+    fsync(out_fd);
+  }
+  return ok;
+}
+
+bool CopyRegularFileNoFollow(const std::string& src_path,
+                             const std::string& dst_path) {
+  const int in_fd = open(src_path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (in_fd < 0) return false;
+
+  struct stat st {};
+  if (fstat(in_fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    close(in_fd);
+    return false;
+  }
+
+  const int out_fd = open(dst_path.c_str(),
+                          O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC,
+                          0600);
+  if (out_fd < 0) {
+    close(in_fd);
+    return false;
+  }
+
+  const bool copy_ok = CopyFdToFd(in_fd, out_fd);
+  const bool close_ok = (close(out_fd) == 0);
+  close(in_fd);
+  if (!copy_ok || !close_ok) {
+    unlink(dst_path.c_str());
+    return false;
+  }
+  return true;
+}
+
+bool CopyRegularFileAtNoFollow(int src_dir_fd,
+                               const char* name,
+                               int dst_dir_fd) {
+  const int in_fd = openat(src_dir_fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (in_fd < 0) return false;
+
+  struct stat st {};
+  if (fstat(in_fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+    close(in_fd);
+    return false;
+  }
+
+  const int out_fd = openat(
+      dst_dir_fd, name,
+      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (out_fd < 0) {
+    close(in_fd);
+    return false;
+  }
+
+  const bool copy_ok = CopyFdToFd(in_fd, out_fd);
+  const bool close_ok = (close(out_fd) == 0);
+  close(in_fd);
+  if (!copy_ok || !close_ok) {
+    unlinkat(dst_dir_fd, name, 0);
+    return false;
+  }
+  return true;
+}
+
+// TOCTOU-free recursive directory copy anchored to directory file descriptors.
+// Consumes `src_dir_fd` (closed via closedir or close on error).
+bool CopyDirectoryAtRejectSymlinks(int src_dir_fd, int dst_dir_fd, int depth) {
+  if (src_dir_fd < 0 || dst_dir_fd < 0) {
+    if (src_dir_fd >= 0) close(src_dir_fd);
+    return false;
+  }
+  if (depth > 32) {
+    close(src_dir_fd);
+    return false;
+  }
+
+  DIR* dir = fdopendir(src_dir_fd);
+  if (dir == nullptr) {
+    close(src_dir_fd);
+    return false;
+  }
+
+  const int dfd = dirfd(dir);
+  bool ok = true;
+  while (struct dirent* ent = readdir(dir)) {
+    if (std::strcmp(ent->d_name, ".") == 0 ||
+        std::strcmp(ent->d_name, "..") == 0) {
+      continue;
+    }
+
+    struct stat child_st {};
+    if (fstatat(dfd, ent->d_name, &child_st, AT_SYMLINK_NOFOLLOW) != 0) {
+      ok = false;
+      break;
+    }
+    if (S_ISLNK(child_st.st_mode)) {
+      // Security invariant: reject any symlink inside a .tamalock bundle.
+      ok = false;
+      break;
+    }
+    if (S_ISDIR(child_st.st_mode)) {
+      const int child_src_fd = openat(
+          dfd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      if (child_src_fd < 0) {
+        ok = false;
+        break;
+      }
+      if (mkdirat(dst_dir_fd, ent->d_name, 0700) != 0) {
+        close(child_src_fd);
+        ok = false;
+        break;
+      }
+      const int child_dst_fd = openat(
+          dst_dir_fd, ent->d_name,
+          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      if (child_dst_fd < 0) {
+        close(child_src_fd);
+        ok = false;
+        break;
+      }
+      const bool sub_ok =
+          CopyDirectoryAtRejectSymlinks(child_src_fd, child_dst_fd, depth + 1);
+      close(child_dst_fd);
+      if (!sub_ok) {
+        ok = false;
+        break;
+      }
+    } else if (S_ISREG(child_st.st_mode)) {
+      if (!CopyRegularFileAtNoFollow(dfd, ent->d_name, dst_dir_fd)) {
+        ok = false;
+        break;
+      }
+    } else {
+      // Reject special files (FIFOs, sockets, devices) inside a bundle.
+      ok = false;
+      break;
+    }
+  }
+
+  closedir(dir);  // Closes src_dir_fd.
+  return ok;
+}
+
+bool CopyDirectoryRejectSymlinksRecursive(const std::string& src_dir,
+                                          const std::string& dst_dir) {
+  const int src_fd =
+      open(src_dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (src_fd < 0) return false;
+
+  const int dst_fd =
+      open(dst_dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (dst_fd < 0) {
+    close(src_fd);
+    return false;
+  }
+
+  const bool ok = CopyDirectoryAtRejectSymlinks(src_fd, dst_fd, 0);
+  close(dst_fd);
+  return ok;
+}
+
+bool CreateUniqueSiblingStagingDir(const std::string& parent_dir,
+                                   const std::string& safe_name,
+                                   std::string* staging_dir_out) {
+  const std::string prefix =
+      (parent_dir == "/") ? "/" : (parent_dir + "/");
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    const std::string token = RandomHexToken(8);
+    if (token.empty()) return false;
+    const std::string candidate = prefix + "." + safe_name + ".tmp." + token;
+    if (mkdir(candidate.c_str(), 0700) == 0) {
+      *staging_dir_out = candidate;
+      return true;
+    }
+    if (errno != EEXIST) {
+      return false;
+    }
+  }
+  return false;
+}
+
+std::string DeduplicateFilename(const std::string& base,
+                                std::set<std::string>* used_lower) {
+  std::string candidate = base;
+  int suffix = 2;
+  const size_t dot = base.find_last_of('.');
+  const bool has_ext =
+      (dot != std::string::npos && dot > 0 && dot + 1 < base.size());
+  const std::string stem = has_ext ? base.substr(0, dot) : base;
+  const std::string ext = has_ext ? base.substr(dot) : "";
+
+  while (used_lower->count(ToLowerAscii(candidate)) > 0) {
+    candidate = stem + " (" + std::to_string(suffix++) + ")" + ext;
+  }
+  used_lower->insert(ToLowerAscii(candidate));
+  return candidate;
+}
+
+std::string ValidateShareCleanupDir(const std::string& raw_path) {
+  if (raw_path.empty()) return "";
+  struct stat st {};
+  if (lstat(raw_path.c_str(), &st) != 0 || S_ISLNK(st.st_mode) ||
+      !S_ISDIR(st.st_mode)) {
+    return "";
+  }
+  if (st.st_uid != geteuid()) {
+    return "";
+  }
+  const std::string base = BasenameOf(raw_path);
+  if (!HasPrefix(base, "tamalock_share_")) {
+    return "";
+  }
+  const std::string canonical = CanonicalPath(raw_path);
+  if (canonical.empty()) return "";
+  const std::string parent = ParentDirOf(canonical);
+
+  const std::string tmp_glib = CanonicalPath(g_get_tmp_dir());
+  const std::string tmp_sys = CanonicalPath("/tmp");
+  if ((tmp_glib.empty() || parent != tmp_glib) &&
+      (tmp_sys.empty() || parent != tmp_sys)) {
+    return "";
+  }
+  return canonical;
+}
+
+// ---------------------------------------------------------------------------
+// Async dialog contexts & main-loop dispatch helpers
+// ---------------------------------------------------------------------------
+
+struct BoolResultPayload {
+  FlMethodCall* method_call = nullptr;
+  std::shared_ptr<PortalRuntimeState> state;
+  bool value = false;
+};
+
+gboolean DeliverBoolOnMainLoop(gpointer user_data) {
+  std::unique_ptr<BoolResultPayload> payload(
+      static_cast<BoolResultPayload*>(user_data));
+  if (payload->state && payload->state->alive.load()) {
+    g_autoptr(FlValue) val = fl_value_new_bool(payload->value ? TRUE : FALSE);
+    RespondSuccess(payload->method_call, val);
+  }
+  g_object_unref(payload->method_call);
+  return G_SOURCE_REMOVE;
+}
+
+struct StagedFilesPayload {
+  FlMethodCall* method_call = nullptr;
+  std::shared_ptr<PortalRuntimeState> state;
+  std::vector<StagedFileInfo> files;
+};
+
+gboolean DeliverStagedFilesOnMainLoop(gpointer user_data) {
+  std::unique_ptr<StagedFilesPayload> payload(
+      static_cast<StagedFilesPayload*>(user_data));
+  if (payload->state && payload->state->alive.load()) {
+    g_autoptr(FlValue) val = StagedFilesToFlValue(payload->files);
+    RespondSuccess(payload->method_call, val);
+  }
+  g_object_unref(payload->method_call);
+  return G_SOURCE_REMOVE;
+}
+
+struct SimpleFolderDialogCtx {
+  LinuxFilePortals* portals = nullptr;
+  std::shared_ptr<PortalRuntimeState> state;
+  GtkFileChooserNative* dialog = nullptr;
+  FlMethodCall* method_call = nullptr;
+};
+
+void OnSimpleFolderResponse(GtkNativeDialog* native,
+                            gint response_id,
+                            gpointer user_data) {
+  auto* raw_ctx = static_cast<SimpleFolderDialogCtx*>(user_data);
+  if (raw_ctx == nullptr || raw_ctx->portals == nullptr ||
+      !raw_ctx->portals->UntrackDialog(native)) {
+    return;
+  }
+  std::unique_ptr<SimpleFolderDialogCtx> ctx(raw_ctx);
+
+  if (ctx->state && ctx->state->alive.load()) {
+    if (response_id == GTK_RESPONSE_ACCEPT) {
+      g_autofree gchar* folder =
+          gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(native));
+      if (folder != nullptr && folder[0] != '\0') {
+        g_autoptr(FlValue) val = fl_value_new_string(folder);
+        RespondSuccess(ctx->method_call, val);
+      } else {
+        RespondSuccess(ctx->method_call, nullptr);
+      }
+    } else {
+      RespondSuccess(ctx->method_call, nullptr);
+    }
+  }
+  g_object_unref(ctx->method_call);
+  g_object_unref(ctx->dialog);
+}
+
+struct PickFilesDialogCtx {
+  LinuxFilePortals* portals = nullptr;
+  std::shared_ptr<PortalRuntimeState> state;
+  GtkFileChooserNative* dialog = nullptr;
+  FlMethodCall* method_call = nullptr;
+};
+
+void OnPickFilesResponse(GtkNativeDialog* native,
+                         gint response_id,
+                         gpointer user_data) {
+  auto* raw_ctx = static_cast<PickFilesDialogCtx*>(user_data);
+  if (raw_ctx == nullptr || raw_ctx->portals == nullptr ||
+      !raw_ctx->portals->UntrackDialog(native)) {
+    return;
+  }
+  std::unique_ptr<PickFilesDialogCtx> ctx(raw_ctx);
+
+  if (!ctx->state || !ctx->state->alive.load()) {
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    return;
+  }
+
+  if (response_id != GTK_RESPONSE_ACCEPT) {
+    g_autoptr(FlValue) empty = fl_value_new_list();
+    RespondSuccess(ctx->method_call, empty);
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    return;
+  }
+
+  std::vector<std::string> selected_paths;
+  GSList* files = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(native));
+  for (GSList* it = files; it != nullptr; it = it->next) {
+    const char* p = static_cast<const char*>(it->data);
+    if (p != nullptr && p[0] != '\0') {
+      selected_paths.emplace_back(p);
+    }
+  }
+  g_slist_free_full(files, g_free);
+  g_object_unref(ctx->dialog);
+
+  FlMethodCall* call = ctx->method_call;
+  std::shared_ptr<PortalRuntimeState> state = std::move(ctx->state);
+  std::thread([call, state = std::move(state),
+               paths = std::move(selected_paths)]() {
+    auto* payload = new StagedFilesPayload();
+    payload->method_call = call;
+    payload->state = state;
+    if (state->alive.load()) {
+      payload->files = StagePathsForImport(paths);
+    }
+    g_idle_add(DeliverStagedFilesOnMainLoop, payload);
+  }).detach();
+}
+
+struct ExportBundleDialogCtx {
+  LinuxFilePortals* portals = nullptr;
+  std::shared_ptr<PortalRuntimeState> state;
+  GtkFileChooserNative* dialog = nullptr;
+  FlMethodCall* method_call = nullptr;
+  std::string source_path;
+  std::string suggested_name;
+};
+
+void OnExportBundleResponse(GtkNativeDialog* native,
+                            gint response_id,
+                            gpointer user_data) {
+  auto* raw_ctx = static_cast<ExportBundleDialogCtx*>(user_data);
+  if (raw_ctx == nullptr || raw_ctx->portals == nullptr ||
+      !raw_ctx->portals->UntrackDialog(native)) {
+    return;
+  }
+  std::unique_ptr<ExportBundleDialogCtx> ctx(raw_ctx);
+
+  if (!ctx->state || !ctx->state->alive.load()) {
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    return;
+  }
+
+  if (response_id != GTK_RESPONSE_ACCEPT) {
+    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
+    RespondSuccess(ctx->method_call, f);
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    return;
+  }
+
+  g_autofree gchar* dest_folder_raw =
+      gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(native));
+  std::string dest_folder = dest_folder_raw ? dest_folder_raw : "";
+  g_object_unref(ctx->dialog);
+
+  if (dest_folder.empty()) {
+    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
+    RespondSuccess(ctx->method_call, f);
+    g_object_unref(ctx->method_call);
+    return;
+  }
+
+  FlMethodCall* call = ctx->method_call;
+  std::shared_ptr<PortalRuntimeState> state = std::move(ctx->state);
+  std::string src = std::move(ctx->source_path);
+  std::string suggested = std::move(ctx->suggested_name);
+
+  std::thread([call, state = std::move(state), src = std::move(src),
+               suggested = std::move(suggested),
+               dest_folder = std::move(dest_folder)]() {
+    bool ok = false;
+    struct stat src_st {};
+    if (lstat(src.c_str(), &src_st) == 0 && !S_ISLNK(src_st.st_mode) &&
+        S_ISDIR(src_st.st_mode)) {
+      std::string safe_name = SanitizeExportFilename(suggested, "Tamalock");
+      if (!EndsWithLockboxCaseInsensitive(safe_name)) {
+        safe_name += ".tamalock";
+      }
+
+      const std::string canon_src = CanonicalPath(src);
+      const std::string canon_dest_parent = CanonicalPath(dest_folder);
+
+      if (!canon_src.empty() && !canon_dest_parent.empty()) {
+        const std::string dest_prefix =
+            (canon_dest_parent == "/") ? "/" : (canon_dest_parent + "/");
+        const std::string target_dir = dest_prefix + safe_name;
+
+        // Guard against copying a bundle into itself OR onto its own live
+        // location (same canonical path or same underlying (st_dev, st_ino)).
+        const bool self_nested =
+            (canon_dest_parent == canon_src) ||
+            (canon_dest_parent.size() > canon_src.size() &&
+             canon_dest_parent.compare(0, canon_src.size(), canon_src) == 0 &&
+             canon_dest_parent[canon_src.size()] == '/');
+        const bool same_path = (target_dir == canon_src);
+
+        bool target_is_unsafe = false;
+        struct stat existing_st {};
+        if (lstat(target_dir.c_str(), &existing_st) == 0) {
+          if (S_ISLNK(existing_st.st_mode) ||
+              (existing_st.st_dev == src_st.st_dev &&
+               existing_st.st_ino == src_st.st_ino)) {
+            target_is_unsafe = true;
+          }
+        }
+
+        if (!self_nested && !same_path && !target_is_unsafe) {
+          // Stage full copy into a unique sibling directory first so an
+          // existing target (or failed copy) can never cause data loss.
+          std::string staging_dir;
+          if (CreateUniqueSiblingStagingDir(canon_dest_parent, safe_name,
+                                            &staging_dir)) {
+            if (CopyDirectoryRejectSymlinksRecursive(canon_src, staging_dir)) {
+              if (rename(staging_dir.c_str(), target_dir.c_str()) == 0) {
+                ok = true;
+              } else if (errno == ENOTEMPTY || errno == EEXIST) {
+                // Re-verify target inode before moving aside and swapping.
+                struct stat recheck_st {};
+                const bool safe_to_swap =
+                    (lstat(target_dir.c_str(), &recheck_st) == 0) &&
+                    !S_ISLNK(recheck_st.st_mode) &&
+                    !(recheck_st.st_dev == src_st.st_dev &&
+                      recheck_st.st_ino == src_st.st_ino);
+                const std::string backup_token = RandomHexToken(8);
+                if (safe_to_swap && !backup_token.empty()) {
+                  const std::string backup_dir =
+                      dest_prefix + "." + safe_name + ".old." + backup_token;
+                  if (rename(target_dir.c_str(), backup_dir.c_str()) == 0) {
+                    if (rename(staging_dir.c_str(), target_dir.c_str()) == 0) {
+                      RecursiveDeleteNoFollow(backup_dir);
+                      ok = true;
+                    } else {
+                      // Restore previous target on rename failure.
+                      (void)rename(backup_dir.c_str(), target_dir.c_str());
+                      RecursiveDeleteNoFollow(staging_dir);
+                    }
+                  } else {
+                    RecursiveDeleteNoFollow(staging_dir);
+                  }
+                } else {
+                  RecursiveDeleteNoFollow(staging_dir);
+                }
+              } else {
+                RecursiveDeleteNoFollow(staging_dir);
+              }
+            } else {
+              RecursiveDeleteNoFollow(staging_dir);
+            }
+          }
+        }
+      }
+    }
+
+    auto* payload = new BoolResultPayload{call, state, ok};
+    g_idle_add(DeliverBoolOnMainLoop, payload);
+  }).detach();
+}
+
+struct ShareDecryptedCtx {
+  LinuxFilePortals* portals = nullptr;
+  std::shared_ptr<PortalRuntimeState> state;
+  GtkFileChooserNative* dialog = nullptr;
+  FlMethodCall* method_call = nullptr;
+  std::vector<DecryptedFilePayload> files;
+  bool single_file_save = false;
+
+  ~ShareDecryptedCtx() {
+    for (auto& f : files) {
+      if (!f.bytes.empty()) {
+        SecureZeroize(f.bytes.data(), f.bytes.size());
+      }
+    }
+  }
+};
+
+void OnShareDecryptedResponse(GtkNativeDialog* native,
+                              gint response_id,
+                              gpointer user_data) {
+  auto* raw_ctx = static_cast<ShareDecryptedCtx*>(user_data);
+  if (raw_ctx == nullptr || raw_ctx->portals == nullptr ||
+      !raw_ctx->portals->UntrackDialog(native)) {
+    return;
+  }
+  std::unique_ptr<ShareDecryptedCtx> ctx(raw_ctx);
+
+  if (!ctx->state || !ctx->state->alive.load()) {
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    return;
+  }
+
+  if (response_id != GTK_RESPONSE_ACCEPT) {
+    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
+    RespondSuccess(ctx->method_call, f);
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    return;
+  }
+
+  g_autofree gchar* chosen_raw =
+      gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(native));
+  std::string chosen = chosen_raw ? chosen_raw : "";
+  g_object_unref(ctx->dialog);
+
+  if (chosen.empty()) {
+    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
+    RespondSuccess(ctx->method_call, f);
+    g_object_unref(ctx->method_call);
+    return;
+  }
+
+  FlMethodCall* call = ctx->method_call;
+  std::shared_ptr<PortalRuntimeState> state = std::move(ctx->state);
+  bool single = ctx->single_file_save;
+  auto files = std::move(ctx->files);
+
+  std::thread([call, state = std::move(state), single,
+               chosen = std::move(chosen),
+               files = std::move(files)]() mutable {
+    bool ok = false;
+    if (single && !files.empty()) {
+      ok = WriteAllBytesToPath(chosen, files[0].bytes.data(),
+                               files[0].bytes.size());
+    } else if (!files.empty()) {
+      ok = true;
+      std::set<std::string> used;
+      for (size_t i = 0; i < files.size(); ++i) {
+        const std::string base = SanitizeExportFilename(
+            files[i].name, "item_" + std::to_string(i + 1));
+        const std::string unique = DeduplicateFilename(base, &used);
+        std::string dst = chosen;
+        if (!dst.empty() && dst.back() != '/') dst.push_back('/');
+        dst += unique;
+        if (!WriteAllBytesToPath(dst, files[i].bytes.data(),
+                                 files[i].bytes.size())) {
+          ok = false;
+        }
+      }
+    }
+
+    for (auto& f : files) {
+      if (!f.bytes.empty()) {
+        SecureZeroize(f.bytes.data(), f.bytes.size());
+      }
+    }
+
+    auto* payload = new BoolResultPayload{call, state, ok};
+    g_idle_add(DeliverBoolOnMainLoop, payload);
+  }).detach();
+}
+
+struct ShareStagedCtx {
+  LinuxFilePortals* portals = nullptr;
+  std::shared_ptr<PortalRuntimeState> state;
+  GtkFileChooserNative* dialog = nullptr;
+  FlMethodCall* method_call = nullptr;
+  std::vector<std::string> safe_paths;
+  std::string cleanup_dir;
+  bool single_file_save = false;
+};
+
+void OnShareStagedResponse(GtkNativeDialog* native,
+                           gint response_id,
+                           gpointer user_data) {
+  auto* raw_ctx = static_cast<ShareStagedCtx*>(user_data);
+  if (raw_ctx == nullptr || raw_ctx->portals == nullptr ||
+      !raw_ctx->portals->UntrackDialog(native)) {
+    return;
+  }
+  std::unique_ptr<ShareStagedCtx> ctx(raw_ctx);
+
+  g_autofree gchar* chosen_raw =
+      (response_id == GTK_RESPONSE_ACCEPT)
+          ? gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(native))
+          : nullptr;
+  std::string chosen = chosen_raw ? chosen_raw : "";
+  g_object_unref(ctx->dialog);
+
+  FlMethodCall* call = ctx->method_call;
+  std::shared_ptr<PortalRuntimeState> state = std::move(ctx->state);
+  std::string cleanup_dir = std::move(ctx->cleanup_dir);
+  auto safe_paths = std::move(ctx->safe_paths);
+  bool single = ctx->single_file_save;
+
+  if (!state || !state->alive.load()) {
+    RecursiveDeleteNoFollow(cleanup_dir);
+    if (state) state->UntrackCleanupDir(cleanup_dir);
+    g_object_unref(call);
+    return;
+  }
+
+  if (response_id != GTK_RESPONSE_ACCEPT || chosen.empty()) {
+    // Always delete cleanup_dir_path even when canceled.
+    std::thread([call, state = std::move(state),
+                 cleanup_dir = std::move(cleanup_dir)]() {
+      RecursiveDeleteNoFollow(cleanup_dir);
+      state->UntrackCleanupDir(cleanup_dir);
+      auto* payload = new BoolResultPayload{call, state, false};
+      g_idle_add(DeliverBoolOnMainLoop, payload);
+    }).detach();
+    return;
+  }
+
+  std::thread([call, state = std::move(state), single,
+               chosen = std::move(chosen), safe_paths = std::move(safe_paths),
+               cleanup_dir = std::move(cleanup_dir)]() {
+    bool ok = false;
+    if (single && !safe_paths.empty()) {
+      ok = CopyRegularFileNoFollow(safe_paths[0], chosen);
+    } else if (!safe_paths.empty()) {
+      ok = true;
+      std::set<std::string> used;
+      for (size_t i = 0; i < safe_paths.size(); ++i) {
+        const std::string base = SanitizeExportFilename(
+            BasenameOf(safe_paths[i]), "item_" + std::to_string(i + 1));
+        const std::string unique = DeduplicateFilename(base, &used);
+        std::string dst = chosen;
+        if (!dst.empty() && dst.back() != '/') dst.push_back('/');
+        dst += unique;
+        if (!CopyRegularFileNoFollow(safe_paths[i], dst)) {
+          ok = false;
+        }
+      }
+    }
+
+    // Mandatory cleanup in ALL outcomes.
+    RecursiveDeleteNoFollow(cleanup_dir);
+    state->UntrackCleanupDir(cleanup_dir);
+
+    auto* payload = new BoolResultPayload{call, state, ok};
+    g_idle_add(DeliverBoolOnMainLoop, payload);
+  }).detach();
+}
+
+}  // namespace
+
+LinuxFilePortals::LinuxFilePortals()
+    : state_(std::make_shared<PortalRuntimeState>()) {}
+
+LinuxFilePortals::~LinuxFilePortals() {
+  Shutdown();
+}
+
+void LinuxFilePortals::Shutdown() {
+  if (state_) {
+    state_->alive.store(false);
+  }
+
+  auto dialogs = std::move(active_dialogs_);
+  active_dialogs_.clear();
+  for (auto& [native, entry] : dialogs) {
+    if (entry.dialog != nullptr) {
+      if (entry.response_handler_id != 0 &&
+          g_signal_handler_is_connected(entry.dialog,
+                                        entry.response_handler_id)) {
+        g_signal_handler_disconnect(entry.dialog, entry.response_handler_id);
+      }
+      gtk_native_dialog_hide(GTK_NATIVE_DIALOG(entry.dialog));
+      gtk_native_dialog_destroy(GTK_NATIVE_DIALOG(entry.dialog));
+    }
+    if (entry.abort_and_destroy) {
+      entry.abort_and_destroy();
+    }
+  }
+
+  if (state_) {
+    const auto dirs = state_->DrainCleanupDirs();
+    for (const std::string& dir : dirs) {
+      RecursiveDeleteNoFollow(dir);
+    }
+  }
+}
+
+void LinuxFilePortals::TrackDialog(GtkFileChooserNative* dialog,
+                                   gulong response_handler_id,
+                                   std::function<void()> abort_and_destroy) {
+  ActiveDialog entry;
+  entry.dialog = dialog;
+  entry.response_handler_id = response_handler_id;
+  entry.abort_and_destroy = std::move(abort_and_destroy);
+  active_dialogs_[GTK_NATIVE_DIALOG(dialog)] = std::move(entry);
+}
+
+bool LinuxFilePortals::UntrackDialog(GtkNativeDialog* native) {
+  auto it = active_dialogs_.find(native);
+  if (it == active_dialogs_.end()) {
+    return false;
+  }
+  active_dialogs_.erase(it);
+  return true;
+}
+
+void LinuxFilePortals::PickSyncedFolder(GtkWindow* parent,
+                                        FlMethodCall* method_call) {
+  GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
+      "Select Synced Folder", parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+      "Select", "Cancel");
+
+  auto* ctx = new SimpleFolderDialogCtx{
+      this, state_, dialog, FL_METHOD_CALL(g_object_ref(method_call))};
+  const gulong handler_id = g_signal_connect(
+      dialog, "response", G_CALLBACK(OnSimpleFolderResponse), ctx);
+  TrackDialog(dialog, handler_id, [ctx]() {
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    delete ctx;
+  });
+  gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
+}
+
+void LinuxFilePortals::PickFiles(GtkWindow* parent,
+                                 bool allow_multiple,
+                                 FlMethodCall* method_call) {
+  GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
+      allow_multiple ? "Import Files" : "Import File", parent,
+      GTK_FILE_CHOOSER_ACTION_OPEN, "Import", "Cancel");
+  gtk_file_chooser_set_select_multiple(GTK_FILE_CHOOSER(dialog),
+                                       allow_multiple ? TRUE : FALSE);
+
+  auto* ctx = new PickFilesDialogCtx{
+      this, state_, dialog, FL_METHOD_CALL(g_object_ref(method_call))};
+  const gulong handler_id = g_signal_connect(
+      dialog, "response", G_CALLBACK(OnPickFilesResponse), ctx);
+  TrackDialog(dialog, handler_id, [ctx]() {
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    delete ctx;
+  });
+  gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
+}
+
+void LinuxFilePortals::PickBundle(GtkWindow* parent,
+                                  FlMethodCall* method_call) {
+  GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
+      "Select Tamalock Bundle", parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+      "Open", "Cancel");
+
+  auto* ctx = new SimpleFolderDialogCtx{
+      this, state_, dialog, FL_METHOD_CALL(g_object_ref(method_call))};
+  const gulong handler_id = g_signal_connect(
+      dialog, "response", G_CALLBACK(OnSimpleFolderResponse), ctx);
+  TrackDialog(dialog, handler_id, [ctx]() {
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    delete ctx;
+  });
+  gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
+}
+
+void LinuxFilePortals::ExportBundle(GtkWindow* parent,
+                                    std::string source_path,
+                                    std::string suggested_name,
+                                    FlMethodCall* method_call) {
+  GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
+      "Export Tamalock Bundle", parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+      "Export", "Cancel");
+
+  auto* ctx = new ExportBundleDialogCtx{
+      this,
+      state_,
+      dialog,
+      FL_METHOD_CALL(g_object_ref(method_call)),
+      std::move(source_path),
+      std::move(suggested_name)};
+  const gulong handler_id = g_signal_connect(
+      dialog, "response", G_CALLBACK(OnExportBundleResponse), ctx);
+  TrackDialog(dialog, handler_id, [ctx]() {
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    delete ctx;
+  });
+  gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
+}
+
+void LinuxFilePortals::ShareDecryptedFiles(
+    GtkWindow* parent,
+    std::vector<DecryptedFilePayload> files,
+    FlMethodCall* method_call) {
+  if (files.empty()) {
+    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
+    RespondSuccess(method_call, f);
+    return;
+  }
+
+  const bool single = (files.size() == 1);
+  GtkFileChooserNative* dialog = nullptr;
+  if (single) {
+    dialog = gtk_file_chooser_native_new(
+        "Save Decrypted Copy", parent, GTK_FILE_CHOOSER_ACTION_SAVE, "Save",
+        "Cancel");
+    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog),
+                                                   TRUE);
+    const std::string safe_name =
+        SanitizeExportFilename(files[0].name, "item");
+    gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog),
+                                      safe_name.c_str());
+  } else {
+    dialog = gtk_file_chooser_native_new(
+        "Choose Export Folder", parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+        "Export Here", "Cancel");
+  }
+
+  auto* ctx = new ShareDecryptedCtx();
+  ctx->portals = this;
+  ctx->state = state_;
+  ctx->dialog = dialog;
+  ctx->method_call = FL_METHOD_CALL(g_object_ref(method_call));
+  ctx->files = std::move(files);
+  ctx->single_file_save = single;
+
+  const gulong handler_id = g_signal_connect(
+      dialog, "response", G_CALLBACK(OnShareDecryptedResponse), ctx);
+  TrackDialog(dialog, handler_id, [ctx]() {
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    delete ctx;  // ~ShareDecryptedCtx() zeroizes every decrypted byte buffer.
+  });
+  gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
+}
+
+void LinuxFilePortals::ShareStagedFiles(GtkWindow* parent,
+                                        std::vector<std::string> paths,
+                                        std::string cleanup_dir_path,
+                                        FlMethodCall* method_call) {
+  const std::string validated_cleanup =
+      ValidateShareCleanupDir(cleanup_dir_path);
+  if (validated_cleanup.empty()) {
+    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
+    RespondSuccess(method_call, f);
+    return;
+  }
+
+  std::vector<std::string> safe_paths;
+  for (const std::string& raw : paths) {
+    if (raw.empty()) continue;
+    struct stat st {};
+    if (lstat(raw.c_str(), &st) != 0 || S_ISLNK(st.st_mode) ||
+        !S_ISREG(st.st_mode)) {
+      continue;
+    }
+    const std::string canon = CanonicalPath(raw);
+    if (canon.empty()) continue;
+    if (ParentDirOf(canon) != validated_cleanup) {
+      continue;
+    }
+    safe_paths.push_back(canon);
+  }
+
+  if (safe_paths.empty()) {
+    RecursiveDeleteNoFollow(validated_cleanup);
+    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
+    RespondSuccess(method_call, f);
+    return;
+  }
+
+  state_->TrackCleanupDir(validated_cleanup);
+
+  const bool single = (safe_paths.size() == 1);
+  GtkFileChooserNative* dialog = nullptr;
+  if (single) {
+    dialog = gtk_file_chooser_native_new(
+        "Save Decrypted Copy", parent, GTK_FILE_CHOOSER_ACTION_SAVE, "Save",
+        "Cancel");
+    gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog),
+                                                   TRUE);
+    const std::string safe_name =
+        SanitizeExportFilename(BasenameOf(safe_paths[0]), "item");
+    gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog),
+                                      safe_name.c_str());
+  } else {
+    dialog = gtk_file_chooser_native_new(
+        "Choose Export Folder", parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+        "Export Here", "Cancel");
+  }
+
+  auto* ctx = new ShareStagedCtx{
+      this,
+      state_,
+      dialog,
+      FL_METHOD_CALL(g_object_ref(method_call)),
+      std::move(safe_paths),
+      validated_cleanup,
+      single};
+  const gulong handler_id = g_signal_connect(
+      dialog, "response", G_CALLBACK(OnShareStagedResponse), ctx);
+  TrackDialog(dialog, handler_id, [ctx]() {
+    RecursiveDeleteNoFollow(ctx->cleanup_dir);
+    if (ctx->state) {
+      ctx->state->UntrackCleanupDir(ctx->cleanup_dir);
+    }
+    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->dialog);
+    delete ctx;
+  });
+  gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
+}
+
+void LinuxFilePortals::PurgeTempStaging() {
+  static constexpr const char* kPrefixes[] = {
+      "tamalock_stage_", "tamalock_share_", "tamalock_export_",
+      "tamalock_bundle_", "tamalock_comic_",
+  };
+
+  const char* tmp_dir = g_get_tmp_dir();
+  if (!tmp_dir || tmp_dir[0] == '\0') return;
+
+  const int dir_fd = open(tmp_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dir_fd < 0) return;
+
+  DIR* dir = fdopendir(dir_fd);
+  if (!dir) {
+    close(dir_fd);
+    return;
+  }
+
+  const uid_t my_uid = geteuid();
+  const int dfd = dirfd(dir);
+  while (struct dirent* ent = readdir(dir)) {
+    const std::string name(ent->d_name);
+    bool match = false;
+    for (const char* prefix : kPrefixes) {
+      if (HasPrefix(name, prefix)) {
+        match = true;
+        break;
+      }
+    }
+    if (!match) continue;
+
+    // Security invariant (M-L5): only delete entries owned by our effective UID.
+    struct stat st {};
+    if (fstatat(dfd, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+      continue;
+    }
+    if (st.st_uid != my_uid) {
+      continue;
+    }
+
+    std::string full = tmp_dir;
+    if (!full.empty() && full.back() != '/') full.push_back('/');
+    full += name;
+    RecursiveDeleteNoFollow(full);
+  }
+  closedir(dir);  // Closes dir_fd.
+}
+
+}  // namespace tamalock

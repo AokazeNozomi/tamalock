@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap3 uap5 rescap">
+
+  <Identity
+    Name="com.aokazenozomi.tamalock"
+    Publisher="CN=AokazeNozomi"
+    Version="1.0.0.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Tamalock</DisplayName>
+    <PublisherDisplayName>aokazenozomi</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+    <Description>Encrypted post-quantum photo, video, audio, and comic vault.</Description>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.18362.0" MaxVersionTested="10.0.26100.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application
+      Id="Tamalock"
+      Executable="tamalock.exe"
+      EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Tamalock"
+        Description="Encrypted post-quantum photo, video, audio, and comic vault."
+        BackgroundColor="#0A0B0F"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" ShortName="Tamalock" />
+      </uap:VisualElements>
+
+      <Extensions>
+        <!-- App execution alias: invoke tamalock.exe with save-files paths -->
+        <uap5:Extension Category="windows.appExecutionAlias" Executable="tamalock.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap5:AppExecutionAlias>
+            <uap5:ExecutionAlias Alias="tamalock.exe" />
+          </uap5:AppExecutionAlias>
+        </uap5:Extension>
+
+        <!-- Associate .tamalock vault bundle directories/files -->
+        <uap3:Extension Category="windows.fileTypeAssociation">
+          <uap3:FileTypeAssociation Name="tamalockbundle" Parameters="--save-files &quot;%1&quot;">
+            <uap:DisplayName>Tamalock Vault Bundle</uap:DisplayName>
+            <uap:SupportedFileTypes>
+              <uap:FileType>.tamalock</uap:FileType>
+            </uap:SupportedFileTypes>
+          </uap3:FileTypeAssociation>
+        </uap3:Extension>
+
+        <!--
+          MSIX Windows 11 File Explorer context menu (desktop4:FileExplorerContextMenus
+          + IExplorerCommand COM server) is tracked in Phase 6B once a dedicated
+          IExplorerCommand handler is implemented. In the meantime, MSIX users can
+          invoke tamalock.exe via the AppExecutionAlias above, and portable installs
+          ship Install-ExplorerContextMenu.ps1.
+        -->
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>

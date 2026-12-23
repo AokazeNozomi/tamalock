@@ -1,0 +1,20 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Tamalock
+GenericName=Encrypted Media Vault
+Comment=Post-quantum encrypted vault for photos, videos, audio, and comics
+Exec=tamalock --save-files %U
+Icon=com.aokazenozomi.tamalock
+Terminal=false
+Categories=Utility;System;Security;
+Keywords=vault;encrypt;privacy;photos;videos;manga;comics;audio;post-quantum;
+StartupNotify=true
+StartupWMClass=com.aokazenozomi.tamalock
+MimeType=image/jpeg;image/png;image/webp;image/gif;image/heic;image/heif;image/avif;video/mp4;video/x-matroska;video/webm;video/quicktime;audio/mpeg;audio/flac;audio/ogg;audio/opus;audio/mp4;audio/wav;application/pdf;application/vnd.comicbook+zip;application/vnd.comicbook-rar;application/x-cb7;
+Actions=save-to-tamalock;
+
+[Desktop Action save-to-tamalock]
+Name=Save to Tamalock
+Exec=tamalock --save-files %F
+Icon=com.aokazenozomi.tamalock

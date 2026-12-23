@@ -1,0 +1,278 @@
+import 'package:flutter/foundation.dart';
+
+import '../../domain/models/vault_models.dart';
+import '../services/apple_platform_bridge.dart';
+
+/// Random-access encrypted byte-range reader holding an open handle for
+/// streaming decrypted media in RAM without reopening/re-parsing headers per
+/// chunk.
+abstract class VaultItemRangeReader {
+  int get plaintextSize;
+  Future<Uint8List> readRange({required int offset, required int length});
+  Future<void> close();
+}
+
+final class _FallbackVaultItemRangeReader implements VaultItemRangeReader {
+  _FallbackVaultItemRangeReader({
+    required this.repository,
+    required this.boxId,
+    required this.itemId,
+    required this.plaintextSize,
+  });
+
+  final VaultRepository repository;
+  final String boxId;
+  final String itemId;
+
+  @override
+  final int plaintextSize;
+
+  @override
+  Future<Uint8List> readRange({required int offset, required int length}) async {
+    final raw = await repository.readItemRange(
+      boxId: boxId,
+      itemId: itemId,
+      offset: offset,
+      length: length,
+    );
+    // Return an owned copy so callers (e.g. EncryptedMediaLoopbackServer) can
+    // safely zeroize each chunk without mutating in-memory test views.
+    return Uint8List.fromList(raw);
+  }
+
+  @override
+  Future<void> close() async {}
+}
+
+/// Single source of truth for all Tamalock vault data, sessions, thumbnails,
+/// encrypted folders, and CRDT-persisted collections.
+abstract class VaultRepository extends ChangeNotifier {
+  VaultCapabilities get capabilities;
+  List<BoxSummary> get boxes;
+  bool get isInitialized;
+  String? get lastError;
+
+  /// Monotonically increasing per-box metadata revision incremented whenever
+  /// [boxId]'s CRDT items, folders, collections, bookmarks, or synced `.tmm`
+  /// logs change.
+  int metadataRevision(String boxId) => 0;
+
+  bool get hasAnyUnlockedBox => boxes.any((b) => b.isUnlocked);
+  int get unlockedBoxCount => boxes.where((b) => b.isUnlocked).length;
+
+  BoxSummary? findBox(String boxId) {
+    for (final b in boxes) {
+      if (b.id == boxId) return b;
+    }
+    return null;
+  }
+
+  Future<void> initialize({String? initialSyncedFolderPath});
+  Future<void> refreshBoxes();
+  Future<void> syncUnlockedBoxes();
+  Future<String?> pickAndConfigureSyncedFolder() async => null;
+  Future<void> setSyncedFolderPath(String? path) async {}
+
+  // Box lifecycle
+  Future<BoxSummary> createBox({
+    required String name,
+    required UnlockPolicy unlockPolicy,
+    StorageMode storageMode = StorageMode.local,
+    String? password,
+  });
+  Future<BoxSummary> unlockBox({
+    required String boxId,
+    String? password,
+    bool useBiometric = false,
+  });
+  Future<void> lockBox(String boxId);
+  Future<void> lockAllBoxes();
+  Future<BoxSummary> renameBox({required String boxId, required String name});
+  Future<BoxSummary> setBoxStorageMode({
+    required String boxId,
+    required StorageMode storageMode,
+  });
+  Future<void> changePassword({
+    required String boxId,
+    required String currentPassword,
+    required String newPassword,
+  });
+  Future<BoxSummary> setBiometricEnabled({
+    required String boxId,
+    required bool enabled,
+  });
+  Future<int> boxSizeBytes(String boxId);
+  Future<bool> exportBoxArchive({
+    required String boxId,
+    required String boxName,
+  });
+  Future<BoxSummary?> importBoxArchive();
+  Future<void> deleteBox(String boxId);
+
+  // Items & nested folders
+  Future<List<VaultItem>> listItems({
+    required String boxId,
+    String? parentFolderId,
+  });
+  Future<List<VaultFolderNode>> listFolderTree(String boxId);
+  Future<VaultItem> createFolder({
+    required String boxId,
+    required String name,
+    String? parentFolderId,
+  });
+  Future<VaultItem> renameItem({
+    required String boxId,
+    required String itemId,
+    required String name,
+  });
+  Future<void> moveItems({
+    required String boxId,
+    required List<String> itemIds,
+    required String? targetFolderId,
+  });
+  Future<void> deleteItem({required String boxId, required String itemId});
+  Future<void> deleteItems({
+    required String boxId,
+    required List<String> itemIds,
+  });
+
+  // Encrypted media & thumbnails
+  Future<Uint8List> readItemBytes({
+    required String boxId,
+    required String itemId,
+  });
+  Future<Uint8List> readItemRange({
+    required String boxId,
+    required String itemId,
+    required int offset,
+    required int length,
+  });
+  Future<int> readItemPlaintextSize({
+    required String boxId,
+    required String itemId,
+  });
+  Future<VaultItemRangeReader> openItemRangeReader({
+    required String boxId,
+    required String itemId,
+  }) async {
+    final size = await readItemPlaintextSize(boxId: boxId, itemId: itemId);
+    return _FallbackVaultItemRangeReader(
+      repository: this,
+      boxId: boxId,
+      itemId: itemId,
+      plaintextSize: size,
+    );
+  }
+  Future<Uint8List?> loadThumbnail(String boxId, String itemId);
+
+  // Encrypted CRDT collections
+  List<VaultCollection> collectionsForBox(String boxId);
+  Set<String> collectionIdsForItem(String boxId, String itemId);
+  Future<VaultCollection> createCollection({
+    required String boxId,
+    required String name,
+  });
+  Future<void> deleteCollection({
+    required String boxId,
+    required String collectionId,
+  });
+  Future<void> setItemsInCollection({
+    required String boxId,
+    required Iterable<String> itemIds,
+    required String collectionId,
+    required bool member,
+  });
+
+  // Imports & ephemeral share
+  Future<List<StagedImportFile>> pickPhotosForImport({
+    required bool deleteOriginals,
+  });
+  Future<List<StagedImportFile>> pickFilesForImport();
+  Future<VaultItem> importStagedFile({
+    required String boxId,
+    required StagedImportFile file,
+    String? parentFolderId,
+    bool deferRefresh = false,
+  });
+  Future<bool> deletePhotoAssets(List<String> assetIds);
+  Future<bool> shareItems({
+    required String boxId,
+    required List<String> itemIds,
+  });
+  Future<bool> exportDecryptedBytes({
+    required String name,
+    required Uint8List bytes,
+  });
+
+  // Encrypted CRDT page bookmarks, wide-spread overrides & clip bookmarks
+  List<VaultPageBookmark> pageBookmarksForItem(String boxId, String itemId);
+  Future<VaultPageBookmark> upsertPageBookmark({
+    required String boxId,
+    required String itemId,
+    required int pageIndex,
+    String? bookmarkId,
+    String? chapterLabel,
+    String? note,
+  });
+  Future<void> deletePageBookmark({
+    required String boxId,
+    required String itemId,
+    required String bookmarkId,
+    required int pageIndex,
+  });
+
+  Set<int> wideSpreadPagesForItem(String boxId, String itemId);
+  Future<void> setWideSpreadOverride({
+    required String boxId,
+    required String itemId,
+    required int pageIndex,
+    required bool isWideSpread,
+  });
+
+  List<VaultClipBookmark> clipBookmarksForItem(String boxId, String itemId);
+  Future<VaultClipBookmark> upsertClipBookmark({
+    required String boxId,
+    required String itemId,
+    required int startMs,
+    int? endMs,
+    required String label,
+    String? clipId,
+    bool isLooping = false,
+  });
+  Future<void> deleteClipBookmark({
+    required String boxId,
+    required String itemId,
+    required String clipId,
+  });
+
+  // Encrypted subtitles (video & audio)
+  List<VaultSubtitleTrack> subtitleTracksForItem(String boxId, String itemId);
+  Future<Uint8List> readSubtitleBytes({
+    required String boxId,
+    required String subId,
+  });
+  Future<VaultSubtitleTrack?> importSubtitleForItem({
+    required String boxId,
+    required String itemId,
+  });
+
+  // Encrypted comic & PDF reader sessions
+  Future<ComicSessionManifest> openComicSession({
+    required String boxId,
+    required String itemId,
+  });
+  Future<Uint8List> readComicPage({
+    required String sessionId,
+    required int pageIndex,
+  });
+  Future<void> closeComicSession(String sessionId);
+  Future<VaultItem> updateComicProgress({
+    required String boxId,
+    required String itemId,
+    required int pageIndex,
+    required int totalPages,
+    required String readingDirection,
+    required String layoutMode,
+    required bool offsetFirstPage,
+  });
+}

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.aokazenozomi.tamalock</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-proprietary</project_license>
+
+  <name>Tamalock</name>
+  <summary>Post-quantum encrypted vault for photos, videos, audio, and comics</summary>
+
+  <developer id="com.aokazenozomi">
+    <name>AokazeNozomi</name>
+  </developer>
+
+  <description>
+    <p>
+      Tamalock is an offline-first, post-quantum encrypted vault designed for
+      private photo libraries, videos, lossless audio with synchronized lyrics
+      and dual captions, and comic/manga archives (CBZ, CBR, CB7, PDF).
+    </p>
+    <p>
+      Every vault uses Argon2id, hybrid ML-KEM-1024 + X25519 key encapsulation,
+      HKDF-SHA-512, and 64 KiB chunked AES-256-GCM encryption with zero
+      plaintext filenames, thumbnails, or metadata ever written to disk.
+    </p>
+    <ul>
+      <li>100% portable .tamalock v2 vaults shared via Synced Folders (Syncthing, Nextcloud, NAS)</li>
+      <li>Hardware-verified fingerprint unlock via fprintd with strict presence checks</li>
+      <li>Automatic vault locking on desktop screen lock and system sleep</li>
+      <li>Native XDG Desktop Portals, drag-and-drop import, MPRIS2 media controls, and desktop Save to Tamalock action</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">com.aokazenozomi.tamalock.desktop</launchable>
+
+  <provides>
+    <binary>tamalock</binary>
+  </provides>
+
+  <recommends>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </recommends>
+
+  <requires>
+    <display_length compare="ge">420</display_length>
+  </requires>
+
+  <categories>
+    <category>Utility</category>
+    <category>Security</category>
+    <category>AudioVideo</category>
+  </categories>
+
+  <url type="homepage">https://github.com/AokazeNozomi/tamalock</url>
+  <url type="bugtracker">https://github.com/aokazenozomi/tamalock/issues</url>
+
+  <content_rating type="oars-1.1" />
+
+  <releases>
+    <release version="1.0.0" date="2026-12-22">
+      <description>
+        <p>Initial cross-platform Linux release with X11/Wayland support, XDG Desktop Portals, fprintd biometric unlock, MPRIS2 playback controls, and .tamalock v2 vault portability.</p>
+      </description>
+    </release>
+  </releases>
+</component>

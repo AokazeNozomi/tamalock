@@ -1,0 +1,435 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import '../data/repositories/vault_repository.dart';
+import '../domain/models/vault_models.dart';
+
+/// Cross-platform RAM-only localhost HTTP byte-range proxy for `media_kit`
+/// (`libmpv` + `libass`).
+///
+/// - Binds exclusively to `127.0.0.1` on an ephemeral OS port with a
+///   256-bit cryptographically random per-session path token.
+/// - Streams decrypted `512 KiB` chunks directly from `VaultApi.readItemRange`
+///   with full RFC 7233 `206 Partial Content` seeking.
+/// - Serves encrypted sidecar/imported subtitles (`.ass`, `.ssa`, `.srt`,
+///   `.vtt`, `.sup`, `.sub`) straight from RAM with their exact filename
+///   extension so `libmpv` + `libass` parses full fansub formatting with
+///   **zero plaintext ever written to disk**.
+class EncryptedMediaLoopbackServer {
+  EncryptedMediaLoopbackServer._(
+    this._server,
+    this._token, {
+    required this.vaultRepository,
+    required this.boxId,
+    required this.videoItem,
+    required this.plaintextSize,
+  }) {
+    vaultRepository.addListener(_onVaultChanged);
+  }
+
+  final VaultRepository vaultRepository;
+  final String boxId;
+  final VaultItem videoItem;
+  final int plaintextSize;
+  final HttpServer _server;
+  final String _token;
+
+  final Map<String, VaultItem> _registeredSubtitles = {};
+  bool _closed = false;
+  int _inFlightRequests = 0;
+
+  static const int _streamChunkSize = 512 * 1024; // 512 KiB
+  static const int _maxConcurrentRequests = 8;
+  static const int _maxSubtitleBytes = 10 * 1024 * 1024; // 10 MiB
+  static final RegExp _rangePattern = RegExp(r'^bytes=(\d*)-(\d*)$');
+
+  static Future<EncryptedMediaLoopbackServer> start({
+    required VaultRepository vaultRepository,
+    required String boxId,
+    required VaultItem videoItem,
+  }) async {
+    if (vaultRepository.findBox(boxId)?.isUnlocked != true) {
+      throw StateError('Cannot start media loopback server for locked box.');
+    }
+    final size = await vaultRepository.readItemPlaintextSize(
+      boxId: boxId,
+      itemId: videoItem.id,
+    );
+    if (vaultRepository.findBox(boxId)?.isUnlocked != true) {
+      throw StateError('Box locked while starting media loopback server.');
+    }
+    final token = _generateToken();
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.idleTimeout = const Duration(seconds: 30);
+    final instance = EncryptedMediaLoopbackServer._(
+      server,
+      token,
+      vaultRepository: vaultRepository,
+      boxId: boxId,
+      videoItem: videoItem,
+      plaintextSize: size > 0 ? size : videoItem.sizeBytes,
+    );
+    server.listen(instance._handleRequest);
+    return instance;
+  }
+
+  void _onVaultChanged() {
+    if (_closed) return;
+    final box = vaultRepository.findBox(boxId);
+    if (box == null || !box.isUnlocked) {
+      unawaited(close());
+    }
+  }
+
+  /// Registers an encrypted subtitle item so `libmpv`/`libass` can fetch it
+  /// in memory via [subtitleUri].
+  void registerSubtitle(VaultItem subtitleItem) {
+    _registeredSubtitles[subtitleItem.id] = subtitleItem;
+  }
+
+  Uri get videoUri {
+    final ext = _safeExt(videoItem.name, fallback: 'mp4');
+    return Uri.parse(
+      'http://127.0.0.1:${_server.port}/video/$_token/${videoItem.id}.$ext',
+    );
+  }
+
+  Uri subtitleUri(VaultItem subtitleItem) {
+    registerSubtitle(subtitleItem);
+    final ext = _safeExt(subtitleItem.name, fallback: 'ass');
+    return Uri.parse(
+      'http://127.0.0.1:${_server.port}/subtitle/$_token/${subtitleItem.id}.$ext',
+    );
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    _closed = true;
+    vaultRepository.removeListener(_onVaultChanged);
+    _registeredSubtitles.clear();
+    await _server.close(force: true);
+  }
+
+  static bool _constantTimeEquals(String a, String b) {
+    if (a.length != b.length) return false;
+    var diff = 0;
+    for (var i = 0; i < a.length; i++) {
+      diff |= a.codeUnitAt(i) ^ b.codeUnitAt(i);
+    }
+    return diff == 0;
+  }
+
+  Future<void> _handleRequest(HttpRequest request) async {
+    final response = request.response;
+    response.headers.set('X-Content-Type-Options', 'nosniff');
+    response.headers.set('Cross-Origin-Resource-Policy', 'same-origin');
+
+    if (_closed) {
+      response.statusCode = HttpStatus.serviceUnavailable;
+      await response.close();
+      return;
+    }
+    if (_inFlightRequests >= _maxConcurrentRequests) {
+      response.statusCode = HttpStatus.serviceUnavailable;
+      await response.close();
+      return;
+    }
+    _inFlightRequests++;
+    var headersSent = false;
+    try {
+      if (request.method != 'GET' && request.method != 'HEAD') {
+        response.statusCode = HttpStatus.methodNotAllowed;
+        headersSent = true;
+        await response.close();
+        return;
+      }
+
+      // Reject browser cross-origin / DNS-rebinding probes (require Host header).
+      final host = request.headers.value(HttpHeaders.hostHeader);
+      if (host == null ||
+          (host != '127.0.0.1:${_server.port}' && host != '127.0.0.1')) {
+        response.statusCode = HttpStatus.forbidden;
+        headersSent = true;
+        await response.close();
+        return;
+      }
+      final fetchSite = request.headers.value('sec-fetch-site');
+      if (request.headers.value('origin') != null ||
+          (fetchSite != null && fetchSite != 'none')) {
+        response.statusCode = HttpStatus.forbidden;
+        headersSent = true;
+        await response.close();
+        return;
+      }
+
+      final segments = request.uri.pathSegments;
+      if (segments.length != 3 || !_constantTimeEquals(segments[1], _token)) {
+        response.statusCode = HttpStatus.forbidden;
+        headersSent = true;
+        await response.close();
+        return;
+      }
+
+      final route = segments[0];
+      final filePart = segments[2];
+      final dotIdx = filePart.lastIndexOf('.');
+      final requestedId = dotIdx > 0 ? filePart.substring(0, dotIdx) : filePart;
+
+      if (route == 'video' && requestedId == videoItem.id) {
+        await _serveVideo(
+          request,
+          response,
+          onHeadersSent: () => headersSent = true,
+        );
+      } else if (route == 'subtitle' &&
+          _registeredSubtitles.containsKey(requestedId)) {
+        await _serveSubtitle(
+          request,
+          response,
+          _registeredSubtitles[requestedId]!,
+          onHeadersSent: () => headersSent = true,
+        );
+      } else {
+        response.statusCode = HttpStatus.notFound;
+        headersSent = true;
+        await response.close();
+      }
+    } catch (_) {
+      if (!headersSent) {
+        try {
+          response.statusCode = HttpStatus.internalServerError;
+        } catch (_) {}
+      }
+      try {
+        await response.close();
+      } catch (_) {}
+    } finally {
+      _inFlightRequests--;
+    }
+  }
+
+  Future<void> _serveVideo(
+    HttpRequest request,
+    HttpResponse response, {
+    required void Function() onHeadersSent,
+  }) async {
+    final total = plaintextSize;
+    response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+    response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    response.headers.set(
+      HttpHeaders.contentTypeHeader,
+      _mimeTypeFor(videoItem.name, fallback: videoItem.mimeType),
+    );
+
+    var start = 0;
+    var end = total > 0 ? total - 1 : 0;
+    final rangeHeader = request.headers.value(HttpHeaders.rangeHeader);
+
+    if (rangeHeader != null && total > 0) {
+      final firstSpec = rangeHeader.split(',').first.trim();
+      final match = _rangePattern.firstMatch(firstSpec);
+      if (match == null) {
+        response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+        onHeadersSent();
+        await response.close();
+        return;
+      }
+      final rawStart = match.group(1)!;
+      final rawEnd = match.group(2)!;
+      if (rawStart.isEmpty && rawEnd.isEmpty) {
+        response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+        onHeadersSent();
+        await response.close();
+        return;
+      }
+      if (rawStart.isEmpty) {
+        final suffix = int.tryParse(rawEnd);
+        if (suffix == null || suffix <= 0) {
+          response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+          response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+          onHeadersSent();
+          await response.close();
+          return;
+        }
+        start = max(0, total - suffix);
+        end = total - 1;
+      } else {
+        final parsedStart = int.tryParse(rawStart);
+        final parsedEnd = rawEnd.isEmpty ? total - 1 : int.tryParse(rawEnd);
+        if (parsedStart == null || parsedEnd == null) {
+          response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+          response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+          onHeadersSent();
+          await response.close();
+          return;
+        }
+        start = parsedStart;
+        end = parsedEnd;
+      }
+      if (start < 0 || start >= total || end < start) {
+        response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+        onHeadersSent();
+        await response.close();
+        return;
+      }
+      if (end >= total) end = total - 1;
+
+      final length = end - start + 1;
+      response.statusCode = HttpStatus.partialContent;
+      response.headers.set(
+        HttpHeaders.contentRangeHeader,
+        'bytes $start-$end/$total',
+      );
+      response.contentLength = length;
+    } else {
+      response.statusCode = HttpStatus.ok;
+      response.contentLength = total;
+    }
+
+    if (request.method == 'HEAD' || total == 0) {
+      onHeadersSent();
+      await response.close();
+      return;
+    }
+
+    var clientDisconnected = false;
+    response.done.then(
+      (_) => clientDisconnected = true,
+      onError: (_) => clientDisconnected = true,
+    );
+
+    final reader = await vaultRepository.openItemRangeReader(
+      boxId: boxId,
+      itemId: videoItem.id,
+    );
+    try {
+      var cursor = start;
+      var remaining = end - start + 1;
+      while (remaining > 0 && !_closed && !clientDisconnected) {
+        final batch = min(remaining, _streamChunkSize);
+        final chunk = await reader.readRange(offset: cursor, length: batch);
+        try {
+          if (_closed || clientDisconnected || chunk.isEmpty) break;
+          onHeadersSent();
+          response.add(chunk);
+          await response.flush();
+          cursor += chunk.length;
+          remaining -= chunk.length;
+        } finally {
+          chunk.fillRange(0, chunk.length, 0);
+        }
+      }
+    } finally {
+      await reader.close();
+    }
+    onHeadersSent();
+    try {
+      await response.close();
+    } catch (_) {}
+  }
+
+  Future<void> _serveSubtitle(
+    HttpRequest request,
+    HttpResponse response,
+    VaultItem subtitleItem, {
+    required void Function() onHeadersSent,
+  }) async {
+    Uint8List bytes;
+    try {
+      bytes = await vaultRepository.readSubtitleBytes(
+        boxId: boxId,
+        subId: subtitleItem.id,
+      );
+    } on PathNotFoundException {
+      bytes = Uint8List(0);
+    }
+    if (_closed) {
+      response.statusCode = HttpStatus.serviceUnavailable;
+      onHeadersSent();
+      await response.close();
+      return;
+    }
+    if (bytes.isEmpty) {
+      final itemSize = await vaultRepository.readItemPlaintextSize(
+        boxId: boxId,
+        itemId: subtitleItem.id,
+      );
+      if (itemSize > _maxSubtitleBytes) {
+        response.statusCode = HttpStatus.requestEntityTooLarge;
+        onHeadersSent();
+        await response.close();
+        return;
+      }
+      bytes = await vaultRepository.readItemBytes(
+        boxId: boxId,
+        itemId: subtitleItem.id,
+      );
+      if (_closed) {
+        response.statusCode = HttpStatus.serviceUnavailable;
+        onHeadersSent();
+        await response.close();
+        return;
+      }
+    }
+    if (bytes.length > _maxSubtitleBytes) {
+      response.statusCode = HttpStatus.requestEntityTooLarge;
+      onHeadersSent();
+      await response.close();
+      return;
+    }
+    response.statusCode = HttpStatus.ok;
+    response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+    response.headers.set(
+      HttpHeaders.contentTypeHeader,
+      _mimeTypeFor(subtitleItem.name, fallback: 'text/plain; charset=utf-8'),
+    );
+    response.contentLength = bytes.length;
+    onHeadersSent();
+    if (request.method != 'HEAD') {
+      response.add(bytes);
+    }
+    await response.close();
+  }
+
+  static String _generateToken() {
+    final rng = Random.secure();
+    final bytes = List<int>.generate(32, (_) => rng.nextInt(256));
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  }
+
+  static String _safeExt(String filename, {required String fallback}) {
+    final dot = filename.lastIndexOf('.');
+    if (dot < 0 || dot == filename.length - 1) return fallback;
+    final raw = filename.substring(dot + 1).toLowerCase();
+    final clean = raw.replaceAll(RegExp(r'[^a-z0-9]'), '');
+    return clean.isEmpty ? fallback : clean;
+  }
+
+  static String _mimeTypeFor(String filename, {required String fallback}) {
+    switch (_safeExt(filename, fallback: '')) {
+      case 'mp4':
+      case 'm4v':
+        return 'video/mp4';
+      case 'mov':
+        return 'video/quicktime';
+      case 'mkv':
+        return 'video/x-matroska';
+      case 'webm':
+        return 'video/webm';
+      case 'ass':
+      case 'ssa':
+        return 'text/x-ssa; charset=utf-8';
+      case 'srt':
+        return 'application/x-subrip; charset=utf-8';
+      case 'vtt':
+        return 'text/vtt; charset=utf-8';
+      default:
+        return fallback.isEmpty ? 'application/octet-stream' : fallback;
+    }
+  }
+}

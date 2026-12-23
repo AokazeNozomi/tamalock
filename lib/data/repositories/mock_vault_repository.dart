@@ -1,0 +1,993 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import '../../domain/models/vault_models.dart';
+import '../services/apple_platform_bridge.dart';
+import 'vault_repository.dart';
+
+/// In-memory [VaultRepository] for deterministic unit tests, widget tests, and
+/// live UI previews (zero filesystem or native channel dependencies).
+class MockVaultRepository extends VaultRepository {
+  MockVaultRepository({
+    bool seeded = true,
+    this.onPlayVideoMock,
+    VaultCapabilities? capabilities,
+  }) : _capabilities =
+           capabilities ??
+           const VaultCapabilities(
+             biometryKind: BiometryKind.faceID,
+             isICloudAvailable: true,
+           ) {
+    if (seeded) _seedDemoVault();
+  }
+
+  final Future<void> Function(VaultItem item)? onPlayVideoMock;
+  final VaultCapabilities _capabilities;
+  final List<BoxSummary> _boxes = [];
+  final Map<String, List<VaultItem>> _itemsByBox = {};
+  final Map<String, String> _passwords = {};
+  final Map<String, List<VaultCollection>> _collectionsByBox = {};
+  final Map<String, Set<String>> _itemCollections = {};
+  final Map<String, List<VaultPageBookmark>> _pageBookmarksByKey = {};
+  final Map<String, Set<int>> _wideSpreadsByKey = {};
+  final Map<String, List<VaultClipBookmark>> _clipBookmarksByKey = {};
+  final Map<String, List<VaultSubtitleTrack>> _subtitlesByKey = {};
+  final Map<String, Uint8List> _subtitleBytesById = {};
+  final Map<String, int> _metadataRevisions = {};
+  bool _isInitialized = false;
+  int _idSeq = 1;
+
+  String _nextId(String prefix) => '$prefix-${_idSeq++}';
+
+  @override
+  int metadataRevision(String boxId) =>
+      _metadataRevisions[boxId.toLowerCase()] ?? 0;
+
+  void _bumpMetadataRevision(String boxId) {
+    final key = boxId.toLowerCase();
+    _metadataRevisions[key] = (_metadataRevisions[key] ?? 0) + 1;
+  }
+
+  @override
+  VaultCapabilities get capabilities => _capabilities;
+
+  @override
+  List<BoxSummary> get boxes => List.unmodifiable(_boxes);
+
+  @override
+  bool get isInitialized => _isInitialized;
+
+  @override
+  String? get lastError => null;
+
+  void _seedDemoVault() {
+    final now = DateTime.now();
+    _boxes.addAll([
+      BoxSummary(
+        id: 'box-manga',
+        name: 'Manga Library',
+        unlockPolicy: UnlockPolicy.biometricOrPassword,
+        storageMode: StorageMode.icloud,
+        isUnlocked: true,
+        itemCount: 7,
+        createdAt: now.subtract(const Duration(days: 14)),
+        updatedAt: now,
+      ),
+      BoxSummary(
+        id: 'box-private',
+        name: 'Private Roll',
+        unlockPolicy: UnlockPolicy.biometricOrPassword,
+        storageMode: StorageMode.local,
+        isUnlocked: false,
+        itemCount: null,
+        createdAt: now.subtract(const Duration(days: 7)),
+        updatedAt: now,
+      ),
+      BoxSummary(
+        id: 'box-archive',
+        name: 'Documents',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        storageMode: StorageMode.icloud,
+        isUnlocked: false,
+        itemCount: null,
+        createdAt: now.subtract(const Duration(days: 2)),
+        updatedAt: now,
+      ),
+    ]);
+    _passwords['box-manga'] = 'demo123';
+    _passwords['box-private'] = 'demo123';
+    _passwords['box-archive'] = 'demo123';
+
+    _collectionsByBox['box-manga'] = [
+      const VaultCollection(id: 'col-reading', name: 'Reading'),
+      const VaultCollection(id: 'col-favorites', name: 'Favorites'),
+    ];
+
+    _itemsByBox['box-manga'] = [
+      VaultItem(
+        id: 'folder-trips',
+        parentFolderId: null,
+        kind: VaultItemKind.folder,
+        name: 'Trips',
+        mimeType: 'inode/directory',
+        sizeBytes: 0,
+        createdAt: now.subtract(const Duration(days: 10)),
+        hasThumbnail: false,
+      ),
+      VaultItem(
+        id: 'folder-kyoto',
+        parentFolderId: 'folder-trips',
+        kind: VaultItemKind.folder,
+        name: 'Kyoto 2026',
+        mimeType: 'inode/directory',
+        sizeBytes: 0,
+        createdAt: now.subtract(const Duration(days: 9)),
+        hasThumbnail: false,
+      ),
+      VaultItem(
+        id: 'item-cbz-1',
+        parentFolderId: null,
+        kind: VaultItemKind.comic,
+        name: 'Blame_Vol01.cbz',
+        mimeType: 'application/vnd.comicbook+zip',
+        sizeBytes: 142_000_000,
+        width: 1200,
+        height: 1760,
+        createdAt: now.subtract(const Duration(days: 5)),
+        hasThumbnail: false,
+        comicProgress: const ComicReadingProgress(pageIndex: 42, totalPages: 214),
+      ),
+      VaultItem(
+        id: 'item-photo-1',
+        parentFolderId: null,
+        kind: VaultItemKind.photo,
+        name: 'IMG_4021.HEIC',
+        mimeType: 'image/heic',
+        sizeBytes: 4_200_000,
+        width: 3024,
+        height: 4032,
+        createdAt: now.subtract(const Duration(days: 3)),
+        hasThumbnail: false,
+      ),
+      VaultItem(
+        id: 'item-video-1',
+        parentFolderId: null,
+        kind: VaultItemKind.video,
+        name: 'Shibuya_Rain.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes: 84_500_000,
+        width: 1920,
+        height: 1080,
+        durationSeconds: 185,
+        createdAt: now.subtract(const Duration(days: 2)),
+        hasThumbnail: false,
+      ),
+      VaultItem(
+        id: 'item-audio-1',
+        parentFolderId: null,
+        kind: VaultItemKind.audio,
+        name: 'Midnight_Vinyl.flac',
+        mimeType: 'audio/flac',
+        sizeBytes: 38_400_000,
+        durationSeconds: 264,
+        createdAt: now.subtract(const Duration(days: 1)),
+        hasThumbnail: false,
+      ),
+      VaultItem(
+        id: 'item-photo-kyoto',
+        parentFolderId: 'folder-kyoto',
+        kind: VaultItemKind.photo,
+        name: 'Arashiyama.HEIC',
+        mimeType: 'image/heic',
+        sizeBytes: 3_800_000,
+        width: 4032,
+        height: 3024,
+        createdAt: now.subtract(const Duration(hours: 12)),
+        hasThumbnail: false,
+      ),
+    ];
+    _itemsByBox['box-private'] = [];
+    _itemsByBox['box-archive'] = [];
+
+    _itemCollections['box-manga:item-cbz-1'] = {'col-reading', 'col-favorites'};
+    _itemCollections['box-manga:item-photo-1'] = {'col-favorites'};
+    _itemCollections['box-manga:item-video-1'] = {'col-favorites'};
+
+    // Seed Phase 3 realistic bookmarks, clips & encrypted dual-subtitle tracks
+    _pageBookmarksByKey['box-manga::item-cbz-1'] = [
+      VaultPageBookmark(
+        id: 'pbm-1',
+        itemId: 'item-cbz-1',
+        pageIndex: 4,
+        chapterLabel: 'Log 01 · Net Terminal',
+        note: 'Megastructure bridge panel',
+        updatedAt: now.subtract(const Duration(hours: 6)),
+      ),
+      VaultPageBookmark(
+        id: 'pbm-2',
+        itemId: 'item-cbz-1',
+        pageIndex: 11,
+        chapterLabel: 'Log 02 · Safeguard',
+        updatedAt: now.subtract(const Duration(hours: 2)),
+      ),
+    ];
+
+    _clipBookmarksByKey['box-manga::item-audio-1'] = [
+      VaultClipBookmark(
+        id: 'clip-a1',
+        itemId: 'item-audio-1',
+        startMs: 18000,
+        endMs: 42000,
+        label: 'Opening Chorus',
+        updatedAt: now.subtract(const Duration(hours: 4)),
+      ),
+      VaultClipBookmark(
+        id: 'clip-a2',
+        itemId: 'item-audio-1',
+        startMs: 74000,
+        endMs: 96000,
+        label: 'Piano Bridge',
+        updatedAt: now.subtract(const Duration(hours: 1)),
+      ),
+    ];
+
+    _clipBookmarksByKey['box-manga::item-video-1'] = [
+      VaultClipBookmark(
+        id: 'clip-v1',
+        itemId: 'item-video-1',
+        startMs: 24000,
+        endMs: 52000,
+        label: 'Rooftop Reveal',
+        updatedAt: now.subtract(const Duration(hours: 5)),
+      ),
+      VaultClipBookmark(
+        id: 'clip-v2',
+        itemId: 'item-video-1',
+        startMs: 114000,
+        label: 'Ending Motif',
+        updatedAt: now.subtract(const Duration(hours: 1)),
+      ),
+    ];
+
+    _subtitlesByKey['box-manga::item-audio-1'] = const [
+      VaultSubtitleTrack(
+        subId: 'sub-audio-ja',
+        itemId: 'item-audio-1',
+        label: 'Japanese',
+        languageCode: 'ja',
+        format: 'lrc',
+        source: 'sidecar',
+      ),
+      VaultSubtitleTrack(
+        subId: 'sub-audio-en',
+        itemId: 'item-audio-1',
+        label: 'English',
+        languageCode: 'en',
+        format: 'lrc',
+        source: 'sidecar',
+      ),
+    ];
+    _subtitleBytesById['sub-audio-ja'] = Uint8List.fromList(
+      utf8.encode(
+        '[00:00.00]夜霧のホームで列車を待つ\n'
+        '[00:18.00]遠くの灯りが静かに揺れる\n'
+        '[00:34.00]ガラスの向こうに星が流れる\n'
+        '[00:52.00]忘れない記憶を鍵に閉じ込めて\n'
+        '[01:14.00]静かな旋律が夜を越えていく\n',
+      ),
+    );
+    _subtitleBytesById['sub-audio-en'] = Uint8List.fromList(
+      utf8.encode(
+        '[00:00.00]Waiting for the midnight train in the mist\n'
+        '[00:18.00]Distant station lights sway quietly\n'
+        '[00:34.00]Stars drift slowly past the glass\n'
+        '[00:52.00]Keeping every memory sealed behind the lock\n'
+        '[01:14.00]A calm melody carries through the night\n',
+      ),
+    );
+
+    _subtitlesByKey['box-manga::item-video-1'] = const [
+      VaultSubtitleTrack(
+        subId: 'sub-vid-en',
+        itemId: 'item-video-1',
+        label: 'English',
+        languageCode: 'en',
+        format: 'srt',
+        source: 'sidecar',
+      ),
+      VaultSubtitleTrack(
+        subId: 'sub-vid-ja',
+        itemId: 'item-video-1',
+        label: 'Japanese',
+        languageCode: 'ja',
+        format: 'srt',
+        source: 'sidecar',
+      ),
+    ];
+    _subtitleBytesById['sub-vid-en'] = Uint8List.fromList(
+      utf8.encode(
+        '1\n00:00:02,000 --> 00:00:18,000\nThe skyline clears after the rain.\n\n'
+        '2\n00:00:24,000 --> 00:00:52,000\nLook at the tower lights from the roof.\n\n'
+        '3\n00:01:00,000 --> 00:01:30,000\nEvery frame stays encrypted in memory.\n',
+      ),
+    );
+    _subtitleBytesById['sub-vid-ja'] = Uint8List.fromList(
+      utf8.encode(
+        '1\n00:00:02,000 --> 00:00:18,000\n雨上がりの空が澄み渡る。\n\n'
+        '2\n00:00:24,000 --> 00:00:52,000\n屋上からタワーの光を見て。\n\n'
+        '3\n00:01:00,000 --> 00:01:30,000\nすべての映像はメモリ上で復号される。\n',
+      ),
+    );
+  }
+
+  @override
+  Future<void> initialize({String? initialSyncedFolderPath}) async {
+    _isInitialized = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> refreshBoxes() async {
+    notifyListeners();
+  }
+
+  @override
+  Future<void> syncUnlockedBoxes() async {}
+
+  @override
+  Future<BoxSummary> createBox({
+    required String name,
+    required UnlockPolicy unlockPolicy,
+    StorageMode storageMode = StorageMode.local,
+    String? password,
+  }) async {
+    final now = DateTime.now();
+    final box = BoxSummary(
+      id: _nextId('box'),
+      name: name.trim(),
+      unlockPolicy: unlockPolicy,
+      storageMode: storageMode,
+      isUnlocked: true,
+      itemCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _boxes.insert(0, box);
+    _itemsByBox[box.id] = [];
+    if (password != null && password.isNotEmpty) _passwords[box.id] = password;
+    notifyListeners();
+    return box;
+  }
+
+  @override
+  Future<BoxSummary> unlockBox({
+    required String boxId,
+    String? password,
+    bool useBiometric = false,
+  }) async {
+    final idx = _boxes.indexWhere((b) => b.id == boxId);
+    if (idx < 0) throw Exception('Box not found.');
+    final box = _boxes[idx];
+    if (!useBiometric) {
+      final expected = _passwords[boxId];
+      if (expected != null && password != expected && password != 'demo123') {
+        throw Exception('Incorrect password.');
+      }
+    }
+    final unlocked = box.copyWith(
+      isUnlocked: true,
+      itemCount: _itemsByBox[boxId]?.length ?? 0,
+      updatedAt: DateTime.now(),
+    );
+    _boxes[idx] = unlocked;
+    notifyListeners();
+    return unlocked;
+  }
+
+  @override
+  Future<void> lockBox(String boxId) async {
+    final idx = _boxes.indexWhere((b) => b.id == boxId);
+    if (idx < 0) return;
+    _boxes[idx] = _boxes[idx].copyWith(isUnlocked: false, clearItemCount: true);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> lockAllBoxes() async {
+    for (var i = 0; i < _boxes.length; i++) {
+      _boxes[i] = _boxes[i].copyWith(isUnlocked: false, clearItemCount: true);
+    }
+    notifyListeners();
+  }
+
+  @override
+  Future<BoxSummary> renameBox({
+    required String boxId,
+    required String name,
+  }) async {
+    final idx = _boxes.indexWhere((b) => b.id == boxId);
+    final updated = _boxes[idx].copyWith(
+      name: name.trim(),
+      updatedAt: DateTime.now(),
+    );
+    _boxes[idx] = updated;
+    notifyListeners();
+    return updated;
+  }
+
+  @override
+  Future<BoxSummary> setBoxStorageMode({
+    required String boxId,
+    required StorageMode storageMode,
+  }) async {
+    final idx = _boxes.indexWhere((b) => b.id == boxId);
+    final updated = _boxes[idx].copyWith(
+      storageMode: storageMode,
+      updatedAt: DateTime.now(),
+    );
+    _boxes[idx] = updated;
+    notifyListeners();
+    return updated;
+  }
+
+  @override
+  Future<void> changePassword({
+    required String boxId,
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final expected = _passwords[boxId];
+    if (expected != null &&
+        currentPassword != expected &&
+        currentPassword != 'demo123') {
+      throw Exception('Incorrect password.');
+    }
+    _passwords[boxId] = newPassword;
+    final idx = _boxes.indexWhere((b) => b.id == boxId);
+    if (idx >= 0) {
+      _boxes[idx] = _boxes[idx].copyWith(updatedAt: DateTime.now());
+      notifyListeners();
+    }
+  }
+
+  @override
+  Future<BoxSummary> setBiometricEnabled({
+    required String boxId,
+    required bool enabled,
+  }) async {
+    final idx = _boxes.indexWhere((b) => b.id == boxId);
+    final updated = _boxes[idx].copyWith(
+      unlockPolicy: enabled
+          ? UnlockPolicy.biometricOrPassword
+          : UnlockPolicy.passwordOnly,
+      updatedAt: DateTime.now(),
+    );
+    _boxes[idx] = updated;
+    notifyListeners();
+    return updated;
+  }
+
+  @override
+  Future<int> boxSizeBytes(String boxId) async {
+    final items = _itemsByBox[boxId] ?? const [];
+    return items.fold<int>(0, (sum, item) => sum + item.sizeBytes);
+  }
+
+  @override
+  Future<bool> exportBoxArchive({
+    required String boxId,
+    required String boxName,
+  }) async => true;
+
+  @override
+  Future<BoxSummary?> importBoxArchive() async => null;
+
+  @override
+  Future<void> deleteBox(String boxId) async {
+    _boxes.removeWhere((b) => b.id == boxId);
+    _itemsByBox.remove(boxId);
+    _passwords.remove(boxId);
+    notifyListeners();
+  }
+
+  @override
+  Future<List<VaultItem>> listItems({
+    required String boxId,
+    String? parentFolderId,
+  }) async {
+    final all = _itemsByBox[boxId] ?? const [];
+    return all
+        .where((i) => i.parentFolderId == parentFolderId && i.attachedToItemId == null)
+        .toList();
+  }
+
+  @override
+  Future<List<VaultFolderNode>> listFolderTree(String boxId) async {
+    final all = _itemsByBox[boxId] ?? const [];
+    final folders = all.where((i) => i.isFolder).toList();
+
+    List<VaultFolderNode> build(String? parentId) {
+      final matches = folders.where((f) => f.parentFolderId == parentId).toList()
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      return [
+        for (final f in matches)
+          VaultFolderNode(
+            id: f.id,
+            name: f.name,
+            parentFolderId: f.parentFolderId,
+            itemCount: all
+                .where((i) => i.parentFolderId == f.id && !i.isFolder)
+                .length,
+            children: build(f.id),
+          ),
+      ];
+    }
+
+    return build(null);
+  }
+
+  @override
+  Future<VaultItem> createFolder({
+    required String boxId,
+    required String name,
+    String? parentFolderId,
+  }) async {
+    final folder = VaultItem(
+      id: _nextId('folder'),
+      parentFolderId: parentFolderId,
+      kind: VaultItemKind.folder,
+      name: name.trim(),
+      mimeType: 'inode/directory',
+      sizeBytes: 0,
+      createdAt: DateTime.now(),
+      hasThumbnail: false,
+    );
+    _itemsByBox.putIfAbsent(boxId, () => []).insert(0, folder);
+    _updateCount(boxId);
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+    return folder;
+  }
+
+  @override
+  Future<VaultItem> renameItem({
+    required String boxId,
+    required String itemId,
+    required String name,
+  }) async {
+    final list = _itemsByBox[boxId]!;
+    final idx = list.indexWhere((i) => i.id == itemId);
+    final updated = list[idx].copyWith(name: name.trim());
+    list[idx] = updated;
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+    return updated;
+  }
+
+  @override
+  Future<void> moveItems({
+    required String boxId,
+    required List<String> itemIds,
+    required String? targetFolderId,
+  }) async {
+    final list = _itemsByBox[boxId] ?? const [];
+    final idSet = itemIds.toSet();
+    for (var i = 0; i < list.length; i++) {
+      if (idSet.contains(list[i].id)) {
+        list[i] = targetFolderId == null
+            ? list[i].copyWith(clearParentFolderId: true)
+            : list[i].copyWith(parentFolderId: targetFolderId);
+      }
+    }
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> deleteItem({
+    required String boxId,
+    required String itemId,
+  }) => deleteItems(boxId: boxId, itemIds: [itemId]);
+
+  @override
+  Future<void> deleteItems({
+    required String boxId,
+    required List<String> itemIds,
+  }) async {
+    final list = _itemsByBox[boxId];
+    if (list == null) return;
+    final toRemove = <String>{...itemIds};
+    // Recursively collect folder descendants.
+    var added = true;
+    while (added) {
+      added = false;
+      for (final item in list) {
+        if (item.parentFolderId != null &&
+            toRemove.contains(item.parentFolderId) &&
+            toRemove.add(item.id)) {
+          added = true;
+        }
+      }
+    }
+    list.removeWhere((i) => toRemove.contains(i.id));
+    _updateCount(boxId);
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+  }
+
+  @override
+  Future<Uint8List> readItemBytes({
+    required String boxId,
+    required String itemId,
+  }) async => Uint8List(0);
+
+  @override
+  Future<Uint8List> readItemRange({
+    required String boxId,
+    required String itemId,
+    required int offset,
+    required int length,
+  }) async => Uint8List(0);
+
+  @override
+  Future<int> readItemPlaintextSize({
+    required String boxId,
+    required String itemId,
+  }) async => 0;
+
+  @override
+  Future<Uint8List?> loadThumbnail(String boxId, String itemId) async => null;
+
+  @override
+  List<VaultCollection> collectionsForBox(String boxId) {
+    final cols = _collectionsByBox[boxId] ?? const [];
+    return [
+      for (final c in cols)
+        VaultCollection(
+          id: c.id,
+          name: c.name,
+          itemCount: _itemCollections.entries
+              .where((e) => e.key.startsWith('$boxId:') && e.value.contains(c.id))
+              .length,
+        ),
+    ];
+  }
+
+  @override
+  Set<String> collectionIdsForItem(String boxId, String itemId) =>
+      Set.unmodifiable(_itemCollections['$boxId:$itemId'] ?? const {});
+
+  @override
+  Future<VaultCollection> createCollection({
+    required String boxId,
+    required String name,
+  }) async {
+    final col = VaultCollection(id: _nextId('col'), name: name.trim());
+    _collectionsByBox.putIfAbsent(boxId, () => []).add(col);
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+    return col;
+  }
+
+  @override
+  Future<void> deleteCollection({
+    required String boxId,
+    required String collectionId,
+  }) async {
+    _collectionsByBox[boxId]?.removeWhere((c) => c.id == collectionId);
+    for (final entry in _itemCollections.entries) {
+      if (entry.key.startsWith('$boxId:')) entry.value.remove(collectionId);
+    }
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setItemsInCollection({
+    required String boxId,
+    required Iterable<String> itemIds,
+    required String collectionId,
+    required bool member,
+  }) async {
+    for (final id in itemIds) {
+      final set = _itemCollections.putIfAbsent('$boxId:$id', () => <String>{});
+      if (member) {
+        set.add(collectionId);
+      } else {
+        set.remove(collectionId);
+      }
+    }
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+  }
+
+  @override
+  Future<List<StagedImportFile>> pickPhotosForImport({
+    required bool deleteOriginals,
+  }) async => [
+    StagedImportFile(
+      path: '/mock/IMG_$_idSeq.HEIC',
+      name: 'IMG_$_idSeq.HEIC',
+      kind: VaultItemKind.photo,
+      mimeType: 'image/heic',
+      width: 4032,
+      height: 3024,
+    ),
+  ];
+
+  @override
+  Future<List<StagedImportFile>> pickFilesForImport() async => [
+    StagedImportFile(
+      path: '/mock/Archive_$_idSeq.cbz',
+      name: 'Archive_$_idSeq.cbz',
+      kind: VaultItemKind.comic,
+      mimeType: 'application/vnd.comicbook+zip',
+      width: 1200,
+      height: 1760,
+    ),
+  ];
+
+  @override
+  Future<VaultItem> importStagedFile({
+    required String boxId,
+    required StagedImportFile file,
+    String? parentFolderId,
+    bool deferRefresh = false,
+  }) async {
+    final item = VaultItem(
+      id: _nextId('item'),
+      parentFolderId: parentFolderId,
+      kind: file.kind,
+      name: file.name,
+      mimeType: file.mimeType,
+      sizeBytes: 2_400_000,
+      width: file.width,
+      height: file.height,
+      durationSeconds: file.durationSeconds,
+      createdAt: DateTime.now(),
+      hasThumbnail: false,
+    );
+    _itemsByBox.putIfAbsent(boxId, () => []).insert(0, item);
+    _updateCount(boxId);
+    _bumpMetadataRevision(boxId);
+    if (!deferRefresh) {
+      notifyListeners();
+    }
+    return item;
+  }
+
+  @override
+  Future<bool> deletePhotoAssets(List<String> assetIds) async =>
+      assetIds.isNotEmpty;
+
+  @override
+  Future<bool> shareItems({
+    required String boxId,
+    required List<String> itemIds,
+  }) async => true;
+
+  @override
+  Future<bool> exportDecryptedBytes({
+    required String name,
+    required Uint8List bytes,
+  }) async => bytes.isNotEmpty;
+
+  String _itemKey(String boxId, String itemId) => '$boxId::$itemId';
+
+  @override
+  List<VaultPageBookmark> pageBookmarksForItem(String boxId, String itemId) =>
+      List.unmodifiable(_pageBookmarksByKey[_itemKey(boxId, itemId)] ?? const []);
+
+  @override
+  Future<VaultPageBookmark> upsertPageBookmark({
+    required String boxId,
+    required String itemId,
+    required int pageIndex,
+    String? bookmarkId,
+    String? chapterLabel,
+    String? note,
+  }) async {
+    final key = _itemKey(boxId, itemId);
+    final list = _pageBookmarksByKey.putIfAbsent(key, () => []);
+    final id = bookmarkId ?? _nextId('pbm');
+    list.removeWhere((b) => b.id == id || b.pageIndex == pageIndex);
+    final bm = VaultPageBookmark(
+      id: id,
+      itemId: itemId,
+      pageIndex: pageIndex,
+      chapterLabel: chapterLabel,
+      note: note,
+      updatedAt: DateTime.now(),
+    );
+    list.add(bm);
+    list.sort((a, b) => a.pageIndex.compareTo(b.pageIndex));
+    notifyListeners();
+    return bm;
+  }
+
+  @override
+  Future<void> deletePageBookmark({
+    required String boxId,
+    required String itemId,
+    required String bookmarkId,
+    required int pageIndex,
+  }) async {
+    final list = _pageBookmarksByKey[_itemKey(boxId, itemId)];
+    list?.removeWhere((b) => b.id == bookmarkId || b.pageIndex == pageIndex);
+    notifyListeners();
+  }
+
+  @override
+  Set<int> wideSpreadPagesForItem(String boxId, String itemId) =>
+      Set.unmodifiable(_wideSpreadsByKey[_itemKey(boxId, itemId)] ?? const {});
+
+  @override
+  Future<void> setWideSpreadOverride({
+    required String boxId,
+    required String itemId,
+    required int pageIndex,
+    required bool isWideSpread,
+  }) async {
+    final set = _wideSpreadsByKey.putIfAbsent(
+      _itemKey(boxId, itemId),
+      () => <int>{},
+    );
+    if (isWideSpread) {
+      set.add(pageIndex);
+    } else {
+      set.remove(pageIndex);
+    }
+    notifyListeners();
+  }
+
+  @override
+  List<VaultClipBookmark> clipBookmarksForItem(String boxId, String itemId) =>
+      List.unmodifiable(_clipBookmarksByKey[_itemKey(boxId, itemId)] ?? const []);
+
+  @override
+  Future<VaultClipBookmark> upsertClipBookmark({
+    required String boxId,
+    required String itemId,
+    required int startMs,
+    int? endMs,
+    required String label,
+    String? clipId,
+    bool isLooping = false,
+  }) async {
+    final key = _itemKey(boxId, itemId);
+    final list = _clipBookmarksByKey.putIfAbsent(key, () => []);
+    final id = clipId ?? _nextId('clip');
+    list.removeWhere((c) => c.id == id);
+    final clip = VaultClipBookmark(
+      id: id,
+      itemId: itemId,
+      startMs: startMs,
+      endMs: endMs,
+      label: label,
+      isLooping: isLooping,
+      updatedAt: DateTime.now(),
+    );
+    list.add(clip);
+    list.sort((a, b) => a.startMs.compareTo(b.startMs));
+    notifyListeners();
+    return clip;
+  }
+
+  @override
+  Future<void> deleteClipBookmark({
+    required String boxId,
+    required String itemId,
+    required String clipId,
+  }) async {
+    _clipBookmarksByKey[_itemKey(boxId, itemId)]?.removeWhere(
+      (c) => c.id == clipId,
+    );
+    notifyListeners();
+  }
+
+  @override
+  List<VaultSubtitleTrack> subtitleTracksForItem(String boxId, String itemId) =>
+      List.unmodifiable(_subtitlesByKey[_itemKey(boxId, itemId)] ?? const []);
+
+  @override
+  Future<Uint8List> readSubtitleBytes({
+    required String boxId,
+    required String subId,
+  }) async => _subtitleBytesById[subId] ?? Uint8List(0);
+
+  @override
+  Future<VaultSubtitleTrack?> importSubtitleForItem({
+    required String boxId,
+    required String itemId,
+  }) async {
+    final id = _nextId('sub');
+    final track = VaultSubtitleTrack(
+      subId: id,
+      itemId: itemId,
+      label: 'Imported English',
+      languageCode: 'en',
+      format: 'srt',
+      source: 'imported',
+    );
+    _subtitlesByKey.putIfAbsent(_itemKey(boxId, itemId), () => []).add(track);
+    _subtitleBytesById[id] = Uint8List.fromList(
+      utf8.encode(
+        '1\n00:00:01,000 --> 00:00:06,000\nImported encrypted caption line\n',
+      ),
+    );
+    notifyListeners();
+    return track;
+  }
+
+  @override
+  Future<ComicSessionManifest> openComicSession({
+    required String boxId,
+    required String itemId,
+  }) async {
+    const count = 24;
+    return ComicSessionManifest(
+      sessionId: 'mock-session-$itemId',
+      title: 'Blame! Vol. 01',
+      format: 'CBZ',
+      pageCount: count,
+      pages: [
+        for (var i = 0; i < count; i++)
+          ComicPageEntry(
+            index: i,
+            name: 'Page_${(i + 1).toString().padLeft(3, '0')}.jpg',
+            width: i == 5 ? 2400 : 1200,
+            height: 1760,
+          ),
+      ],
+      chapters: const [
+        ComicChapterEntry(title: 'Log 01 · Net Terminal', startPageIndex: 0),
+        ComicChapterEntry(title: 'Log 02 · Safeguard', startPageIndex: 8),
+        ComicChapterEntry(title: 'Log 03 · Electro-Fishers', startPageIndex: 16),
+      ],
+    );
+  }
+
+  @override
+  Future<Uint8List> readComicPage({
+    required String sessionId,
+    required int pageIndex,
+  }) async => Uint8List(0);
+
+  @override
+  Future<void> closeComicSession(String sessionId) async {}
+
+  @override
+  Future<VaultItem> updateComicProgress({
+    required String boxId,
+    required String itemId,
+    required int pageIndex,
+    required int totalPages,
+    required String readingDirection,
+    required String layoutMode,
+    required bool offsetFirstPage,
+  }) async {
+    final list = _itemsByBox[boxId]!;
+    final idx = list.indexWhere((i) => i.id == itemId);
+    final updated = list[idx].copyWith(
+      comicProgress: ComicReadingProgress(
+        pageIndex: pageIndex,
+        totalPages: totalPages,
+        readingDirection: readingDirection,
+        layoutMode: layoutMode,
+        offsetFirstPage: offsetFirstPage,
+      ),
+    );
+    list[idx] = updated;
+    _bumpMetadataRevision(boxId);
+    return updated;
+  }
+
+  void _updateCount(String boxId) {
+    final idx = _boxes.indexWhere((b) => b.id == boxId);
+    if (idx < 0 || !_boxes[idx].isUnlocked) return;
+    _boxes[idx] = _boxes[idx].copyWith(
+      itemCount: _itemsByBox[boxId]?.length ?? 0,
+      updatedAt: DateTime.now(),
+    );
+  }
+}

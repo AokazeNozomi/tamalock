@@ -1,0 +1,157 @@
+app-id: com.aokazenozomi.tamalock
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: tamalock
+
+finish-args:
+  # Display & GPU acceleration (Wayland primary with X11 fallback)
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+
+  # Audio playback (media_kit / libmpv)
+  - --socket=pulseaudio
+
+  # Auto-lock on desktop screen lock / suspend
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.gnome.ScreenSaver
+  - --system-talk-name=org.freedesktop.login1
+
+  # Live hardware fingerprint verification (strict presence only)
+  - --system-talk-name=net.reactivated.Fprint
+
+  # MPRIS2 desktop media controls
+  - --own-name=org.mpris.MediaPlayer2.tamalock
+
+modules:
+  # Note: GTK 3 and libsecret-1 are provided by org.gnome.Platform//47 & org.gnome.Sdk//47.
+
+  # Bundled libarchive for in-memory CBR/CB7 comic reading (zero temp plaintext)
+  - name: libarchive
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DENABLE_TEST=OFF
+      - -DENABLE_TAR=OFF
+      - -DENABLE_CPIO=OFF
+      - -DENABLE_CAT=OFF
+      - -DENABLE_UNZIP=OFF
+    sources:
+      - type: archive
+        url: https://github.com/libarchive/libarchive/releases/download/v3.7.7/libarchive-3.7.7.tar.xz
+        sha256: 879acd83c3399c7caaee73fe5f7418e06087ab2aaf40af3e99b9e29beb29faee
+
+  # Bundled libde265 + libheif for HEIC/HEIF photo decoding on Linux
+  - name: libde265
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DENABLE_SDL=OFF
+      - -DENABLE_DECODER=OFF
+    sources:
+      - type: archive
+        url: https://github.com/strukturag/libde265/releases/download/v1.0.15/libde265-1.0.15.tar.gz
+        sha256: 00251986c29d34d3af7117ed05874950c875dd9292d016be29d3b3762666511d
+
+  - name: libheif
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DWITH_EXAMPLES=OFF
+      - -DWITH_GDK_PIXBUF=ON
+      - -DBUILD_TESTING=OFF
+    sources:
+      - type: archive
+        url: https://github.com/strukturag/libheif/releases/download/v1.19.5/libheif-1.19.5.tar.gz
+        sha256: d3cf0a76076115a070f9bc87cf5259b333a1f054d17f1be24c38e89e471a3030
+
+  # Bundled libass + libplacebo + libmpv for media_kit video & lossless audio playback
+  - name: libass
+    buildsystem: autotools
+    config-opts:
+      - --disable-static
+    sources:
+      - type: archive
+        url: https://github.com/libass/libass/releases/download/v0.17.3/libass-0.17.3.tar.xz
+        sha256: eae425da50f0015c21f7b3a9c7262a910f0218af469e22e2931462fed3c50959
+
+  - name: libplacebo
+    buildsystem: meson
+    config-opts:
+      - -Dopengl=enabled
+      - -Dvulkan=disabled
+      - -Dshaderc=disabled
+      - -Dglslang=disabled
+      - -Dlcms=disabled
+      - -Dd3d11=disabled
+      - -Ddemos=false
+      - -Dtests=false
+      - -Dbench=false
+      - -Dfuzz=false
+    sources:
+      - type: git
+        url: https://code.videolan.org/videolan/libplacebo.git
+        tag: v7.349.0
+        commit: 1fd3c7bde7b943fe8985c893310b5269a09b46c5
+
+  - name: libmpv
+    buildsystem: meson
+    config-opts:
+      - -Dlibmpv=true
+      - -Dcplayer=false
+      - -Dmanpage-build=disabled
+      - -Dbuild-date=false
+      - -Dlua=disabled
+      - -Djavascript=disabled
+      - -Dwayland=enabled
+      - -Dx11=enabled
+      - -Dalsa=disabled
+      - -Dpulse=enabled
+    sources:
+      - type: archive
+        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.39.0.tar.gz
+        sha256: 2ca92437affb62c2b559b4419ea4785c703043590272f30623301f3025e9d956
+
+  # Prebuilt Flutter Linux release bundle (produced by `flutter build linux --release`)
+  - name: tamalock
+    buildsystem: simple
+    build-commands:
+      - install -d /app/tamalock
+      - cp -r bundle/* /app/tamalock/
+      - install -d /app/bin
+      - ln -s /app/tamalock/tamalock /app/bin/tamalock
+      - install -Dm644 linux/packaging/com.aokazenozomi.tamalock.desktop /app/share/applications/com.aokazenozomi.tamalock.desktop
+      - install -Dm644 linux/packaging/com.aokazenozomi.tamalock.metainfo.xml /app/share/metainfo/com.aokazenozomi.tamalock.metainfo.xml
+      - |
+        if command -v magick >/dev/null 2>&1; then
+          magick assets/icon/app_icon_1024.png -resize 512x512 com.aokazenozomi.tamalock.png
+        elif command -v convert >/dev/null 2>&1; then
+          convert assets/icon/app_icon_1024.png -resize 512x512 com.aokazenozomi.tamalock.png
+        elif python3 -c "import gi; gi.require_version('GdkPixbuf', '2.0'); from gi.repository import GdkPixbuf; pb = GdkPixbuf.Pixbuf.new_from_file_at_scale('assets/icon/app_icon_1024.png', 512, 512, True); pb.savev('com.aokazenozomi.tamalock.png', 'png', [], [])" 2>/dev/null; then
+          true
+        else
+          ffmpeg -y -i assets/icon/app_icon_1024.png -vf scale=512:512 com.aokazenozomi.tamalock.png
+        fi
+      - install -Dm644 com.aokazenozomi.tamalock.png /app/share/icons/hicolor/512x512/apps/com.aokazenozomi.tamalock.png
+    sources:
+      - type: dir
+        path: ../../build/linux/x64/release/bundle
+        dest: bundle
+        only-arches:
+          - x86_64
+      - type: dir
+        path: ../../build/linux/arm64/release/bundle
+        dest: bundle
+        only-arches:
+          - aarch64
+      - type: file
+        path: com.aokazenozomi.tamalock.desktop
+        dest: linux/packaging
+      - type: file
+        path: com.aokazenozomi.tamalock.metainfo.xml
+        dest: linux/packaging
+      - type: file
+        path: ../../assets/icon/app_icon_1024.png
+        dest: assets/icon

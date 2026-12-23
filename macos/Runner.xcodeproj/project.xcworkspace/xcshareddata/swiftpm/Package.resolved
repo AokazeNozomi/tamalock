@@ -1,0 +1,32 @@
+{
+  "pins" : [
+    {
+      "identity" : "bitbytedata",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/tsolomko/BitByteData",
+      "state" : {
+        "revision" : "e1a5443be67daf0833cbb5f4fa3a06a265ca3105",
+        "version" : "2.1.0"
+      }
+    },
+    {
+      "identity" : "swcompression",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/tsolomko/SWCompression.git",
+      "state" : {
+        "revision" : "03a68e67991815a267e28174a0a01fbe0cff937b",
+        "version" : "4.9.1"
+      }
+    },
+    {
+      "identity" : "unrarkit",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/abbeycode/UnrarKit.git",
+      "state" : {
+        "branch" : "v2.11",
+        "revision" : "20b280e062395b559097e734d3af3500e5b78da9"
+      }
+    }
+  ],
+  "version" : 2
+}

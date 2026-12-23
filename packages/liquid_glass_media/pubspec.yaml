@@ -1,0 +1,22 @@
+name: liquid_glass_media
+description: "Apple iOS 26 Liquid Glass media scrubbers, 1B Studio Audio Crystal Dock, Zero-Tab dual-track captions, and Tabletop/Book-Pose media split decks."
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.14.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  liquid_glass_widgets: ^1.32.0
+  liquid_glass_renderer: ^1.0.0-dev.3
+  adaptive_fold_kit:
+    path: ../adaptive_fold_kit
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0

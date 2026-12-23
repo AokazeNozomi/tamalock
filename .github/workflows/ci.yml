@@ -1,0 +1,126 @@
+name: Tamalock 6-Platform CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: "3.50.3"
+
+jobs:
+  apple-ios-macos:
+    name: Apple (iOS + macOS + Swift TamalockCore)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze workspace
+        run: flutter analyze
+
+      - name: Run Dart & Flutter test suites
+        run: |
+          flutter test
+          (cd packages/tamalock_native_ffi && dart test)
+          (cd packages/adaptive_fold_kit && flutter test)
+          (cd packages/liquid_glass_media && flutter test)
+          (cd packages/manga_reader_kit && flutter test)
+
+      - name: Run Swift TamalockCore PQ golden parity tests
+        working-directory: ios/Packages/TamalockCore
+        run: swift test
+
+      - name: Build iOS (no-codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Build macOS
+        run: flutter build macos --release
+
+  linux-and-android:
+    name: Linux & Android (Tests + APK + Linux Release)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux desktop & media/archive dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang cmake make ninja-build pkg-config \
+            libgtk-3-dev liblzma-dev libstdc++-12-dev \
+            libmpv-dev mpv \
+            libsecret-1-dev libarchive-dev libheif-dev
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze workspace
+        run: flutter analyze
+
+      - name: Run Dart, Native FFI & Portability tests on Linux
+        run: |
+          flutter test
+          (cd packages/tamalock_native_ffi && dart test)
+
+      - name: Build Linux release
+        run: flutter build linux --release
+
+      - name: Build Android release APK
+        run: flutter build apk --release
+
+      - name: Run Android Kotlin unit tests
+        working-directory: android
+        run: ./gradlew testDebugUnitTest --console=plain
+
+  windows:
+    name: Windows (Tests + Win32 Atomic I/O + Windows Release)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze workspace
+        run: flutter analyze
+
+      - name: Run Dart & Flutter tests on Windows
+        run: flutter test
+
+      - name: Run Native FFI tests on Windows
+        working-directory: packages/tamalock_native_ffi
+        run: dart test
+
+      - name: Build Windows release
+        run: flutter build windows --release

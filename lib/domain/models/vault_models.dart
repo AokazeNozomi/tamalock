@@ -1,0 +1,564 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../../core/crypto/pq_crypto.dart';
+
+enum UnlockPolicy {
+  passwordOnly('password_only'),
+  biometricOnly('biometric_only'),
+  biometricOrPassword('biometric_or_password');
+
+  const UnlockPolicy(this.wireValue);
+  final String wireValue;
+
+  static UnlockPolicy fromWire(String value) {
+    return UnlockPolicy.values.firstWhere(
+      (e) => e.wireValue == value,
+      orElse: () => UnlockPolicy.passwordOnly,
+    );
+  }
+
+  String label(BiometryKind biometry) {
+    final bio = biometry.displayName;
+    return switch (this) {
+      UnlockPolicy.passwordOnly => 'Password',
+      UnlockPolicy.biometricOnly => bio,
+      UnlockPolicy.biometricOrPassword => '$bio · Password',
+    };
+  }
+
+  bool get usesPassword =>
+      this == UnlockPolicy.passwordOnly ||
+      this == UnlockPolicy.biometricOrPassword;
+
+  bool get usesBiometric =>
+      this == UnlockPolicy.biometricOnly ||
+      this == UnlockPolicy.biometricOrPassword;
+}
+
+enum StorageMode {
+  local('local'),
+  icloud('icloud'),
+  syncedFolder('synced_folder');
+
+  const StorageMode(this.wireValue);
+  final String wireValue;
+
+  static StorageMode fromWire(String value) {
+    return StorageMode.values.firstWhere(
+      (e) => e.wireValue == value,
+      orElse: () => StorageMode.local,
+    );
+  }
+
+  bool get isSynced =>
+      this == StorageMode.icloud || this == StorageMode.syncedFolder;
+}
+
+enum CloudSyncKind {
+  icloud('icloud'),
+  syncedFolder('synced_folder'),
+  none('none');
+
+  const CloudSyncKind(this.wireValue);
+  final String wireValue;
+
+  static CloudSyncKind fromWire(String value) {
+    return CloudSyncKind.values.firstWhere(
+      (e) => e.wireValue == value,
+      orElse: () => CloudSyncKind.none,
+    );
+  }
+}
+
+enum BiometryKind {
+  faceID('face_id'),
+  touchID('touch_id'),
+  opticID('optic_id'),
+  fingerprint('fingerprint'),
+  faceUnlock('face_unlock'),
+  biometric('biometric'),
+  windowsHello('windows_hello'),
+  none('none');
+
+  const BiometryKind(this.wireValue);
+  final String wireValue;
+
+  static BiometryKind fromWire(String value) {
+    return BiometryKind.values.firstWhere(
+      (e) => e.wireValue == value,
+      orElse: () => BiometryKind.none,
+    );
+  }
+
+  bool get isAvailable => this != BiometryKind.none;
+
+  String get displayName => switch (this) {
+    BiometryKind.faceID => 'Face ID',
+    BiometryKind.touchID => 'Touch ID',
+    BiometryKind.opticID => 'Optic ID',
+    BiometryKind.fingerprint => 'Fingerprint',
+    BiometryKind.faceUnlock => 'Face Unlock',
+    BiometryKind.biometric => 'Biometrics',
+    BiometryKind.windowsHello => 'Windows Hello',
+    BiometryKind.none => 'Biometrics',
+  };
+}
+
+enum VaultItemKind {
+  photo('photo'),
+  video('video'),
+  audio('audio'),
+  comic('comic'),
+  file('file'),
+  folder('folder');
+
+  const VaultItemKind(this.wireValue);
+  final String wireValue;
+
+  static VaultItemKind fromWire(String value) {
+    return VaultItemKind.values.firstWhere(
+      (e) => e.wireValue == value,
+      orElse: () => VaultItemKind.file,
+    );
+  }
+}
+
+@immutable
+class VaultCapabilities {
+  const VaultCapabilities({
+    required this.biometryKind,
+    required this.isICloudAvailable,
+    CloudSyncKind? cloudSyncKind,
+    this.syncedFolderPath,
+    this.supportsSyncedFolderConfig = false,
+    this.supportsPhotoLibrary = true,
+    this.supportsDeletePhotoOriginals = true,
+    this.supportsFoldPostures = true,
+    this.supportsScreenCaptureBlock = false,
+    this.supportsVisionOverlay = false,
+    this.supportsNativePageLift = false,
+  }) : cloudSyncKind =
+           cloudSyncKind ??
+           (isICloudAvailable ? CloudSyncKind.icloud : CloudSyncKind.none);
+
+  final BiometryKind biometryKind;
+  final bool isICloudAvailable;
+  final CloudSyncKind cloudSyncKind;
+  final String? syncedFolderPath;
+  final bool supportsSyncedFolderConfig;
+  final bool supportsPhotoLibrary;
+  final bool supportsDeletePhotoOriginals;
+  final bool supportsFoldPostures;
+  final bool supportsScreenCaptureBlock;
+  final bool supportsVisionOverlay;
+  final bool supportsNativePageLift;
+
+  /// True when either Apple iCloud Drive or a user-configured Synced Folder is active.
+  bool get hasSyncedStorage =>
+      cloudSyncKind == CloudSyncKind.icloud ||
+      (cloudSyncKind == CloudSyncKind.syncedFolder &&
+          syncedFolderPath != null &&
+          syncedFolderPath!.isNotEmpty);
+
+  StorageMode get syncStorageMode => cloudSyncKind == CloudSyncKind.icloud
+      ? StorageMode.icloud
+      : StorageMode.syncedFolder;
+
+  String get syncStorageLabel =>
+      cloudSyncKind == CloudSyncKind.icloud ? 'iCloud' : 'Synced Folder';
+}
+
+@immutable
+class BoxSummary {
+  const BoxSummary({
+    required this.id,
+    required this.name,
+    required this.unlockPolicy,
+    required this.storageMode,
+    required this.isUnlocked,
+    required this.itemCount,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String name;
+  final UnlockPolicy unlockPolicy;
+  final StorageMode storageMode;
+  final bool isUnlocked;
+  final int? itemCount;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  BoxSummary copyWith({
+    String? name,
+    UnlockPolicy? unlockPolicy,
+    StorageMode? storageMode,
+    bool? isUnlocked,
+    int? itemCount,
+    bool clearItemCount = false,
+    DateTime? updatedAt,
+  }) {
+    return BoxSummary(
+      id: id,
+      name: name ?? this.name,
+      unlockPolicy: unlockPolicy ?? this.unlockPolicy,
+      storageMode: storageMode ?? this.storageMode,
+      isUnlocked: isUnlocked ?? this.isUnlocked,
+      itemCount: clearItemCount ? null : (itemCount ?? this.itemCount),
+      createdAt: createdAt,
+      updatedAt: updatedAt ?? this.updatedAt,
+    );
+  }
+}
+
+@immutable
+class ComicReadingProgress {
+  const ComicReadingProgress({
+    required this.pageIndex,
+    required this.totalPages,
+    this.readingDirection = 'rtl',
+    this.layoutMode = 'auto',
+    this.offsetFirstPage = true,
+  });
+
+  final int pageIndex;
+  final int totalPages;
+  final String readingDirection;
+  final String layoutMode;
+  final bool offsetFirstPage;
+}
+
+@immutable
+class VaultItem {
+  const VaultItem({
+    required this.id,
+    required this.parentFolderId,
+    required this.kind,
+    required this.name,
+    required this.mimeType,
+    required this.sizeBytes,
+    required this.createdAt,
+    this.width,
+    this.height,
+    this.durationSeconds,
+    required this.hasThumbnail,
+    this.comicProgress,
+    this.attachedToItemId,
+    this.exif = const {},
+  });
+
+  final String id;
+  final String? parentFolderId;
+  final VaultItemKind kind;
+  final String name;
+  final String mimeType;
+  final int sizeBytes;
+  final DateTime createdAt;
+  final int? width;
+  final int? height;
+  final double? durationSeconds;
+  final bool hasThumbnail;
+  final ComicReadingProgress? comicProgress;
+  final String? attachedToItemId;
+  final Map<String, dynamic> exif;
+
+  bool get isFolder => kind == VaultItemKind.folder;
+  bool get isPhoto => kind == VaultItemKind.photo;
+  bool get isVideo => kind == VaultItemKind.video;
+  bool get isAudio => kind == VaultItemKind.audio;
+  bool get isComic => kind == VaultItemKind.comic;
+
+  String get extension {
+    final dot = name.lastIndexOf('.');
+    if (dot < 0 || dot == name.length - 1) return '';
+    return name.substring(dot + 1).toUpperCase();
+  }
+
+  /// Human-friendly display title with file extension stripped and underscores spaced.
+  String get displayTitle =>
+      name.replaceAll(RegExp(r'\.[^.]+$'), '').replaceAll('_', ' ');
+
+  double get aspectRatio {
+    if (width != null && height != null && width! > 0 && height! > 0) {
+      return (width! / height!).clamp(0.45, 2.2);
+    }
+    if (isComic) return 0.68;
+    if (isVideo) return 16 / 9;
+    if (isAudio) return 1.0;
+    return 1.0;
+  }
+
+  String get formattedSize => formatByteSize(sizeBytes);
+
+  String? get formattedDuration {
+    if (durationSeconds == null) return null;
+    final total = durationSeconds!.round();
+    final hours = total ~/ 3600;
+    final mins = (total % 3600) ~/ 60;
+    final secs = total % 60;
+    if (hours > 0) {
+      return '$hours:${mins.toString().padLeft(2, '0')}:${secs.toString().padLeft(2, '0')}';
+    }
+    return '$mins:${secs.toString().padLeft(2, '0')}';
+  }
+
+  VaultItem copyWith({
+    String? parentFolderId,
+    bool clearParentFolderId = false,
+    String? name,
+    bool? hasThumbnail,
+    ComicReadingProgress? comicProgress,
+  }) {
+    return VaultItem(
+      id: id,
+      parentFolderId: clearParentFolderId
+          ? null
+          : (parentFolderId ?? this.parentFolderId),
+      kind: kind,
+      name: name ?? this.name,
+      mimeType: mimeType,
+      sizeBytes: sizeBytes,
+      createdAt: createdAt,
+      width: width,
+      height: height,
+      durationSeconds: durationSeconds,
+      hasThumbnail: hasThumbnail ?? this.hasThumbnail,
+      comicProgress: comicProgress ?? this.comicProgress,
+      attachedToItemId: attachedToItemId,
+      exif: exif,
+    );
+  }
+}
+
+/// Hierarchical folder descriptor for deeply nested move/save pickers.
+@immutable
+class VaultFolderNode {
+  const VaultFolderNode({
+    required this.id,
+    required this.name,
+    this.parentFolderId,
+    this.itemCount = 0,
+    this.children = const [],
+  });
+
+  final String id;
+  final String name;
+  final String? parentFolderId;
+  final int itemCount;
+  final List<VaultFolderNode> children;
+}
+
+/// Encrypted per-box user-defined collection persisted in CRDT `.tmm` logs.
+@immutable
+class VaultCollection {
+  const VaultCollection({
+    required this.id,
+    required this.name,
+    this.itemCount = 0,
+  });
+
+  final String id;
+  final String name;
+  final int itemCount;
+}
+
+/// Non-blocking background import batch snapshot driving `FloatingProgressPill`.
+@immutable
+class ImportBatchProgress {
+  const ImportBatchProgress({
+    required this.boxId,
+    required this.completed,
+    required this.total,
+    this.isCancelling = false,
+  });
+
+  final String boxId;
+  final int completed;
+  final int total;
+  final bool isCancelling;
+
+  double get fraction => total <= 0 ? 0.0 : (completed / total).clamp(0.0, 1.0);
+
+  String get label => isCancelling
+      ? 'Stopping ($completed of $total saved)…'
+      : 'Encrypting ${completed < total ? completed + 1 : total} of $total…';
+}
+
+@immutable
+class ImportResult {
+  const ImportResult({
+    required this.importedItems,
+    required this.originalsDeleted,
+    required this.skippedCount,
+  });
+
+  final List<VaultItem> importedItems;
+  final bool originalsDeleted;
+  final int skippedCount;
+}
+
+@immutable
+class ComicPageEntry {
+  const ComicPageEntry({
+    required this.index,
+    required this.name,
+    this.width,
+    this.height,
+  });
+
+  final int index;
+  final String name;
+  final double? width;
+  final double? height;
+
+  factory ComicPageEntry.fromMap(Map<dynamic, dynamic> map) {
+    return ComicPageEntry(
+      index: (map['index'] as num).toInt(),
+      name: (map['name'] as String?) ?? '',
+      width: (map['width'] as num?)?.toDouble(),
+      height: (map['height'] as num?)?.toDouble(),
+    );
+  }
+}
+
+@immutable
+class ComicChapterEntry {
+  const ComicChapterEntry({
+    required this.title,
+    required this.startPageIndex,
+  });
+
+  final String title;
+  final int startPageIndex;
+}
+
+@immutable
+class ComicSessionManifest {
+  const ComicSessionManifest({
+    required this.sessionId,
+    this.title = 'Comic',
+    required this.format,
+    this.pageCount = 0,
+    required this.pages,
+    this.chapters = const [],
+  });
+
+  final String sessionId;
+  final String title;
+  final String format;
+  final int pageCount;
+  final List<ComicPageEntry> pages;
+  final List<ComicChapterEntry> chapters;
+
+  factory ComicSessionManifest.fromMap(Map<dynamic, dynamic> map) {
+    final rawPages = (map['pages'] as List<dynamic>?) ?? const [];
+    return ComicSessionManifest(
+      sessionId: map['sessionId'] as String,
+      title: (map['title'] as String?) ?? 'Comic',
+      format: (map['format'] as String?) ?? 'CBZ',
+      pageCount: (map['pageCount'] as num?)?.toInt() ?? rawPages.length,
+      pages: rawPages
+          .cast<Map<dynamic, dynamic>>()
+          .map(ComicPageEntry.fromMap)
+          .toList(),
+    );
+  }
+}
+
+/// Encrypted manga/comic page bookmark persisted in CRDT `.tmm` logs.
+@immutable
+class VaultPageBookmark {
+  const VaultPageBookmark({
+    required this.id,
+    required this.itemId,
+    required this.pageIndex,
+    this.chapterLabel,
+    this.note,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String itemId;
+  final int pageIndex;
+  final String? chapterLabel;
+  final String? note;
+  final DateTime updatedAt;
+}
+
+/// Encrypted audio/video timestamp or A–B clip bookmark persisted in `.tmm`.
+@immutable
+class VaultClipBookmark {
+  const VaultClipBookmark({
+    required this.id,
+    required this.itemId,
+    required this.startMs,
+    this.endMs,
+    required this.label,
+    this.isLooping = false,
+    required this.updatedAt,
+  });
+
+  final String id;
+  final String itemId;
+  final int startMs;
+  final int? endMs;
+  final String label;
+  final bool isLooping;
+  final DateTime updatedAt;
+
+  double get startSeconds => startMs / 1000.0;
+  double? get endSeconds => endMs == null ? null : endMs! / 1000.0;
+  bool get isRange => endMs != null && endMs! > startMs;
+}
+
+/// Encrypted sidecar / imported / transcribed subtitle track descriptor.
+@immutable
+class VaultSubtitleTrack {
+  const VaultSubtitleTrack({
+    required this.subId,
+    required this.itemId,
+    required this.label,
+    required this.languageCode,
+    required this.format,
+    required this.source,
+  });
+
+  final String subId;
+  final String itemId;
+  final String label;
+  final String languageCode;
+  final String format;
+  final String source;
+}
+
+String formatByteSize(int sizeBytes) {
+  if (sizeBytes < 1024) return '$sizeBytes B';
+  if (sizeBytes < 1024 * 1024) {
+    return '${(sizeBytes / 1024).toStringAsFixed(1)} KB';
+  }
+  if (sizeBytes < 1024 * 1024 * 1024) {
+    return '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+  return '${(sizeBytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+}
+
+/// Maps cryptographic, platform, and generic exceptions into concise user copy.
+abstract final class VaultErrorFormatter {
+  static String format(Object error) {
+    if (error is VaultCryptoException) {
+      return switch (error.code) {
+        'invalid_credentials' => 'Incorrect password.',
+        'box_locked' => 'Unlock this box first.',
+        'box_not_found' => 'Box could not be found.',
+        'biometric_auth_failed' => 'Biometric authentication failed.',
+        _ => error.message,
+      };
+    }
+    if (error is PlatformException) {
+      return error.message ?? error.code;
+    }
+    return error.toString().replaceFirst('Exception: ', '');
+  }
+}
