@@ -1,5 +1,5 @@
 name: adaptive_fold_kit
-description: "Non-glass foldable hinge layout engine, adaptive breakpoints, pinch-to-zoom columns, SF-proportioned vector glyphs, and fold-aware modal host built on liquid_glass_widgets."
+description: "Non-glass foldable hinge layout engine, adaptive breakpoints, pinch-to-zoom columns, SF-proportioned vector glyphs, and fold-aware modal host built on liquid_glass_kit."
 version: 0.1.0
 publish_to: none
 resolution: workspace
@@ -11,7 +11,8 @@ dependencies:
   flutter:
     sdk: flutter
   material_ui: ^1.1.0
-  liquid_glass_widgets: ^1.32.0
+  liquid_glass_kit:
+    path: ../liquid_glass_kit
 
 dev_dependencies:
   flutter_test:

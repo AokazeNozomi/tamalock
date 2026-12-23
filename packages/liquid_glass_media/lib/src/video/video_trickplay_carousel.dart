@@ -1,4 +1,4 @@
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart' as lgr;
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../utils/media_time_format.dart';
@@ -36,7 +36,7 @@ class VideoTrickplayCarousel extends StatelessWidget {
   final double sideFrameWidth;
   final double sideFrameHeight;
   final double frameGap;
-  final lgr.LiquidGlassSettings glassSettings;
+  final LiquidGlassSettings glassSettings;
   final Widget Function(BuildContext context, double progress) frameBuilder;
 
   @override
@@ -228,17 +228,17 @@ class _TrickplayCenterFrame extends StatelessWidget {
   final double height;
   final double progress;
   final double visAlpha;
-  final lgr.LiquidGlassSettings glassSettings;
+  final LiquidGlassSettings glassSettings;
   final Widget Function(BuildContext context, double progress) frameBuilder;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return lgr.LiquidGlass.withOwnLayer(
-      shape: const lgr.LiquidRoundedSuperellipse(borderRadius: 20),
+    return LiquidGlass.withOwnLayer(
+      shape: const LiquidRoundedSuperellipse(borderRadius: 20),
       settings: glassSettings,
       useBackdropGroup: true,
-      appearance: lgr.LiquidGlassAppearance.ios27Clear(
+      appearance: LiquidGlassAppearance.ios27Clear(
         tint: isDark ? const Color(0x720C0E14) : const Color(0x72E4E8F0),
         visibility: visAlpha,
       ),

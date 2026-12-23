@@ -5,7 +5,7 @@ import 'dart:math' as math;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/storage/atomic_file_io.dart';
@@ -30,7 +30,7 @@ import 'first_run_welcome_view.dart';
 import 'vault_sidebar.dart';
 
 /// Unified adaptive root workspace shell powered by [AdaptiveLayoutSpec],
-/// [FoldPostureGeometry], and `liquid_glass_widgets`:
+/// [FoldPostureGeometry], and `liquid_glass_kit`:
 /// - `width < 840pt`: Direct 3B bottom Liquid Glass dock (`[Box Switcher] [Settings]`)
 /// - `width >= 840pt`: Collapsible floating `28pt` Liquid Glass sidebar (`236–264pt`)
 /// - **Book Pose**: Floating sidebar strictly left of `hinge.left`; active box
@@ -741,166 +741,167 @@ class _CompactDockWorkspaceLayoutState
         widget.bottomPadding +
         (widget.spec.sizeClass == GlassSizeClass.expanded ? 16.0 : 10.0);
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        _DetailContentPane(
-          state: widget.state,
-          activeBox: widget.activeBox,
-          dependencies: widget.dependencies,
-          searchTrigger: widget.searchTrigger,
-          showSidebarButton: false,
-          onShowSidebar: null,
-          bottomChromeClearance: dockH + 24.0,
-          onOpenBoxSettings: () => widget.onOpenBoxSettings(widget.activeBox),
-          onLockBox: widget.onLockBox,
-          onSelectUnlocked: widget.onSelectUnlocked,
-          onOpenItem: widget.onOpenItem,
-        ),
-        Positioned(
-          left: 16,
-          right: 16,
-          bottom: bottomOffset,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxWidth: dockMaxW),
-              child: AdaptiveLiquidGlassLayer(
-                quality: GlassQuality.premium,
-                blendAmount: 24.0,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: GlassPopover(
-                        popoverWidth: effectiveDockW,
-                        popoverBorderRadius: 34,
-                        alignment: GlassMenuAlignment.topLeft,
-                        quality: GlassQuality.premium,
-                        semanticLabel: 'Switch Box',
-                        onOpen: () {
-                          if (mounted) {
-                            setState(() => _boxesPopoverOpen = true);
-                          }
-                        },
-                        onClose: () {
-                          if (mounted) {
-                            setState(() => _boxesPopoverOpen = false);
-                          }
-                        },
-                        triggerBuilder: (_, toggle) => GlassButton.custom(
-                          height: dockH,
-                          shape: LiquidRoundedSuperellipse(
-                            borderRadius: dockH / 2,
-                          ),
-                          quality: GlassQuality.premium,
-                          onTap: toggle,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                            child: Row(
-                              children: [
-                                widget.activeBox.isUnlocked
-                                    ? GlassIcon.lockOpen(
-                                        size: 16,
+    return BackdropGroup(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _DetailContentPane(
+            state: widget.state,
+            activeBox: widget.activeBox,
+            dependencies: widget.dependencies,
+            searchTrigger: widget.searchTrigger,
+            showSidebarButton: false,
+            onShowSidebar: null,
+            bottomChromeClearance: dockH + 24.0,
+            onOpenBoxSettings: () => widget.onOpenBoxSettings(widget.activeBox),
+            onLockBox: widget.onLockBox,
+            onSelectUnlocked: widget.onSelectUnlocked,
+            onOpenItem: widget.onOpenItem,
+          ),
+          Positioned(
+            left: 16,
+            right: 16,
+            bottom: bottomOffset,
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: dockMaxW),
+                child: GlassLayer(
+                  role: GlassSurfaceRole.chrome,
+                  blendAmount: 24.0,
+                  useBackdropGroup: true,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: GlassPopover(
+                          popoverWidth: effectiveDockW,
+                          popoverBorderRadius: 34,
+                          alignment: GlassMenuAlignment.topLeft,
+                          semanticLabel: 'Switch Box',
+                          onOpen: () {
+                            if (mounted) {
+                              setState(() => _boxesPopoverOpen = true);
+                            }
+                          },
+                          onClose: () {
+                            if (mounted) {
+                              setState(() => _boxesPopoverOpen = false);
+                            }
+                          },
+                          triggerBuilder: (_, toggle) => GlassButton.custom(
+                            height: dockH,
+                            shape: LiquidRoundedSuperellipse(
+                              borderRadius: dockH / 2,
+                            ),
+                            onTap: toggle,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 18),
+                              child: Row(
+                                children: [
+                                  widget.activeBox.isUnlocked
+                                      ? GlassIcon.lockOpen(
+                                          size: 16,
+                                          color: labelPrimary,
+                                        )
+                                      : GlassIcon.lockClosed(
+                                          size: 16,
+                                          color: labelSecondary,
+                                        ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      widget.activeBox.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 15.5,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing: -0.2,
                                         color: labelPrimary,
-                                      )
-                                    : GlassIcon.lockClosed(
-                                        size: 16,
-                                        color: labelSecondary,
                                       ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    widget.activeBox.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 15.5,
-                                      fontWeight: FontWeight.w600,
-                                      letterSpacing: -0.2,
-                                      color: labelPrimary,
                                     ),
                                   ),
-                                ),
-                                Icon(
-                                  Icons.unfold_more_rounded,
-                                  size: 17,
-                                  color: labelSecondary,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        contentBuilder: (popCtx, close) {
-                          final kbInset = MediaQuery.viewInsetsOf(
-                            popCtx,
-                          ).bottom;
-                          final lift = math.max(0.0, kbInset - bottomOffset);
-                          return Material(
-                            type: MaterialType.transparency,
-                            child: InheritedGlassSurfaceStyle(
-                              surfaceStyle: GlassSurfaceStyle.solid,
-                              child: AnimatedPadding(
-                                duration: const Duration(milliseconds: 180),
-                                curve: Curves.easeOutCubic,
-                                padding: EdgeInsets.fromLTRB(
-                                  18,
-                                  16,
-                                  18,
-                                  18 + lift,
-                                ),
-                                child: CompactBoxesPopoverContent(
-                                  boxes: widget.state.boxes,
-                                  selectedBoxId: widget.activeBox.id,
-                                  unlockedCount: widget.state.unlockedCount,
-                                  onSelectBox: (b) {
-                                    close();
-                                    widget.onSelectBox(b);
-                                  },
-                                  onOpenBoxSettings: (b) {
-                                    close();
-                                    widget.onOpenBoxSettings(b);
-                                  },
-                                  onCreateBox: () {
-                                    close();
-                                    widget.onCreateBox();
-                                  },
-                                  onOpenExisting: () {
-                                    close();
-                                    widget.onOpenExisting();
-                                  },
-                                  onLockAll: () {
-                                    close();
-                                    widget.onLockAll();
-                                  },
-                                ),
+                                  Icon(
+                                    Icons.unfold_more_rounded,
+                                    size: 17,
+                                    color: labelSecondary,
+                                  ),
+                                ],
                               ),
                             ),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    AnimatedScale(
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      scale: _boxesPopoverOpen ? 0.0 : 1.0,
-                      child: IgnorePointer(
-                        ignoring: _boxesPopoverOpen,
-                        child: GlassIconButton(
-                          size: dockH,
-                          semanticLabel: 'Settings',
-                          quality: GlassQuality.premium,
-                          icon: GlassIcon.gear(size: 19, color: labelPrimary),
-                          onPressed: widget.onOpenSettings,
+                          ),
+                          contentBuilder: (popCtx, close) {
+                            final kbInset = MediaQuery.viewInsetsOf(
+                              popCtx,
+                            ).bottom;
+                            final lift = math.max(0.0, kbInset - bottomOffset);
+                            return Material(
+                              type: MaterialType.transparency,
+                              child: InheritedGlassSurfaceStyle(
+                                surfaceStyle: GlassSurfaceStyle.solid,
+                                child: AnimatedPadding(
+                                  duration: const Duration(milliseconds: 180),
+                                  curve: Curves.easeOutCubic,
+                                  padding: EdgeInsets.fromLTRB(
+                                    18,
+                                    16,
+                                    18,
+                                    18 + lift,
+                                  ),
+                                  child: CompactBoxesPopoverContent(
+                                    boxes: widget.state.boxes,
+                                    selectedBoxId: widget.activeBox.id,
+                                    unlockedCount: widget.state.unlockedCount,
+                                    onSelectBox: (b) {
+                                      close();
+                                      widget.onSelectBox(b);
+                                    },
+                                    onOpenBoxSettings: (b) {
+                                      close();
+                                      widget.onOpenBoxSettings(b);
+                                    },
+                                    onCreateBox: () {
+                                      close();
+                                      widget.onCreateBox();
+                                    },
+                                    onOpenExisting: () {
+                                      close();
+                                      widget.onOpenExisting();
+                                    },
+                                    onLockAll: () {
+                                      close();
+                                      widget.onLockAll();
+                                    },
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
                         ),
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 6),
+                      GlassMaterialize(
+                        visible: !_boxesPopoverOpen,
+                        duration: const Duration(milliseconds: 200),
+                        exitDuration: const Duration(milliseconds: 180),
+                        scaleFrom: 1.04,
+                        child: IgnorePointer(
+                          ignoring: _boxesPopoverOpen,
+                          child: GlassIconButton(
+                            size: dockH,
+                            semanticLabel: 'Settings',
+                            icon: GlassIcon.gear(size: 19, color: labelPrimary),
+                            onPressed: widget.onOpenSettings,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/vault_repository.dart';
@@ -13,7 +13,7 @@ import '../../../core/vault_lockout_guard.dart';
 import '../../../core/vision_overlay_controller.dart';
 import '../view_models/photo_viewer_view_model.dart';
 
-/// Encrypted Liquid Glass Photo Viewer built on `liquid_glass_widgets`:
+/// Encrypted Liquid Glass Photo Viewer built on `liquid_glass_kit`:
 /// - **Flat**: Edge-to-edge pinch/zoom `PageView`, Apple HIG top-left Back `[<]`,
 ///   top-left `GlassTitlePill` EXIF popover, top-right `[Share | Trash]`
 ///   `GlassButtonGroup.icons`, and detection-gated bottom-right `VisionActionControl`.
@@ -385,47 +385,49 @@ class _FlatPhotoLayout extends StatelessWidget {
     final showVision =
         hasAnyVision && (state.showChrome || lassoActive || liveTextActive);
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        pager,
-        Positioned(
-          top: topSafe + 10,
-          left: 16,
-          right: 16,
-          child: GlassMaterialize(
-            visible: state.showChrome,
-            scaleFrom: 1.04,
-            maintainState: false,
-            child: _PhotoTopHudBar(
-              current: current,
-              collectionNames: collectionNames,
-              isSharing: state.isSharing,
-              onBack: onBack,
-              onShare: onShare,
-              onDelete: onDelete,
+    return BackdropGroup(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          pager,
+          Positioned(
+            top: topSafe + 10,
+            left: 16,
+            right: 16,
+            child: GlassMaterialize(
+              visible: state.showChrome,
+              scaleFrom: 1.04,
+              maintainState: false,
+              child: _PhotoTopHudBar(
+                current: current,
+                collectionNames: collectionNames,
+                isSharing: state.isSharing,
+                onBack: onBack,
+                onShare: onShare,
+                onDelete: onDelete,
+              ),
             ),
           ),
-        ),
-        Positioned(
-          right: 16,
-          bottom: bottomSafe + 18,
-          child: GlassMaterialize(
-            visible: showVision,
-            scaleFrom: 1.04,
-            maintainState: false,
-            child: VisionActionControl(
-              clear: true,
-              showLasso: showLasso,
-              showLiveText: showLiveText,
-              lassoActive: lassoActive,
-              liveTextActive: liveTextActive,
-              onToggleLasso: onLasso,
-              onToggleLiveText: onLiveText,
+          Positioned(
+            right: 16,
+            bottom: bottomSafe + 18,
+            child: GlassMaterialize(
+              visible: showVision,
+              scaleFrom: 1.04,
+              maintainState: false,
+              child: VisionActionControl(
+                clear: true,
+                showLasso: showLasso,
+                showLiveText: showLiveText,
+                lassoActive: lassoActive,
+                liveTextActive: liveTextActive,
+                onToggleLasso: onLasso,
+                onToggleLiveText: onLiveText,
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -449,14 +451,14 @@ class _PhotoTopHudBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AdaptiveLiquidGlassLayer(
-      quality: GlassQuality.premium,
+    return GlassLayer(
+      role: GlassSurfaceRole.chrome,
       blendAmount: 24.0,
+      useBackdropGroup: true,
       child: Row(
         children: [
           GlassIconButton(
             semanticLabel: 'Back',
-            quality: GlassQuality.premium,
             icon: GlassIcon.chevronLeft(size: 18, color: Colors.white),
             onPressed: onBack,
           ),
@@ -479,7 +481,6 @@ class _PhotoTopHudBar extends StatelessWidget {
           ),
           const SizedBox(width: 8),
           GlassButtonGroup.icons(
-            quality: GlassQuality.premium,
             borderRadius: 22,
             iconSize: 18,
             itemPadding: const EdgeInsets.symmetric(
@@ -491,12 +492,12 @@ class _PhotoTopHudBar extends StatelessWidget {
                 label: 'Share',
                 enabled: !isSharing,
                 icon: GlassIcon.share(size: 17, color: Colors.white),
-                onTap: isSharing ? null : onShare,
+                onPressed: isSharing ? null : onShare,
               ),
               GlassButtonGroupItem(
                 label: 'Delete',
                 icon: GlassIcon.trash(size: 17, color: AppTheme.destructive),
-                onTap: onDelete,
+                onPressed: onDelete,
               ),
             ],
           ),
@@ -671,14 +672,13 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 10),
-              AdaptiveLiquidGlassLayer(
-                quality: GlassQuality.premium,
+              GlassLayer(
+                role: GlassSurfaceRole.chrome,
                 child: Row(
                   children: [
                     GlassIconButton(
                       size: 44,
                       semanticLabel: 'Previous',
-                      quality: GlassQuality.premium,
                       icon: GlassIcon.chevronLeft(
                         size: 17,
                         color: state.hasPrevious ? labelPrimary : labelTertiary,
@@ -701,7 +701,6 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
                     GlassIconButton(
                       size: 44,
                       semanticLabel: 'Next',
-                      quality: GlassQuality.premium,
                       icon: Icon(
                         Icons.chevron_right_rounded,
                         size: 20,

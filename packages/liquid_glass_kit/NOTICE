@@ -1,0 +1,21 @@
+liquid_glass_kit — Third-Party Notices
+======================================
+
+This package depends on and incorporates MIT-licensed algorithms from the
+following open-source projects:
+
+1. liquid_glass_renderer
+   Copyright (c) Tim Lehmann
+   Licensed under the MIT License.
+   Used directly for GPU SDF refraction, chromatic edge dispersion,
+   specular rim lighting, LiquidGlassLayer, LiquidGlassVisibility,
+   LiquidStretch, and GlassGlow.
+
+2. liquid_glass_widgets
+   Copyright (c) Sebastian Degenaar
+   Licensed under the MIT License.
+   Calibrated iOS 26/27 morph spring constants, J-curve overshoot,
+   parallel close trigger recoil, teardrop geometry formulas
+   (lib/motion/liquid_morph_physics.dart), and staggered materialize
+   sub-curve intervals (lib/motion/glass_materialize.dart) were ported
+   and adapted cleanly without legacy Skia/v0.2 engine code.

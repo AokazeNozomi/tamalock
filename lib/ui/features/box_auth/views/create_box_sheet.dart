@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/vault_repository.dart';
@@ -149,7 +149,7 @@ class _CreateBoxFormViewState extends State<_CreateBoxFormView> {
                         size: 36,
                         semanticLabel: _vm.biometry.displayName,
                         surfaceStyle: GlassSurfaceStyle.solid,
-                        color: s.enableBiometric
+                        tintColor: s.enableBiometric
                             ? AppTheme.accentBlue.withValues(alpha: 0.24)
                             : null,
                         icon: AppTheme.biometryIcon(
@@ -169,7 +169,6 @@ class _CreateBoxFormViewState extends State<_CreateBoxFormView> {
               GlassMenu(
                 menuWidth: 240,
                 menuBorderRadius: 26,
-                quality: GlassQuality.premium,
                 useRootOverlay: true,
                 triggerBuilder: (_, toggle) => GlassButton.custom(
                   height: 48,

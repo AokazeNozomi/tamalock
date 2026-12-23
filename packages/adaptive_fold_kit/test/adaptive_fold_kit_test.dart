@@ -2,7 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
@@ -103,9 +103,8 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      LiquidGlassWidgets.wrap(
-        brightnessResolver: Theme.maybeBrightnessOf,
-        theme: const GlassThemeData.ios27(),
+      GlassTheme(
+        data: const GlassThemeData(),
         child: MaterialApp(
           theme: ThemeData.dark(),
           home: Builder(

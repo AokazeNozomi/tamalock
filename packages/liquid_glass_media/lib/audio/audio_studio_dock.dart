@@ -1,13 +1,13 @@
 import 'dart:math' as math;
 
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controls/media_transport_row.dart';
 import '../utils/media_time_format.dart';
 
 /// Approved 1B Studio Bottom Crystal Dock for audio playback built on
-/// `liquid_glass_widgets`:
+/// `liquid_glass_kit`:
 /// - **Mathematically centered transport**: uses a `Stack` so `[<< | ▶ | >>]`
 ///   sits dead-center horizontally regardless of left/right wing widths.
 /// - **Selected-clip-only scrubber highlight**: shows only the active clip's
@@ -55,7 +55,6 @@ class AudioStudioCrystalDock extends StatelessWidget {
     return GlassContainer(
       shape: const LiquidRoundedSuperellipse(borderRadius: 28),
       useOwnLayer: true,
-      quality: GlassQuality.premium,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: InheritedGlassSurfaceStyle(
         surfaceStyle: GlassSurfaceStyle.solid,

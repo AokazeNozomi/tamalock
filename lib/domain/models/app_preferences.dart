@@ -1,3 +1,4 @@
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// Immutable non-sensitive application preferences persisted in App Group
@@ -8,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 class AppPreferences {
   const AppPreferences({
     this.themeMode = ThemeMode.dark,
+    this.glassOpticalProfile = GlassOpticalProfile.regular,
     this.autoLockOnBackground = true,
     this.lockOnFold = true,
     this.blockScreenCapture = true,
@@ -19,6 +21,7 @@ class AppPreferences {
   });
 
   final ThemeMode themeMode;
+  final GlassOpticalProfile glassOpticalProfile;
   final bool autoLockOnBackground;
   final bool lockOnFold;
   final bool blockScreenCapture;
@@ -29,6 +32,7 @@ class AppPreferences {
   final String? syncedFolderPath;
 
   static const String keyThemeMode = 'pref.themeMode';
+  static const String keyGlassOpticalProfile = 'pref.glassOpticalProfile';
   static const String keyAutoLockOnBackground = 'pref.autoLockOnBackground';
   static const String keyLockOnFold = 'pref.lockOnFold';
   static const String keyBlockScreenCapture = 'pref.blockScreenCapture';
@@ -41,6 +45,7 @@ class AppPreferences {
 
   AppPreferences copyWith({
     ThemeMode? themeMode,
+    GlassOpticalProfile? glassOpticalProfile,
     bool? autoLockOnBackground,
     bool? lockOnFold,
     bool? blockScreenCapture,
@@ -54,6 +59,7 @@ class AppPreferences {
   }) {
     return AppPreferences(
       themeMode: themeMode ?? this.themeMode,
+      glassOpticalProfile: glassOpticalProfile ?? this.glassOpticalProfile,
       autoLockOnBackground: autoLockOnBackground ?? this.autoLockOnBackground,
       lockOnFold: lockOnFold ?? this.lockOnFold,
       blockScreenCapture: blockScreenCapture ?? this.blockScreenCapture,
@@ -85,10 +91,25 @@ class AppPreferences {
     ThemeMode.dark => 'dark',
   };
 
+  static GlassOpticalProfile glassOpticalProfileFromWire(String? raw) =>
+      switch (raw) {
+        'clear' => GlassOpticalProfile.clear,
+        _ => GlassOpticalProfile.regular,
+      };
+
+  static String glassOpticalProfileToWire(GlassOpticalProfile profile) =>
+      switch (profile) {
+        GlassOpticalProfile.clear => 'clear',
+        GlassOpticalProfile.regular => 'regular',
+      };
+
   factory AppPreferences.fromMap(Map<dynamic, dynamic> map) {
     final rawSynced = map[keySyncedFolderPath] as String?;
     return AppPreferences(
       themeMode: themeModeFromWire(map[keyThemeMode] as String?),
+      glassOpticalProfile: glassOpticalProfileFromWire(
+        map[keyGlassOpticalProfile] as String?,
+      ),
       autoLockOnBackground:
           (map[keyAutoLockOnBackground] as bool?) ?? true,
       lockOnFold: (map[keyLockOnFold] as bool?) ?? true,
@@ -109,6 +130,7 @@ class AppPreferences {
   bool operator ==(Object other) =>
       other is AppPreferences &&
       other.themeMode == themeMode &&
+      other.glassOpticalProfile == glassOpticalProfile &&
       other.autoLockOnBackground == autoLockOnBackground &&
       other.lockOnFold == lockOnFold &&
       other.blockScreenCapture == blockScreenCapture &&
@@ -121,6 +143,7 @@ class AppPreferences {
   @override
   int get hashCode => Object.hash(
     themeMode,
+    glassOpticalProfile,
     autoLockOnBackground,
     lockOnFold,
     blockScreenCapture,

@@ -40,6 +40,7 @@ jobs:
         run: |
           flutter test
           (cd packages/tamalock_native_ffi && dart test)
+          (cd packages/liquid_glass_kit && flutter test)
           (cd packages/adaptive_fold_kit && flutter test)
           (cd packages/liquid_glass_media && flutter test)
           (cd packages/manga_reader_kit && flutter test)

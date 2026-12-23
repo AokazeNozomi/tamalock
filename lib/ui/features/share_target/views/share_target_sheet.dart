@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/vault_repository.dart';
@@ -316,7 +316,6 @@ class _SaveToTamalockContentState extends State<_SaveToTamalockContent> {
         GlassMenu(
           menuWidth: 260,
           menuBorderRadius: 24,
-          quality: GlassQuality.premium,
           useRootOverlay: true,
           triggerBuilder: (_, toggle) => GlassButton.custom(
             height: 48,

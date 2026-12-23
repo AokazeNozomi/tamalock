@@ -1,6 +1,6 @@
 # `manga_reader_kit`
 
-Standalone, storage-agnostic Flutter manga & comic reader UI kit built on `liquid_glass_widgets` + `adaptive_fold_kit` (with `liquid_glass_renderer` scoped to the book-leaf scrubber magnifier):
+Standalone, storage-agnostic Flutter manga & comic reader UI kit built on `liquid_glass_kit` + `adaptive_fold_kit`:
 - Pluggable `ComicPageSource` (`MemoryComicPageSource`, encrypted vault streams, CBZ/ZIP/HTTP sources)
 - `SpreadLayoutEngine` (RTL, LTR, Vertical Webtoon, cover offset, wide-spread isolation, Book-Pose gutter)
 - `LiquidGlassBookLeafScrubber` & `LiquidGlassVerticalBookLeafRail` (Book-Leaf Accordion Deck + 700ms zoom-scrub + D2 Compass Pill)

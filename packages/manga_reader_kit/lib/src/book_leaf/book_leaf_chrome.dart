@@ -1,15 +1,15 @@
 import 'dart:ui' as ui;
 
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart' as lgr;
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../controls/book_leaf_scrubber.dart';
 import 'book_leaf_scrub_mixin.dart';
 
-/// Shared `liquid_glass_renderer` optical presets scoped to Book-Leaf scrubbers.
+/// Shared optical presets scoped to Book-Leaf scrubbers.
 abstract final class BookLeafGlassPresets {
-  static final lgr.LiquidGlassSettings bulgingLensGlass =
-      lgr.LiquidGlassSettings.ios27Clear(frost: 0.2).copyWith(
+  static final LiquidGlassSettings bulgingLensGlass =
+      LiquidGlassSettings.ios27Clear(frost: 0.2).copyWith(
         refractionHeight: 11.5,
         refractionAmount: 24,
         refractionFitsShape: false,
@@ -19,8 +19,8 @@ abstract final class BookLeafGlassPresets {
         contourDirectionality: 1.0,
       );
 
-  static final lgr.LiquidGlassSettings barGlass =
-      lgr.LiquidGlassSettings.ios27Clear(frost: 4.5).copyWith(
+  static final LiquidGlassSettings barGlass =
+      LiquidGlassSettings.ios27Clear(frost: 4.5).copyWith(
         refractionHeight: 20,
         refractionAmount: 62,
         refractionFitsShape: true,
@@ -54,7 +54,7 @@ class BookLeafCompassPill extends StatelessWidget {
   final int totalPages;
   final double progress;
   final bool reversed;
-  final lgr.LiquidGlassSettings glassSettings;
+  final LiquidGlassSettings glassSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -73,11 +73,11 @@ class BookLeafCompassPill extends StatelessWidget {
           )!;
     final f = ((spreadOut - 0.15) / 0.85).clamp(0.0, 1.0);
 
-    return lgr.LiquidGlass.withOwnLayer(
-      shape: lgr.LiquidRoundedSuperellipse(borderRadius: radius),
+    return LiquidGlass.withOwnLayer(
+      shape: LiquidRoundedSuperellipse(borderRadius: radius),
       settings: glassSettings,
       useBackdropGroup: true,
-      appearance: lgr.LiquidGlassAppearance.ios27Clear(
+      appearance: LiquidGlassAppearance.ios27Clear(
         tint: tint,
         visibility: visibility,
       ),
@@ -394,13 +394,13 @@ class BookLeafGlassBarShell extends StatelessWidget {
       child: child,
     );
 
-    return lgr.LiquidStretch(
+    return LiquidStretch(
       interactionScale: 1.008,
-      child: lgr.LiquidGlass.withOwnLayer(
-        shape: lgr.LiquidRoundedSuperellipse(borderRadius: borderRadius),
+      child: LiquidGlass.withOwnLayer(
+        shape: LiquidRoundedSuperellipse(borderRadius: borderRadius),
         settings: BookLeafGlassPresets.barGlass,
         useBackdropGroup: true,
-        appearance: lgr.LiquidGlassAppearance.ios27Clear(
+        appearance: LiquidGlassAppearance.ios27Clear(
           tint: tint,
           visibility: visibility,
         ),
@@ -411,7 +411,7 @@ class BookLeafGlassBarShell extends StatelessWidget {
             offset: Offset(0, 10 * visibility),
           ),
         ],
-        child: lgr.GlassGlow(
+        child: GlassGlow(
           child: Opacity(
             opacity: visibility,
             child: (width != null || height != null)
@@ -618,11 +618,11 @@ class BookLeafMagnifyingLensShell extends StatelessWidget {
                 child: apertureChild,
               ),
             ),
-          lgr.LiquidGlass.withOwnLayer(
-            shape: lgr.LiquidRoundedSuperellipse(borderRadius: lensRadius),
+          LiquidGlass.withOwnLayer(
+            shape: LiquidRoundedSuperellipse(borderRadius: lensRadius),
             settings: BookLeafGlassPresets.bulgingLensGlass,
             useBackdropGroup: true,
-            appearance: lgr.LiquidGlassAppearance.ios27Clear(
+            appearance: LiquidGlassAppearance.ios27Clear(
               tint: Color.lerp(
                 const Color(0x16FFFFFF),
                 const Color(0x22FFFFFF),

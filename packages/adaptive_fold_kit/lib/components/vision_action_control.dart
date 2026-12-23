@@ -1,11 +1,11 @@
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../icons/glass_icons.dart';
 import '../theme/adaptive_glass_colors.dart';
 
 /// Adaptive bottom-right `44pt` Apple VisionKit control composed directly from
-/// `liquid_glass_widgets` ([GlassButtonGroup] / [GlassIconButton]):
+/// `liquid_glass_kit` ([GlassButtonGroup] / [GlassIconButton]):
 /// - **Neither detected** (`!showLasso && !showLiveText`): renders nothing.
 /// - **Single capability detected**: collapses to a single `44pt` circular
 ///   [GlassIconButton].
@@ -49,7 +49,6 @@ class VisionActionControl extends StatelessWidget {
       return GlassIconButton(
         semanticLabel: lassoTooltip,
         useOwnLayer: true,
-        quality: GlassQuality.premium,
         icon: GlassIcon.lasso(
           size: 17,
           color: lassoActive ? accent : baseFg,
@@ -62,7 +61,6 @@ class VisionActionControl extends StatelessWidget {
       return GlassIconButton(
         semanticLabel: liveTextTooltip,
         useOwnLayer: true,
-        quality: GlassQuality.premium,
         icon: GlassIcon.liveText(
           size: 17,
           color: liveTextActive ? accent : baseFg,
@@ -73,7 +71,6 @@ class VisionActionControl extends StatelessWidget {
 
     return GlassButtonGroup.icons(
       useOwnLayer: true,
-      quality: GlassQuality.premium,
       borderRadius: 22,
       iconSize: 18,
       itemPadding: const EdgeInsets.symmetric(horizontal: 11, vertical: 11),
@@ -84,7 +81,7 @@ class VisionActionControl extends StatelessWidget {
             size: 17,
             color: lassoActive ? accent : baseFg,
           ),
-          onTap: onToggleLasso,
+          onPressed: onToggleLasso,
         ),
         GlassButtonGroupItem(
           label: liveTextTooltip,
@@ -92,7 +89,7 @@ class VisionActionControl extends StatelessWidget {
             size: 17,
             color: liveTextActive ? accent : baseFg,
           ),
-          onTap: onToggleLiveText,
+          onPressed: onToggleLiveText,
         ),
       ],
     );

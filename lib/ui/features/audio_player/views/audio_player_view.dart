@@ -1,7 +1,7 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
@@ -13,7 +13,7 @@ import '../../../core/vault_lockout_guard.dart';
 import '../view_models/audio_player_view_model.dart';
 
 /// Encrypted Liquid Glass Studio Audio Player (**Approved 1B Studio Bottom
-/// Crystal Dock**) built on `liquid_glass_widgets` + `liquid_glass_media`.
+/// Crystal Dock**) built on `liquid_glass_kit` + `liquid_glass_media`.
 class AudioPlayerView extends StatefulWidget {
   const AudioPlayerView({
     super.key,
@@ -211,14 +211,14 @@ class _AudioTopChrome extends StatelessWidget {
   Widget build(BuildContext context) {
     final labelPrimary = AdaptiveGlassColors.of(context).labelPrimary;
 
-    return AdaptiveLiquidGlassLayer(
-      quality: GlassQuality.premium,
+    return GlassLayer(
+      role: GlassSurfaceRole.chrome,
       blendAmount: 24.0,
+      useBackdropGroup: true,
       child: Row(
         children: [
           GlassIconButton(
             semanticLabel: 'Close',
-            quality: GlassQuality.premium,
             icon: GlassIcon.close(size: 16, color: labelPrimary),
             onPressed: onClose,
           ),
@@ -428,8 +428,8 @@ class _StudioWideAudioLayout extends StatelessWidget {
             children: [
               Align(
                 alignment: Alignment.centerRight,
-                child: AdaptiveLiquidGlassLayer(
-                  quality: GlassQuality.premium,
+                child: GlassLayer(
+                  role: GlassSurfaceRole.chrome,
                   blendAmount: 24.0,
                   child: _AudioActionPlatter(
                     state: state,
@@ -463,32 +463,34 @@ class _StudioWideAudioLayout extends StatelessWidget {
       );
     }
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(20, topSafe + 12, 20, bottomSafe + 16),
-      child: Column(
-        children: [
-          _AudioTopChrome(
-            state: state,
-            onClose: onClose,
-            onMoreLanguages: onMoreLanguages,
-            vm: vm,
-          ),
-          const SizedBox(height: 12),
-          Expanded(
-            child: Row(
-              children: [
-                Expanded(flex: 5, child: leftStage),
-                const SizedBox(width: 24),
-                Expanded(flex: 6, child: rightLyrics),
-              ],
+    return BackdropGroup(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(20, topSafe + 12, 20, bottomSafe + 16),
+        child: Column(
+          children: [
+            _AudioTopChrome(
+              state: state,
+              onClose: onClose,
+              onMoreLanguages: onMoreLanguages,
+              vm: vm,
             ),
-          ),
-          const SizedBox(height: 14),
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 780),
-            child: dock,
-          ),
-        ],
+            const SizedBox(height: 12),
+            Expanded(
+              child: Row(
+                children: [
+                  Expanded(flex: 5, child: leftStage),
+                  const SizedBox(width: 24),
+                  Expanded(flex: 6, child: rightLyrics),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 780),
+              child: dock,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -515,48 +517,50 @@ class _CompactAudioLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Expanded(
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              Positioned.fill(
-                child: ValueListenableBuilder<double>(
-                  valueListenable: vm.positionSecondsListenable,
-                  builder: (_, pos, _) => SyncedLyricsView(
-                    cues: state.cues,
-                    currentSeconds: pos,
-                    contentPadding: EdgeInsets.fromLTRB(
-                      24,
-                      topSafe + 60,
-                      24,
-                      24,
+    return BackdropGroup(
+      child: Column(
+        children: [
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Positioned.fill(
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: vm.positionSecondsListenable,
+                    builder: (_, pos, _) => SyncedLyricsView(
+                      cues: state.cues,
+                      currentSeconds: pos,
+                      contentPadding: EdgeInsets.fromLTRB(
+                        24,
+                        topSafe + 60,
+                        24,
+                        24,
+                      ),
+                      onTapCue: (c) => vm.seekToSeconds(c.startSeconds),
                     ),
-                    onTapCue: (c) => vm.seekToSeconds(c.startSeconds),
                   ),
                 ),
-              ),
-              Positioned(
-                top: topSafe + 10,
-                left: 16,
-                right: 16,
-                child: _AudioTopChrome(
-                  state: state,
-                  onClose: onClose,
-                  onMoreLanguages: onMoreLanguages,
-                  vm: vm,
-                  showTitlePill: true,
+                Positioned(
+                  top: topSafe + 10,
+                  left: 16,
+                  right: 16,
+                  child: _AudioTopChrome(
+                    state: state,
+                    onClose: onClose,
+                    onMoreLanguages: onMoreLanguages,
+                    vm: vm,
+                    showTitlePill: true,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-        Padding(
-          padding: EdgeInsets.fromLTRB(16, 0, 16, bottomSafe + 14),
-          child: dock,
-        ),
-      ],
+          Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, bottomSafe + 14),
+            child: dock,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -621,8 +625,8 @@ class _TabletopAudioLayout extends StatelessWidget {
           children: [
             Align(
               alignment: Alignment.centerRight,
-              child: AdaptiveLiquidGlassLayer(
-                quality: GlassQuality.premium,
+              child: GlassLayer(
+                role: GlassSurfaceRole.chrome,
                 child: _AudioActionPlatter(
                   state: state,
                   onMoreLanguages: onMoreLanguages,

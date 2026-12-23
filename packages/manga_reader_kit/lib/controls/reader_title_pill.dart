@@ -1,11 +1,11 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../source/comic_page_source.dart';
 
 /// Approved floating `[Title ⌄]` Liquid Glass pill for the manga reader top bar
-/// built on `liquid_glass_widgets`'s [GlassTitlePill] + [GlassMenuItem].
+/// built on `liquid_glass_kit`'s [GlassTitlePill] + [GlassMenuItem].
 class ReaderTitlePill extends StatelessWidget {
   const ReaderTitlePill({
     super.key,

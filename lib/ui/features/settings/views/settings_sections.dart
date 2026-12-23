@@ -1,4 +1,4 @@
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/app_preferences.dart';
@@ -16,6 +16,7 @@ class SettingsCategoryCards extends StatelessWidget {
     required this.preferences,
     required this.capabilities,
     required this.onThemeModeChanged,
+    required this.onGlassOpticalProfileChanged,
     required this.onDeleteOriginalsChanged,
     required this.onAutoLockBackgroundChanged,
     required this.onLockOnFoldChanged,
@@ -29,6 +30,7 @@ class SettingsCategoryCards extends StatelessWidget {
   final AppPreferences preferences;
   final VaultCapabilities capabilities;
   final ValueChanged<ThemeMode> onThemeModeChanged;
+  final ValueChanged<GlassOpticalProfile> onGlassOpticalProfileChanged;
   final ValueChanged<bool> onDeleteOriginalsChanged;
   final ValueChanged<bool> onAutoLockBackgroundChanged;
   final ValueChanged<bool> onLockOnFoldChanged;
@@ -44,6 +46,7 @@ class SettingsCategoryCards extends StatelessWidget {
         preferences: preferences,
         capabilities: capabilities,
         onThemeModeChanged: onThemeModeChanged,
+        onGlassOpticalProfileChanged: onGlassOpticalProfileChanged,
         onDeleteOriginalsChanged: onDeleteOriginalsChanged,
         onPickSyncedFolder: onPickSyncedFolder,
         onClearSyncedFolder: onClearSyncedFolder,
@@ -66,6 +69,7 @@ class _GeneralSettingsCard extends StatelessWidget {
     required this.preferences,
     required this.capabilities,
     required this.onThemeModeChanged,
+    required this.onGlassOpticalProfileChanged,
     required this.onDeleteOriginalsChanged,
     this.onPickSyncedFolder,
     this.onClearSyncedFolder,
@@ -74,6 +78,7 @@ class _GeneralSettingsCard extends StatelessWidget {
   final AppPreferences preferences;
   final VaultCapabilities capabilities;
   final ValueChanged<ThemeMode> onThemeModeChanged;
+  final ValueChanged<GlassOpticalProfile> onGlassOpticalProfileChanged;
   final ValueChanged<bool> onDeleteOriginalsChanged;
   final VoidCallback? onPickSyncedFolder;
   final VoidCallback? onClearSyncedFolder;
@@ -83,6 +88,14 @@ class _GeneralSettingsCard extends StatelessWidget {
     GlassSegment(label: 'System'),
     GlassSegment(label: 'Dark'),
     GlassSegment(label: 'Light'),
+  ];
+  static const _glassProfiles = [
+    GlassOpticalProfile.clear,
+    GlassOpticalProfile.regular,
+  ];
+  static const _glassSegments = [
+    GlassSegment(label: 'Clear'),
+    GlassSegment(label: 'Regular'),
   ];
 
   static String _shortFolderName(String fullPath) {
@@ -106,6 +119,9 @@ class _GeneralSettingsCard extends StatelessWidget {
         ? AppTheme.labelTertiary
         : const Color(0xFF8E8E93);
     final selectedIdx = _modes.indexOf(preferences.themeMode).clamp(0, 2);
+    final glassIdx = _glassProfiles
+        .indexOf(preferences.glassOpticalProfile)
+        .clamp(0, 1);
     final syncedPath = capabilities.syncedFolderPath ?? preferences.syncedFolderPath;
 
     return GlassGroupedSection(
@@ -133,6 +149,31 @@ class _GeneralSettingsCard extends StatelessWidget {
                 selectedIndex: selectedIdx,
                 height: 36,
                 onSegmentSelected: (i) => onThemeModeChanged(_modes[i]),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Glass Style',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: -0.15,
+                  color: labelPrimary,
+                ),
+              ),
+              const SizedBox(height: 10),
+              GlassSegmentedControl(
+                segments: _glassSegments,
+                selectedIndex: glassIdx,
+                height: 36,
+                onSegmentSelected: (i) =>
+                    onGlassOpticalProfileChanged(_glassProfiles[i]),
               ),
             ],
           ),

@@ -2,13 +2,18 @@ import 'dart:ui' as ui;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/data/services/apple_platform_bridge.dart';
+import 'package:tamalock/data/services/preferences_service.dart';
+import 'package:tamalock/domain/models/app_preferences.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/main.dart';
 import 'package:tamalock/theme/app_theme.dart';
 import 'package:tamalock/ui/core/app_dependencies.dart';
+import 'package:tamalock/ui/core/tamalock_shell.dart';
 import 'package:tamalock/ui/features/box_settings/views/box_settings_view.dart';
 import 'package:tamalock/ui/features/settings/views/settings_view.dart';
 import 'package:tamalock/ui/features/workspace/views/workspace_view.dart';
@@ -76,7 +81,7 @@ void main() {
     addTearDown(deps.dispose);
 
     // 1. Light Mode compact (taller viewport so General, Security & About fit)
-    tester.view.physicalSize = const Size(430, 1200);
+    tester.view.physicalSize = const Size(430, 1400);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
       tester.view.resetPhysicalSize();
@@ -209,5 +214,92 @@ void main() {
     expect(find.text('Drop to Encrypt in Manga Library'), findsNothing);
     final items = await deps.vaultRepository.listItems(boxId: 'box-manga');
     expect(items.any((i) => i.name == 'Dropped_Chapter.cbz'), isTrue);
+  });
+
+  test('AppPreferences.glassOpticalProfile round-trips through PreferencesRepository', () async {
+    const defaults = AppPreferences();
+    expect(defaults.glassOpticalProfile, GlassOpticalProfile.regular);
+    expect(
+      AppPreferences.glassOpticalProfileFromWire('regular'),
+      GlassOpticalProfile.regular,
+    );
+    expect(
+      AppPreferences.glassOpticalProfileFromWire('clear'),
+      GlassOpticalProfile.clear,
+    );
+    expect(
+      AppPreferences.glassOpticalProfileFromWire(null),
+      GlassOpticalProfile.regular,
+    );
+    expect(
+      AppPreferences.glassOpticalProfileToWire(GlassOpticalProfile.clear),
+      'clear',
+    );
+    expect(
+      defaults.copyWith(glassOpticalProfile: GlassOpticalProfile.clear),
+      isNot(equals(defaults)),
+    );
+
+    final service = InMemoryPreferencesService();
+    final repo = PreferencesRepository(service: service);
+    addTearDown(repo.dispose);
+    await repo.setGlassOpticalProfile(GlassOpticalProfile.clear);
+    expect(repo.preferences.glassOpticalProfile, GlassOpticalProfile.clear);
+
+    final reloaded = PreferencesRepository(service: service);
+    addTearDown(reloaded.dispose);
+    await reloaded.load();
+    expect(
+      reloaded.preferences.glassOpticalProfile,
+      GlassOpticalProfile.clear,
+    );
+  });
+
+  testWidgets('Toggling Glass Style in Settings updates GlassTheme.of(context).profile live', (
+    WidgetTester tester,
+  ) async {
+    final deps = AppDependencies.mock(seeded: true);
+    await deps.initialize();
+    addTearDown(deps.dispose);
+
+    GlassOpticalProfile? observedProfile;
+
+    await tester.pumpWidget(
+      TamalockMaterialShell(
+        dependencies: deps,
+        home: Builder(
+          builder: (context) {
+            observedProfile = GlassTheme.of(context).profile;
+            return SettingsView(
+              preferencesRepository: deps.preferencesRepository,
+              vaultRepository: deps.vaultRepository,
+            );
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Glass Style'), findsOneWidget);
+    expect(find.text('Clear'), findsOneWidget);
+    expect(find.text('Regular'), findsOneWidget);
+    expect(observedProfile, GlassOpticalProfile.regular);
+
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    expect(
+      deps.preferencesRepository.preferences.glassOpticalProfile,
+      GlassOpticalProfile.clear,
+    );
+    expect(observedProfile, GlassOpticalProfile.clear);
+
+    await tester.tap(find.text('Regular'));
+    await tester.pumpAndSettle();
+    expect(
+      deps.preferencesRepository.preferences.glassOpticalProfile,
+      GlassOpticalProfile.regular,
+    );
+    expect(observedProfile, GlassOpticalProfile.regular);
+    expect(tester.takeException(), isNull);
   });
 }

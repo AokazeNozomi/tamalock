@@ -1,4 +1,4 @@
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/adaptive_glass_colors.dart';
@@ -25,7 +25,6 @@ class GlassDropZone extends StatelessWidget {
 
     return GlassContainer(
       shape: const LiquidRoundedSuperellipse(borderRadius: 32),
-      quality: GlassQuality.premium,
       useOwnLayer: true,
       child: InheritedGlassSurfaceStyle(
         surfaceStyle: GlassSurfaceStyle.solid,

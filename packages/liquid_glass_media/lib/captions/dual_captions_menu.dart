@@ -1,11 +1,11 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../clips/clip_bookmark_models.dart';
 
 /// Approved **Zero-Tab D1** Dual-Track Captions Menu built on
-/// `liquid_glass_widgets`:
+/// `liquid_glass_kit`:
 /// - Pick Primary (`①`) and optional Secondary (`②`) subtitle tracks directly
 ///   from one uncluttered list (zero separate Translate tab).
 class DualCaptionsMenu extends StatelessWidget {

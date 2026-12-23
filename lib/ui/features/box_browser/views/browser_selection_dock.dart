@@ -1,12 +1,12 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import 'browser_nested_folder_picker.dart';
 
-/// Floating bottom Liquid Glass multi-select dock built on `liquid_glass_widgets`
+/// Floating bottom Liquid Glass multi-select dock built on `liquid_glass_kit`
 /// with morphing `GlassPopover` **Move to Folder** (deeply nested folder tree),
 /// **Collections** (leading sapphire checkmarks only), **Export**, and **Delete**.
 class BrowserSelectionDock extends StatelessWidget {
@@ -44,7 +44,6 @@ class BrowserSelectionDock extends StatelessWidget {
 
     return GlassContainer(
       shape: const LiquidRoundedSuperellipse(borderRadius: 26),
-      quality: GlassQuality.premium,
       useOwnLayer: true,
       child: InheritedGlassSurfaceStyle(
         surfaceStyle: GlassSurfaceStyle.solid,

@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'controls/book_leaf_scrubber.dart';
@@ -799,14 +799,12 @@ class _ReaderTopHudBar extends StatelessWidget {
       visible: hudVisible,
       scaleFrom: 1.04,
       maintainState: false,
-      child: AdaptiveLiquidGlassLayer(
-        quality: GlassQuality.premium,
+      child: GlassLayer(
         blendAmount: 24.0,
         child: Row(
           children: [
             GlassIconButton(
               semanticLabel: 'Back',
-              quality: GlassQuality.premium,
               icon: GlassIcon.chevronLeft(size: 18, color: chromeFg),
               onPressed: onClose ?? () => Navigator.of(context).maybePop(),
             ),
@@ -835,7 +833,6 @@ class _ReaderTopHudBar extends StatelessWidget {
               semanticLabel: 'Reader Settings',
               triggerBuilder: (_, toggle) => GlassIconButton(
                 semanticLabel: 'Reader Settings',
-                quality: GlassQuality.premium,
                 icon: GlassIcon.sliders(size: 18, color: chromeFg),
                 onPressed: toggle,
               ),

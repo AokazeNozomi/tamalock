@@ -16,12 +16,13 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: ^3.14.3
 
 workspace:
+  - packages/liquid_glass_kit
   - packages/adaptive_fold_kit
   - packages/liquid_glass_media
   - packages/tamalock_native_ffi
@@ -46,7 +47,8 @@ dependencies:
   tamalock_native_ffi:
     path: packages/tamalock_native_ffi
   pdfrx_engine: ^0.10.9
-  liquid_glass_widgets: ^1.32.0
+  liquid_glass_kit:
+    path: packages/liquid_glass_kit
   liquid_glass_renderer: ^1.0.0-dev.3
   adaptive_fold_kit:
     path: packages/adaptive_fold_kit

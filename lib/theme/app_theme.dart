@@ -220,7 +220,7 @@ class AppTheme {
     );
   }
 
-  /// Light Liquid Glass theme calibrated for `liquid_glass_widgets`.
+  /// Light Liquid Glass theme calibrated for `liquid_glass_kit`.
   static ThemeData lightTheme() {
     final base = ThemeData.light(useMaterial3: true);
     const scheme = ColorScheme.light(

@@ -2,7 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart' as lgr;
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../src/video/video_scrubber_chrome.dart';
@@ -93,8 +93,8 @@ class _LiquidGlassVideoScrubberState extends State<LiquidGlassVideoScrubber>
   double _anchorProgress = 0.0;
   double _scrubSpeed = 1.0;
 
-  static final lgr.LiquidGlassSettings _barGlass =
-      lgr.LiquidGlassSettings.ios27Clear(frost: 4.5).copyWith(
+  static final LiquidGlassSettings _barGlass =
+      LiquidGlassSettings.ios27Clear(frost: 4.5).copyWith(
         refractionHeight: 18,
         refractionAmount: 54,
         refractionFitsShape: true,
@@ -103,8 +103,8 @@ class _LiquidGlassVideoScrubberState extends State<LiquidGlassVideoScrubber>
         contourStrength: 0.56,
       );
 
-  static final lgr.LiquidGlassSettings _lensGlass =
-      lgr.LiquidGlassSettings.ios27Clear(frost: 0.2).copyWith(
+  static final LiquidGlassSettings _lensGlass =
+      LiquidGlassSettings.ios27Clear(frost: 0.2).copyWith(
         refractionHeight: 10.5,
         refractionAmount: 22,
         refractionFitsShape: false,

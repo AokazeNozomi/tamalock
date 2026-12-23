@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../captions/dual_captions_menu.dart';
@@ -11,7 +11,7 @@ import '../clips/clip_bookmarks_popover.dart';
 /// morphing into [ClipBookmarksPopoverContent] and [DualCaptionsMenu].
 ///
 /// All child surfaces stay grouped (`useOwnLayer: false`, default filled glass)
-/// so they participate in the parent [AdaptiveLiquidGlassLayer]'s
+/// so they participate in the parent [GlassLayer]'s
 /// `LiquidGlassBlendGroup` and optically merge together.
 class MediaActionPlatter extends StatelessWidget {
   const MediaActionPlatter({
@@ -74,7 +74,6 @@ class MediaActionPlatter extends StatelessWidget {
           semanticLabel: 'Bookmarks',
           triggerBuilder: (_, toggle) => GlassIconButton(
             semanticLabel: 'Bookmarks',
-            quality: GlassQuality.premium,
             icon: GlassIcon.bookmark(
               size: 17,
               filled: hasSelectedClip,
@@ -110,7 +109,6 @@ class MediaActionPlatter extends StatelessWidget {
         GlassContainer(
           height: 44,
           shape: const LiquidRoundedSuperellipse(borderRadius: 22),
-          quality: GlassQuality.premium,
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: InheritedGlassSurfaceStyle(
             surfaceStyle: GlassSurfaceStyle.solid,

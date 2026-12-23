@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/vault_repository.dart';
@@ -248,7 +248,6 @@ class _BoxSettingsHeader extends StatelessWidget {
         GlassIconButton(
           semanticLabel: 'Back',
           useOwnLayer: true,
-          quality: GlassQuality.premium,
           icon: GlassIcon.chevronLeft(size: 18, color: labelPrimary),
           onPressed: () => Navigator.of(context).maybePop(),
         ),

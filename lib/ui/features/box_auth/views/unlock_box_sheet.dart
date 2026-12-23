@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/vault_repository.dart';
@@ -98,7 +98,6 @@ class LockedBoxGateView extends StatelessWidget {
             child: GlassIconButton(
               semanticLabel: 'Show Sidebar',
               useOwnLayer: true,
-              quality: GlassQuality.premium,
               icon: GlassIcon.sidebarLeft(size: 18, color: labelPrimary),
               onPressed: onShowSidebar,
             ),
@@ -230,7 +229,7 @@ class _UnlockBoxFormViewState extends State<_UnlockBoxFormView> {
                             ? 'Enable $bioName'
                             : bioName,
                         surfaceStyle: GlassSurfaceStyle.solid,
-                        color: faceIdSelected
+                        tintColor: faceIdSelected
                             ? AppTheme.accentBlue.withValues(alpha: 0.24)
                             : null,
                         icon: AppTheme.biometryIcon(

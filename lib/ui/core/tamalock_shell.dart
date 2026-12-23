@@ -1,4 +1,4 @@
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../theme/app_theme.dart';
@@ -12,46 +12,52 @@ class TamalockMaterialShell extends StatelessWidget {
     required this.dependencies,
     required this.home,
     this.themeModeOverride,
+    this.glassOpticalProfileOverride,
     this.title = 'Tamalock',
   });
 
   final AppDependencies dependencies;
   final Widget home;
   final ThemeMode? themeModeOverride;
+  final GlassOpticalProfile? glassOpticalProfileOverride;
   final String title;
 
   @override
   Widget build(BuildContext context) {
-    return LiquidGlassWidgets.wrap(
-      adaptiveQuality: true,
-      respectSystemAccessibility: true,
-      brightnessResolver: Theme.maybeBrightnessOf,
-      theme: const GlassThemeData.ios27(),
-      child: FoldContinuityObserver(
-        vaultRepository: dependencies.vaultRepository,
-        preferencesRepository: dependencies.preferencesRepository,
-        lockVaultUseCase: dependencies.lockVaultUseCase,
-        platformBridge: dependencies.platformBridge,
-        child: ListenableBuilder(
-          listenable: dependencies.preferencesRepository,
-          builder: (context, _) => MaterialApp(
-            title: title,
-            debugShowCheckedModeBanner: false,
-            themeMode:
-                themeModeOverride ??
-                dependencies.preferencesRepository.preferences.themeMode,
-            theme: AppTheme.lightTheme(),
-            darkTheme: AppTheme.darkTheme(),
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(platformBrightness: Theme.of(context).brightness),
-              child: child!,
-            ),
-            home: home,
+    return ListenableBuilder(
+      listenable: dependencies.preferencesRepository,
+      builder: (context, _) {
+        final prefs = dependencies.preferencesRepository.preferences;
+        final glassProfile =
+            glassOpticalProfileOverride ?? prefs.glassOpticalProfile;
+        return GlassTheme(
+          data: GlassThemeData(
+            profile: glassProfile,
+            respectSystemAccessibility: true,
+            accentColor: AppTheme.accentBlue,
           ),
-        ),
-      ),
+          child: FoldContinuityObserver(
+            vaultRepository: dependencies.vaultRepository,
+            preferencesRepository: dependencies.preferencesRepository,
+            lockVaultUseCase: dependencies.lockVaultUseCase,
+            platformBridge: dependencies.platformBridge,
+            child: MaterialApp(
+              title: title,
+              debugShowCheckedModeBanner: false,
+              themeMode: themeModeOverride ?? prefs.themeMode,
+              theme: AppTheme.lightTheme(),
+              darkTheme: AppTheme.darkTheme(),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(platformBrightness: Theme.of(context).brightness),
+                child: child!,
+              ),
+              home: home,
+            ),
+          ),
+        );
+      },
     );
   }
 }

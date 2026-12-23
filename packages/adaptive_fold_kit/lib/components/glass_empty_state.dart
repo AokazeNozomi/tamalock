@@ -1,4 +1,4 @@
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/adaptive_glass_colors.dart';
@@ -35,7 +35,6 @@ class GlassEmptyState extends StatelessWidget {
           height: emblemSize,
           child: GlassContainer(
             shape: const LiquidOval(),
-            quality: GlassQuality.premium,
             useOwnLayer: true,
             child: Center(child: emblem),
           ),

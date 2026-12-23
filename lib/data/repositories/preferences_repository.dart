@@ -1,3 +1,4 @@
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/app_preferences.dart';
@@ -27,6 +28,16 @@ class PreferencesRepository extends ChangeNotifier {
     await service.write(
       AppPreferences.keyThemeMode,
       AppPreferences.themeModeToWire(mode),
+    );
+  }
+
+  Future<void> setGlassOpticalProfile(GlassOpticalProfile profile) async {
+    if (_preferences.glassOpticalProfile == profile) return;
+    _preferences = _preferences.copyWith(glassOpticalProfile: profile);
+    notifyListeners();
+    await service.write(
+      AppPreferences.keyGlassOpticalProfile,
+      AppPreferences.glassOpticalProfileToWire(profile),
     );
   }
 

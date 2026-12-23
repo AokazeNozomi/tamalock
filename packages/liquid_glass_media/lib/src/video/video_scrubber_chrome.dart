@@ -1,7 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart' as lgr;
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../video/video_scrubber.dart';
@@ -122,20 +122,20 @@ class VideoScrubberTrackBar extends StatelessWidget {
   final double centerX;
   final double edgePad;
   final double visibility;
-  final lgr.LiquidGlassSettings glassSettings;
+  final LiquidGlassSettings glassSettings;
   final List<LiquidGlassVideoClipMarker> markers;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final radius = height / 2;
-    return lgr.LiquidStretch(
+    return LiquidStretch(
       interactionScale: 1.008,
-      child: lgr.LiquidGlass.withOwnLayer(
-        shape: lgr.LiquidRoundedSuperellipse(borderRadius: radius),
+      child: LiquidGlass.withOwnLayer(
+        shape: LiquidRoundedSuperellipse(borderRadius: radius),
         settings: glassSettings,
         useBackdropGroup: true,
-        appearance: lgr.LiquidGlassAppearance.ios27Clear(
+        appearance: LiquidGlassAppearance.ios27Clear(
           tint: isDark ? const Color(0x52090B10) : const Color(0x52DCE0E8),
           visibility: visibility,
         ),
@@ -146,7 +146,7 @@ class VideoScrubberTrackBar extends StatelessWidget {
             offset: Offset(0, 8 * visibility),
           ),
         ],
-        child: lgr.GlassGlow(
+        child: GlassGlow(
           child: Opacity(
             opacity: visibility,
             child: SizedBox(
@@ -290,17 +290,17 @@ class VideoScrubberLensHandle extends StatelessWidget {
 
   final double radius;
   final double visibility;
-  final lgr.LiquidGlassSettings glassSettings;
+  final LiquidGlassSettings glassSettings;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return IgnorePointer(
-      child: lgr.LiquidGlass.withOwnLayer(
-        shape: lgr.LiquidRoundedSuperellipse(borderRadius: radius),
+      child: LiquidGlass.withOwnLayer(
+        shape: LiquidRoundedSuperellipse(borderRadius: radius),
         settings: glassSettings,
         useBackdropGroup: true,
-        appearance: lgr.LiquidGlassAppearance.ios27Clear(
+        appearance: LiquidGlassAppearance.ios27Clear(
           tint: isDark ? const Color(0x20FFFFFF) : const Color(0x50FFFFFF),
           visibility: visibility,
         ),

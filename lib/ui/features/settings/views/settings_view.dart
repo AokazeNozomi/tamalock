@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
@@ -109,7 +109,6 @@ class _SettingsHeaderBar extends StatelessWidget {
           GlassIconButton(
             semanticLabel: 'Show Sidebar',
             useOwnLayer: true,
-            quality: GlassQuality.premium,
             icon: GlassIcon.sidebarLeft(size: 18, color: labelPrimary),
             onPressed: onToggleSidebar,
           ),
@@ -118,7 +117,6 @@ class _SettingsHeaderBar extends StatelessWidget {
           GlassIconButton(
             semanticLabel: 'Back',
             useOwnLayer: true,
-            quality: GlassQuality.premium,
             icon: GlassIcon.chevronLeft(size: 18, color: labelPrimary),
             onPressed: () => Navigator.of(context).maybePop(),
           ),
@@ -180,6 +178,7 @@ class _SinglePaneSettingsBody extends StatelessWidget {
                         preferences: vm.preferences,
                         capabilities: vm.capabilities,
                         onThemeModeChanged: vm.setThemeMode,
+                        onGlassOpticalProfileChanged: vm.setGlassOpticalProfile,
                         onDeleteOriginalsChanged:
                             vm.setDeleteOriginalsByDefault,
                         onAutoLockBackgroundChanged: vm.setAutoLockOnBackground,
@@ -327,6 +326,7 @@ class _FoldSplitSettingsBody extends StatelessWidget {
         preferences: vm.preferences,
         capabilities: vm.capabilities,
         onThemeModeChanged: vm.setThemeMode,
+        onGlassOpticalProfileChanged: vm.setGlassOpticalProfile,
         onDeleteOriginalsChanged: vm.setDeleteOriginalsByDefault,
         onAutoLockBackgroundChanged: vm.setAutoLockOnBackground,
         onLockOnFoldChanged: vm.setLockOnFold,

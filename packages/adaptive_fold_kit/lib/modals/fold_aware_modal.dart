@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../adaptive/adaptive_spec.dart';
@@ -86,7 +86,7 @@ Future<T?> showFoldAwareGlassModal<T>({
           constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxH),
           child: GlassContainer(
             shape: LiquidRoundedSuperellipse(borderRadius: borderRadius),
-            quality: GlassQuality.premium,
+            role: GlassSurfaceRole.sheet,
             useOwnLayer: true,
             child: InheritedGlassSurfaceStyle(
               surfaceStyle: GlassSurfaceStyle.solid,

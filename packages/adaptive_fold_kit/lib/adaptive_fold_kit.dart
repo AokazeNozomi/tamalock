@@ -1,7 +1,7 @@
 /// Shared non-glass foldable hinge layout engine, responsive size classes,
 /// pinch-to-zoom column wrapper, SF-proportioned vector icons, adaptive
 /// studio backdrops, color tokens, masonry grid, and fold-aware modal/dialog
-/// helpers built on `liquid_glass_widgets`.
+/// helpers built on `liquid_glass_kit`.
 library;
 
 export 'adaptive/adaptive_spec.dart';

@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/vault_models.dart';
@@ -7,7 +7,7 @@ import '../../../../theme/app_theme.dart';
 import '../view_models/box_browser_view_model.dart';
 
 /// Single-row `44pt` fluid Liquid Glass top chrome powered by
-/// `liquid_glass_widgets` across iPhone, iPhone Duo, iPad, and macOS:
+/// `liquid_glass_kit` across iPhone, iPhone Duo, iPad, and macOS:
 /// - Optional collapsed `sidebarLeft` button
 /// - Inside nested folders: HIG Back `[<]` + Folder title & parent breadcrumb
 /// - At box root: fluid Collections (`GlassSegmentedControl` with automatic
@@ -67,15 +67,15 @@ class BrowserTopBar extends StatelessWidget {
         final paneW = constraints.maxWidth;
         final useInlineCollections = paneW >= 540;
 
-        return AdaptiveLiquidGlassLayer(
-          quality: GlassQuality.premium,
+        return GlassLayer(
+          role: GlassSurfaceRole.chrome,
           blendAmount: 24.0,
+          useBackdropGroup: true,
           child: Row(
             children: [
               if (showSidebarButton && onShowSidebar != null) ...[
                 GlassIconButton(
                   semanticLabel: 'Show Sidebar',
-                  quality: GlassQuality.premium,
                   icon: GlassIcon.sidebarLeft(size: 18, color: labelPrimary),
                   onPressed: onShowSidebar,
                 ),
@@ -97,7 +97,6 @@ class BrowserTopBar extends StatelessWidget {
                 ),
                 GlassIconButton(
                   semanticLabel: 'Done',
-                  quality: GlassQuality.premium,
                   icon: GlassIcon.close(size: 16, color: labelPrimary),
                   onPressed: onClearSelection,
                 ),
@@ -133,7 +132,6 @@ class BrowserTopBar extends StatelessWidget {
                       showsCancelButton: true,
                       cancelButtonAlwaysVisible: true,
                       height: 44,
-                      quality: GlassQuality.premium,
                       onChanged: onSearchChanged,
                       onCancel: () {
                         onSearchChanged('');
@@ -194,7 +192,6 @@ class _FolderBreadcrumbLeading extends StatelessWidget {
       children: [
         GlassIconButton(
           semanticLabel: 'Back',
-          quality: GlassQuality.premium,
           icon: GlassIcon.chevronLeft(size: 18, color: labelPrimary),
           onPressed: onBack,
         ),
@@ -325,7 +322,6 @@ class _FluidCollectionsControl extends StatelessWidget {
                   segments: segments,
                   selectedIndex: selectedIdx,
                   height: 44,
-                  quality: GlassQuality.premium,
                   onSegmentSelected: (idx) =>
                       onSelect(idx == 0 ? null : visible[idx - 1].id),
                 ),
@@ -335,11 +331,9 @@ class _FluidCollectionsControl extends StatelessWidget {
                 GlassMenu(
                   menuWidth: 210,
                   menuBorderRadius: 24,
-                  quality: GlassQuality.premium,
                   useRootOverlay: true,
                   triggerBuilder: (_, toggle) => GlassIconButton(
                     semanticLabel: 'More Collections',
-                    quality: GlassQuality.premium,
                     icon: Icon(
                       Icons.keyboard_arrow_down_rounded,
                       size: 18,
@@ -375,12 +369,10 @@ class _FluidCollectionsControl extends StatelessWidget {
         return GlassMenu(
           menuWidth: 224,
           menuBorderRadius: 26,
-          quality: GlassQuality.premium,
           useRootOverlay: true,
           triggerBuilder: (_, toggle) => GlassButton.custom(
             height: 44,
             shape: const LiquidRoundedSuperellipse(borderRadius: 22),
-            quality: GlassQuality.premium,
             onTap: toggle,
             child: Semantics(
               button: true,
@@ -520,7 +512,6 @@ class _BrowserActionPlatter extends StatelessWidget {
     return GlassContainer(
       height: 44,
       shape: const LiquidRoundedSuperellipse(borderRadius: 22),
-      quality: GlassQuality.premium,
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -528,7 +519,6 @@ class _BrowserActionPlatter extends StatelessWidget {
           GlassMenu(
             menuWidth: 224,
             menuBorderRadius: 24,
-            quality: GlassQuality.premium,
             useRootOverlay: true,
             triggerBuilder: (_, toggle) => Semantics(
               button: true,
@@ -570,7 +560,6 @@ class _BrowserActionPlatter extends StatelessWidget {
           GlassMenu(
             menuWidth: 214,
             menuBorderRadius: 24,
-            quality: GlassQuality.premium,
             useRootOverlay: true,
             triggerBuilder: (_, toggle) => Semantics(
               button: true,
@@ -618,11 +607,9 @@ class _ImportMenuButton extends StatelessWidget {
     return GlassMenu(
       menuWidth: 214,
       menuBorderRadius: 26,
-      quality: GlassQuality.premium,
       useRootOverlay: true,
       triggerBuilder: (_, toggle) => GlassIconButton(
         semanticLabel: 'Import or New Folder',
-        quality: GlassQuality.premium,
         icon: GlassIcon.photoLibrary(size: 18, color: labelPrimary),
         onPressed: toggle,
       ),

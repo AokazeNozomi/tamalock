@@ -1,7 +1,7 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -11,7 +11,7 @@ import '../../../../theme/app_theme.dart';
 import '../../../core/vault_lockout_guard.dart';
 import '../view_models/video_player_view_model.dart';
 
-/// Encrypted Liquid Glass Video Player built on `liquid_glass_widgets` +
+/// Encrypted Liquid Glass Video Player built on `liquid_glass_kit` +
 /// `liquid_glass_media` (with `liquid_glass_renderer` scoped strictly to the
 /// custom trickplay scrubber).
 class VideoPlayerView extends StatefulWidget {
@@ -312,124 +312,124 @@ class _FullscreenVideoLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        videoSurface,
-        Positioned(
-          top: topSafe + 10,
-          left: 16,
-          right: 16,
-          child: GlassMaterialize(
-            visible: state.showHud,
-            scaleFrom: 1.04,
-            maintainState: false,
-            child: _VideoTopHudBar(
-              state: state,
-              vm: vm,
-              onClose: onClose,
-              onMoreLanguages: onMoreLanguages,
-              showTrailingCluster: true,
-            ),
-          ),
-        ),
-        Center(
-          child: GlassMaterialize(
-            visible: state.showHud && !state.isScrubbing,
-            scaleFrom: 1.04,
-            maintainState: false,
-            child: AdaptiveLiquidGlassLayer(
-              quality: GlassQuality.premium,
-              blendAmount: 24.0,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  GlassIconButton(
-                    size: 46,
-                    quality: GlassQuality.premium,
-                    semanticLabel: 'Back 10s',
-                    icon: const Icon(
-                      Icons.replay_10_rounded,
-                      size: 22,
-                      color: Colors.white,
-                    ),
-                    onPressed: () => vm.skipBy(-10),
-                  ),
-                  const SizedBox(width: 14),
-                  GlassIconButton(
-                    size: 62,
-                    quality: GlassQuality.premium,
-                    semanticLabel: state.isPlaying ? 'Pause' : 'Play',
-                    icon: Icon(
-                      state.isPlaying
-                          ? Icons.pause_rounded
-                          : Icons.play_arrow_rounded,
-                      size: 32,
-                      color: Colors.white,
-                    ),
-                    onPressed: vm.togglePlay,
-                  ),
-                  const SizedBox(width: 14),
-                  GlassIconButton(
-                    size: 46,
-                    quality: GlassQuality.premium,
-                    semanticLabel: 'Forward 10s',
-                    icon: const Icon(
-                      Icons.forward_10_rounded,
-                      size: 22,
-                      color: Colors.white,
-                    ),
-                    onPressed: () => vm.skipBy(10),
-                  ),
-                ],
+    return BackdropGroup(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          videoSurface,
+          Positioned(
+            top: topSafe + 10,
+            left: 16,
+            right: 16,
+            child: GlassMaterialize(
+              visible: state.showHud,
+              scaleFrom: 1.04,
+              maintainState: false,
+              child: _VideoTopHudBar(
+                state: state,
+                vm: vm,
+                onClose: onClose,
+                onMoreLanguages: onMoreLanguages,
+                showTrailingCluster: true,
               ),
             ),
           ),
-        ),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: bottomSafe + 12,
-          child: GlassMaterialize(
-            visible: state.showHud,
-            scaleFrom: 1.04,
-            maintainState: false,
-            child: ValueListenableBuilder<double>(
-              valueListenable: vm.positionSecondsListenable,
-              builder: (_, pos, _) {
-                final progress = state.isScrubbing
-                    ? state.scrubProgress
-                    : (state.durationSeconds <= 0
-                          ? 0.0
-                          : (pos / state.durationSeconds).clamp(0.0, 1.0));
-                return LiquidGlassVideoScrubber(
-                  progress: progress,
-                  totalSeconds: state.durationSeconds.round(),
-                  selectedClip: state.selectedScrubberClip,
-                  activeLoopLabel: state.activeLoopLabel,
-                  onChanged: vm.onScrubChanged,
-                  onScrubbingChanged: vm.onScrubbingChanged,
-                  frameBuilder: (_, _) => state.thumbnailBytes != null
-                      ? Image.memory(
-                          state.thumbnailBytes!,
-                          fit: BoxFit.cover,
-                          gaplessPlayback: true,
-                        )
-                      : ColoredBox(
-                          color: const Color(0xFF16181F),
-                          child: Center(
-                            child: GlassIcon.photoLibrary(
-                              size: 20,
-                              color: Colors.white54,
-                            ),
-                          ),
-                        ),
-                );
-              },
+          Center(
+            child: GlassMaterialize(
+              visible: state.showHud && !state.isScrubbing,
+              scaleFrom: 1.04,
+              maintainState: false,
+              child: GlassLayer(
+                role: GlassSurfaceRole.chrome,
+                blendAmount: 24.0,
+                useBackdropGroup: true,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    GlassIconButton(
+                      size: 46,
+                      semanticLabel: 'Back 10s',
+                      icon: const Icon(
+                        Icons.replay_10_rounded,
+                        size: 22,
+                        color: Colors.white,
+                      ),
+                      onPressed: () => vm.skipBy(-10),
+                    ),
+                    const SizedBox(width: 14),
+                    GlassIconButton(
+                      size: 62,
+                      semanticLabel: state.isPlaying ? 'Pause' : 'Play',
+                      icon: Icon(
+                        state.isPlaying
+                            ? Icons.pause_rounded
+                            : Icons.play_arrow_rounded,
+                        size: 32,
+                        color: Colors.white,
+                      ),
+                      onPressed: vm.togglePlay,
+                    ),
+                    const SizedBox(width: 14),
+                    GlassIconButton(
+                      size: 46,
+                      semanticLabel: 'Forward 10s',
+                      icon: const Icon(
+                        Icons.forward_10_rounded,
+                        size: 22,
+                        color: Colors.white,
+                      ),
+                      onPressed: () => vm.skipBy(10),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-        ),
-      ],
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: bottomSafe + 12,
+            child: GlassMaterialize(
+              visible: state.showHud,
+              scaleFrom: 1.04,
+              maintainState: false,
+              child: ValueListenableBuilder<double>(
+                valueListenable: vm.positionSecondsListenable,
+                builder: (_, pos, _) {
+                  final progress = state.isScrubbing
+                      ? state.scrubProgress
+                      : (state.durationSeconds <= 0
+                            ? 0.0
+                            : (pos / state.durationSeconds).clamp(0.0, 1.0));
+                  return LiquidGlassVideoScrubber(
+                    progress: progress,
+                    totalSeconds: state.durationSeconds.round(),
+                    selectedClip: state.selectedScrubberClip,
+                    activeLoopLabel: state.activeLoopLabel,
+                    onChanged: vm.onScrubChanged,
+                    onScrubbingChanged: vm.onScrubbingChanged,
+                    frameBuilder: (_, _) => state.thumbnailBytes != null
+                        ? Image.memory(
+                            state.thumbnailBytes!,
+                            fit: BoxFit.cover,
+                            gaplessPlayback: true,
+                          )
+                        : ColoredBox(
+                            color: const Color(0xFF16181F),
+                            child: Center(
+                              child: GlassIcon.photoLibrary(
+                                size: 20,
+                                color: Colors.white54,
+                              ),
+                            ),
+                          ),
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -451,14 +451,14 @@ class _VideoTopHudBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return AdaptiveLiquidGlassLayer(
-      quality: GlassQuality.premium,
+    return GlassLayer(
+      role: GlassSurfaceRole.chrome,
       blendAmount: 24.0,
+      useBackdropGroup: true,
       child: Row(
         children: [
           GlassIconButton(
             semanticLabel: 'Close',
-            quality: GlassQuality.premium,
             icon: GlassIcon.close(size: 16, color: Colors.white),
             onPressed: onClose,
           ),
@@ -596,8 +596,8 @@ class _FoldSplitVideoLayout extends StatelessWidget {
             children: [
               Align(
                 alignment: Alignment.centerRight,
-                child: AdaptiveLiquidGlassLayer(
-                  quality: GlassQuality.premium,
+                child: GlassLayer(
+                  role: GlassSurfaceRole.chrome,
                   blendAmount: 24.0,
                   child: _VideoTopRightCluster(
                     state: state,

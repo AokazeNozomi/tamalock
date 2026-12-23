@@ -1,13 +1,13 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 
 /// Approved iPadOS 26 / macOS floating `28pt`-superellipse smoked-crystal
-/// Liquid Glass sidebar built on `liquid_glass_widgets`:
+/// Liquid Glass sidebar built on `liquid_glass_kit`:
 /// - Top-left combined `[sidebarLeft | gear]` `40pt` nested pill
 /// - Top-right `newKey` `40pt` `GlassPullDownButton` (`New Box`, `Open Existing…`, `Lock All N`)
 /// - Bold `25pt` `Tamalock` title (zero `BOXES` micro-label, zero bottom footer)
@@ -56,7 +56,7 @@ class VaultSidebar extends StatelessWidget {
       width: width,
       child: GlassContainer(
         shape: const LiquidRoundedSuperellipse(borderRadius: 28),
-        quality: GlassQuality.premium,
+        role: GlassSurfaceRole.sidebar,
         useOwnLayer: true,
         child: InheritedGlassSurfaceStyle(
           surfaceStyle: GlassSurfaceStyle.solid,
@@ -81,7 +81,6 @@ class VaultSidebar extends StatelessWidget {
                     GlassMenu(
                       menuWidth: 214,
                       menuBorderRadius: 26,
-                      quality: GlassQuality.premium,
                       useRootOverlay: true,
                       triggerBuilder: (_, toggle) => GlassIconButton(
                         size: 40,
@@ -344,7 +343,6 @@ class _SidebarBoxRow extends StatelessWidget {
                 GlassMenu(
                   menuWidth: 196,
                   menuBorderRadius: 24,
-                  quality: GlassQuality.premium,
                   useRootOverlay: true,
                   triggerBuilder: (_, toggle) => Semantics(
                     button: true,

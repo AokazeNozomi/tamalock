@@ -1,12 +1,11 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
-Widget _wrap(Widget child, {bool dark = true}) => LiquidGlassWidgets.wrap(
-  brightnessResolver: Theme.maybeBrightnessOf,
-  theme: const GlassThemeData.ios27(),
+Widget _wrap(Widget child, {bool dark = true}) => GlassTheme(
+  data: const GlassThemeData(),
   child: MaterialApp(
     theme: dark ? ThemeData.dark() : ThemeData.light(),
     home: child,

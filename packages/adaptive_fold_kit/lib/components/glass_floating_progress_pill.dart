@@ -1,4 +1,4 @@
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../icons/glass_icons.dart';
@@ -30,7 +30,6 @@ class GlassFloatingProgressPill extends StatelessWidget {
       constraints: const BoxConstraints(maxWidth: 340),
       child: GlassContainer(
         shape: const LiquidRoundedSuperellipse(borderRadius: 24),
-        quality: GlassQuality.premium,
         useOwnLayer: true,
         child: InheritedGlassSurfaceStyle(
           surfaceStyle: GlassSurfaceStyle.solid,

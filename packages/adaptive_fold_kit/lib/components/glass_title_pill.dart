@@ -1,10 +1,10 @@
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../theme/adaptive_glass_colors.dart';
 
 /// Compact `44pt` Liquid Glass `[leading? | Title ⌄]` capsule powered by
-/// `liquid_glass_widgets`'s [GlassPopover] and [GlassButton.custom], shared
+/// `liquid_glass_kit`'s [GlassPopover] and [GlassButton.custom], shared
 /// across Audio, Video, Photo, and Manga viewers.
 class GlassTitlePill extends StatelessWidget {
   const GlassTitlePill({
@@ -39,7 +39,6 @@ class GlassTitlePill extends StatelessWidget {
       triggerBuilder: (_, toggle) => GlassButton.custom(
         height: 44,
         shape: const LiquidRoundedSuperellipse(borderRadius: 22),
-        quality: GlassQuality.premium,
         onTap: toggle,
         child: Padding(
           padding: EdgeInsets.fromLTRB(leading != null ? 7 : 15, 0, 12, 0),

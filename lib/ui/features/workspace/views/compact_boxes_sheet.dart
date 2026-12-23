@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/vault_models.dart';
@@ -201,7 +201,6 @@ class _CompactBoxesPopoverContentState
             GlassMenu(
               menuWidth: 214,
               menuBorderRadius: 26,
-              quality: GlassQuality.premium,
               useRootOverlay: true,
               triggerBuilder: (_, toggle) => GlassIconButton(
                 size: 44,

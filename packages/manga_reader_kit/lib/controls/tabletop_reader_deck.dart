@@ -1,11 +1,11 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../source/comic_page_source.dart';
 
 /// Approved Tabletop / Book-Pose companion deck for Manga Reader built on
-/// `liquid_glass_widgets` (`GlassSegmentedControl`, `GlassIconButton`) +
+/// `liquid_glass_kit` (`GlassSegmentedControl`, `GlassIconButton`) +
 /// `adaptive_fold_kit` (`GlassPinchColumnZoom`).
 class TabletopReaderDeck extends StatefulWidget {
   const TabletopReaderDeck({

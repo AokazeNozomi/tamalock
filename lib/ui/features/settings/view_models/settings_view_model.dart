@@ -1,3 +1,4 @@
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
@@ -44,6 +45,9 @@ class SettingsViewModel extends ChangeNotifier {
 
   Future<void> setThemeMode(ThemeMode mode) =>
       preferencesRepository.setThemeMode(mode);
+
+  Future<void> setGlassOpticalProfile(GlassOpticalProfile profile) =>
+      preferencesRepository.setGlassOpticalProfile(profile);
 
   Future<void> setAutoLockOnBackground(bool enabled) =>
       preferencesRepository.setAutoLockOnBackground(enabled);

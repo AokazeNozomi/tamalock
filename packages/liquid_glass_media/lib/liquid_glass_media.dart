@@ -1,5 +1,5 @@
 /// Standalone Liquid Glass media playback & caption UI kit built on top of
-/// `liquid_glass_widgets` and `adaptive_fold_kit`.
+/// `liquid_glass_kit` and `adaptive_fold_kit`.
 library;
 
 export 'audio/audio_studio_dock.dart';

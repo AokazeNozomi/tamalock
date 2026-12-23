@@ -1,8 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:liquid_glass_renderer/liquid_glass_renderer.dart' as lgr;
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -17,18 +16,9 @@ Future<void> main() async {
   } catch (_) {
     // Allows headless test environments without native libmpv binaries.
   }
-  try {
-    await LiquidGlassWidgets.initialize(
-      warmUpMode: (!kIsWeb && Platform.isWindows)
-          ? GlassWarmUpMode.never
-          : GlassWarmUpMode.auto,
-    );
-  } catch (_) {
-    // Falls back cleanly when shaders cannot pre-warm in headless tests.
-  }
   if (!kIsWeb && (Platform.isIOS || Platform.isMacOS || Platform.isAndroid)) {
     try {
-      await lgr.LiquidGlass.precache();
+      await LiquidGlass.precache();
     } catch (_) {
       // Falls back cleanly to FakeGlass when Flutter GPU is unavailable.
     }

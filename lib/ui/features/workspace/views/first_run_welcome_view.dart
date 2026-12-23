@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../theme/app_theme.dart';
@@ -50,7 +50,6 @@ class FirstRunWelcomeView extends StatelessWidget {
             style: GlassButtonStyle.prominent,
             tintColor: AppTheme.accentBlue,
             useOwnLayer: true,
-            quality: GlassQuality.premium,
             onTap: onCreateBox,
             child: const Text(
               'Create Box',
@@ -140,7 +139,6 @@ class FirstRunWelcomeView extends StatelessWidget {
           child: GlassIconButton(
             semanticLabel: 'Settings',
             useOwnLayer: true,
-            quality: GlassQuality.premium,
             icon: GlassIcon.gear(size: 18, color: labelPrimary),
             onPressed: onOpenSettings,
           ),

@@ -1,11 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
-Widget _wrap(Widget child, {bool dark = true}) => LiquidGlassWidgets.wrap(
-  brightnessResolver: Theme.maybeBrightnessOf,
-  theme: const GlassThemeData.ios27(),
+Widget _wrap(Widget child, {bool dark = true}) => GlassTheme(
+  data: const GlassThemeData(),
   child: MaterialApp(
     theme: dark ? ThemeData.dark() : ThemeData.light(),
     home: Scaffold(body: child),
@@ -225,8 +224,7 @@ void main() {
             alignment: Alignment.topRight,
             child: Padding(
               padding: const EdgeInsets.all(16),
-              child: AdaptiveLiquidGlassLayer(
-                quality: GlassQuality.premium,
+              child: GlassLayer(
                 child: MediaActionPlatter(
                   currentSeconds: 12,
                   pendingMarkStartSeconds: null,

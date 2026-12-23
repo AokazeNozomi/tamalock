@@ -1,5 +1,5 @@
 /// Pluggable Liquid Glass Manga & Comic Reader kit built on
-/// `liquid_glass_widgets` and `adaptive_fold_kit`.
+/// `liquid_glass_kit` and `adaptive_fold_kit`.
 library;
 
 export 'adaptive_manga_reader.dart';

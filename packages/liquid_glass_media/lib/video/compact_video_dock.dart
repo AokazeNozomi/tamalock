@@ -1,11 +1,11 @@
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controls/media_transport_row.dart';
 import '../utils/media_time_format.dart';
 
 /// Compact Tabletop / Book-Pose floating Liquid Glass video transport dock
-/// built on `liquid_glass_widgets` (`GlassContainer`, `GlassSlider`,
+/// built on `liquid_glass_kit` (`GlassContainer`, `GlassSlider`,
 /// `GlassIconButton`).
 class CompactVideoTransportDock extends StatelessWidget {
   const CompactVideoTransportDock({
@@ -47,7 +47,6 @@ class CompactVideoTransportDock extends StatelessWidget {
     return GlassContainer(
       shape: const LiquidRoundedSuperellipse(borderRadius: 26),
       useOwnLayer: true,
-      quality: GlassQuality.premium,
       padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
       child: InheritedGlassSurfaceStyle(
         surfaceStyle: GlassSurfaceStyle.solid,
