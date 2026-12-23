@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
@@ -246,6 +247,225 @@ void main() {
         expect(shapeDec.color, Colors.transparent);
       },
     );
+
+    testWidgets(
+      'press-and-hold opens menu, dragging highlights item 2, release activates and closes',
+      (tester) async {
+        final activated = <int>[];
+        await tester.pumpWidget(
+          _wrapApp(
+            Align(
+              alignment: Alignment.topLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 40, top: 80),
+                child: GlassMenu(
+                  menuWidth: 220,
+                  menuAlignment: GlassMenuAlignment.bottomLeft,
+                  triggerBuilder: (_, toggle) => GlassButton(
+                    label: 'Actions',
+                    height: 44,
+                    onTap: toggle,
+                  ),
+                  items: [
+                    GlassMenuItem(
+                      title: 'First Item',
+                      onTap: () => activated.add(1),
+                    ),
+                    GlassMenuItem(
+                      title: 'Second Item',
+                      onTap: () => activated.add(2),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final triggerCenter = tester.getCenter(find.text('Actions'));
+        final gesture = await tester.startGesture(triggerCenter);
+        await tester.pump(const Duration(milliseconds: 220));
+        await tester.pumpAndSettle();
+
+        expect(find.text('First Item'), findsOneWidget);
+        expect(find.text('Second Item'), findsOneWidget);
+
+        final item2Center = tester.getCenter(find.text('Second Item'));
+        await gesture.moveTo(item2Center);
+        await tester.pumpAndSettle();
+
+        final item2Container = tester.widget<AnimatedContainer>(
+          find
+              .ancestor(
+                of: find.text('Second Item'),
+                matching: find.byType(AnimatedContainer),
+              )
+              .first,
+        );
+        final highlightDec = item2Container.decoration! as ShapeDecoration;
+        expect(highlightDec.color, const Color(0x26FFFFFF));
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(activated, [2]);
+        expect(find.text('Second Item'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'press-and-drag beyond 12pt opens immediately and release on item activates it',
+      (tester) async {
+        final activated = <int>[];
+        await tester.pumpWidget(
+          _wrapApp(
+            Align(
+              alignment: Alignment.topLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 40, top: 80),
+                child: GlassMenu(
+                  menuWidth: 220,
+                  menuAlignment: GlassMenuAlignment.bottomLeft,
+                  triggerBuilder: (_, toggle) => GlassButton(
+                    label: 'Quick Menu',
+                    height: 44,
+                    onTap: toggle,
+                  ),
+                  items: [
+                    GlassMenuItem(
+                      title: 'Alpha',
+                      onTap: () => activated.add(1),
+                    ),
+                    GlassMenuItem(
+                      title: 'Beta',
+                      onTap: () => activated.add(2),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final triggerCenter = tester.getCenter(find.text('Quick Menu'));
+        final gesture = await tester.startGesture(triggerCenter);
+        await gesture.moveBy(const Offset(0, 16));
+        await tester.pump();
+        await tester.pumpAndSettle();
+
+        expect(find.text('Alpha'), findsOneWidget);
+        expect(find.text('Beta'), findsOneWidget);
+
+        await gesture.moveTo(tester.getCenter(find.text('Beta')));
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(activated, [2]);
+        expect(find.text('Beta'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'press-and-hold and releasing on trigger without dragging keeps menu open',
+      (tester) async {
+        final activated = <int>[];
+        await tester.pumpWidget(
+          _wrapApp(
+            Align(
+              alignment: Alignment.topLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 40, top: 80),
+                child: GlassMenu(
+                  menuWidth: 220,
+                  menuAlignment: GlassMenuAlignment.bottomLeft,
+                  triggerBuilder: (_, toggle) => GlassButton(
+                    label: 'Hold Menu',
+                    height: 44,
+                    onTap: toggle,
+                  ),
+                  items: [
+                    GlassMenuItem(
+                      title: 'Option One',
+                      onTap: () => activated.add(1),
+                    ),
+                    GlassMenuItem(
+                      title: 'Option Two',
+                      onTap: () => activated.add(2),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final triggerCenter = tester.getCenter(find.text('Hold Menu'));
+        final gesture = await tester.startGesture(triggerCenter);
+        await tester.pump(const Duration(milliseconds: 220));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Option One'), findsOneWidget);
+
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(activated, isEmpty);
+        expect(find.text('Option One'), findsOneWidget);
+        expect(find.text('Option Two'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'press-and-hold then dragging outside menu and releasing dismisses without activation',
+      (tester) async {
+        final activated = <int>[];
+        await tester.pumpWidget(
+          _wrapApp(
+            Align(
+              alignment: Alignment.topLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 40, top: 80),
+                child: GlassMenu(
+                  menuWidth: 220,
+                  menuAlignment: GlassMenuAlignment.bottomLeft,
+                  triggerBuilder: (_, toggle) => GlassButton(
+                    label: 'Dismiss Menu',
+                    height: 44,
+                    onTap: toggle,
+                  ),
+                  items: [
+                    GlassMenuItem(
+                      title: 'Stay Hidden 1',
+                      onTap: () => activated.add(1),
+                    ),
+                    GlassMenuItem(
+                      title: 'Stay Hidden 2',
+                      onTap: () => activated.add(2),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final triggerCenter = tester.getCenter(find.text('Dismiss Menu'));
+        final gesture = await tester.startGesture(triggerCenter);
+        await tester.pump(const Duration(milliseconds: 220));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Stay Hidden 1'), findsOneWidget);
+
+        await gesture.moveTo(const Offset(600, 600));
+        await tester.pump();
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        expect(activated, isEmpty);
+        expect(find.text('Stay Hidden 1'), findsNothing);
+      },
+    );
   });
 
   group('GlassPopover', () {
@@ -291,6 +511,7 @@ void main() {
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 24),
                 child: GlassPopover(
+                  inPlaceMorph: false,
                   popoverWidth: 260,
                   alignment: GlassMenuAlignment.topCenter,
                   semanticLabel: 'Short Popover',
@@ -523,6 +744,43 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.text, isEmpty);
       expect(canceled, isTrue);
+    });
+
+    testWidgets('GlassSearchBar supports cancelAsIcon and Escape shortcut',
+        (tester) async {
+      final controller = TextEditingController();
+      var canceled = 0;
+      await tester.pumpWidget(
+        _wrapApp(
+          SizedBox(
+            width: 320,
+            child: GlassSearchBar(
+              controller: controller,
+              showsCancelButton: true,
+              cancelAsIcon: true,
+              onCancel: () => canceled++,
+            ),
+          ),
+        ),
+      );
+
+      await tester.enterText(find.byType(TextField), 'vault');
+      await tester.pumpAndSettle();
+      expect(find.text('Cancel'), findsNothing);
+      expect(find.bySemanticsLabel('Close search'), findsOneWidget);
+      expect(find.byIcon(Icons.close_rounded), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(controller.text, isEmpty);
+      expect(canceled, 1);
+
+      await tester.enterText(find.byType(TextField), 'again');
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Close search'));
+      await tester.pumpAndSettle();
+      expect(controller.text, isEmpty);
+      expect(canceled, 2);
     });
 
     testWidgets('GlassPasswordField toggles obscureText and GlassPicker renders',
@@ -947,6 +1205,179 @@ void main() {
 
         // Dismiss via menu item and verify callback fires after settle.
         await tester.tap(find.text('Oldest'));
+        await tester.pumpAndSettle();
+        expect(activeEvents, [true, false]);
+      },
+    );
+
+    testWidgets(
+      'GlassPopover inPlaceMorph unmounts inline GlassIconButton while open',
+      (tester) async {
+        await tester.pumpWidget(
+          _wrapApp(
+            Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 24, right: 24),
+                child: GlassPopover(
+                  popoverWidth: 240,
+                  popoverHeight: 160,
+                  alignment: GlassMenuAlignment.bottomRight,
+                  semanticLabel: 'Standalone Morph Popover',
+                  triggerBuilder: (_, toggle) => GlassIconButton(
+                    size: 44,
+                    semanticLabel: 'Popover Trigger',
+                    icon: const Icon(Icons.tune_rounded),
+                    onPressed: toggle,
+                  ),
+                  contentBuilder: (_, close) => Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: GlassButton(label: 'Close Popover', onTap: close),
+                  ),
+                ),
+              ),
+            ),
+            highContrast: false,
+          ),
+        );
+
+        expect(find.byType(GlassIconButton), findsOneWidget);
+        final triggerRect = tester.getRect(find.byType(GlassIconButton));
+        expect(triggerRect.size, const Size(44, 44));
+
+        await tester.tap(find.byType(GlassIconButton));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 55));
+
+        expect(find.byType(GlassIconButton), findsNothing);
+
+        final morphingRect = tester.getRect(find.byType(LiquidGlass).first);
+        expect(morphingRect.width, greaterThan(triggerRect.width));
+        expect(morphingRect.width, lessThan(240.0));
+        expect(morphingRect.right, closeTo(triggerRect.right, 1.5));
+
+        await tester.pumpAndSettle();
+        expect(find.byType(GlassIconButton), findsNothing);
+        final settledRect = tester.getRect(find.byType(LiquidGlass).first);
+        expect(settledRect.width, closeTo(240.0, 1.0));
+        expect(settledRect.right, closeTo(triggerRect.right, 1.5));
+
+        await tester.tap(find.text('Close Popover'));
+        await tester.pumpAndSettle();
+        expect(find.byType(GlassIconButton), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'GlassPopover inPlaceMorph with morphSourceKey expands from enclosing pill and reports overlay activity',
+      (tester) async {
+        final pillKey = GlobalKey();
+        final activeEvents = <bool>[];
+        var overlayActive = false;
+
+        await tester.pumpWidget(
+          _wrapApp(
+            StatefulBuilder(
+              builder: (context, setState) {
+                final row = Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: Icon(Icons.subtitles_rounded),
+                    ),
+                    const SizedBox(width: 8),
+                    GlassPopover(
+                      inPlaceMorph: true,
+                      morphSourceKey: pillKey,
+                      popoverWidth: 236,
+                      popoverHeight: 160,
+                      alignment: GlassMenuAlignment.bottomRight,
+                      semanticLabel: 'Pill Morph Popover',
+                      onOverlayActiveChanged: (active) {
+                        activeEvents.add(active);
+                        setState(() => overlayActive = active);
+                      },
+                      morphPlaceholderBuilder: (_) => const Center(
+                        child: Icon(Icons.volume_up_rounded),
+                      ),
+                      triggerBuilder: (_, toggle) => GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: toggle,
+                        child: const SizedBox(
+                          width: 36,
+                          height: 36,
+                          child: Icon(Icons.volume_up_rounded),
+                        ),
+                      ),
+                      contentBuilder: (_, close) => Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: GlassButton(label: 'Done', onTap: close),
+                      ),
+                    ),
+                  ],
+                );
+
+                return Align(
+                  alignment: Alignment.topRight,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 24, right: 24),
+                    child: SizedBox(
+                      key: pillKey,
+                      width: 116,
+                      height: 44,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: [
+                          if (!overlayActive)
+                            const Positioned.fill(
+                              child: GlassContainer(child: SizedBox.expand()),
+                            ),
+                          IgnorePointer(
+                            ignoring: overlayActive,
+                            child: Opacity(
+                              opacity: overlayActive ? 0 : 1,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                ),
+                                child: row,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+            highContrast: false,
+          ),
+        );
+
+        final pillRect = tester.getRect(find.byKey(pillKey));
+        expect(pillRect.size, const Size(116, 44));
+        expect(activeEvents, isEmpty);
+
+        await tester.tap(find.byIcon(Icons.volume_up_rounded));
+        await tester.pump();
+        expect(activeEvents, [true]);
+
+        await tester.pump(const Duration(milliseconds: 55));
+        final morphingRect = tester.getRect(find.byType(LiquidGlass).first);
+        expect(morphingRect.width, greaterThan(116.0));
+        expect(morphingRect.width, lessThan(236.0));
+        expect(morphingRect.right, closeTo(pillRect.right, 1.5));
+
+        await tester.pumpAndSettle();
+        final settledRect = tester.getRect(find.byType(LiquidGlass).first);
+        expect(settledRect.width, closeTo(236.0, 1.0));
+        expect(settledRect.right, closeTo(pillRect.right, 1.5));
+        expect(activeEvents, [true]);
+
+        await tester.tap(find.text('Done'));
         await tester.pumpAndSettle();
         expect(activeEvents, [true, false]);
       },

@@ -29,6 +29,7 @@ class VaultSidebar extends StatelessWidget {
     required this.onSelectBox,
     required this.onOpenBoxSettings,
     required this.onLockBox,
+    this.pinnedLeadingToggle = false,
   });
 
   final double width;
@@ -44,6 +45,11 @@ class VaultSidebar extends StatelessWidget {
   final ValueChanged<BoxSummary> onSelectBox;
   final ValueChanged<BoxSummary> onOpenBoxSettings;
   final ValueChanged<BoxSummary> onLockBox;
+
+  /// When `true`, leaves the `40×40` leading toggle slot empty so an
+  /// enclosing split-view workspace can pin a single persistent `sidebarLeft`
+  /// button directly on top of the sliding sidebar with zero movement.
+  final bool pinnedLeadingToggle;
 
   @override
   Widget build(BuildContext context) {
@@ -76,6 +82,7 @@ class VaultSidebar extends StatelessWidget {
                   children: [
                     _SidebarLeadingPill(
                       settingsSelected: settingsSelected,
+                      pinnedLeadingToggle: pinnedLeadingToggle,
                       onToggleSidebar: onToggleSidebar,
                       onOpenSettings: onOpenSettings,
                     ),
@@ -162,11 +169,13 @@ class VaultSidebar extends StatelessWidget {
 class _SidebarLeadingPill extends StatelessWidget {
   const _SidebarLeadingPill({
     required this.settingsSelected,
+    required this.pinnedLeadingToggle,
     required this.onToggleSidebar,
     required this.onOpenSettings,
   });
 
   final bool settingsSelected;
+  final bool pinnedLeadingToggle;
   final VoidCallback onToggleSidebar;
   final VoidCallback onOpenSettings;
 
@@ -193,21 +202,24 @@ class _SidebarLeadingPill extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Semantics(
-            button: true,
-            label: 'Hide Sidebar',
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: onToggleSidebar,
-              child: SizedBox(
-                width: 40,
-                height: 40,
-                child: Center(
-                  child: GlassIcon.sidebarLeft(size: 17, color: labelPrimary),
+          if (pinnedLeadingToggle)
+            const SizedBox(width: 40, height: 40)
+          else
+            Semantics(
+              button: true,
+              label: 'Hide Sidebar',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onToggleSidebar,
+                child: SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: Center(
+                    child: GlassIcon.sidebarLeft(size: 17, color: labelPrimary),
+                  ),
                 ),
               ),
             ),
-          ),
           Container(
             width: 0.65,
             height: 18,

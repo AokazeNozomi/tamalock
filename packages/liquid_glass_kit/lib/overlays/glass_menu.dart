@@ -1,5 +1,9 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controls/glass_button.dart';
@@ -9,20 +13,41 @@ import 'glass_morph_overlay.dart';
 
 export 'glass_morph_overlay.dart' show GlassMenuAlignment;
 
+class _MenuItemEntry {
+  const _MenuItemEntry({
+    required this.token,
+    required this.context,
+    required this.isInteractive,
+    required this.activate,
+  });
+
+  final Object token;
+  final BuildContext context;
+  final bool Function() isInteractive;
+  final VoidCallback activate;
+}
+
 /// Inherited hook allowing [GlassMenuItem] to dismiss its enclosing [GlassMenu]
-/// automatically on tap and align leading checkmark/icon columns cleanly,
-/// while also functioning standalone inside popovers.
+/// automatically on tap, register for press-and-drag selection, and align
+/// leading checkmark/icon columns cleanly, while also functioning standalone
+/// inside popovers.
 class _GlassMenuScope extends InheritedWidget {
   const _GlassMenuScope({
     required this.onItemActivated,
     required this.hasSelectionColumn,
     required this.hasIconColumn,
+    required this.highlightedItemToken,
+    required this.registerItem,
+    required this.unregisterItem,
     required super.child,
   });
 
   final VoidCallback onItemActivated;
   final bool hasSelectionColumn;
   final bool hasIconColumn;
+  final ValueListenable<Object?> highlightedItemToken;
+  final void Function(_MenuItemEntry entry) registerItem;
+  final void Function(Object token) unregisterItem;
 
   static _GlassMenuScope? maybeOf(BuildContext context) {
     return context.dependOnInheritedWidgetOfExactType<_GlassMenuScope>();
@@ -32,7 +57,10 @@ class _GlassMenuScope extends InheritedWidget {
   bool updateShouldNotify(_GlassMenuScope oldWidget) =>
       onItemActivated != oldWidget.onItemActivated ||
       hasSelectionColumn != oldWidget.hasSelectionColumn ||
-      hasIconColumn != oldWidget.hasIconColumn;
+      hasIconColumn != oldWidget.hasIconColumn ||
+      highlightedItemToken != oldWidget.highlightedItemToken ||
+      registerItem != oldWidget.registerItem ||
+      unregisterItem != oldWidget.unregisterItem;
 }
 
 /// Programmatic controller for opening, closing, or toggling a [GlassMenu].
@@ -189,14 +217,52 @@ class GlassMenuItem extends StatefulWidget {
 }
 
 class _GlassMenuItemState extends State<GlassMenuItem> {
+  final Object _itemToken = Object();
+  _GlassMenuScope? _menuScope;
   bool _hovered = false;
   bool _pressed = false;
+  bool _dragHighlighted = false;
 
   bool get _interactive => widget.enabled && widget.onTap != null;
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final nextScope = _GlassMenuScope.maybeOf(context);
+    if (nextScope != _menuScope) {
+      _menuScope?.highlightedItemToken.removeListener(_onDragHighlightChanged);
+      _menuScope?.unregisterItem(_itemToken);
+      _menuScope = nextScope;
+      _menuScope?.highlightedItemToken.addListener(_onDragHighlightChanged);
+      _dragHighlighted = _menuScope?.highlightedItemToken.value == _itemToken;
+    }
+    _menuScope?.registerItem(
+      _MenuItemEntry(
+        token: _itemToken,
+        context: context,
+        isInteractive: () => mounted && _interactive,
+        activate: _handleTap,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _menuScope?.highlightedItemToken.removeListener(_onDragHighlightChanged);
+    _menuScope?.unregisterItem(_itemToken);
+    super.dispose();
+  }
+
+  void _onDragHighlightChanged() {
+    final next = _menuScope?.highlightedItemToken.value == _itemToken;
+    if (next != _dragHighlighted && mounted) {
+      setState(() => _dragHighlighted = next);
+    }
+  }
+
   void _handleTap() {
     if (!_interactive) return;
-    final menuScope = _GlassMenuScope.maybeOf(context);
+    final menuScope = _menuScope ?? _GlassMenuScope.maybeOf(context);
     final callback = widget.onTap;
     menuScope?.onItemActivated();
     callback?.call();
@@ -206,13 +272,13 @@ class _GlassMenuItemState extends State<GlassMenuItem> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final theme = GlassTheme.of(context);
-    final menuScope = _GlassMenuScope.maybeOf(context);
+    final menuScope = _menuScope;
     const destructiveColor = Color(0xFFFF453A);
     final baseFg = widget.isDestructive
         ? destructiveColor
         : (isDark ? const Color(0xFFF5F5F7) : const Color(0xFF14161B));
     final fg = widget.enabled ? baseFg : baseFg.withValues(alpha: 0.42);
-    final highlightColor = (_pressed && _interactive)
+    final highlightColor = ((_pressed || _dragHighlighted) && _interactive)
         ? (isDark ? const Color(0x26FFFFFF) : const Color(0x16000000))
         : (_hovered && _interactive)
             ? (isDark ? const Color(0x16FFFFFF) : const Color(0x0D000000))
@@ -448,6 +514,132 @@ class _GlassMenuState extends State<GlassMenu>
   Rect _triggerRect = Rect.zero;
   Rect _targetRect = Rect.zero;
   Widget? _capturedTriggerIcon;
+  Widget? _capturedTriggerPlaceholder;
+
+  int? _activePointer;
+  Offset _pointerDownPos = Offset.zero;
+  Offset _lastPointerPos = Offset.zero;
+  Timer? _holdTimer;
+  bool _openedByHoldOrDrag = false;
+  bool _draggedOutsideTrigger = false;
+  bool _suppressNextToggle = false;
+  final ValueNotifier<Object?> _dragHighlightedToken =
+      ValueNotifier<Object?>(null);
+  final Map<Object, _MenuItemEntry> _registeredItems = {};
+
+  void _registerItem(_MenuItemEntry entry) {
+    _registeredItems[entry.token] = entry;
+  }
+
+  void _unregisterItem(Object token) {
+    _registeredItems.remove(token);
+  }
+
+  _MenuItemEntry? _hitTestRegisteredItem(Offset globalPos) {
+    for (final entry in _registeredItems.values) {
+      if (!entry.context.mounted || !entry.isInteractive()) continue;
+      final rb = entry.context.findRenderObject() as RenderBox?;
+      if (rb != null && rb.hasSize) {
+        final rect = rb.localToGlobal(Offset.zero) & rb.size;
+        if (rect.contains(globalPos)) return entry;
+      }
+    }
+    return null;
+  }
+
+  void _updateDragHighlight(Offset globalPos) {
+    final hit = _hitTestRegisteredItem(globalPos);
+    final nextToken = hit?.token;
+    if (nextToken != _dragHighlightedToken.value) {
+      _dragHighlightedToken.value = nextToken;
+      if (nextToken != null) {
+        HapticFeedback.selectionClick();
+      }
+    }
+  }
+
+  void _handlePointerDown(PointerDownEvent e) {
+    if (_isOpen ||
+        (e.kind == PointerDeviceKind.mouse && e.buttons != kPrimaryButton)) {
+      return;
+    }
+    _activePointer = e.pointer;
+    _pointerDownPos = e.position;
+    _lastPointerPos = e.position;
+    _openedByHoldOrDrag = false;
+    _draggedOutsideTrigger = false;
+    _holdTimer?.cancel();
+    _holdTimer = Timer(const Duration(milliseconds: 180), () {
+      if (!mounted || _activePointer != e.pointer || _isOpen) return;
+      _openedByHoldOrDrag = true;
+      HapticFeedback.lightImpact();
+      _open();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _activePointer != null && _draggedOutsideTrigger) {
+          _updateDragHighlight(_lastPointerPos);
+        }
+      });
+    });
+  }
+
+  void _handlePointerMove(PointerMoveEvent e) {
+    if (e.pointer != _activePointer) return;
+    _lastPointerPos = e.position;
+    final dist = (e.position - _pointerDownPos).distance;
+    if (dist >= 10.0) {
+      _draggedOutsideTrigger = true;
+    }
+    if (!_isOpen && dist >= 10.0) {
+      _holdTimer?.cancel();
+      _holdTimer = null;
+      _openedByHoldOrDrag = true;
+      HapticFeedback.lightImpact();
+      _open();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _activePointer != null && _draggedOutsideTrigger) {
+          _updateDragHighlight(_lastPointerPos);
+        }
+      });
+      return;
+    }
+    if (_isOpen && _openedByHoldOrDrag && _draggedOutsideTrigger) {
+      _updateDragHighlight(e.position);
+    }
+  }
+
+  void _handlePointerUp(PointerUpEvent e) {
+    if (e.pointer != _activePointer) return;
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    _activePointer = null;
+    if (!_openedByHoldOrDrag) {
+      return;
+    }
+    _suppressNextToggle = true;
+    scheduleMicrotask(() => _suppressNextToggle = false);
+    final dragged = _draggedOutsideTrigger;
+    _dragHighlightedToken.value = null;
+    _openedByHoldOrDrag = false;
+    _draggedOutsideTrigger = false;
+    if (dragged) {
+      final hit = _hitTestRegisteredItem(e.position);
+      if (hit != null) {
+        hit.activate();
+      } else {
+        _close();
+      }
+    }
+  }
+
+  void _handlePointerCancel(PointerCancelEvent e) {
+    if (e.pointer != _activePointer) return;
+    _holdTimer?.cancel();
+    _holdTimer = null;
+    _activePointer = null;
+    _dragHighlightedToken.value = null;
+    _openedByHoldOrDrag = false;
+    _draggedOutsideTrigger = false;
+  }
 
   @override
   void initState() {
@@ -476,8 +668,12 @@ class _GlassMenuState extends State<GlassMenu>
   @override
   void dispose() {
     _disposed = true;
+    _holdTimer?.cancel();
+    _holdTimer = null;
     widget.controller?._detach(this);
     _removeOverlay();
+    _registeredItems.clear();
+    _dragHighlightedToken.dispose();
     _morph.removeListener(_onMorphTick);
     _morph.dispose();
     super.dispose();
@@ -514,6 +710,10 @@ class _GlassMenuState extends State<GlassMenu>
   }
 
   void _toggle() {
+    if (_suppressNextToggle) {
+      _suppressNextToggle = false;
+      return;
+    }
     if (_isOpen) {
       _close();
     } else {
@@ -573,6 +773,7 @@ class _GlassMenuState extends State<GlassMenu>
   void _close() {
     if (!_isOpen && _overlayEntry == null) return;
     _isOpen = false;
+    _dragHighlightedToken.value = null;
     _morph.setDisableAnimations(GlassTheme.reduceMotionOf(context));
     _morph.close();
     if (!_morph.isShowing) {
@@ -605,6 +806,9 @@ class _GlassMenuState extends State<GlassMenu>
       onItemActivated: _close,
       hasSelectionColumn: hasSelectionColumn,
       hasIconColumn: hasIconColumn,
+      highlightedItemToken: _dragHighlightedToken,
+      registerItem: _registerItem,
+      unregisterItem: _unregisterItem,
       child: SingleChildScrollView(
         padding: widget.menuPadding,
         child: Column(
@@ -625,7 +829,8 @@ class _GlassMenuState extends State<GlassMenu>
       morphFromZero: widget.morphFromZero,
       inPlace: widget.inPlaceMorph,
       triggerIcon: _capturedTriggerIcon,
-      triggerPlaceholder: widget.morphPlaceholderBuilder?.call(overlayContext),
+      triggerPlaceholder: widget.morphPlaceholderBuilder?.call(overlayContext) ??
+          _capturedTriggerPlaceholder,
       semanticLabel: widget.menuSemanticLabel ?? widget.semanticLabel,
       child: menuContent,
     );
@@ -633,6 +838,11 @@ class _GlassMenuState extends State<GlassMenu>
 
   static Widget? _extractTriggerIcon(Widget? widget) {
     if (widget is GlassIconButton) return widget.icon;
+    return null;
+  }
+
+  static Widget? _extractTriggerPlaceholder(Widget? widget) {
+    if (widget is GlassButton && widget.child != null) return widget.child;
     return null;
   }
 
@@ -650,6 +860,7 @@ class _GlassMenuState extends State<GlassMenu>
             ),
           );
     _capturedTriggerIcon = _extractTriggerIcon(rawTrigger);
+    _capturedTriggerPlaceholder = _extractTriggerPlaceholder(rawTrigger);
 
     Widget trigger = rawTrigger;
 
@@ -680,7 +891,14 @@ class _GlassMenuState extends State<GlassMenu>
       }
     }
 
-    return KeyedSubtree(key: _triggerKey, child: trigger);
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: _handlePointerDown,
+      onPointerMove: _handlePointerMove,
+      onPointerUp: _handlePointerUp,
+      onPointerCancel: _handlePointerCancel,
+      child: KeyedSubtree(key: _triggerKey, child: trigger),
+    );
   }
 }
 

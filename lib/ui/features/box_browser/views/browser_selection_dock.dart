@@ -9,7 +9,7 @@ import 'browser_nested_folder_picker.dart';
 /// Floating bottom Liquid Glass multi-select dock built on `liquid_glass_kit`
 /// with morphing `GlassPopover` **Move to Folder** (deeply nested folder tree),
 /// **Collections** (leading sapphire checkmarks only), **Export**, and **Delete**.
-class BrowserSelectionDock extends StatelessWidget {
+class BrowserSelectionDock extends StatefulWidget {
   const BrowserSelectionDock({
     super.key,
     required this.selectedCount,
@@ -36,147 +36,262 @@ class BrowserSelectionDock extends StatelessWidget {
   final VoidCallback onDelete;
 
   @override
+  State<BrowserSelectionDock> createState() => _BrowserSelectionDockState();
+}
+
+class _BrowserSelectionDockState extends State<BrowserSelectionDock> {
+  final GlobalKey _dockKey = GlobalKey();
+  int _activeOverlays = 0;
+
+  bool get _overlayActive => _activeOverlays > 0;
+
+  void _onOverlayActiveChanged(bool active) {
+    final next = (_activeOverlays + (active ? 1 : -1)).clamp(0, 2);
+    if (next != _activeOverlays && mounted) {
+      setState(() => _activeOverlays = next);
+    }
+  }
+
+  Widget _buildDockPlaceholder(Color labelPrimary) => Material(
+    type: MaterialType.transparency,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GlassIcon.folder(size: 16, color: labelPrimary),
+                const SizedBox(width: 6),
+                Text(
+                  'Move',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: labelPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GlassIcon.library(size: 16, color: labelPrimary),
+                const SizedBox(width: 6),
+                Text(
+                  'Collections',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: labelPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: GlassIcon.share(size: 16, color: labelPrimary),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: GlassIcon.trash(size: 16, color: AppTheme.destructive),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final labelPrimary = isDark
         ? AppTheme.labelPrimary
         : const Color(0xFF1C1C1E);
 
-    return GlassContainer(
-      shape: const LiquidRoundedSuperellipse(borderRadius: 26),
-      useOwnLayer: true,
-      child: InheritedGlassSurfaceStyle(
-        surfaceStyle: GlassSurfaceStyle.solid,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GlassPopover(
-                popoverWidth: 276,
-                popoverBorderRadius: 28,
-                triggerBuilder: (_, toggle) => Semantics(
-                  button: true,
-                  label: 'Move selected items',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: toggle,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
+    return SizedBox(
+      key: _dockKey,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (!_overlayActive)
+            const Positioned.fill(
+              child: GlassContainer(
+                key: ValueKey('selection-dock-glass'),
+                shape: LiquidRoundedSuperellipse(borderRadius: 26),
+                useOwnLayer: true,
+                child: SizedBox.expand(),
+              ),
+            ),
+          InheritedGlassSurfaceStyle(
+            surfaceStyle: GlassSurfaceStyle.solid,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Opacity(
+                opacity: _overlayActive ? 0.0 : 1.0,
+                child: IgnorePointer(
+                  ignoring: _overlayActive,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      GlassPopover(
+                        inPlaceMorph: true,
+                        morphSourceKey: _dockKey,
+                        onOverlayActiveChanged: _onOverlayActiveChanged,
+                        morphPlaceholderBuilder: (_) =>
+                            _buildDockPlaceholder(labelPrimary),
+                        popoverWidth: 276,
+                        popoverBorderRadius: 30,
+                        alignment: GlassMenuAlignment.topCenter,
+                        triggerBuilder: (_, toggle) => Semantics(
+                          button: true,
+                          label: 'Move selected items',
+                          excludeSemantics: true,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: toggle,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  GlassIcon.folder(
+                                    size: 16,
+                                    color: labelPrimary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Move',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: labelPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        contentBuilder: (_, close) => BrowserNestedFolderPicker(
+                          headerTitle:
+                              'Move ${widget.selectedCount} ${widget.selectedCount == 1 ? 'Item' : 'Items'}',
+                          folderTree: widget.folderTree,
+                          onSelectFolder: (folderId) {
+                            close();
+                            widget.onMoveToFolder(folderId);
+                          },
+                          onCreateFolder: () {
+                            close();
+                            widget.onCreateFolder();
+                          },
+                        ),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          GlassIcon.folder(size: 16, color: labelPrimary),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Move',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
+                      GlassPopover(
+                        inPlaceMorph: true,
+                        morphSourceKey: _dockKey,
+                        onOverlayActiveChanged: _onOverlayActiveChanged,
+                        morphPlaceholderBuilder: (_) =>
+                            _buildDockPlaceholder(labelPrimary),
+                        popoverWidth: 276,
+                        popoverBorderRadius: 30,
+                        alignment: GlassMenuAlignment.topCenter,
+                        triggerBuilder: (_, toggle) => Semantics(
+                          button: true,
+                          label: 'Assign collections',
+                          excludeSemantics: true,
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: toggle,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 8,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  GlassIcon.library(
+                                    size: 16,
+                                    color: labelPrimary,
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    'Collections',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                      color: labelPrimary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        contentBuilder: (_, close) =>
+                            BrowserCollectionsMultiSelectPopover(
+                              collections: widget.collections,
+                              selectedIds: widget.selectedCollectionIds,
+                              onToggle: widget.onToggleCollection,
+                              onCreateCollection: () {
+                                close();
+                                widget.onCreateCollection();
+                              },
+                            ),
+                      ),
+                      Semantics(
+                        button: true,
+                        label: 'Export selected',
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.onExport,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            child: GlassIcon.share(
+                              size: 16,
                               color: labelPrimary,
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
-                ),
-                contentBuilder: (_, close) => BrowserNestedFolderPicker(
-                  headerTitle:
-                      'Move $selectedCount ${selectedCount == 1 ? 'Item' : 'Items'}',
-                  folderTree: folderTree,
-                  onSelectFolder: (folderId) {
-                    close();
-                    onMoveToFolder(folderId);
-                  },
-                  onCreateFolder: () {
-                    close();
-                    onCreateFolder();
-                  },
-                ),
-              ),
-              GlassPopover(
-                popoverWidth: 248,
-                popoverBorderRadius: 26,
-                triggerBuilder: (_, toggle) => Semantics(
-                  button: true,
-                  label: 'Assign collections',
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: toggle,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          GlassIcon.library(size: 16, color: labelPrimary),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Collections',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: labelPrimary,
+                      Semantics(
+                        button: true,
+                        label: 'Delete selected',
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.onDelete,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            child: GlassIcon.trash(
+                              size: 16,
+                              color: AppTheme.destructive,
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                  ),
-                ),
-                contentBuilder: (_, close) =>
-                    BrowserCollectionsMultiSelectPopover(
-                      collections: collections,
-                      selectedIds: selectedCollectionIds,
-                      onToggle: onToggleCollection,
-                      onCreateCollection: () {
-                        close();
-                        onCreateCollection();
-                      },
-                    ),
-              ),
-              Semantics(
-                button: true,
-                label: 'Export selected',
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onExport,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    child: GlassIcon.share(size: 16, color: labelPrimary),
+                    ],
                   ),
                 ),
               ),
-              Semantics(
-                button: true,
-                label: 'Delete selected',
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: onDelete,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    child: GlassIcon.trash(
-                      size: 16,
-                      color: AppTheme.destructive,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

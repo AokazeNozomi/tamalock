@@ -14,7 +14,7 @@ class GlassTitlePill extends StatelessWidget {
     this.leading,
     this.semanticLabel,
     this.popoverWidth = 268,
-    this.popoverBorderRadius = 26,
+    this.popoverBorderRadius = 30,
     this.clear = false,
   });
 
@@ -35,6 +35,8 @@ class GlassTitlePill extends StatelessWidget {
     return GlassPopover(
       popoverWidth: popoverWidth,
       popoverBorderRadius: popoverBorderRadius,
+      inPlaceMorph: true,
+      alignment: GlassMenuAlignment.bottomLeft,
       semanticLabel: semanticLabel ?? title,
       triggerBuilder: (_, toggle) => GlassButton.custom(
         height: 44,

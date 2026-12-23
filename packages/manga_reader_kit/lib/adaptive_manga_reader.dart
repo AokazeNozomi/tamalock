@@ -829,7 +829,9 @@ class _ReaderTopHudBar extends StatelessWidget {
             ...trailingActions,
             GlassPopover(
               popoverWidth: 316,
-              popoverBorderRadius: 34,
+              popoverBorderRadius: 30,
+              inPlaceMorph: true,
+              alignment: GlassMenuAlignment.bottomRight,
               semanticLabel: 'Reader Settings',
               triggerBuilder: (_, toggle) => GlassIconButton(
                 semanticLabel: 'Reader Settings',

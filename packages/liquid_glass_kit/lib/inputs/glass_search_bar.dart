@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:liquid_glass_renderer/liquid_glass_renderer.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,6 +18,7 @@ class GlassSearchBar extends StatefulWidget {
     this.autofocus = false,
     this.showsCancelButton = false,
     this.cancelButtonAlwaysVisible = false,
+    this.cancelAsIcon = false,
     this.height = 44,
     this.onChanged,
     this.onSubmitted,
@@ -31,6 +33,7 @@ class GlassSearchBar extends StatefulWidget {
   final bool autofocus;
   final bool showsCancelButton;
   final bool cancelButtonAlwaysVisible;
+  final bool cancelAsIcon;
   final double height;
   final ValueChanged<String>? onChanged;
   final ValueChanged<String>? onSubmitted;
@@ -118,6 +121,49 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
     final showCancel =
         widget.cancelButtonAlwaysVisible || (widget.showsCancelButton && _hasFocus);
 
+    final hasCancelAction = widget.onCancel != null ||
+        widget.showsCancelButton ||
+        widget.cancelButtonAlwaysVisible;
+    Widget textField = TextField(
+      controller: _controller,
+      focusNode: _focusNode,
+      autofocus: widget.autofocus,
+      textInputAction: TextInputAction.search,
+      onChanged: widget.onChanged,
+      onSubmitted: widget.onSubmitted,
+      style: TextStyle(
+        fontSize: 15,
+        letterSpacing: -0.15,
+        color: fg,
+      ),
+      cursorColor: GlassTheme.of(context).accentColor,
+      decoration: InputDecoration(
+        isDense: true,
+        filled: false,
+        fillColor: Colors.transparent,
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        disabledBorder: InputBorder.none,
+        errorBorder: InputBorder.none,
+        focusedErrorBorder: InputBorder.none,
+        contentPadding: EdgeInsets.zero,
+        hintText: widget.placeholder,
+        hintStyle: TextStyle(
+          fontSize: 15,
+          color: secondary,
+        ),
+      ),
+    );
+    if (hasCancelAction) {
+      textField = CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.escape): _handleCancel,
+        },
+        child: textField,
+      );
+    }
+
     final capsule = GlassContainer(
       height: widget.height,
       shape: LiquidRoundedSuperellipse(borderRadius: widget.height / 2),
@@ -132,37 +178,7 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
           Expanded(
             child: Material(
               type: MaterialType.transparency,
-              child: TextField(
-                controller: _controller,
-                focusNode: _focusNode,
-                autofocus: widget.autofocus,
-                textInputAction: TextInputAction.search,
-                onChanged: widget.onChanged,
-                onSubmitted: widget.onSubmitted,
-                style: TextStyle(
-                  fontSize: 15,
-                  letterSpacing: -0.15,
-                  color: fg,
-                ),
-                cursorColor: GlassTheme.of(context).accentColor,
-                decoration: InputDecoration(
-                  isDense: true,
-                  filled: false,
-                  fillColor: Colors.transparent,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  disabledBorder: InputBorder.none,
-                  errorBorder: InputBorder.none,
-                  focusedErrorBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
-                  hintText: widget.placeholder,
-                  hintStyle: TextStyle(
-                    fontSize: 15,
-                    color: secondary,
-                  ),
-                ),
-              ),
+              child: textField,
             ),
           ),
           AnimatedSwitcher(
@@ -201,16 +217,25 @@ class _GlassSearchBarState extends State<GlassSearchBar> {
           child: showCancel
               ? Padding(
                   padding: const EdgeInsets.only(left: 8),
-                  child: GlassButton(
-                    label: 'Cancel',
-                    height: widget.height,
-                    shape: LiquidRoundedSuperellipse(
-                      borderRadius: widget.height / 2,
-                    ),
-                    surfaceStyle: widget.surfaceStyle,
-                    useOwnLayer: widget.useOwnLayer,
-                    onTap: _handleCancel,
-                  ),
+                  child: widget.cancelAsIcon
+                      ? GlassIconButton(
+                          size: widget.height,
+                          semanticLabel: 'Close search',
+                          icon: Icon(Icons.close_rounded, size: 18, color: fg),
+                          surfaceStyle: widget.surfaceStyle,
+                          useOwnLayer: widget.useOwnLayer,
+                          onPressed: _handleCancel,
+                        )
+                      : GlassButton(
+                          label: 'Cancel',
+                          height: widget.height,
+                          shape: LiquidRoundedSuperellipse(
+                            borderRadius: widget.height / 2,
+                          ),
+                          surfaceStyle: widget.surfaceStyle,
+                          useOwnLayer: widget.useOwnLayer,
+                          onTap: _handleCancel,
+                        ),
                 )
               : const SizedBox.shrink(),
         ),

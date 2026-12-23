@@ -13,10 +13,14 @@ import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
 import 'package:tamalock/domain/use_cases/move_and_organize_items_use_case.dart';
 import 'package:tamalock/theme/app_theme.dart';
+import 'package:tamalock/ui/core/app_dependencies.dart';
 import 'package:tamalock/ui/features/box_auth/views/create_box_sheet.dart';
 import 'package:tamalock/ui/features/box_auth/views/unlock_box_sheet.dart';
 import 'package:tamalock/ui/features/box_browser/views/box_browser_view.dart';
 import 'package:tamalock/ui/features/box_browser/views/browser_item_cards.dart';
+import 'package:tamalock/ui/features/box_browser/views/browser_nested_folder_picker.dart';
+import 'package:tamalock/ui/features/box_browser/views/browser_selection_dock.dart';
+import 'package:tamalock/ui/features/workspace/views/workspace_view.dart';
 
 final _testPng = Uint8List.fromList(<int>[
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
@@ -773,6 +777,353 @@ void main() {
       );
       expect(find.text('Photo Library'), findsNothing);
       expect(find.text('Camera'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Wide workspace pins sidebar toggle button in place while sidebar hides and reopens',
+    (tester) async {
+      tester.view.physicalSize = const Size(1100, 820);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = MockVaultRepository(seeded: true);
+      await repo.initialize();
+      final deps = AppDependencies.mock(vaultRepository: repo);
+
+      await tester.pumpWidget(
+        wrapApp(WorkspaceView(dependencies: deps)),
+      );
+      await tester.pumpAndSettle();
+
+      final hideFinder = find.bySemanticsLabel('Hide Sidebar');
+      expect(hideFinder, findsOneWidget);
+      final openRect = tester.getRect(hideFinder);
+
+      // Hide sidebar: toggle stays pinned at the exact same Rect mid-slide and settled
+      await tester.tap(hideFinder);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      final showFinder = find.bySemanticsLabel('Show Sidebar');
+      expect(showFinder, findsOneWidget);
+      expect(tester.getRect(showFinder), equals(openRect));
+
+      await tester.pumpAndSettle();
+      expect(tester.getRect(showFinder), equals(openRect));
+
+      // Reopen sidebar: toggle remains pinned at the exact same Rect
+      await tester.tap(showFinder);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Hide Sidebar'), findsOneWidget);
+      expect(tester.getRect(find.bySemanticsLabel('Hide Sidebar')), equals(openRect));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Search icon morphs grouped pill into search bar with Close search button',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = MockVaultRepository(seeded: true);
+      await repo.initialize();
+      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      await prefs.load();
+
+      await tester.pumpWidget(
+        wrapApp(
+          BoxBrowserView(
+            vaultRepository: repo,
+            preferencesRepository: prefs,
+            batchImportUseCase: BatchImportUseCase(vaultRepository: repo),
+            moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+              vaultRepository: repo,
+            ),
+            boxId: 'box-manga',
+            onOpenItem: (_, _) {},
+            onOpenBoxSettings: () {},
+            onLockBox: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final initialTileCount = tester
+          .widgetList(find.byType(BrowserMasonryTile))
+          .length;
+      expect(initialTileCount, greaterThan(1));
+
+      final pillGlassFinder = find.byKey(
+        const ValueKey('browser-action-pill-glass'),
+      );
+      expect(pillGlassFinder, findsOneWidget);
+      expect(tester.getSize(pillGlassFinder).width, closeTo(116.0, 0.5));
+
+      // Compute expected expanded width for the BrowserTopBar pane
+      final topBarWidth = tester.getSize(find.byType(BoxBrowserView)).width;
+      final expectedExpandedUpper = (topBarWidth * 0.42).clamp(210.0, 300.0);
+
+      await tester.tap(find.bySemanticsLabel('Search'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+
+      final midWidth = tester.getSize(pillGlassFinder).width;
+      expect(midWidth, greaterThan(116.0));
+      expect(midWidth, lessThan(expectedExpandedUpper));
+
+      await tester.pumpAndSettle();
+      final expandedWidth = tester.getSize(pillGlassFinder).width;
+      expect(expandedWidth, greaterThan(midWidth));
+      expect(find.bySemanticsLabel('Close search'), findsOneWidget);
+      expect(find.byType(TextField), findsOneWidget);
+      final searchField = tester.widget<TextField>(find.byType(TextField));
+      expect(searchField.autofocus, isTrue);
+      expect(searchField.focusNode?.hasFocus, isTrue);
+
+      await tester.enterText(find.byType(TextField), 'Shibuya');
+      await tester.pumpAndSettle();
+      expect(find.byType(BrowserMasonryTile), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('Close search'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      final closingMidWidth = tester.getSize(pillGlassFinder).width;
+      expect(closingMidWidth, lessThan(expandedWidth));
+      expect(closingMidWidth, greaterThan(116.0));
+
+      await tester.pumpAndSettle();
+      expect(tester.getSize(pillGlassFinder).width, closeTo(116.0, 0.5));
+      expect(find.bySemanticsLabel('Close search'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(
+        tester.widgetList(find.byType(BrowserMasonryTile)).length,
+        equals(initialTileCount),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Press-and-hold on Filter & Sort inside grouped pill opens menu and drag-to-select activates Oldest',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = _PreviewMockVaultRepository();
+      await repo.initialize();
+      final box = await repo.createBox(
+        name: 'Hold Covers',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      final now = DateTime(2026, 12, 1);
+      final folder = VaultItem(
+        id: 'folder-hold-album',
+        parentFolderId: null,
+        kind: VaultItemKind.folder,
+        name: 'Album',
+        mimeType: 'inode/directory',
+        sizeBytes: 0,
+        createdAt: now,
+        hasThumbnail: false,
+      );
+      final oldestItem = VaultItem(
+        id: 'item-hold-oldest',
+        parentFolderId: folder.id,
+        kind: VaultItemKind.comic,
+        name: 'Oldest.cbz',
+        mimeType: 'application/vnd.comicbook+zip',
+        sizeBytes: 1000,
+        createdAt: now.subtract(const Duration(days: 5)),
+        hasThumbnail: true,
+      );
+      final newestItem = VaultItem(
+        id: 'item-hold-newest',
+        parentFolderId: folder.id,
+        kind: VaultItemKind.comic,
+        name: 'Newest.cbz',
+        mimeType: 'application/vnd.comicbook+zip',
+        sizeBytes: 500,
+        createdAt: now,
+        hasThumbnail: true,
+      );
+      repo.seedFolderWithPreviews(
+        boxId: box.id,
+        folder: folder,
+        children: [oldestItem, newestItem],
+      );
+
+      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      await prefs.load();
+
+      await tester.pumpWidget(
+        wrapApp(
+          BoxBrowserView(
+            vaultRepository: repo,
+            preferencesRepository: prefs,
+            batchImportUseCase: BatchImportUseCase(vaultRepository: repo),
+            moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+              vaultRepository: repo,
+            ),
+            boxId: box.id,
+            onOpenItem: (_, _) {},
+            onOpenBoxSettings: () {},
+            onLockBox: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      BrowserMasonryTile folderTile() => tester.widget<BrowserMasonryTile>(
+        find.byType(BrowserMasonryTile).first,
+      );
+      expect(folderTile().folderPreviewItemIds.first, equals(newestItem.id));
+
+      final pillGlassFinder = find.byKey(
+        const ValueKey('browser-action-pill-glass'),
+      );
+      expect(pillGlassFinder, findsOneWidget);
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.bySemanticsLabel('Filter & Sort')),
+      );
+      await tester.pump(const Duration(milliseconds: 220));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(
+          of: find.byType(GlassMenuSectionHeader),
+          matching: find.text('Sort'),
+        ),
+        findsOneWidget,
+      );
+      expect(pillGlassFinder, findsNothing);
+
+      final oldestCenter = tester.getCenter(
+        find.descendant(
+          of: find.byType(GlassMenuItem),
+          matching: find.text('Oldest'),
+        ),
+      );
+      await gesture.moveTo(oldestCenter);
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(GlassMenuSectionHeader), findsNothing);
+      expect(pillGlassFinder, findsOneWidget);
+      expect(folderTile().folderPreviewItemIds.first, equals(oldestItem.id));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'BrowserSelectionDock unmounts background glass and morphs whole dock when Move or Collections opens',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        wrapApp(
+          Stack(
+            children: [
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 24,
+                child: Center(
+                  child: BrowserSelectionDock(
+                    selectedCount: 2,
+                    folderTree: const [
+                      VaultFolderNode(
+                        id: 'folder-1',
+                        name: 'Trips',
+                        itemCount: 3,
+                      ),
+                    ],
+                    collections: const [
+                      VaultCollection(
+                        id: 'col-1',
+                        name: 'Favorites',
+                        itemCount: 2,
+                      ),
+                    ],
+                    selectedCollectionIds: const {'col-1'},
+                    onMoveToFolder: (_) {},
+                    onCreateFolder: () {},
+                    onToggleCollection: (_) {},
+                    onCreateCollection: () {},
+                    onExport: () {},
+                    onDelete: () {},
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final dockGlassFinder = find.byKey(const ValueKey('selection-dock-glass'));
+      expect(dockGlassFinder, findsOneWidget);
+      final dockRect = tester.getRect(dockGlassFinder);
+
+      // Open Move popover
+      await tester.tap(find.bySemanticsLabel('Move selected items'));
+      await tester.pumpAndSettle();
+
+      expect(dockGlassFinder, findsNothing);
+      expect(find.byType(BrowserNestedFolderPicker), findsOneWidget);
+      expect(find.text('Move 2 Items'), findsOneWidget);
+
+      final movePlatter = find.ancestor(
+        of: find.byType(BrowserNestedFolderPicker),
+        matching: find.byType(LiquidGlass),
+      );
+      expect(movePlatter, findsOneWidget);
+      expect(tester.getRect(movePlatter).center.dx, closeTo(dockRect.center.dx, 1.0));
+
+      // Dismiss Move popover
+      await tester.tapAt(const Offset(20, 40));
+      await tester.pumpAndSettle();
+      expect(find.byType(BrowserNestedFolderPicker), findsNothing);
+      expect(dockGlassFinder, findsOneWidget);
+
+      // Open Collections popover
+      await tester.tap(find.bySemanticsLabel('Assign collections'));
+      await tester.pumpAndSettle();
+
+      expect(dockGlassFinder, findsNothing);
+      expect(
+        find.byType(BrowserCollectionsMultiSelectPopover),
+        findsOneWidget,
+      );
+      expect(find.text('Favorites'), findsOneWidget);
+
+      final colPlatter = find.ancestor(
+        of: find.byType(BrowserCollectionsMultiSelectPopover),
+        matching: find.byType(LiquidGlass),
+      );
+      expect(colPlatter, findsOneWidget);
+      expect(tester.getRect(colPlatter).center.dx, closeTo(dockRect.center.dx, 1.0));
+
+      // Dismiss Collections popover
+      await tester.tapAt(const Offset(20, 40));
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(BrowserCollectionsMultiSelectPopover),
+        findsNothing,
+      );
+      expect(dockGlassFinder, findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

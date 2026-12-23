@@ -18,6 +18,7 @@ class SettingsView extends StatefulWidget {
     required this.vaultRepository,
     this.embedded = false,
     this.onToggleSidebar,
+    this.leadingChromeClearance = 0.0,
     this.postureOverride,
   });
 
@@ -25,6 +26,7 @@ class SettingsView extends StatefulWidget {
   final VaultRepository vaultRepository;
   final bool embedded;
   final VoidCallback? onToggleSidebar;
+  final double leadingChromeClearance;
   final FoldPostureGeometry? postureOverride;
 
   @override
@@ -63,11 +65,13 @@ class _SettingsViewState extends State<SettingsView> {
                 vm: _vm,
                 embedded: widget.embedded,
                 onToggleSidebar: widget.onToggleSidebar,
+                leadingChromeClearance: widget.leadingChromeClearance,
               )
             : _SinglePaneSettingsBody(
                 vm: _vm,
                 embedded: widget.embedded,
                 onToggleSidebar: widget.onToggleSidebar,
+                leadingChromeClearance: widget.leadingChromeClearance,
                 scrollController: _scrollController,
               );
 
@@ -91,10 +95,12 @@ class _SettingsHeaderBar extends StatelessWidget {
   const _SettingsHeaderBar({
     required this.embedded,
     this.onToggleSidebar,
+    this.leadingChromeClearance = 0.0,
   });
 
   final bool embedded;
   final VoidCallback? onToggleSidebar;
+  final double leadingChromeClearance;
 
   @override
   Widget build(BuildContext context) {
@@ -113,6 +119,12 @@ class _SettingsHeaderBar extends StatelessWidget {
             onPressed: onToggleSidebar,
           ),
           const SizedBox(width: 12),
+        ] else if (embedded && leadingChromeClearance > 0) ...[
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            width: leadingChromeClearance,
+          ),
         ] else if (!embedded) ...[
           GlassIconButton(
             semanticLabel: 'Back',
@@ -142,11 +154,13 @@ class _SinglePaneSettingsBody extends StatelessWidget {
     required this.embedded,
     required this.scrollController,
     this.onToggleSidebar,
+    this.leadingChromeClearance = 0.0,
   });
 
   final SettingsViewModel vm;
   final bool embedded;
   final VoidCallback? onToggleSidebar;
+  final double leadingChromeClearance;
   final ScrollController scrollController;
 
   @override
@@ -205,6 +219,7 @@ class _SinglePaneSettingsBody extends StatelessWidget {
               child: _SettingsHeaderBar(
                 embedded: embedded,
                 onToggleSidebar: onToggleSidebar,
+                leadingChromeClearance: leadingChromeClearance,
               ),
             ),
           ),
@@ -222,12 +237,14 @@ class _FoldSplitSettingsBody extends StatelessWidget {
     required this.vm,
     required this.embedded,
     this.onToggleSidebar,
+    this.leadingChromeClearance = 0.0,
   });
 
   final FoldPostureGeometry fold;
   final SettingsViewModel vm;
   final bool embedded;
   final VoidCallback? onToggleSidebar;
+  final double leadingChromeClearance;
 
   @override
   Widget build(BuildContext context) {
@@ -254,6 +271,7 @@ class _FoldSplitSettingsBody extends StatelessWidget {
           _SettingsHeaderBar(
             embedded: embedded,
             onToggleSidebar: onToggleSidebar,
+            leadingChromeClearance: leadingChromeClearance,
           ),
           const SizedBox(height: 16),
           Expanded(

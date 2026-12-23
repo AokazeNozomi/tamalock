@@ -551,8 +551,20 @@ class _SidebarWorkspaceLayout extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pad = MediaQuery.paddingOf(context);
+    final topSafe = AppTheme.topChromeSafeInset(context);
+    final isMac = !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final labelPrimary = isDark
+        ? AppTheme.labelPrimary
+        : const Color(0xFF1C1C1E);
     final sidebarVisible = !state.sidebarCollapsed;
     const inset = 12.0;
+    final sidebarTop = isMac ? 8.0 : pad.top + 4.0;
+    // Exact pinned coordinates matching VaultSidebar's top-left 40×40 slot
+    // (left: 12 + 12 = 24, top: sidebarTop + (isMac ? 36 : 12) = topSafe + 16),
+    // vertically centered with BrowserTopBar (topSafe + 14, height 44).
+    final pinnedLeft = inset + 12.0;
+    final pinnedTop = topSafe + 16.0;
 
     return Stack(
       fit: StackFit.expand,
@@ -568,7 +580,8 @@ class _SidebarWorkspaceLayout extends StatelessWidget {
             activeBox: activeBox,
             dependencies: dependencies,
             searchTrigger: searchTrigger,
-            showSidebarButton: state.sidebarCollapsed,
+            showSidebarButton: false,
+            leadingChromeClearance: state.sidebarCollapsed ? 58.0 : 0.0,
             onShowSidebar: onToggleSidebar,
             onOpenBoxSettings: () => onOpenBoxSettings(activeBox),
             onLockBox: () => onLockBox(activeBox),
@@ -580,7 +593,7 @@ class _SidebarWorkspaceLayout extends StatelessWidget {
           duration: const Duration(milliseconds: 240),
           curve: Curves.easeOutCubic,
           left: sidebarVisible ? inset : -(sidebarWidth + 24),
-          top: pad.top + inset,
+          top: sidebarTop,
           bottom: pad.bottom + inset,
           child: VaultSidebar(
             width: sidebarWidth,
@@ -588,6 +601,7 @@ class _SidebarWorkspaceLayout extends StatelessWidget {
             selectedBoxId: activeBox.id,
             settingsSelected: state.destination == WorkspaceDestination.settings,
             unlockedCount: state.unlockedCount,
+            pinnedLeadingToggle: true,
             onToggleSidebar: onToggleSidebar,
             onOpenSettings: onOpenSettings,
             onCreateBox: onCreateBox,
@@ -597,6 +611,36 @@ class _SidebarWorkspaceLayout extends StatelessWidget {
             onOpenBoxSettings: onOpenBoxSettings,
             onLockBox: onLockBox,
           ),
+        ),
+        // Single persistent sidebar toggle pinned above VaultSidebar so the
+        // sidebar slides smoothly out from behind it without shifting a pixel.
+        Positioned(
+          left: pinnedLeft,
+          top: pinnedTop,
+          width: 40,
+          height: 40,
+          child: sidebarVisible
+              ? Semantics(
+                  button: true,
+                  label: 'Hide Sidebar',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onToggleSidebar,
+                    child: Center(
+                      child: GlassIcon.sidebarLeft(
+                        size: 17,
+                        color: labelPrimary,
+                      ),
+                    ),
+                  ),
+                )
+              : GlassIconButton(
+                  size: 40,
+                  semanticLabel: 'Show Sidebar',
+                  useOwnLayer: true,
+                  icon: GlassIcon.sidebarLeft(size: 17, color: labelPrimary),
+                  onPressed: onToggleSidebar,
+                ),
         ),
       ],
     );
@@ -767,14 +811,15 @@ class _CompactDockWorkspaceLayoutState
                 constraints: BoxConstraints(maxWidth: dockMaxW),
                 child: GlassLayer(
                   role: GlassSurfaceRole.chrome,
-                  blendAmount: 24.0,
+                  blendAmount: 0.0,
                   useBackdropGroup: true,
                   child: Row(
                     children: [
                       Expanded(
                         child: GlassPopover(
+                          inPlaceMorph: true,
                           popoverWidth: effectiveDockW,
-                          popoverBorderRadius: 34,
+                          popoverBorderRadius: 30,
                           alignment: GlassMenuAlignment.topLeft,
                           semanticLabel: 'Switch Box',
                           onOpen: () {
@@ -918,6 +963,7 @@ class _DetailContentPane extends StatelessWidget {
     required this.onLockBox,
     required this.onSelectUnlocked,
     required this.onOpenItem,
+    this.leadingChromeClearance = 0.0,
     this.bottomChromeClearance = 0.0,
   });
 
@@ -931,6 +977,7 @@ class _DetailContentPane extends StatelessWidget {
   final VoidCallback onLockBox;
   final ValueChanged<BoxSummary> onSelectUnlocked;
   final void Function(VaultItem item, List<VaultItem> siblings) onOpenItem;
+  final double leadingChromeClearance;
   final double bottomChromeClearance;
 
   @override
@@ -941,6 +988,7 @@ class _DetailContentPane extends StatelessWidget {
         vaultRepository: dependencies.vaultRepository,
         embedded: true,
         onToggleSidebar: showSidebarButton ? onShowSidebar : null,
+        leadingChromeClearance: leadingChromeClearance,
       );
     }
 
@@ -964,6 +1012,7 @@ class _DetailContentPane extends StatelessWidget {
       boxId: activeBox.id,
       showSidebarButton: showSidebarButton,
       onShowSidebar: onShowSidebar,
+      leadingChromeClearance: leadingChromeClearance,
       bottomChromeClearance: bottomChromeClearance,
       onOpenItem: onOpenItem,
       onOpenBoxSettings: onOpenBoxSettings,

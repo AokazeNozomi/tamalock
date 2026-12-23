@@ -34,6 +34,7 @@ class BoxBrowserView extends StatefulWidget {
     required this.onLockBox,
     this.showSidebarButton = false,
     this.onShowSidebar,
+    this.leadingChromeClearance = 0.0,
     this.bottomChromeClearance = 0.0,
     this.desktopDropService,
     this.searchTrigger,
@@ -49,6 +50,7 @@ class BoxBrowserView extends StatefulWidget {
   final VoidCallback onLockBox;
   final bool showSidebarButton;
   final VoidCallback? onShowSidebar;
+  final double leadingChromeClearance;
   final double bottomChromeClearance;
   final DesktopDropService? desktopDropService;
   final ValueListenable<int>? searchTrigger;
@@ -393,12 +395,13 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                     ),
                   ),
                 Positioned(
-                  top: topSafe + 10,
+                  top: topSafe + 14,
                   left: 14,
                   right: 14,
                   child: BrowserTopBar(
                     state: s,
                     showSidebarButton: widget.showSidebarButton,
+                    leadingClearance: widget.leadingChromeClearance,
                     supportsPhotoLibrary: widget
                         .vaultRepository
                         .capabilities

@@ -1,4 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:flutter/services.dart';
 import 'package:liquid_glass_kit/liquid_glass_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -13,7 +14,9 @@ import '../view_models/box_browser_view_model.dart';
 /// - At box root: fluid Collections (`GlassSegmentedControl` with automatic
 ///   overflow `⌄` when pane width `>= 540pt`, collapsing smoothly to `All ⌄`
 ///   `GlassPullDownButton` `< 540pt`)
-/// - `GlassSearchBar` + grouped `[Filter/Sort | Search | •••]` Liquid Glass pill
+/// - Grouped `[Filter/Sort | Search | •••]` Liquid Glass pill that morphs
+///   continuously into the expanded Search capsule (`expandedWidth`) paired
+///   with a sliding `44×44` circular `Close search` Liquid Glass button
 ///   (`inPlaceMorph: true` with `morphSourceKey` so Filter/Sort and More menus
 ///   morph seamlessly in place from the entire pill) + `8pt` spacer +
 ///   standalone trailing `photoLibrary` orb (`inPlaceMorph: true`).
@@ -39,12 +42,14 @@ class BrowserTopBar extends StatelessWidget {
     this.supportsPhotoLibrary = true,
     this.supportsCamera = false,
     this.onImportFromCamera,
+    this.leadingClearance = 0.0,
   });
 
   final BoxBrowserState state;
   final bool showSidebarButton;
   final bool supportsPhotoLibrary;
   final bool supportsCamera;
+  final double leadingClearance;
   final VoidCallback? onShowSidebar;
   final VoidCallback onPopFolder;
   final ValueChanged<String?> onSelectCollection;
@@ -86,6 +91,12 @@ class BrowserTopBar extends StatelessWidget {
                   onPressed: onShowSidebar,
                 ),
                 const SizedBox(width: 6),
+              ] else if (leadingClearance > 0) ...[
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  width: leadingClearance,
+                ),
               ],
               if (state.isSelectionMode) ...[
                 Expanded(
@@ -129,43 +140,36 @@ class BrowserTopBar extends StatelessWidget {
                     ),
                   ),
                 const SizedBox(width: 10),
-                if (state.searchExpanded) ...[
-                  SizedBox(
-                    width: (paneW * 0.36).clamp(160.0, 250.0),
-                    child: GlassSearchBar(
-                      placeholder: 'Search box…',
-                      autofocus: true,
-                      showsCancelButton: true,
-                      cancelButtonAlwaysVisible: true,
-                      height: 44,
-                      onChanged: onSearchChanged,
-                      onCancel: () {
-                        onSearchChanged('');
-                        onSearchExpandedChanged(false);
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ] else ...[
-                  _BrowserActionPlatter(
-                    sortMode: state.sortMode,
-                    typeFilter: state.typeFilter,
-                    onSortChanged: onSortChanged,
-                    onTypeFilterChanged: onTypeFilterChanged,
-                    onOpenSearch: () => onSearchExpandedChanged(true),
-                    onOpenBoxSettings: onOpenBoxSettings,
-                    onLockBox: onLockBox,
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                _ImportMenuButton(
-                  supportsPhotoLibrary: supportsPhotoLibrary,
-                  supportsCamera: supportsCamera,
-                  onImportPhotos: onImportPhotos,
-                  onImportFromCamera: onImportFromCamera,
-                  onImportFiles: onImportFiles,
-                  onCreateFolder: onCreateFolder,
+                _BrowserActionPlatter(
+                  searchExpanded: state.searchExpanded,
+                  searchQuery: state.searchQuery,
+                  expandedWidth: paneW < 460
+                      ? (paneW - 150.0).clamp(160.0, 260.0)
+                      : (paneW * 0.42).clamp(210.0, 300.0),
+                  sortMode: state.sortMode,
+                  typeFilter: state.typeFilter,
+                  onSortChanged: onSortChanged,
+                  onTypeFilterChanged: onTypeFilterChanged,
+                  onOpenSearch: () => onSearchExpandedChanged(true),
+                  onCloseSearch: () {
+                    onSearchChanged('');
+                    onSearchExpandedChanged(false);
+                  },
+                  onSearchChanged: onSearchChanged,
+                  onOpenBoxSettings: onOpenBoxSettings,
+                  onLockBox: onLockBox,
                 ),
+                if (!state.searchExpanded || paneW >= 460) ...[
+                  const SizedBox(width: 8),
+                  _ImportMenuButton(
+                    supportsPhotoLibrary: supportsPhotoLibrary,
+                    supportsCamera: supportsCamera,
+                    onImportPhotos: onImportPhotos,
+                    onImportFromCamera: onImportFromCamera,
+                    onImportFiles: onImportFiles,
+                    onCreateFolder: onCreateFolder,
+                  ),
+                ],
               ],
             ],
           ),
@@ -339,6 +343,7 @@ class _FluidCollectionsControl extends StatelessWidget {
                 GlassMenu(
                   menuWidth: 210,
                   menuBorderRadius: 30,
+                  menuAlignment: GlassMenuAlignment.bottomLeft,
                   useRootOverlay: true,
                   triggerBuilder: (_, toggle) => GlassIconButton(
                     semanticLabel: 'More Collections',
@@ -377,6 +382,7 @@ class _FluidCollectionsControl extends StatelessWidget {
         return GlassMenu(
           menuWidth: 224,
           menuBorderRadius: 30,
+          menuAlignment: GlassMenuAlignment.bottomLeft,
           useRootOverlay: true,
           triggerBuilder: (_, toggle) => GlassButton.custom(
             height: 44,
@@ -444,20 +450,30 @@ class _FluidCollectionsControl extends StatelessWidget {
 
 class _BrowserActionPlatter extends StatefulWidget {
   const _BrowserActionPlatter({
+    required this.searchExpanded,
+    required this.searchQuery,
+    required this.expandedWidth,
     required this.sortMode,
     required this.typeFilter,
     required this.onSortChanged,
     required this.onTypeFilterChanged,
     required this.onOpenSearch,
+    required this.onCloseSearch,
+    required this.onSearchChanged,
     required this.onOpenBoxSettings,
     required this.onLockBox,
   });
 
+  final bool searchExpanded;
+  final String searchQuery;
+  final double expandedWidth;
   final BrowserSortMode sortMode;
   final VaultItemKind? typeFilter;
   final ValueChanged<BrowserSortMode> onSortChanged;
   final ValueChanged<VaultItemKind?> onTypeFilterChanged;
   final VoidCallback onOpenSearch;
+  final VoidCallback onCloseSearch;
+  final ValueChanged<String> onSearchChanged;
   final VoidCallback onOpenBoxSettings;
   final VoidCallback onLockBox;
 
@@ -466,10 +482,84 @@ class _BrowserActionPlatter extends StatefulWidget {
 }
 
 class _BrowserActionPlatterState extends State<_BrowserActionPlatter> {
+  static const double _collapsedPillWidth = 116.0;
+
   final GlobalKey _pillKey = GlobalKey();
+  late final TextEditingController _searchController;
+  late final FocusNode _searchFocusNode;
+  bool _hasText = false;
   int _activeOverlays = 0;
 
   bool get _overlayActive => _activeOverlays > 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchController = TextEditingController(text: widget.searchQuery);
+    _hasText = _searchController.text.isNotEmpty;
+    _searchController.addListener(_onSearchControllerChanged);
+    _searchFocusNode = FocusNode();
+    if (widget.searchExpanded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.searchExpanded) {
+          _searchFocusNode.requestFocus();
+        }
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(_BrowserActionPlatter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.searchExpanded && !oldWidget.searchExpanded) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.searchExpanded) {
+          _searchFocusNode.requestFocus();
+        }
+      });
+    } else if (!widget.searchExpanded && oldWidget.searchExpanded) {
+      _searchFocusNode.unfocus();
+      if (_searchController.text.isNotEmpty) {
+        _searchController.clear();
+      }
+    }
+    if (widget.searchQuery != _searchController.text &&
+        !(widget.searchExpanded && _searchFocusNode.hasFocus)) {
+      _searchController.value = TextEditingValue(
+        text: widget.searchQuery,
+        selection: TextSelection.collapsed(
+          offset: widget.searchQuery.length,
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchController.removeListener(_onSearchControllerChanged);
+    _searchController.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  void _onSearchControllerChanged() {
+    final hasText = _searchController.text.isNotEmpty;
+    if (hasText != _hasText && mounted) {
+      setState(() => _hasText = hasText);
+    }
+  }
+
+  void _handleClearSearch() {
+    _searchController.clear();
+    widget.onSearchChanged('');
+    _searchFocusNode.requestFocus();
+  }
+
+  void _handleCloseSearch() {
+    _searchFocusNode.unfocus();
+    _searchController.clear();
+    widget.onCloseSearch();
+  }
 
   void _onOverlayActiveChanged(bool active) {
     final next = (_activeOverlays + (active ? 1 : -1)).clamp(0, 2);
@@ -531,47 +621,230 @@ class _BrowserActionPlatterState extends State<_BrowserActionPlatter> {
     ),
   };
 
+  Widget _buildIconsPlaceholder(Color iconColor, Color filterIconColor) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizedBox(
+              width: 36,
+              height: 36,
+              child: Center(
+                child: GlassIcon.filterSort(size: 17, color: filterIconColor),
+              ),
+            ),
+            SizedBox(
+              width: 36,
+              height: 36,
+              child: Center(
+                child: GlassIcon.search(size: 17, color: iconColor),
+              ),
+            ),
+            SizedBox(
+              width: 36,
+              height: 36,
+              child: Center(
+                child: GlassIcon.ellipsis(size: 17, color: iconColor),
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Widget _buildSearchFieldRow({
+    required Color labelPrimary,
+    required Color labelSecondary,
+  }) {
+    return Padding(
+      key: const ValueKey('search-field'),
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      child: Row(
+        children: [
+          GlassIcon.search(size: 17, color: labelSecondary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Material(
+              type: MaterialType.transparency,
+              child: CallbackShortcuts(
+                bindings: {
+                  const SingleActivator(LogicalKeyboardKey.escape):
+                      _handleCloseSearch,
+                },
+                child: TextField(
+                  controller: _searchController,
+                  focusNode: _searchFocusNode,
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  onChanged: widget.onSearchChanged,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: -0.2,
+                    color: labelPrimary,
+                  ),
+                  cursorColor: AppTheme.accentBlue,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    filled: false,
+                    fillColor: Colors.transparent,
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
+                    errorBorder: InputBorder.none,
+                    focusedErrorBorder: InputBorder.none,
+                    contentPadding: EdgeInsets.zero,
+                    hintText: 'Search box…',
+                    hintStyle: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w400,
+                      letterSpacing: -0.2,
+                      color: labelSecondary,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (_hasText)
+            Semantics(
+              button: true,
+              label: 'Clear search',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _handleClearSearch,
+                child: Padding(
+                  padding: const EdgeInsets.only(left: 6),
+                  child: Icon(
+                    Icons.cancel_rounded,
+                    size: 17,
+                    color: labelSecondary,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionIconsRow({
+    required Color labelPrimary,
+    required Color filterColor,
+    required List<Widget> filterSortItems,
+    required List<Widget> moreItems,
+  }) {
+    return Padding(
+      key: const ValueKey('action-icons'),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Opacity(
+        opacity: _overlayActive ? 0.0 : 1.0,
+        child: IgnorePointer(
+          ignoring: _overlayActive,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GlassMenu(
+                inPlaceMorph: true,
+                morphSourceKey: _pillKey,
+                onOverlayActiveChanged: _onOverlayActiveChanged,
+                morphPlaceholderBuilder: (_) =>
+                    _buildIconsPlaceholder(labelPrimary, filterColor),
+                menuWidth: 236,
+                menuBorderRadius: 30,
+                menuAlignment: GlassMenuAlignment.bottomRight,
+                useRootOverlay: true,
+                semanticLabel: 'Filter & Sort',
+                triggerBuilder: (_, toggle) => Semantics(
+                  button: true,
+                  label: 'Filter & Sort',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: toggle,
+                    child: SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: Center(
+                        child: GlassIcon.filterSort(
+                          size: 17,
+                          color: filterColor,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                items: filterSortItems,
+              ),
+              Semantics(
+                button: true,
+                label: 'Search',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: widget.onOpenSearch,
+                  child: SizedBox(
+                    width: 36,
+                    height: 36,
+                    child: Center(
+                      child: GlassIcon.search(
+                        size: 17,
+                        color: labelPrimary,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              GlassMenu(
+                inPlaceMorph: true,
+                morphSourceKey: _pillKey,
+                onOverlayActiveChanged: _onOverlayActiveChanged,
+                morphPlaceholderBuilder: (_) =>
+                    _buildIconsPlaceholder(labelPrimary, filterColor),
+                menuWidth: 214,
+                menuBorderRadius: 30,
+                menuAlignment: GlassMenuAlignment.bottomRight,
+                useRootOverlay: true,
+                semanticLabel: 'More',
+                triggerBuilder: (_, toggle) => Semantics(
+                  button: true,
+                  label: 'More',
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: toggle,
+                    child: SizedBox(
+                      width: 36,
+                      height: 36,
+                      child: Center(
+                        child: GlassIcon.ellipsis(
+                          size: 17,
+                          color: labelPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                items: moreItems,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final labelPrimary = isDark
         ? AppTheme.labelPrimary
         : const Color(0xFF1C1C1E);
+    final labelSecondary = isDark
+        ? AppTheme.labelSecondary
+        : const Color(0xFF6E6E73);
 
     final isFilteredOrSorted =
         widget.typeFilter != null || widget.sortMode != BrowserSortMode.newest;
     final filterColor = isFilteredOrSorted ? AppTheme.accentBlue : labelPrimary;
-
-    Widget buildIconsPlaceholder(Color iconColor, Color filterIconColor) =>
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 36,
-                height: 36,
-                child: Center(
-                  child: GlassIcon.filterSort(size: 17, color: filterIconColor),
-                ),
-              ),
-              SizedBox(
-                width: 36,
-                height: 36,
-                child: Center(
-                  child: GlassIcon.search(size: 17, color: iconColor),
-                ),
-              ),
-              SizedBox(
-                width: 36,
-                height: 36,
-                child: Center(
-                  child: GlassIcon.ellipsis(size: 17, color: iconColor),
-                ),
-              ),
-            ],
-          ),
-        );
 
     final filterSortItems = <Widget>[
       const GlassMenuSectionHeader(title: 'Sort'),
@@ -606,117 +879,65 @@ class _BrowserActionPlatterState extends State<_BrowserActionPlatter> {
       ),
     ];
 
-    return SizedBox(
-      key: _pillKey,
-      height: 44,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          if (!_overlayActive)
-            const Positioned.fill(
-              child: GlassContainer(
-                key: ValueKey('browser-action-pill-glass'),
-                height: 44,
-                shape: LiquidRoundedSuperellipse(borderRadius: 22),
-                child: SizedBox.expand(),
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Opacity(
-              opacity: _overlayActive ? 0.0 : 1.0,
-              child: IgnorePointer(
-                ignoring: _overlayActive,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    GlassMenu(
-                      inPlaceMorph: true,
-                      morphSourceKey: _pillKey,
-                      onOverlayActiveChanged: _onOverlayActiveChanged,
-                      morphPlaceholderBuilder: (_) =>
-                          buildIconsPlaceholder(labelPrimary, filterColor),
-                      menuWidth: 236,
-                      menuBorderRadius: 30,
-                      menuAlignment: GlassMenuAlignment.bottomRight,
-                      useRootOverlay: true,
-                      semanticLabel: 'Filter & Sort',
-                      triggerBuilder: (_, toggle) => Semantics(
-                        button: true,
-                        label: 'Filter & Sort',
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: toggle,
-                          child: SizedBox(
-                            width: 36,
-                            height: 36,
-                            child: Center(
-                              child: GlassIcon.filterSort(
-                                size: 17,
-                                color: filterColor,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      items: filterSortItems,
-                    ),
-                    Semantics(
-                      button: true,
-                      label: 'Search',
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: widget.onOpenSearch,
-                        child: SizedBox(
-                          width: 36,
-                          height: 36,
-                          child: Center(
-                            child: GlassIcon.search(
-                              size: 17,
-                              color: labelPrimary,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    GlassMenu(
-                      inPlaceMorph: true,
-                      morphSourceKey: _pillKey,
-                      onOverlayActiveChanged: _onOverlayActiveChanged,
-                      morphPlaceholderBuilder: (_) =>
-                          buildIconsPlaceholder(labelPrimary, filterColor),
-                      menuWidth: 214,
-                      menuBorderRadius: 30,
-                      menuAlignment: GlassMenuAlignment.bottomRight,
-                      useRootOverlay: true,
-                      semanticLabel: 'More',
-                      triggerBuilder: (_, toggle) => Semantics(
-                        button: true,
-                        label: 'More',
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: toggle,
-                          child: SizedBox(
-                            width: 36,
-                            height: 36,
-                            child: Center(
-                              child: GlassIcon.ellipsis(
-                                size: 17,
-                                color: labelPrimary,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      items: moreItems,
-                    ),
-                  ],
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AnimatedContainer(
+          key: _pillKey,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutCubic,
+          width: widget.searchExpanded
+              ? widget.expandedWidth
+              : _collapsedPillWidth,
+          height: 44,
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              if (!_overlayActive)
+                const Positioned.fill(
+                  child: GlassContainer(
+                    key: ValueKey('browser-action-pill-glass'),
+                    height: 44,
+                    shape: LiquidRoundedSuperellipse(borderRadius: 22),
+                    child: SizedBox.expand(),
+                  ),
                 ),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                switchInCurve: Curves.easeOut,
+                switchOutCurve: Curves.easeIn,
+                child: widget.searchExpanded
+                    ? _buildSearchFieldRow(
+                        labelPrimary: labelPrimary,
+                        labelSecondary: labelSecondary,
+                      )
+                    : _buildActionIconsRow(
+                        labelPrimary: labelPrimary,
+                        filterColor: filterColor,
+                        filterSortItems: filterSortItems,
+                        moreItems: moreItems,
+                      ),
               ),
-            ),
+            ],
           ),
-        ],
-      ),
+        ),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.centerLeft,
+          child: widget.searchExpanded
+              ? Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: GlassIconButton(
+                    size: 44,
+                    semanticLabel: 'Close search',
+                    icon: GlassIcon.close(size: 16, color: labelPrimary),
+                    onPressed: _handleCloseSearch,
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+      ],
     );
   }
 }
@@ -748,6 +969,7 @@ class _ImportMenuButton extends StatelessWidget {
     return GlassMenu(
       menuWidth: 214,
       menuBorderRadius: 30,
+      menuAlignment: GlassMenuAlignment.bottomRight,
       useRootOverlay: true,
       triggerBuilder: (_, toggle) => GlassIconButton(
         semanticLabel: 'Import or New Folder',
