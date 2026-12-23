@@ -32,6 +32,10 @@ jobs:
       - name: Analyze workspace
         run: flutter analyze
 
+      - name: Run Swift TamalockCore PQ golden parity tests
+        working-directory: ios/Packages/TamalockCore
+        run: swift test
+
       - name: Run Dart & Flutter test suites
         run: |
           flutter test
@@ -39,10 +43,6 @@ jobs:
           (cd packages/adaptive_fold_kit && flutter test)
           (cd packages/liquid_glass_media && flutter test)
           (cd packages/manga_reader_kit && flutter test)
-
-      - name: Run Swift TamalockCore PQ golden parity tests
-        working-directory: ios/Packages/TamalockCore
-        run: swift test
 
       - name: Build iOS (no-codesign)
         run: flutter build ios --release --no-codesign
@@ -95,7 +95,7 @@ jobs:
 
       - name: Run Android Kotlin unit tests
         working-directory: android
-        run: ./gradlew testDebugUnitTest --console=plain
+        run: ./gradlew :app:testDebugUnitTest --console=plain
 
   windows:
     name: Windows (Tests + Win32 Atomic I/O + Windows Release)

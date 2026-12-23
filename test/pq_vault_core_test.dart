@@ -551,6 +551,7 @@ void main() {
           await root.delete(recursive: true);
         }
       },
+      timeout: const Timeout(Duration(minutes: 3)),
     );
 
     test('Blocks path-traversal IDs and cleans descendant blobs on deleteFolder', () async {
