@@ -38,6 +38,11 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
     private var activeCameraDelegate: CameraPickerBridgeDelegate?
     private var activeDocDelegate: DocumentBridgeDelegate?
     private var methodChannel: FlutterMethodChannel?
+    private var dropChannel: FlutterMethodChannel?
+    private var iosDragRegions: [IosDragRegion] = []
+    private var iosDragInteraction: UIDragInteraction?
+    private weak var iosDragHostView: UIView?
+    private var ephemeralDragDirs: [URL] = []
     private var pdfSessions: [String: PDFDocument] = [:]
     private var pdfLockEpoch: UInt64 = 0
     private let pdfLock = NSLock()
@@ -57,8 +62,16 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
             name: channelName,
             binaryMessenger: registrar.messenger()
         )
+        let dropChannel = FlutterMethodChannel(
+            name: "com.aokazenozomi.tamalock/desktop_drop",
+            binaryMessenger: registrar.messenger()
+        )
         let instance = ApplePlatformBridge()
         instance.methodChannel = channel
+        instance.dropChannel = dropChannel
+        dropChannel.setMethodCallHandler { [weak instance] call, result in
+            instance?.handleDropChannelCall(call, result: result)
+        }
         instanceLock.lock()
         activeInstance = instance
         instanceLock.unlock()
@@ -95,6 +108,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
     }
 
     private func handleOsSessionLocked() {
+        purgeEphemeralDragDirs()
         clearAllPdfSessions()
         comicSessions.closeAll()
         comicVault(createIfNeeded: false)?.lockAllBoxes()
@@ -117,6 +131,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
             comicVault(createIfNeeded: false)?.lockBox(boxId: boxId)
         }
         if active.isEmpty {
+            purgeEphemeralDragDirs()
             clearAllPdfSessions()
             comicSessions.closeAll()
             comicVault(createIfNeeded: false)?.lockAllBoxes()
@@ -197,6 +212,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                 return
             }
             let boxName = (args["boxName"] as? String) ?? "Box"
+            purgeEphemeralDragDirs()
             clearAllPdfSessions()
             comicSessions.closeSessions(forBoxId: boxId)
             comicVault(createIfNeeded: false)?.lockBox(boxId: boxId)
@@ -214,6 +230,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                 }
                 return (id: id, name: name)
             }
+            purgeEphemeralDragDirs()
             clearAllPdfSessions()
             comicSessions.closeAll()
             comicVault(createIfNeeded: false)?.lockAllBoxes()
@@ -1273,6 +1290,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
             "tamalock_bundle_",
             "tamalock_comic_",
             "tamalock_share_stage",
+            "tamalock_drag_",
             "fp_fetch_"
         ]
         for item in items where prefixes.contains(where: { item.lastPathComponent.hasPrefix($0) }) {
@@ -1647,5 +1665,177 @@ private final class DocumentBridgeDelegate: NSObject, UIDocumentPickerDelegate {
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         completion(nil)
+    }
+}
+
+// MARK: - iOS / iPadOS Lazy External Drag-Out (UIDragInteraction)
+
+private struct IosDragRegion {
+    let boxId: String
+    let itemId: String
+    let name: String
+    let isFolder: Bool
+    let rect: CGRect
+}
+
+extension ApplePlatformBridge: UIDragInteractionDelegate {
+    private func handleDropChannelCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+        guard call.method == "setIosDragRegions" else {
+            result(FlutterMethodNotImplemented)
+            return
+        }
+        let args = call.arguments as? [String: Any] ?? [:]
+        let rawRegions = args["regions"] as? [[String: Any]] ?? []
+        DispatchQueue.main.async {
+            self.updateIosDragRegions(rawRegions)
+            result(nil)
+        }
+    }
+
+    @MainActor
+    private func updateIosDragRegions(_ rawRegions: [[String: Any]]) {
+        iosDragRegions = rawRegions.compactMap { raw in
+            guard let boxId = raw["boxId"] as? String,
+                  let itemId = raw["itemId"] as? String,
+                  let name = raw["name"] as? String,
+                  let x = (raw["x"] as? NSNumber)?.doubleValue,
+                  let y = (raw["y"] as? NSNumber)?.doubleValue,
+                  let w = (raw["width"] as? NSNumber)?.doubleValue,
+                  let h = (raw["height"] as? NSNumber)?.doubleValue,
+                  w > 1, h > 1 else { return nil }
+            let kind = (raw["kind"] as? String) ?? "file"
+            return IosDragRegion(
+                boxId: boxId,
+                itemId: itemId,
+                name: name,
+                isFolder: kind == "folder",
+                rect: CGRect(x: x, y: y, width: w, height: h)
+            )
+        }
+
+        if iosDragRegions.isEmpty {
+            if let host = iosDragHostView, let interaction = iosDragInteraction {
+                host.removeInteraction(interaction)
+            }
+            iosDragInteraction = nil
+            iosDragHostView = nil
+            return
+        }
+
+        guard let rootView = Self.topViewController()?.view else { return }
+        if iosDragHostView !== rootView || iosDragInteraction == nil {
+            if let oldHost = iosDragHostView, let oldInteraction = iosDragInteraction {
+                oldHost.removeInteraction(oldInteraction)
+            }
+            let interaction = UIDragInteraction(delegate: self)
+            interaction.isEnabled = true
+            rootView.addInteraction(interaction)
+            iosDragInteraction = interaction
+            iosDragHostView = rootView
+        }
+    }
+
+    private func purgeEphemeralDragDirs() {
+        let dirs = ephemeralDragDirs
+        ephemeralDragDirs.removeAll()
+        let fm = FileManager.default
+        for dir in dirs {
+            try? fm.removeItem(at: dir)
+        }
+    }
+
+    func dragInteraction(
+        _ interaction: UIDragInteraction,
+        itemsForBeginning session: UIDragSession
+    ) -> [UIDragItem] {
+        guard let view = interaction.view else { return [] }
+        let location = session.location(in: view)
+        guard let region = iosDragRegions.first(where: { $0.rect.contains(location) }) else {
+            return []
+        }
+
+        let ext = (region.name as NSString).pathExtension
+        let utType: UTType = region.isFolder
+            ? .folder
+            : (UTType(filenameExtension: ext) ?? .data)
+        let provider = NSItemProvider()
+        provider.suggestedName = region.name
+        provider.registerFileRepresentation(
+            forTypeIdentifier: utType.identifier,
+            fileOptions: [],
+            visibility: .all
+        ) { [weak self] completion in
+            let progress = Progress(totalUnitCount: 100)
+            guard let self, let channel = self.dropChannel else {
+                completion(nil, false, CocoaError(.userCancelled))
+                return progress
+            }
+
+            let tempDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("tamalock_drag_\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(
+                at: tempDir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            let safeName = BundlePaths.sanitizeExportFilename(region.name)
+            let destURL = tempDir.appendingPathComponent(safeName, isDirectory: region.isFolder)
+
+            DispatchQueue.main.async {
+                self.ephemeralDragDirs.append(tempDir)
+                channel.invokeMethod(
+                    "beginExternalDragSession",
+                    arguments: [
+                        "boxId": region.boxId,
+                        "itemIds": [region.itemId],
+                    ]
+                ) { rawDragId in
+                    guard let dragId = rawDragId as? String, !dragId.isEmpty else {
+                        try? FileManager.default.removeItem(at: tempDir)
+                        completion(nil, false, CocoaError(.userCancelled))
+                        return
+                    }
+                    channel.invokeMethod(
+                        "fulfillExternalDragItem",
+                        arguments: [
+                            "dragId": dragId,
+                            "itemId": region.itemId,
+                            "destinationPath": destURL.path,
+                        ]
+                    ) { response in
+                        channel.invokeMethod(
+                            "cancelExternalDragSession",
+                            arguments: ["dragId": dragId]
+                        )
+                        if let ok = response as? Bool, ok {
+                            progress.completedUnitCount = 100
+                            completion(destURL, false, nil)
+                        } else {
+                            try? FileManager.default.removeItem(at: tempDir)
+                            completion(nil, false, CocoaError(.userCancelled))
+                        }
+                    }
+                }
+            }
+            return progress
+        }
+
+        let dragItem = UIDragItem(itemProvider: provider)
+        dragItem.localObject = [
+            "boxId": region.boxId,
+            "itemId": region.itemId,
+            "name": region.name,
+        ]
+        return [dragItem]
+    }
+
+    func dragInteraction(
+        _ interaction: UIDragInteraction,
+        session: UIDragSession,
+        didEndWith operation: UIDropOperation
+    ) {
+        if operation == .cancel {
+            purgeEphemeralDragDirs()
+        }
     }
 }

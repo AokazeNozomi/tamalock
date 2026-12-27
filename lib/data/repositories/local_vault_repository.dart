@@ -1047,8 +1047,113 @@ class LocalVaultRepository extends VaultRepository {
   }
 
   @override
+  Future<void> decryptItemToFile({
+    required String boxId,
+    required String itemId,
+    required File destFile,
+  }) => _requireStore.decryptItemToFile(
+    boxId: boxId,
+    itemId: itemId,
+    destFile: destFile,
+  );
+
+  @override
   Future<Uint8List?> loadThumbnail(String boxId, String itemId) =>
       _requireStore.readThumbnail(boxId: boxId, itemId: itemId);
+
+  @override
+  Future<Uint8List?> loadTrickplay(String boxId, String itemId) =>
+      _requireStore.readTrickplay(boxId: boxId, itemId: itemId);
+
+  @override
+  Future<void> saveTrickplay({
+    required String boxId,
+    required String itemId,
+    required Uint8List trickplayBytes,
+  }) async {
+    await _requireStore.writeTrickplay(
+      boxId: boxId,
+      itemId: itemId,
+      trickplayBytes: trickplayBytes,
+    );
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+  }
+
+  @override
+  Future<List<VaultSearchHit>> searchBox({
+    required String boxId,
+    required String query,
+  }) async {
+    final store = _store;
+    if (store == null || !store.isUnlocked(boxId)) return const [];
+    final session = store.requireUnlocked(boxId);
+    final index = session.index;
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+    final lowered = trimmed.toLowerCase();
+    final matched = index.search(trimmed);
+
+    List<String> resolveFolderPath(String? parentFolderId) {
+      final path = <String>[];
+      final visited = <String>{};
+      var cursor = parentFolderId;
+      while (cursor != null && visited.add(cursor)) {
+        final folder = index.folderById(cursor);
+        if (folder == null) break;
+        path.add(folder.name);
+        cursor = folder.parentFolderId;
+      }
+      return path.reversed.toList(growable: false);
+    }
+
+    final matchedCollectionIds = index.allCollections
+        .where((c) => c.name.toLowerCase().contains(lowered))
+        .map((c) => c.id)
+        .toSet();
+
+    final hits = <VaultSearchHit>[];
+    for (final folder in matched.folders) {
+      hits.add(
+        VaultSearchHit(
+          item: VaultItem(
+            id: folder.id,
+            parentFolderId: folder.parentFolderId,
+            kind: VaultItemKind.folder,
+            name: folder.name,
+            mimeType: 'inode/directory',
+            sizeBytes: 0,
+            createdAt: DateTime.fromMillisecondsSinceEpoch(
+              folder.createdAtMs,
+              isUtc: true,
+            ),
+            hasThumbnail: false,
+          ),
+          folderPathNames: resolveFolderPath(folder.parentFolderId),
+          matchReason: VaultSearchMatchReason.folderName,
+        ),
+      );
+    }
+    for (final rec in matched.items) {
+      final reason = rec.name.toLowerCase().contains(lowered)
+          ? VaultSearchMatchReason.itemName
+          : (matchedCollectionIds.isNotEmpty &&
+                    index
+                        .collectionIdsForItem(rec.id)
+                        .intersection(matchedCollectionIds)
+                        .isNotEmpty
+                ? VaultSearchMatchReason.collection
+                : VaultSearchMatchReason.bookmark);
+      hits.add(
+        VaultSearchHit(
+          item: _itemFromRecord(rec, index),
+          folderPathNames: resolveFolderPath(rec.parentFolderId),
+          matchReason: reason,
+        ),
+      );
+    }
+    return hits;
+  }
 
   @override
   List<VaultCollection> collectionsForBox(String boxId) {
@@ -1088,6 +1193,30 @@ class LocalVaultRepository extends VaultRepository {
     _bumpMetadataRevision(boxId);
     notifyListeners();
     return VaultCollection(id: rec.id, name: rec.name);
+  }
+
+  @override
+  Future<VaultCollection> renameCollection({
+    required String boxId,
+    required String collectionId,
+    required String name,
+  }) async {
+    final rec = await _requireStore.upsertCollection(
+      boxId: boxId,
+      collectionId: collectionId,
+      name: name.trim(),
+    );
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+    final counts = _requireStore
+        .requireUnlocked(boxId)
+        .index
+        .collectionItemCounts();
+    return VaultCollection(
+      id: rec.id,
+      name: rec.name,
+      itemCount: counts[rec.id] ?? 0,
+    );
   }
 
   @override
@@ -1656,6 +1785,37 @@ class LocalVaultRepository extends VaultRepository {
   }
 
   @override
+  Future<VaultSubtitleTrack?> attachSubtitleBytes({
+    required String boxId,
+    required String itemId,
+    required Uint8List subtitleBytes,
+    required String label,
+    required String languageCode,
+    required String format,
+    String source = 'imported',
+  }) async {
+    final sub = await _requireStore.attachSubtitle(
+      boxId: boxId,
+      itemId: itemId,
+      subtitleBytes: subtitleBytes,
+      label: label,
+      languageCode: languageCode,
+      format: format,
+      source: source,
+    );
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+    return VaultSubtitleTrack(
+      subId: sub.subId,
+      itemId: sub.itemId,
+      label: sub.label,
+      languageCode: sub.languageCode,
+      format: sub.format,
+      source: sub.source,
+    );
+  }
+
+  @override
   Future<ComicSessionManifest> openComicSession({
     required String boxId,
     required String itemId,
@@ -1918,6 +2078,49 @@ class LocalVaultRepository extends VaultRepository {
     return _itemFromRecord(rec, session.index);
   }
 
+  @override
+  MediaPlaybackProgress? mediaProgressForItem(String boxId, String itemId) {
+    final store = _store;
+    if (store == null || !store.isUnlocked(boxId)) return null;
+    final rec = store.requireUnlocked(boxId).index.mediaProgress(itemId);
+    if (rec == null) return null;
+    return MediaPlaybackProgress(
+      positionMilliseconds: rec.positionMilliseconds,
+      durationMilliseconds: rec.durationMilliseconds,
+      playbackRate: rec.playbackRate,
+      audioTrackId: rec.audioTrackId,
+      primarySubtitleId: rec.primarySubtitleId,
+      secondarySubtitleId: rec.secondarySubtitleId,
+      lastOpenedAtMilliseconds: rec.lastOpenedAtMilliseconds,
+    );
+  }
+
+  @override
+  Future<void> updateMediaProgress({
+    required String boxId,
+    required String itemId,
+    required int positionMilliseconds,
+    required int durationMilliseconds,
+    double playbackRate = 1.0,
+    String? audioTrackId,
+    String? primarySubtitleId,
+    String? secondarySubtitleId,
+    int? lastOpenedAtMilliseconds,
+  }) async {
+    await _requireStore.upsertMediaProgress(
+      boxId: boxId,
+      itemId: itemId,
+      positionMilliseconds: positionMilliseconds,
+      durationMilliseconds: durationMilliseconds,
+      playbackRate: playbackRate,
+      audioTrackId: audioTrackId,
+      primarySubtitleId: primarySubtitleId,
+      secondarySubtitleId: secondarySubtitleId,
+      lastOpenedAtMilliseconds: lastOpenedAtMilliseconds,
+    );
+    _bumpMetadataRevision(boxId);
+  }
+
   BoxSummary _summaryFromManifest(
     VaultManifestV2 manifest, {
     required UnlockedBoxSession? session,
@@ -1953,6 +2156,7 @@ class LocalVaultRepository extends VaultRepository {
 
   VaultItem _itemFromRecord(VaultItemRecord rec, VaultIndexInMemory index) {
     final prog = index.readingProgress(rec.id);
+    final mediaProg = index.mediaProgress(rec.id);
     return VaultItem(
       id: rec.id,
       parentFolderId: rec.parentFolderId,
@@ -1965,6 +2169,7 @@ class LocalVaultRepository extends VaultRepository {
       height: rec.height,
       durationSeconds: rec.durationSeconds,
       hasThumbnail: rec.hasThumbnail,
+      hasTrickplay: rec.hasTrickplay,
       exif: rec.exif,
       comicProgress: prog == null
           ? null
@@ -1975,6 +2180,18 @@ class LocalVaultRepository extends VaultRepository {
               layoutMode: prog.layoutMode,
               offsetFirstPage: prog.offsetFirstPage,
             ),
+      mediaProgress: mediaProg == null
+          ? null
+          : MediaPlaybackProgress(
+              positionMilliseconds: mediaProg.positionMilliseconds,
+              durationMilliseconds: mediaProg.durationMilliseconds,
+              playbackRate: mediaProg.playbackRate,
+              audioTrackId: mediaProg.audioTrackId,
+              primarySubtitleId: mediaProg.primarySubtitleId,
+              secondarySubtitleId: mediaProg.secondarySubtitleId,
+              lastOpenedAtMilliseconds: mediaProg.lastOpenedAtMilliseconds,
+            ),
+      lastOpenedAtMilliseconds: index.lastOpenedAtMilliseconds(rec.id),
     );
   }
 

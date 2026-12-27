@@ -92,6 +92,31 @@ final class ReadingProgressRecord {
   final int updatedAtMs;
 }
 
+/// Audio/video playback resume progress materialized strictly in RAM.
+final class MediaProgressRecord {
+  const MediaProgressRecord({
+    required this.itemId,
+    required this.positionMilliseconds,
+    required this.durationMilliseconds,
+    required this.playbackRate,
+    this.audioTrackId,
+    this.primarySubtitleId,
+    this.secondarySubtitleId,
+    required this.lastOpenedAtMilliseconds,
+    required this.updatedAtMs,
+  });
+
+  final String itemId;
+  final int positionMilliseconds;
+  final int durationMilliseconds;
+  final double playbackRate;
+  final String? audioTrackId;
+  final String? primarySubtitleId;
+  final String? secondarySubtitleId;
+  final int lastOpenedAtMilliseconds;
+  final int updatedAtMs;
+}
+
 /// Manga/comic page bookmark materialized strictly in RAM.
 final class PageBookmarkRecord {
   const PageBookmarkRecord({
@@ -268,6 +293,7 @@ final class VaultIndexInMemory {
   final LwwTable<String, VaultCollectionRecord> _collections = LwwTable();
   final LwwTable<String, Set<String>> _itemCollections = LwwTable();
   final LwwTable<String, ReadingProgressRecord> _readingProgress = LwwTable();
+  final LwwTable<String, MediaProgressRecord> _mediaProgress = LwwTable();
   final LwwTable<String, PageBookmarkRecord> _pageBookmarks = LwwTable();
   final LwwTable<String, bool> _wideSpreads = LwwTable();
   final LwwTable<String, ClipBookmarkRecord> _clipBookmarks = LwwTable();
@@ -418,6 +444,25 @@ final class VaultIndexInMemory {
           ts,
           List.unmodifiable(op.orderedIds),
         );
+      case UpsertMediaProgressOp():
+        _mediaProgress.putIfNewer(
+          op.targetId,
+          ts,
+          MediaProgressRecord(
+            itemId: op.targetId,
+            positionMilliseconds: op.positionMilliseconds,
+            durationMilliseconds: op.durationMilliseconds,
+            playbackRate: op.playbackRate,
+            audioTrackId: op.audioTrackId,
+            primarySubtitleId: op.primarySubtitleId,
+            secondarySubtitleId: op.secondarySubtitleId,
+            lastOpenedAtMilliseconds: op.lastOpenedAtMilliseconds,
+            updatedAtMs: ts.wallMs,
+          ),
+        );
+      case UnknownMetaOp():
+        // Forward-compatible: ignore unknown future op kinds in index materialization.
+        break;
     }
   }
 
@@ -480,6 +525,17 @@ final class VaultIndexInMemory {
 
   ReadingProgressRecord? readingProgress(String itemId) =>
       _readingProgress.get(itemId);
+
+  MediaProgressRecord? mediaProgress(String itemId) =>
+      _mediaProgress.get(itemId);
+
+  int? lastOpenedAtMilliseconds(String itemId) {
+    final reading = _readingProgress.get(itemId)?.updatedAtMs;
+    final media = _mediaProgress.get(itemId)?.lastOpenedAtMilliseconds;
+    if (reading == null) return media;
+    if (media == null) return reading;
+    return media > reading ? media : reading;
+  }
 
   List<PageBookmarkRecord> pageBookmarksForItem(String itemId) =>
       _pageBookmarks.activeValues.where((b) => b.itemId == itemId).toList()
@@ -589,6 +645,7 @@ final class VaultIndexInMemory {
     _collections.clear();
     _itemCollections.clear();
     _readingProgress.clear();
+    _mediaProgress.clear();
     _pageBookmarks.clear();
     _wideSpreads.clear();
     _clipBookmarks.clear();

@@ -938,6 +938,9 @@ public final class VaultManager: @unchecked Sendable {
                 if let thumb = try? paths.thumbURL(boxDir: session.boxDir, itemId: id) {
                     try? fileManager.removeItem(at: thumb)
                 }
+                if let trickplay = try? paths.trickplayURL(boxDir: session.boxDir, itemId: id) {
+                    try? fileManager.removeItem(at: trickplay)
+                }
             }
         }
     }

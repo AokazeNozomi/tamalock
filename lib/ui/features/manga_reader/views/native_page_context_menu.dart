@@ -1,6 +1,6 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,6 +15,17 @@ class _NativePageContextMenuRegistry {
   static final Map<int, _RegisteredPageRegion> _regions = {};
   static bool _syncScheduled = false;
   static bool _handlerBound = false;
+  static bool _suspended = false;
+
+  static void setSuspended(bool suspended) {
+    if (_suspended == suspended) return;
+    _suspended = suspended;
+    if (suspended) {
+      _bridge.setPageContextMenus(const []);
+    } else {
+      _scheduleSync();
+    }
+  }
 
   static void register(int pageIndex, _RegisteredPageRegion region) {
     _regions[pageIndex] = region;
@@ -34,6 +45,7 @@ class _NativePageContextMenuRegistry {
     if (_handlerBound) return;
     _handlerBound = true;
     _bridge.setPageContextMenuHandler((pageIndex, actionIndex) {
+      if (_suspended) return;
       final region = _regions[pageIndex];
       if (region == null) return;
       if (actionIndex >= 0 && actionIndex < region.actions.length) {
@@ -47,6 +59,10 @@ class _NativePageContextMenuRegistry {
     _syncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncScheduled = false;
+      if (_suspended) {
+        _bridge.setPageContextMenus(const []);
+        return;
+      }
       final payload = <Map<String, dynamic>>[];
       for (final entry in _regions.entries) {
         final r = entry.value.resolveRect();
@@ -95,6 +111,12 @@ class _RegisteredPageRegion {
   final Object token;
   final List<PageContextAction> actions;
   final Rect? Function() resolveRect;
+}
+
+/// Suspends or resumes iOS native `UIContextMenuInteraction` page regions
+/// (e.g., while VisionKit overlays or zoom/drag interactions are active).
+void setNativeMangaPageContextMenuSuspended(bool suspended) {
+  _NativePageContextMenuRegistry.setSuspended(suspended);
 }
 
 /// Bridges `manga_reader_kit`'s [PageContextMenuBuilder] to:

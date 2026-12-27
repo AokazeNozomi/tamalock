@@ -2,7 +2,7 @@
 
 ## 1. Repository & Package Layout
 
-Tamalock uses a single Dart vault core paired with minimal native platform bridges and standalone reusable UI/FFI packages:
+Tamalock uses a single Dart vault core paired with minimal native platform bridges, a local native FFI package (`packages/tamalock_native_ffi/`), and four standalone UI kits (`liquid_glass_suite`, `adaptive_fold_kit`, `liquid_glass_media`, `manga_reader_kit`) consumed as pinned git dependencies from [`AokazeNozomi/liquid_glass_suite`](https://github.com/AokazeNozomi/liquid_glass_suite):
 
 ```text
 tamalock/
@@ -15,9 +15,6 @@ tamalock/
 │   ├── theme/                    # Monochrome Liquid Glass Light + Dark ThemeData
 │   └── ui/                       # Adaptive Flutter shell, workspace, readers, media players & settings
 ├── packages/
-│   ├── adaptive_fold_kit/        # Domain-neutral fold/hinge layout engine, AdaptiveGlassColors & GlassIcon
-│   ├── liquid_glass_media/       # Liquid Glass audio/video docks, scrubbers, lyrics, captions & clip decks
-│   ├── manga_reader_kit/         # Adaptive spread engine, book-leaf scrubbers & tabletop reader deck
 │   └── tamalock_native_ffi/      # Native C11 Argon2id, in-memory libarchive (CBR/CB7) & libheif bindings
 ├── ios/
 │   ├── Packages/TamalockCore/    # Minimal Swift mirror (crypto + .tamalock I/O + TamalockGlassUI) for extensions

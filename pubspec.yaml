@@ -22,11 +22,7 @@ environment:
   sdk: ^3.14.3
 
 workspace:
-  - packages/liquid_glass_kit
-  - packages/adaptive_fold_kit
-  - packages/liquid_glass_media
   - packages/tamalock_native_ffi
-  - packages/manga_reader_kit
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -47,18 +43,33 @@ dependencies:
   tamalock_native_ffi:
     path: packages/tamalock_native_ffi
   pdfrx_engine: ^0.10.9
-  liquid_glass_kit:
-    path: packages/liquid_glass_kit
+  liquid_glass_suite:
+    git:
+      url: https://github.com/AokazeNozomi/liquid_glass_suite.git
+      path: packages/liquid_glass_suite
+      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960 # main (PR #4 + PR #5)
   liquid_glass_renderer: ^1.0.0-dev.3
   adaptive_fold_kit:
-    path: packages/adaptive_fold_kit
+    git:
+      url: https://github.com/AokazeNozomi/liquid_glass_suite.git
+      path: packages/adaptive_fold_kit
+      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960 # main (PR #4 + PR #5)
   liquid_glass_media:
-    path: packages/liquid_glass_media
+    git:
+      url: https://github.com/AokazeNozomi/liquid_glass_suite.git
+      path: packages/liquid_glass_media
+      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960 # main (PR #4 + PR #5)
   manga_reader_kit:
-    path: packages/manga_reader_kit
+    git:
+      url: https://github.com/AokazeNozomi/liquid_glass_suite.git
+      path: packages/manga_reader_kit
+      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960 # main (PR #4 + PR #5)
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
   media_kit_libs_video: ^1.0.7
+  flutter_widget_from_html_core: ^0.18.0
+  markdown: ^7.4.0
+  flutter_svg: ^2.6.0
 dev_dependencies:
   flutter_test:
     sdk: flutter

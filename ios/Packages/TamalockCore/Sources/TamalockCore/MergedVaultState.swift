@@ -135,7 +135,7 @@ public struct MergedVaultState: Sendable {
             }
         case .upsertCollection, .deleteCollection, .setItemCollections,
              .upsertPageBookmark, .setWideSpreadOverride, .attachSubtitleTrack,
-             .setManualOrder:
+             .setManualOrder, .upsertMediaProgress, .unknown:
             break
         }
     }

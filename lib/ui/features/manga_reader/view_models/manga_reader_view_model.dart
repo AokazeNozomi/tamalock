@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../data/repositories/preferences_repository.dart';
 import '../../../../data/repositories/vault_repository.dart';
 import '../../../../domain/models/vault_models.dart';
+import '../../../../reader/encrypted_cbz_reader.dart';
 import '../views/synthetic_manga_page_card.dart';
 
 @immutable
@@ -82,7 +83,24 @@ class VaultComicPageSource extends ComicPageSource {
 
   static const int _maxCachedPages = 14;
   final LinkedHashMap<int, Future<Uint8List?>> _cache = LinkedHashMap();
+  @override
+  final ValueNotifier<Map<int, Size>> pageDimensionsListenable =
+      ValueNotifier<Map<int, Size>>(const {});
+  final Map<int, Size> _discoveredDimensions = {};
   bool _closed = false;
+
+  void _recordSniffedDimensions(int pageIndex, Uint8List bytes) {
+    if (_closed || _discoveredDimensions.containsKey(pageIndex)) return;
+    final dims = EncryptedCbzReader.sniffDimensions(bytes);
+    if (dims == null) return;
+    _discoveredDimensions[pageIndex] = Size(
+      dims.width.toDouble(),
+      dims.height.toDouble(),
+    );
+    pageDimensionsListenable.value = Map<int, Size>.unmodifiable(
+      _discoveredDimensions,
+    );
+  }
 
   @override
   Future<Uint8List?> loadPageBytes(int pageIndex) {
@@ -95,7 +113,11 @@ class VaultComicPageSource extends ComicPageSource {
 
     final future = vaultRepository
         .readComicPage(sessionId: sessionId, pageIndex: pageIndex)
-        .then<Uint8List?>((bytes) => (_closed || bytes.isEmpty) ? null : bytes)
+        .then<Uint8List?>((bytes) {
+          if (_closed || bytes.isEmpty) return null;
+          _recordSniffedDimensions(pageIndex, bytes);
+          return bytes;
+        })
         .catchError((Object e, StackTrace st) {
           _cache.remove(pageIndex);
           return Future<Uint8List?>.error(e, st);
@@ -116,7 +138,11 @@ class VaultComicPageSource extends ComicPageSource {
       if (target >= 0 && target < pages.length && !_cache.containsKey(target)) {
         final f = vaultRepository
             .readComicPage(sessionId: sessionId, pageIndex: target)
-            .then<Uint8List?>((b) => (_closed || b.isEmpty) ? null : b)
+            .then<Uint8List?>((b) {
+              if (_closed || b.isEmpty) return null;
+              _recordSniffedDimensions(target, b);
+              return b;
+            })
             .catchError((Object _) {
               _cache.remove(target);
               return null;
@@ -162,6 +188,8 @@ class VaultComicPageSource extends ComicPageSource {
   void clearCache() {
     _closed = true;
     _cache.clear();
+    _discoveredDimensions.clear();
+    pageDimensionsListenable.dispose();
   }
 }
 

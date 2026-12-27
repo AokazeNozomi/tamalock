@@ -816,4 +816,102 @@ final class TamalockCoreTests: XCTestCase {
         let items = try vault.listAllItems(boxId: box.id)
         XCTAssertEqual(items.count, 1)
     }
+
+    // MARK: - 5. Trickplay Key Separation, Unknown CRDT Op Preservation & .tpt Cleanup
+
+    func testTrickplayKeyDomainSeparationAndDeleteCleanup() throws {
+        let master = SymmetricKey(data: Data(1...32))
+        let keyA = CryptoPrimitives.deriveTrickplayKey(masterKey: master, itemUuid: "item-aaa")
+        let keyB = CryptoPrimitives.deriveTrickplayKey(masterKey: master, itemUuid: "item-bbb")
+        let keyAUpper = CryptoPrimitives.deriveTrickplayKey(masterKey: master, itemUuid: "ITEM-AAA")
+        let thumbA = CryptoPrimitives.deriveThumbKey(masterKey: master, itemUuid: "item-aaa")
+
+        XCTAssertEqual(
+            keyA.withUnsafeBytes { Data($0) },
+            keyAUpper.withUnsafeBytes { Data($0) }
+        )
+        XCTAssertNotEqual(
+            keyA.withUnsafeBytes { Data($0) },
+            keyB.withUnsafeBytes { Data($0) }
+        )
+        XCTAssertNotEqual(
+            keyA.withUnsafeBytes { Data($0) },
+            thumbA.withUnsafeBytes { Data($0) }
+        )
+
+        let localRoot = tempRoot.appendingPathComponent("tpt_vault", isDirectory: true)
+        let vault = try VaultManager(
+            localRoot: localRoot,
+            icloudRootProvider: { nil },
+            biometricStore: InMemoryBiometricKeyStore(),
+            argon2Params: .testing,
+            deviceId: "tpt-test"
+        )
+        let box = try vault.createBox(
+            name: "TPT Box",
+            unlockPolicy: .passwordOnly,
+            password: "pw"
+        )
+        let src = tempRoot.appendingPathComponent("sample.mp4")
+        try Data("video-bytes".utf8).write(to: src)
+        let item = try vault.importFile(
+            into: box.id,
+            sourceURL: src,
+            originalName: "sample.mp4",
+            kind: .video,
+            mimeType: "video/mp4",
+            parentFolderId: nil
+        )
+        let paths = BundlePaths(localBoxesRoot: localRoot, icloudBoxesRootProvider: { nil })
+        let (boxDir, _) = try paths.locateBundle(boxId: box.id)
+        let tptURL = try paths.trickplayURL(boxDir: boxDir, itemId: item.id)
+        try FileManager.default.createDirectory(
+            at: tptURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data("encrypted-tpt".utf8).write(to: tptURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tptURL.path))
+
+        try vault.deleteItem(boxId: box.id, itemId: item.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tptURL.path))
+    }
+
+    func testMetadataLogPreservesUnknownAndUpsertMediaProgressOps() throws {
+        let rawJSON = """
+        {
+          "version": 1,
+          "deviceId": "dev-a",
+          "ops": [
+            {
+              "opId": "prog-1",
+              "ts": { "wallMs": 1000, "counter": 0, "deviceId": "dev-a" },
+              "kind": "upsert_media_progress",
+              "targetId": "vid-1",
+              "payload": {
+                "positionMilliseconds": 12500,
+                "durationMilliseconds": 60000,
+                "playbackRate": 1.25,
+                "lastOpenedAtMilliseconds": 1000
+              }
+            },
+            {
+              "opId": "future-1",
+              "ts": { "wallMs": 2000, "counter": 1, "deviceId": "dev-a" },
+              "kind": "future_sync_marker_v9",
+              "targetId": "vid-1",
+              "payload": { "tag": "alpha", "count": 7 }
+            }
+          ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(EncryptedMetadataLog.self, from: Data(rawJSON.utf8))
+        XCTAssertEqual(decoded.ops.count, 2)
+        let reencoded = try JSONEncoder().encode(decoded)
+        let roundTripped = try JSONDecoder().decode(EncryptedMetadataLog.self, from: reencoded)
+        XCTAssertEqual(roundTripped.ops.count, 2)
+
+        let compactKeys = Set(roundTripped.ops.map(\.compactionKey))
+        XCTAssertTrue(compactKeys.contains("media_progress:vid-1"))
+        XCTAssertTrue(compactKeys.contains("unknown:future_sync_marker_v9:vid-1:future-1"))
+    }
 }

@@ -2,25 +2,29 @@ import 'dart:async';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
 import '../../../../data/repositories/vault_repository.dart';
-import '../../../../data/services/apple_platform_bridge.dart';
 import '../../../../data/services/desktop_drop_service.dart';
+import '../../../../data/services/vault_external_drag_exporter.dart';
 import '../../../../domain/models/vault_models.dart';
 import '../../../../domain/use_cases/batch_import_use_case.dart';
+import '../../../../domain/use_cases/cross_box_transfer_use_case.dart';
 import '../../../../domain/use_cases/move_and_organize_items_use_case.dart';
 import '../../../../theme/app_theme.dart';
 import '../view_models/box_browser_view_model.dart';
+import 'browser_drag_targets.dart';
 import 'browser_item_cards.dart';
 import 'browser_selection_dock.dart';
 import 'browser_top_bar.dart';
 
 /// Lean MVVM view for browsing an unlocked box's Minimalist Masonry wall,
-/// nested folders, CRDT collections, batch multi-select dock, and non-blocking
-/// background import pill (`GlassFloatingProgressPill`).
+/// nested folders, CRDT collections, batch multi-select dock, drag-and-drop
+/// organization/export, and non-blocking background progress pill.
 class BoxBrowserView extends StatefulWidget {
   const BoxBrowserView({
     super.key,
@@ -37,6 +41,8 @@ class BoxBrowserView extends StatefulWidget {
     this.leadingChromeClearance = 0.0,
     this.bottomChromeClearance = 0.0,
     this.desktopDropService,
+    this.externalDragExporter,
+    this.crossBoxTransferUseCase,
     this.searchTrigger,
   });
 
@@ -53,6 +59,8 @@ class BoxBrowserView extends StatefulWidget {
   final double leadingChromeClearance;
   final double bottomChromeClearance;
   final DesktopDropService? desktopDropService;
+  final VaultExternalDragExporter? externalDragExporter;
+  final CrossBoxTransferUseCase? crossBoxTransferUseCase;
   final ValueListenable<int>? searchTrigger;
 
   @override
@@ -62,8 +70,12 @@ class BoxBrowserView extends StatefulWidget {
 class _BoxBrowserViewState extends State<BoxBrowserView> {
   late BoxBrowserViewModel _vm;
   final ScrollController _scrollController = ScrollController();
-  StreamSubscription<List<StagedImportFile>>? _dropSub;
+  final FolderDropRegionRegistry _folderDropRegions =
+      FolderDropRegionRegistry();
+  final Map<String, GlobalKey> _mediaDragKeys = {};
+  StreamSubscription<DesktopFileDropEvent>? _dropSub;
   int? _columnOverride;
+  String? _hoveredExternalFolderId;
 
   @override
   void initState() {
@@ -75,11 +87,38 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
 
   void _bindDropService() {
     _dropSub?.cancel();
-    _dropSub = widget.desktopDropService?.droppedFiles.listen((files) {
-      if (mounted && files.isNotEmpty) {
-        _vm.importStagedFiles(files);
+    widget.desktopDropService?.dragPosition.removeListener(
+      _onExternalDragPositionChanged,
+    );
+    widget.desktopDropService?.dragPosition.addListener(
+      _onExternalDragPositionChanged,
+    );
+    _dropSub = widget.desktopDropService?.droppedEvents.listen((event) {
+      if (!mounted || event.files.isEmpty) return;
+      final targetFolderId = event.position != null
+          ? _folderDropRegions.hitTest(event.position!)
+          : null;
+      if (targetFolderId != null) {
+        _vm.importStagedFilesToFolder(
+          event.files,
+          parentFolderId: targetFolderId,
+        );
+      } else {
+        _vm.importStagedFiles(event.files);
+      }
+      if (_hoveredExternalFolderId != null) {
+        setState(() => _hoveredExternalFolderId = null);
       }
     });
+  }
+
+  void _onExternalDragPositionChanged() {
+    if (!mounted) return;
+    final pos = widget.desktopDropService?.dragPosition.value;
+    final next = pos != null ? _folderDropRegions.hitTest(pos) : null;
+    if (next != _hoveredExternalFolderId) {
+      setState(() => _hoveredExternalFolderId = next);
+    }
   }
 
   void _onExternalSearchTrigger() {
@@ -98,11 +137,16 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   void didUpdateWidget(covariant BoxBrowserView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.boxId != widget.boxId) {
+      _folderDropRegions.clear();
+      _hoveredExternalFolderId = null;
       _vm.dispose();
       _vm = _createViewModel();
       if (_scrollController.hasClients) _scrollController.jumpTo(0);
     }
     if (oldWidget.desktopDropService != widget.desktopDropService) {
+      oldWidget.desktopDropService?.dragPosition.removeListener(
+        _onExternalDragPositionChanged,
+      );
       _bindDropService();
     }
     if (oldWidget.searchTrigger != widget.searchTrigger) {
@@ -113,11 +157,93 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
 
   @override
   void dispose() {
+    widget.desktopDropService?.dragPosition.removeListener(
+      _onExternalDragPositionChanged,
+    );
     _dropSub?.cancel();
     widget.searchTrigger?.removeListener(_onExternalSearchTrigger);
+    _folderDropRegions.clear();
+    _mediaDragKeys.clear();
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      unawaited(widget.desktopDropService?.setIosDragRegions(const []));
+    }
     _scrollController.dispose();
     _vm.dispose();
     super.dispose();
+  }
+
+  Future<void> _showItemInfoPopover(VaultItem item) async {
+    await GlassDialog.show<void>(
+      context: context,
+      title: item.name,
+      content: Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _InfoLine(label: 'Type', value: item.kind.name.toUpperCase()),
+            if (!item.isFolder)
+              _InfoLine(label: 'Size', value: item.formattedSize),
+            if (item.width != null && item.height != null)
+              _InfoLine(
+                label: 'Dimensions',
+                value: '${item.width} × ${item.height}',
+              ),
+            if (item.formattedDuration != null)
+              _InfoLine(label: 'Duration', value: item.formattedDuration!),
+            if (item.extension.isNotEmpty)
+              _InfoLine(label: 'Format', value: item.extension),
+          ],
+        ),
+      ),
+      actions: [
+        GlassDialogAction(
+          label: 'Done',
+          isPrimary: true,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _promptRenameItem(VaultItem item) async {
+    final nextName = await showGlassTextPromptDialog(
+      context: context,
+      title: 'Rename',
+      placeholder: item.name,
+      initialValue: item.name,
+      confirmLabel: 'Rename',
+    );
+    if (nextName != null && nextName.trim().isNotEmpty) {
+      await _vm.renameItem(item.id, nextName);
+    }
+  }
+
+  Future<void> _promptRenameCollection(VaultCollection collection) async {
+    final nextName = await showGlassTextPromptDialog(
+      context: context,
+      title: 'Rename Collection',
+      placeholder: collection.name,
+      initialValue: collection.name,
+      confirmLabel: 'Rename',
+    );
+    if (nextName != null && nextName.trim().isNotEmpty) {
+      await _vm.renameCollection(collection.id, nextName);
+    }
+  }
+
+  Future<void> _confirmDeleteCollection(VaultCollection collection) async {
+    final ok = await showGlassAlertConfirmation(
+      context: context,
+      title: 'Delete "${collection.name}"?',
+      message: 'Items remain in the box.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    );
+    if (ok == true) {
+      await _vm.deleteCollection(collection.id);
+    }
   }
 
   Future<void> _showItemContextMenu(
@@ -152,6 +278,16 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
           icon: GlassIcon.checkmark(size: 15),
           onPressed: () => _vm.toggleSelection(item.id),
         ),
+        GlassConfirmationDialogAction(
+          label: 'Rename…',
+          icon: GlassIcon.gear(size: 15),
+          onPressed: () => _promptRenameItem(item),
+        ),
+        GlassConfirmationDialogAction(
+          label: 'Info',
+          icon: GlassIcon.document(size: 15),
+          onPressed: () => _showItemInfoPopover(item),
+        ),
         if (_vm.state.sortMode == BrowserSortMode.manual)
           GlassConfirmationDialogAction(
             label: 'Move to Front',
@@ -169,7 +305,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
           icon: GlassIcon.trash(size: 16, color: AppTheme.destructive),
           isDestructive: true,
           onPressed: () async {
-            final ok = await showGlassConfirmDialog(
+            final ok = await showGlassAlertConfirmation(
               context: context,
               title: 'Delete "${item.name}"?',
               message: item.isFolder
@@ -216,10 +352,107 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     }
   }
 
+  Future<void> _handleDropPayloadToFolder(
+    VaultDragPayload payload,
+    String? targetFolderId,
+  ) async {
+    if (payload.boxId == widget.boxId) {
+      final err = await _vm.moveItemsToFolder(payload.itemIds, targetFolderId);
+      if (err != null && mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(err)));
+      }
+      return;
+    }
+    final transfer = widget.crossBoxTransferUseCase;
+    if (transfer == null) return;
+    await transfer.copyItems(
+      sourceBoxId: payload.boxId,
+      destinationBoxId: widget.boxId,
+      itemIds: payload.itemIds,
+      destinationFolderId: targetFolderId,
+    );
+    if (mounted) await _vm.load(showSpinner: false);
+  }
+
+  Future<void> _handleExternalDragStart(
+    VaultDragPayload payload,
+    Offset origin,
+  ) async {
+    final exporter = widget.externalDragExporter;
+    final dropService = widget.desktopDropService;
+    if (exporter == null || dropService == null) return;
+    if (!kIsWeb && defaultTargetPlatform != TargetPlatform.macOS) return;
+
+    final dragId = exporter.registerSession(
+      boxId: payload.boxId,
+      itemIds: payload.itemIds,
+    );
+    final itemsMeta = <Map<String, dynamic>>[];
+    final allVisible = _vm.visibleItems;
+    for (final id in payload.itemIds) {
+      final item = allVisible.where((i) => i.id == id).firstOrNull;
+      if (item == null) continue;
+      itemsMeta.add({
+        'id': item.id,
+        'name': item.name,
+        'kind': item.kind.wireValue,
+        'sizeBytes': item.sizeBytes,
+        'mimeType': item.mimeType,
+      });
+    }
+    if (itemsMeta.isEmpty) {
+      exporter.cancelSession(dragId);
+      return;
+    }
+    final previewPng = await _vm.loadThumbnail(payload.itemIds.first);
+    final started = await dropService.startExternalDrag(
+      dragId: dragId,
+      boxId: payload.boxId,
+      items: itemsMeta,
+      origin: origin,
+      previewPng: previewPng,
+    );
+    if (!started) {
+      exporter.cancelSession(dragId);
+    }
+  }
+
+  void _syncIosDragRegions(List<VaultItem> items, Set<String> selectedIds) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    final dropService = widget.desktopDropService;
+    if (dropService == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final regions = <Map<String, dynamic>>[];
+      for (final item in items) {
+        final key = item.isFolder
+            ? _folderDropRegions.keyFor(item.id)
+            : _mediaDragKeys[item.id];
+        final render = key?.currentContext?.findRenderObject();
+        if (render is! RenderBox || !render.hasSize) continue;
+        final origin = render.localToGlobal(Offset.zero);
+        final rect = origin & render.size;
+        regions.add({
+          'itemId': item.id,
+          'boxId': widget.boxId,
+          'name': item.name,
+          'kind': item.kind.wireValue,
+          'x': rect.left,
+          'y': rect.top,
+          'width': rect.width,
+          'height': rect.height,
+        });
+      }
+      unawaited(dropService.setIosDragRegions(regions));
+    });
+  }
+
   Future<void> _confirmDeleteSelected() async {
     final count = _vm.state.selectedIds.length;
     if (count == 0) return;
-    final ok = await showGlassConfirmDialog(
+    final ok = await showGlassAlertConfirmation(
       context: context,
       title: 'Delete $count ${count == 1 ? 'Item' : 'Items'}?',
       message:
@@ -230,20 +463,66 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     if (ok == true) await _vm.deleteSelected();
   }
 
+  void _adjustColumnsBy(int delta, int currentColumns) {
+    final next = (currentColumns + delta).clamp(2, 8);
+    if (next != currentColumns) {
+      setState(() => _columnOverride = next);
+    }
+  }
+
+  void _handleEscapeKey() {
+    final s = _vm.state;
+    if (s.isSelectionMode) {
+      _vm.clearSelection();
+    } else if (s.searchExpanded) {
+      _vm.setSearchExpanded(false);
+    } else if (s.currentFolder != null) {
+      _vm.popFolder();
+    }
+  }
+
+  void _handleOpenFocusedOrFirst(List<VaultItem> items, List<VaultItem> media) {
+    final s = _vm.state;
+    if (s.selectedIds.length != 1) return;
+    final targetId = s.selectedIds.first;
+    final item = items.where((i) => i.id == targetId).firstOrNull;
+    if (item == null) return;
+    if (item.isFolder) {
+      _vm.openFolder(item);
+    } else {
+      widget.onOpenItem(item, media);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
     final mq = MediaQuery.of(context);
     final topSafe = AppTheme.topChromeSafeInset(context);
     final topChromeH = topSafe + 68.0;
     final bottomInset = mq.padding.bottom + widget.bottomChromeClearance;
+    final isApple =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.macOS ||
+            defaultTargetPlatform == TargetPlatform.iOS);
 
     return ListenableBuilder(
       listenable: _vm,
       builder: (context, _) {
         final s = _vm.state;
         final items = _vm.visibleItems;
+        final activeFolderIds = {
+          for (final item in items)
+            if (item.isFolder) item.id,
+        };
+        _folderDropRegions.prune(activeFolderIds);
+        final activeMediaIds = {
+          for (final item in items)
+            if (!item.isFolder) item.id,
+        };
+        _mediaDragKeys.removeWhere((id, _) => !activeMediaIds.contains(id));
+        _syncIosDragRegions(items, s.selectedIds);
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -267,30 +546,237 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
             final enableManualReorder =
                 s.sortMode == BrowserSortMode.manual && !s.isSelectionMode;
             final folderIds = enableManualReorder
-                ? {for (final i in items) if (i.isFolder) i.id}
+                ? activeFolderIds
                 : const <String>{};
             final mediaIds = enableManualReorder
                 ? {for (final i in mediaItems) i.id}
                 : const <String>{};
 
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                if (s.isLoading && items.isEmpty)
-                  FoldSafeCenter(
-                    topClearance: topChromeH,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: colors.labelSecondary,
-                    ),
-                  )
-                else if (items.isEmpty)
-                  FoldSafeCenter(
-                    topClearance: topChromeH,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 28),
-                      child: _EmptyBoxContent(
-                        isFolder: s.currentFolder != null,
+            bool isEditingText() =>
+                s.searchExpanded ||
+                FocusManager.instance.primaryFocus?.context?.widget
+                    is EditableText;
+
+            final keyboardBindings = <ShortcutActivator, VoidCallback>{
+              SingleActivator(
+                LogicalKeyboardKey.keyA,
+                meta: isApple,
+                control: !isApple,
+              ): () {
+                if (!isEditingText()) _vm.selectAll();
+              },
+              SingleActivator(
+                LogicalKeyboardKey.equal,
+                meta: isApple,
+                control: !isApple,
+              ): () => _adjustColumnsBy(-1, effectiveColumns),
+              SingleActivator(
+                LogicalKeyboardKey.minus,
+                meta: isApple,
+                control: !isApple,
+              ): () => _adjustColumnsBy(1, effectiveColumns),
+              SingleActivator(
+                LogicalKeyboardKey.digit0,
+                meta: isApple,
+                control: !isApple,
+              ): () => setState(() => _columnOverride = null),
+              const SingleActivator(LogicalKeyboardKey.escape): _handleEscapeKey,
+              const SingleActivator(LogicalKeyboardKey.enter): () {
+                if (!isEditingText()) {
+                  _handleOpenFocusedOrFirst(items, mediaItems);
+                }
+              },
+              const SingleActivator(LogicalKeyboardKey.space): () {
+                if (!isEditingText()) {
+                  _handleOpenFocusedOrFirst(items, mediaItems);
+                }
+              },
+              const SingleActivator(LogicalKeyboardKey.delete): () {
+                if (!isEditingText()) _confirmDeleteSelected();
+              },
+              const SingleActivator(LogicalKeyboardKey.backspace): () {
+                if (!isEditingText()) _confirmDeleteSelected();
+              },
+            };
+
+            return CallbackShortcuts(
+              bindings: keyboardBindings,
+              child: Focus(
+                autofocus: true,
+                child: Listener(
+                onPointerSignal: (event) {
+                  if (event is PointerScrollEvent) {
+                    final modPressed = isApple
+                        ? HardwareKeyboard.instance.isMetaPressed
+                        : HardwareKeyboard.instance.isControlPressed;
+                    if (modPressed && event.scrollDelta.dy.abs() > 4) {
+                      _adjustColumnsBy(
+                        event.scrollDelta.dy > 0 ? 1 : -1,
+                        effectiveColumns,
+                      );
+                    }
+                  }
+                },
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (s.isLoading && items.isEmpty)
+                      FoldSafeCenter(
+                        topClearance: topChromeH,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: colors.labelSecondary,
+                        ),
+                      )
+                    else if (items.isEmpty)
+                      FoldSafeCenter(
+                        topClearance: topChromeH,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 28),
+                          child: _EmptyBoxContent(
+                            isFolder: s.currentFolder != null,
+                            supportsPhotoLibrary: widget
+                                .vaultRepository
+                                .capabilities
+                                .supportsPhotoLibrary,
+                            supportsCamera: widget
+                                .vaultRepository
+                                .capabilities
+                                .supportsCamera,
+                            onImportPhotos: _vm.importPhotos,
+                            onImportFromCamera: _vm.importFromCamera,
+                            onImportFiles: _vm.importFiles,
+                            onCreateFolder: _promptCreateFolder,
+                          ),
+                        ),
+                      )
+                    else
+                      BackdropGroup(
+                        child: GlassScrollEdgeEffect(
+                          fadeTop: true,
+                          fadeBottom: widget.bottomChromeClearance > 0,
+                          topFadeHeight: topSafe + 72,
+                          child: MinimalistMasonryGrid(
+                            controller: _scrollController,
+                            columns: effectiveColumns,
+                            onColumnsChanged: (next) =>
+                                setState(() => _columnOverride = next),
+                            spacing: spacing,
+                            padding: EdgeInsets.fromLTRB(
+                              14,
+                              topChromeH,
+                              14,
+                              bottomInset + (s.isSelectionMode ? 96 : 120),
+                            ),
+                            itemCount: items.length,
+                            itemAspectRatio: (index) =>
+                                BrowserMasonryTile.aspectRatioFor(items[index]),
+                            itemBuilder: (ctx, index) {
+                              final item = items[index];
+                              final isSelected = s.selectedIds.contains(item.id);
+                              final folderCount = item.isFolder
+                                  ? _recursiveFolderItemCount(
+                                      s.folderTree,
+                                      item.id,
+                                    )
+                                  : 0;
+                              final previewIds = item.isFolder
+                                  ? _recursiveFolderPreviewIds(
+                                      s.folderTree,
+                                      item.id,
+                                    )
+                                  : const <String>[];
+                              final pathParts = _vm.searchFolderPathFor(item.id);
+                              final dragIds = isSelected && s.selectedIds.isNotEmpty
+                                  ? s.selectedIds.toList(growable: false)
+                                  : <String>[item.id];
+                              final includesFolders = dragIds.any(
+                                (id) =>
+                                    items.any((it) => it.id == id && it.isFolder),
+                              );
+                              final payload = VaultDragPayload(
+                                boxId: widget.boxId,
+                                itemIds: dragIds,
+                                includesFolders: includesFolders,
+                              );
+
+                              final tile = BrowserMasonryTile(
+                                boxId: widget.boxId,
+                                item: item,
+                                selected: isSelected,
+                                selectionMode: s.isSelectionMode,
+                                cornerRadius: cornerRadius,
+                                folderItemCount: folderCount,
+                                folderPreviewItemIds: previewIds,
+                                searchFolderPath: pathParts.isNotEmpty
+                                    ? pathParts.join(' › ')
+                                    : null,
+                                loadThumbnail: _vm.loadThumbnail,
+                                onToggleSelect: () => _vm.toggleSelection(item.id),
+                                onTap: () {
+                                  final cmdOrCtrl = isApple
+                                      ? HardwareKeyboard.instance.isMetaPressed
+                                      : HardwareKeyboard.instance.isControlPressed;
+                                  final shift =
+                                      HardwareKeyboard.instance.isShiftPressed;
+                                  if (shift) {
+                                    _vm.selectRangeTo(item.id);
+                                  } else if (cmdOrCtrl || s.isSelectionMode) {
+                                    _vm.toggleSelection(item.id);
+                                  } else if (item.isFolder) {
+                                    _vm.openFolder(item);
+                                  } else {
+                                    widget.onOpenItem(item, mediaItems);
+                                  }
+                                },
+                                onLongPress: () => _vm.toggleSelection(item.id),
+                                onSecondaryTapDown: (d) => _showItemContextMenu(
+                                  item,
+                                  mediaItems,
+                                  d.globalPosition,
+                                ),
+                              );
+
+                              return BrowserDraggableTile(
+                                boxId: widget.boxId,
+                                item: item,
+                                payload: payload,
+                                borderRadius: cornerRadius,
+                                enableManualReorder: enableManualReorder,
+                                sameKindIds: item.isFolder
+                                    ? folderIds
+                                    : mediaIds,
+                                externalHovered:
+                                    _hoveredExternalFolderId == item.id,
+                                folderRegionKey: item.isFolder
+                                    ? _folderDropRegions.keyFor(item.id)
+                                    : _mediaDragKeys.putIfAbsent(
+                                        item.id,
+                                        GlobalKey.new,
+                                      ),
+                                onMoveIntoFolder: _handleDropPayloadToFolder,
+                                onSpringLoadFolder: _vm.openFolder,
+                                onReorderItem: (draggedId, targetId) =>
+                                    _vm.reorderItem(
+                                      draggedId: draggedId,
+                                      targetId: targetId,
+                                    ),
+                                onExternalDragStarted: _handleExternalDragStart,
+                                child: tile,
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                    Positioned(
+                      top: topSafe + 14,
+                      left: 14,
+                      right: 14,
+                      child: BrowserTopBar(
+                        state: s,
+                        boxId: widget.boxId,
+                        showSidebarButton: widget.showSidebarButton,
+                        leadingClearance: widget.leadingChromeClearance,
                         supportsPhotoLibrary: widget
                             .vaultRepository
                             .capabilities
@@ -299,212 +785,205 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                             .vaultRepository
                             .capabilities
                             .supportsCamera,
+                        onShowSidebar: widget.onShowSidebar,
+                        onPopFolder: _vm.popFolder,
+                        onPopToFolderDepth: _vm.popToFolderDepth,
+                        onDropItemsToFolder: _handleDropPayloadToFolder,
+                        onDropItemsToCollection: (payload, collectionId) {
+                          if (payload.boxId == widget.boxId) {
+                            _vm.assignItemsToCollection(
+                              payload.itemIds,
+                              collectionId,
+                            );
+                          }
+                        },
+                        onSelectCollection: _vm.selectCollection,
+                        onCreateCollection: _promptCreateCollection,
+                        onRenameCollection: _promptRenameCollection,
+                        onDeleteCollection: _confirmDeleteCollection,
+                        onSortChanged: _vm.setSortMode,
+                        onTypeFilterChanged: _vm.setTypeFilter,
+                        onSearchExpandedChanged: _vm.setSearchExpanded,
+                        onSearchChanged: _vm.setSearchQuery,
+                        onOpenBoxSettings: widget.onOpenBoxSettings,
+                        onLockBox: widget.onLockBox,
                         onImportPhotos: _vm.importPhotos,
                         onImportFromCamera: _vm.importFromCamera,
                         onImportFiles: _vm.importFiles,
                         onCreateFolder: _promptCreateFolder,
+                        onClearSelection: _vm.clearSelection,
                       ),
                     ),
-                  )
-                else
-                  BackdropGroup(
-                    child: MinimalistMasonryGrid(
-                      controller: _scrollController,
-                      columns: effectiveColumns,
-                      onColumnsChanged: (next) =>
-                          setState(() => _columnOverride = next),
-                      spacing: spacing,
-                      padding: EdgeInsets.fromLTRB(
-                        14,
-                        6,
-                        14,
-                        bottomInset + (s.isSelectionMode ? 96 : 120),
-                      ),
-                      itemCount: items.length,
-                      itemAspectRatio: (index) =>
-                          BrowserMasonryTile.aspectRatioFor(items[index]),
-                      itemBuilder: (ctx, index) {
-                        final item = items[index];
-                        final isSelected = s.selectedIds.contains(item.id);
-                        final folderCount = item.isFolder
-                            ? _recursiveFolderItemCount(s.folderTree, item.id)
-                            : 0;
-                        final previewIds = item.isFolder
-                            ? _recursiveFolderPreviewIds(s.folderTree, item.id)
-                            : const <String>[];
-
-                        final tile = BrowserMasonryTile(
-                          boxId: widget.boxId,
-                          item: item,
-                          selected: isSelected,
-                          selectionMode: s.isSelectionMode,
-                          cornerRadius: cornerRadius,
-                          folderItemCount: folderCount,
-                          folderPreviewItemIds: previewIds,
-                          loadThumbnail: _vm.loadThumbnail,
-                          onTap: () {
-                            if (s.isSelectionMode) {
-                              _vm.toggleSelection(item.id);
-                            } else if (item.isFolder) {
-                              _vm.openFolder(item);
-                            } else {
-                              widget.onOpenItem(item, mediaItems);
-                            }
-                          },
-                          onLongPress: () => _vm.toggleSelection(item.id),
-                          onSecondaryTapDown: (d) =>
-                              _showItemContextMenu(item, mediaItems, d.globalPosition),
-                        );
-
-                        if (!enableManualReorder) return tile;
-
-                        return _ManualReorderTile(
-                          itemId: item.id,
-                          sameKindIds: item.isFolder ? folderIds : mediaIds,
-                          borderRadius: cornerRadius,
-                          onAccept: (draggedId) => _vm.reorderItem(
-                            draggedId: draggedId,
-                            targetId: item.id,
-                          ),
-                          child: tile,
-                        );
-                      },
+                    _BrowserProgressOverlay(
+                      importProgress: _vm.importProgress,
+                      transferProgress: widget.crossBoxTransferUseCase?.progress,
+                      boxId: widget.boxId,
+                      bottomOffset:
+                          bottomInset + (s.isSelectionMode ? 76.0 : 16.0),
+                      onCancelImport: _vm.cancelImport,
+                      onCancelTransfer: () =>
+                          widget.crossBoxTransferUseCase?.cancel(),
                     ),
-                  ),
-                if (items.isNotEmpty)
-                  Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: topSafe + 72,
-                    child: IgnorePointer(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Colors.black.withValues(
-                                alpha: isDark ? 0.42 : 0.16,
-                              ),
-                              Colors.black.withValues(alpha: 0.0),
-                            ],
+                    if (s.isSelectionMode)
+                      Positioned(
+                        left: 16,
+                        right: 16,
+                        bottom: bottomInset + 12,
+                        child: Center(
+                          child: BrowserSelectionDock(
+                            selectedCount: s.selectedIds.length,
+                            folderTree: s.folderTree,
+                            collections: s.collections,
+                            selectedCollectionIds: _vm
+                                .commonCollectionIdsForSelection(),
+                            onMoveToFolder: _handleMoveToFolder,
+                            onCreateFolder: _promptCreateFolder,
+                            onToggleCollection: _vm.toggleCollectionForSelected,
+                            onCreateCollection: _promptCreateCollection,
+                            onExport: _vm.shareSelected,
+                            onDelete: _confirmDeleteSelected,
                           ),
                         ),
                       ),
-                    ),
-                  ),
-                Positioned(
-                  top: topSafe + 14,
-                  left: 14,
-                  right: 14,
-                  child: BrowserTopBar(
-                    state: s,
-                    showSidebarButton: widget.showSidebarButton,
-                    leadingClearance: widget.leadingChromeClearance,
-                    supportsPhotoLibrary: widget
-                        .vaultRepository
-                        .capabilities
-                        .supportsPhotoLibrary,
-                    supportsCamera: widget
-                        .vaultRepository
-                        .capabilities
-                        .supportsCamera,
-                    onShowSidebar: widget.onShowSidebar,
-                    onPopFolder: _vm.popFolder,
-                    onSelectCollection: _vm.selectCollection,
-                    onCreateCollection: _promptCreateCollection,
-                    onSortChanged: _vm.setSortMode,
-                    onTypeFilterChanged: _vm.setTypeFilter,
-                    onSearchExpandedChanged: _vm.setSearchExpanded,
-                    onSearchChanged: _vm.setSearchQuery,
-                    onOpenBoxSettings: widget.onOpenBoxSettings,
-                    onLockBox: widget.onLockBox,
-                    onImportPhotos: _vm.importPhotos,
-                    onImportFromCamera: _vm.importFromCamera,
-                    onImportFiles: _vm.importFiles,
-                    onCreateFolder: _promptCreateFolder,
-                    onClearSelection: _vm.clearSelection,
-                  ),
-                ),
-                ValueListenableBuilder<ImportBatchProgress?>(
-                  valueListenable: _vm.importProgress,
-                  builder: (ctx, prog, _) {
-                    final show = prog != null && prog.boxId == widget.boxId;
-                    return Positioned(
-                      left: 16,
-                      right: 16,
-                      bottom: bottomInset + (s.isSelectionMode ? 76.0 : 16.0),
-                      child: Center(
-                        child: GlassFloatingProgressPill(
-                          visible: show,
-                          label: prog?.label ?? '',
-                          progress: prog?.fraction ?? 0.0,
-                          onCancel: _vm.cancelImport,
-                        ),
-                      ),
-                    );
-                  },
-                ),
-                if (s.isSelectionMode)
-                  Positioned(
-                    left: 16,
-                    right: 16,
-                    bottom: bottomInset + 12,
-                    child: Center(
-                      child: BrowserSelectionDock(
-                        selectedCount: s.selectedIds.length,
-                        folderTree: s.folderTree,
-                        collections: s.collections,
-                        selectedCollectionIds: _vm
-                            .commonCollectionIdsForSelection(),
-                        onMoveToFolder: _handleMoveToFolder,
-                        onCreateFolder: _promptCreateFolder,
-                        onToggleCollection: _vm.toggleCollectionForSelected,
-                        onCreateCollection: _promptCreateCollection,
-                        onExport: _vm.shareSelected,
-                        onDelete: _confirmDeleteSelected,
-                      ),
-                    ),
-                  ),
-                if (widget.desktopDropService != null)
-                  ValueListenableBuilder<bool>(
-                    valueListenable: widget.desktopDropService!.isDragging,
-                    builder: (ctx, dragging, _) {
-                      if (!dragging) return const SizedBox.shrink();
-                      final boxName = _vm.box?.name ?? 'Box';
-                      return Positioned.fill(
-                        child: ColoredBox(
-                          color: isDark
-                              ? const Color(0x99050609)
-                              : const Color(0x99EEF0F5),
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 420),
-                              child: Padding(
-                                padding: const EdgeInsets.all(24),
-                                child: GlassDropZone(
-                                  isDragHovering: true,
-                                  icon: GlassIcon.photoLibrary(
-                                    size: 26,
-                                    color: AppTheme.accentBlue,
+                    if (widget.desktopDropService != null)
+                      ValueListenableBuilder<bool>(
+                        valueListenable: widget.desktopDropService!.isDragging,
+                        builder: (ctx, dragging, _) {
+                          if (!dragging || _hoveredExternalFolderId != null) {
+                            return const SizedBox.shrink();
+                          }
+                          final boxName = _vm.box?.name ?? 'Box';
+                          return Positioned.fill(
+                            child: IgnorePointer(
+                              child: ColoredBox(
+                                color: isDark
+                                    ? const Color(0x80050609)
+                                    : const Color(0x80EEF0F5),
+                                child: Center(
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 420,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(24),
+                                      child: GlassDropZone(
+                                        isDragHovering: true,
+                                        icon: GlassIcon.photoLibrary(
+                                          size: 26,
+                                          color: AppTheme.accentBlue,
+                                        ),
+                                        title: 'Drop to Encrypt in $boxName',
+                                        subtitle:
+                                            'Drop onto a folder tile to file directly, or here for the current view.',
+                                      ),
+                                    ),
                                   ),
-                                  title: 'Drop to Encrypt in $boxName',
-                                  subtitle:
-                                      'Photos, videos, comics, audio, and folders encrypt directly into this box.',
                                 ),
                               ),
                             ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-              ],
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+              ),
             );
           },
         );
       },
+    );
+  }
+}
+
+class _BrowserProgressOverlay extends StatelessWidget {
+  const _BrowserProgressOverlay({
+    required this.importProgress,
+    required this.transferProgress,
+    required this.boxId,
+    required this.bottomOffset,
+    required this.onCancelImport,
+    required this.onCancelTransfer,
+  });
+
+  final ValueListenable<ImportBatchProgress?> importProgress;
+  final ValueListenable<ImportBatchProgress?>? transferProgress;
+  final String boxId;
+  final double bottomOffset;
+  final VoidCallback onCancelImport;
+  final VoidCallback onCancelTransfer;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget buildPill(ImportBatchProgress? transfer, ImportBatchProgress? imp) {
+      final active = (transfer != null && transfer.boxId == boxId)
+          ? (progress: transfer, cancel: onCancelTransfer)
+          : (imp != null && imp.boxId == boxId)
+          ? (progress: imp, cancel: onCancelImport)
+          : null;
+      return Positioned(
+        left: 16,
+        right: 16,
+        bottom: bottomOffset,
+        child: Center(
+          child: GlassFloatingProgressPill(
+            visible: active != null,
+            label: active?.progress.label ?? '',
+            progress: active?.progress.fraction ?? 0.0,
+            onCancel: active?.cancel,
+          ),
+        ),
+      );
+    }
+
+    return ValueListenableBuilder<ImportBatchProgress?>(
+      valueListenable: importProgress,
+      builder: (_, imp, _) {
+        final transferListenable = transferProgress;
+        if (transferListenable == null) {
+          return buildPill(null, imp);
+        }
+        return ValueListenableBuilder<ImportBatchProgress?>(
+          valueListenable: transferListenable,
+          builder: (_, transfer, _) => buildPill(transfer, imp),
+        );
+      },
+    );
+  }
+}
+
+class _InfoLine extends StatelessWidget {
+  const _InfoLine({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = GlassTheme.colorsOf(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Text(
+            label,
+            style: TextStyle(fontSize: 13, color: colors.labelSecondary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: colors.labelPrimary,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -563,7 +1042,7 @@ class _EmptyBoxContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
     final isDesktop = !supportsPhotoLibrary && !supportsCamera;
 
     return GlassEmptyState(
@@ -681,94 +1160,6 @@ class _EmptyBoxContent extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _ManualReorderTile extends StatelessWidget {
-  const _ManualReorderTile({
-    required this.itemId,
-    required this.sameKindIds,
-    required this.borderRadius,
-    required this.onAccept,
-    required this.child,
-  });
-
-  final String itemId;
-  final Set<String> sameKindIds;
-  final double borderRadius;
-  final ValueChanged<String> onAccept;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
-    final shape = RoundedSuperellipseBorder(
-      borderRadius: BorderRadius.circular(borderRadius),
-    );
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final hasTightSize =
-            constraints.hasBoundedWidth && constraints.hasBoundedHeight;
-        final feedbackChild = hasTightSize
-            ? SizedBox.fromSize(size: constraints.biggest, child: child)
-            : ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 220, maxHeight: 220),
-                child: child,
-              );
-
-        return DragTarget<String>(
-          onWillAcceptWithDetails: (details) =>
-              details.data != itemId && sameKindIds.contains(details.data),
-          onAcceptWithDetails: (details) => onAccept(details.data),
-          builder: (context, candidateData, rejectedData) {
-            final isHovering = candidateData.isNotEmpty;
-            final draggable = LongPressDraggable<String>(
-              data: itemId,
-              dragAnchorStrategy: pointerDragAnchorStrategy,
-              feedback: IgnorePointer(
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: Transform.scale(scale: 1.04, child: feedbackChild),
-                ),
-              ),
-              childWhenDragging: DecoratedBox(
-                decoration: ShapeDecoration(
-                  color: colors.trackFill,
-                  shape: shape,
-                ),
-                child: const SizedBox.expand(),
-              ),
-              child: child,
-            );
-
-            if (!isHovering) return draggable;
-
-            return Stack(
-              fit: StackFit.passthrough,
-              children: [
-                draggable,
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: ShapeDecoration(
-                        shape: RoundedSuperellipseBorder(
-                          borderRadius: BorderRadius.circular(borderRadius),
-                          side: const BorderSide(
-                            color: AppTheme.accentBlue,
-                            width: 2.5,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        );
-      },
     );
   }
 }

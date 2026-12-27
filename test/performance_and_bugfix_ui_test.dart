@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:tamalock/data/repositories/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/data/repositories/vault_repository.dart';

@@ -1476,6 +1476,80 @@ final class TamalockBundleStore {
     }
   }
 
+  Future<void> writeTrickplay({
+    required String boxId,
+    required String itemId,
+    required Uint8List trickplayBytes,
+  }) async {
+    final safeId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
+    final session = requireUnlocked(safeId);
+    _requireActiveSession(session);
+    final keyCopy = Uint8List.fromList(session.masterKey);
+    try {
+      await blobs.writeTrickplay(
+        bundleDir: session.bundleDir,
+        masterKey: keyCopy,
+        cache: session.thumbCache,
+        itemId: itemId,
+        trickplayBytes: trickplayBytes,
+        assertActive: () => _requireActiveSession(session),
+      );
+    } finally {
+      PqCrypto.zeroize(keyCopy);
+    }
+    await _withBoxLock(safeId, () async {
+      final active = requireUnlocked(safeId);
+      final existing = active.index.itemById(itemId);
+      if (existing == null || existing.hasTrickplay) return;
+      await _commitOpsUnlocked(active, [
+        UpsertItemOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: active.clock.tick(),
+          targetId: existing.id,
+          itemKind: existing.kind,
+          name: existing.name,
+          mimeType: existing.mimeType,
+          sizeBytes: existing.sizeBytes,
+          createdAtMs: existing.createdAtMs,
+          parentFolderId: existing.parentFolderId,
+          width: existing.width,
+          height: existing.height,
+          durationSeconds: existing.durationSeconds,
+          hasThumbnail: existing.hasThumbnail,
+          hasTrickplay: true,
+          attachedToItemId: existing.attachedToItemId,
+          exif: existing.exif,
+        ),
+      ]);
+    });
+  }
+
+  Future<Uint8List?> readTrickplay({
+    required String boxId,
+    required String itemId,
+  }) async {
+    final session = requireUnlocked(boxId);
+    _requireActiveSession(session);
+    final keyCopy = Uint8List.fromList(session.masterKey);
+    try {
+      final pack = await blobs.readTrickplay(
+        bundleDir: session.bundleDir,
+        masterKey: keyCopy,
+        cache: session.thumbCache,
+        itemId: itemId,
+        assertActive: () => _requireActiveSession(session),
+      );
+      if (pack != null &&
+          (session.isDisposed || !identical(_unlocked[session.boxId], session))) {
+        PqCrypto.zeroize(pack);
+        _requireActiveSession(session);
+      }
+      return pack;
+    } finally {
+      PqCrypto.zeroize(keyCopy);
+    }
+  }
+
   Future<SubtitleTrackRecord> attachSubtitle({
     required String boxId,
     required String itemId,
@@ -1620,6 +1694,35 @@ final class TamalockBundleStore {
         readingDirection: readingDirection,
         layoutMode: layoutMode,
         offsetFirstPage: offsetFirstPage,
+      ),
+    ]);
+  }
+
+  Future<void> upsertMediaProgress({
+    required String boxId,
+    required String itemId,
+    required int positionMilliseconds,
+    required int durationMilliseconds,
+    double playbackRate = 1.0,
+    String? audioTrackId,
+    String? primarySubtitleId,
+    String? secondarySubtitleId,
+    int? lastOpenedAtMilliseconds,
+  }) async {
+    final session = requireUnlocked(boxId);
+    final ts = session.clock.tick();
+    await _commitOps(session, [
+      UpsertMediaProgressOp(
+        opId: VaultUuid.generateV4(),
+        timestamp: ts,
+        targetId: itemId,
+        positionMilliseconds: positionMilliseconds,
+        durationMilliseconds: durationMilliseconds,
+        playbackRate: playbackRate,
+        audioTrackId: audioTrackId,
+        primarySubtitleId: primarySubtitleId,
+        secondarySubtitleId: secondarySubtitleId,
+        lastOpenedAtMilliseconds: lastOpenedAtMilliseconds ?? ts.wallMs,
       ),
     ]);
   }

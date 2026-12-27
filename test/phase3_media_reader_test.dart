@@ -351,9 +351,11 @@ void main() {
       expect(find.bySemanticsLabel('Close'), findsOneWidget);
       // Tap top video viewport to hide overlay buttons, tap again to restore
       await tester.tapAt(const Offset(313, 220));
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Close'), findsNothing);
       await tester.tapAt(const Offset(313, 220));
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Close'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -376,9 +378,11 @@ void main() {
       expect(find.bySemanticsLabel('Back'), findsOneWidget);
       // Tap top photo viewport to hide overlay buttons, tap again to restore
       await tester.tapAt(const Offset(313, 220));
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Back'), findsNothing);
       await tester.tapAt(const Offset(313, 220));
+      await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Back'), findsOneWidget);
       expect(tester.takeException(), isNull);

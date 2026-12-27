@@ -5,13 +5,40 @@ import 'package:flutter/services.dart';
 
 import 'apple_platform_bridge.dart';
 
-/// Stateless bridge receiving native Finder / desktop drag-and-drop file events
+/// Describes a dropped batch of external files paired with optional pointer
+/// coordinates inside the Flutter viewport so drops can target specific folders.
+class DesktopFileDropEvent {
+  const DesktopFileDropEvent({
+    required this.files,
+    this.position,
+  });
+
+  final List<StagedImportFile> files;
+  final Offset? position;
+}
+
+/// Callback signature invoked when a native macOS/iOS external drag session
+/// lazily requests decryption of a dragged vault item or folder.
+typedef ExternalDragFulfillHandler = Future<bool> Function({
+  required String dragId,
+  required String itemId,
+  required String destinationPath,
+});
+
+typedef ExternalDragBeginHandler = String? Function({
+  required String boxId,
+  required List<String> itemIds,
+});
+
+/// Stateless bridge handling bidirectional native desktop/iPadOS drag-and-drop
 /// over `com.aokazenozomi.tamalock/desktop_drop` without third-party plugins.
 class DesktopDropService {
   DesktopDropService({
     MethodChannel? channel,
     bool bindChannel = true,
-  }) : _channel = channel ?? const MethodChannel('com.aokazenozomi.tamalock/desktop_drop') {
+  }) : _channel =
+           channel ??
+           const MethodChannel('com.aokazenozomi.tamalock/desktop_drop') {
     if (bindChannel) {
       _channel.setMethodCallHandler(_handleMethodCall);
     }
@@ -19,21 +46,54 @@ class DesktopDropService {
 
   final MethodChannel _channel;
   final ValueNotifier<bool> _isDragging = ValueNotifier<bool>(false);
+  final ValueNotifier<Offset?> _dragPosition = ValueNotifier<Offset?>(null);
   final StreamController<List<StagedImportFile>> _droppedFiles =
       StreamController<List<StagedImportFile>>.broadcast();
+  final StreamController<DesktopFileDropEvent> _droppedEvents =
+      StreamController<DesktopFileDropEvent>.broadcast();
+
+  ExternalDragBeginHandler? _beginHandler;
+  ExternalDragFulfillHandler? _fulfillHandler;
+  void Function(String dragId)? _cancelHandler;
 
   ValueListenable<bool> get isDragging => _isDragging;
+  ValueListenable<Offset?> get dragPosition => _dragPosition;
   Stream<List<StagedImportFile>> get droppedFiles => _droppedFiles.stream;
+  Stream<DesktopFileDropEvent> get droppedEvents => _droppedEvents.stream;
+
+  void setExternalDragHandlers({
+    ExternalDragBeginHandler? onBegin,
+    ExternalDragFulfillHandler? onFulfill,
+    void Function(String dragId)? onCancel,
+  }) {
+    _beginHandler = onBegin;
+    _fulfillHandler = onFulfill;
+    _cancelHandler = onCancel;
+  }
+
+  static Offset? _parseOffset(Map<dynamic, dynamic> args) {
+    final x = (args['x'] as num?)?.toDouble();
+    final y = (args['y'] as num?)?.toDouble();
+    if (x == null || y == null) return null;
+    return Offset(x, y);
+  }
 
   Future<dynamic> _handleMethodCall(MethodCall call) async {
+    final args = call.arguments as Map<dynamic, dynamic>? ?? const {};
     switch (call.method) {
       case 'dragEntered':
         _isDragging.value = true;
+        _dragPosition.value = _parseOffset(args);
+      case 'dragUpdated':
+        _isDragging.value = true;
+        _dragPosition.value = _parseOffset(args);
       case 'dragExited':
         _isDragging.value = false;
+        _dragPosition.value = null;
       case 'filesDropped':
+        final pos = _parseOffset(args);
         _isDragging.value = false;
-        final args = call.arguments as Map<dynamic, dynamic>? ?? const {};
+        _dragPosition.value = null;
         final rawFiles = args['files'] as List<dynamic>? ?? const [];
         final staged = rawFiles
             .whereType<Map<dynamic, dynamic>>()
@@ -41,23 +101,105 @@ class DesktopDropService {
             .toList();
         if (staged.isNotEmpty) {
           _droppedFiles.add(staged);
+          _droppedEvents.add(DesktopFileDropEvent(files: staged, position: pos));
+        }
+      case 'beginExternalDragSession':
+        final boxId = args['boxId'] as String?;
+        final rawIds = args['itemIds'] as List<dynamic>? ?? const [];
+        final itemIds = rawIds.whereType<String>().toList(growable: false);
+        if (boxId == null || itemIds.isEmpty || _beginHandler == null) {
+          return null;
+        }
+        return _beginHandler!(boxId: boxId, itemIds: itemIds);
+      case 'fulfillExternalDragItem':
+        final dragId = args['dragId'] as String?;
+        final itemId = args['itemId'] as String?;
+        final destinationPath = args['destinationPath'] as String?;
+        if (dragId == null ||
+            itemId == null ||
+            destinationPath == null ||
+            _fulfillHandler == null) {
+          return false;
+        }
+        return _fulfillHandler!(
+          dragId: dragId,
+          itemId: itemId,
+          destinationPath: destinationPath,
+        );
+      case 'cancelExternalDragSession':
+        final dragId = args['dragId'] as String?;
+        if (dragId != null) {
+          _cancelHandler?.call(dragId);
         }
     }
     return null;
   }
 
-  /// Programmatic injection helper for unit/widget tests.
-  void emitDragState(bool dragging) => _isDragging.value = dragging;
+  /// Requests native OS drag initiation carrying both internal vault payload
+  /// metadata and lazy external file promises.
+  Future<bool> startExternalDrag({
+    required String dragId,
+    required String boxId,
+    required List<Map<String, dynamic>> items,
+    required Offset origin,
+    Uint8List? previewPng,
+  }) async {
+    try {
+      final ok = await _channel.invokeMethod<bool>('startExternalDrag', {
+        'dragId': dragId,
+        'boxId': boxId,
+        'items': items,
+        'x': origin.dx,
+        'y': origin.dy,
+        'previewPng': ?previewPng,
+      });
+      return ok ?? false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  /// Registers screen rects for iOS/iPadOS `UIDragInteraction` tile drags.
+  Future<void> setIosDragRegions(List<Map<String, dynamic>> regions) async {
+    try {
+      await _channel.invokeMethod<void>('setIosDragRegions', {
+        'regions': regions,
+      });
+    } on MissingPluginException {
+      // No-op outside iOS/iPadOS.
+    } on PlatformException {
+      // Non-fatal.
+    }
+  }
 
   /// Programmatic injection helper for unit/widget tests.
-  void emitDroppedFiles(List<StagedImportFile> files) {
+  void emitDragState(bool dragging, {Offset? position}) {
+    _isDragging.value = dragging;
+    _dragPosition.value = dragging ? position : null;
+  }
+
+  /// Programmatic injection helper for unit/widget tests.
+  void emitDroppedFiles(List<StagedImportFile> files, {Offset? position}) {
     _isDragging.value = false;
-    if (files.isNotEmpty) _droppedFiles.add(files);
+    _dragPosition.value = null;
+    if (files.isNotEmpty) {
+      _droppedFiles.add(files);
+      _droppedEvents.add(
+        DesktopFileDropEvent(files: files, position: position),
+      );
+    }
   }
 
   void dispose() {
+    _beginHandler = null;
+    _fulfillHandler = null;
+    _cancelHandler = null;
     _channel.setMethodCallHandler(null);
     _isDragging.dispose();
+    _dragPosition.dispose();
     _droppedFiles.close();
+    _droppedEvents.close();
   }
 }

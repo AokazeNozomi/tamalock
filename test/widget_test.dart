@@ -2,7 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:tamalock/data/repositories/preferences_repository.dart';
@@ -64,6 +64,7 @@ void main() {
         expect(find.text('Manga Library'), findsWidgets);
       }
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
       deps.dispose();
     }
 

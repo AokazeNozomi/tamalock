@@ -4,7 +4,7 @@ Reference supplement to [`AGENTS.md`](../../AGENTS.md) and [`docs/DESIGN_SYSTEM.
 
 ## 1. Approved Icon Placement (`GlassIcon`)
 
-All chrome icons come from `packages/adaptive_fold_kit/lib/icons/glass_icons.dart`. Never use text labels beside toolbar icons and never fall back to plain `+` icons.
+All chrome icons come from `package:adaptive_fold_kit/icons/glass_icons.dart` (in [`AokazeNozomi/liquid_glass_suite`](https://github.com/AokazeNozomi/liquid_glass_suite)). Never use text labels beside toolbar icons and never fall back to plain `+` icons.
 
 | Action | Icon (`GlassIcon`) | Placement |
 | --- | --- | --- |
@@ -37,8 +37,8 @@ All chrome icons come from `packages/adaptive_fold_kit/lib/icons/glass_icons.dar
 Before presenting or finalizing any UI change, audit every modified widget against all seven WWDC25 Liquid Glass principles and fix every violation first:
 
 1. **Layer Separation**: Does content scroll full-bleed underneath floating chrome (no `Column` boxing headers above scroll views)? Is Liquid Glass strictly absent from content cards, lists, and form walls?
-2. **Real Lensing**: Are all glass surfaces using clear lensing (`GlassTheme` / `GlassPresets` via `liquid_glass_kit` + `liquid_glass_renderer: ^1.0.0-dev.3`) without heavy opaque matte plastic tints, raw Material `AlertDialog` / `PopupMenuButton` / `showModalBottomSheet`, or solid-white sticker chips? Are nested tracks using airy translucent fills (`AdaptiveGlassColors.trackFill`) instead of muddy black grooves?
-3. **Zero Glass-on-Glass**: Does every floating container have at most ONE optical glass surface, with `GlassSurfaceStyle.solid` / `InheritedGlassSurfaceStyle(surfaceStyle: GlassSurfaceStyle.solid)` enforced for nested controls? Are custom scrub/magnifier lenses using `GlassSurfaceRole.clearLens` via `liquid_glass_kit` (unaliased `liquid_glass_renderer`)?
+2. **Real Lensing**: Are all glass surfaces using clear lensing (`GlassTheme` / `GlassPresets` via `liquid_glass_suite` + `liquid_glass_renderer: ^1.0.0-dev.3`) without heavy opaque matte plastic tints, raw Material `AlertDialog` / `PopupMenuButton` / `showModalBottomSheet`, or solid-white sticker chips? Are nested tracks using airy translucent fills (`AdaptiveGlassColors.trackFill`) instead of muddy black grooves?
+3. **Zero Glass-on-Glass**: Does every floating container have at most ONE optical glass surface, with `GlassSurfaceStyle.solid` / `InheritedGlassSurfaceStyle(surfaceStyle: GlassSurfaceStyle.solid)` enforced for nested controls? Are custom scrub/magnifier lenses using `GlassSurfaceRole.clearLens` via `liquid_glass_suite` (unaliased `liquid_glass_renderer`)?
 4. **Fluid Morphing & Tactile Physicality**:
    - Do menus and popovers morph directly from their originating button/platter (`GlassMenu` / `GlassPopover`) without layering a second glass surface on top of a still-visible button?
    - Do neighboring toolbar controls share a single glass layer / `GlassButtonGroup`?

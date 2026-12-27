@@ -32,6 +32,8 @@ class BoxBrowserState {
     this.sortMode = BrowserSortMode.newest,
     this.searchQuery = '',
     this.searchExpanded = false,
+    this.searchResults = const [],
+    this.searchResultFolderPaths = const {},
     this.isLoading = true,
     this.errorMessage,
   });
@@ -46,6 +48,8 @@ class BoxBrowserState {
   final BrowserSortMode sortMode;
   final String searchQuery;
   final bool searchExpanded;
+  final List<VaultItem> searchResults;
+  final Map<String, List<String>> searchResultFolderPaths;
   final bool isLoading;
   final String? errorMessage;
 
@@ -70,6 +74,8 @@ class BoxBrowserState {
     BrowserSortMode? sortMode,
     String? searchQuery,
     bool? searchExpanded,
+    List<VaultItem>? searchResults,
+    Map<String, List<String>>? searchResultFolderPaths,
     bool? isLoading,
     String? errorMessage,
     bool clearError = false,
@@ -87,6 +93,9 @@ class BoxBrowserState {
       sortMode: sortMode ?? this.sortMode,
       searchQuery: searchQuery ?? this.searchQuery,
       searchExpanded: searchExpanded ?? this.searchExpanded,
+      searchResults: searchResults ?? this.searchResults,
+      searchResultFolderPaths:
+          searchResultFolderPaths ?? this.searchResultFolderPaths,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
@@ -119,8 +128,12 @@ class BoxBrowserViewModel extends ChangeNotifier {
   bool _reloadingMetadata = false;
   bool _pendingMetadataReload = false;
 
+  int _searchGeneration = 0;
+  String? _lastSelectedItemId;
+
   List<VaultItem>? _cachedVisibleItems;
   List<VaultItem>? _cacheSourceItems;
+  List<VaultItem>? _cacheSearchResults;
   String? _cacheSearchQuery;
   String? _cacheActiveCollectionId;
   String? _cacheFolderId;
@@ -140,8 +153,11 @@ class BoxBrowserViewModel extends ChangeNotifier {
   List<VaultItem> get visibleItems {
     final rev = vaultRepository.metadataRevision(boxId);
     final folderId = _state.currentFolderId;
+    final trimmedQuery = _state.searchQuery.trim();
+    final isSearching = trimmedQuery.isNotEmpty;
     if (_cachedVisibleItems != null &&
         identical(_cacheSourceItems, _state.items) &&
+        identical(_cacheSearchResults, _state.searchResults) &&
         _cacheSearchQuery == _state.searchQuery &&
         _cacheActiveCollectionId == _state.activeCollectionId &&
         _cacheFolderId == folderId &&
@@ -151,17 +167,22 @@ class BoxBrowserViewModel extends ChangeNotifier {
       return _cachedVisibleItems!;
     }
 
-    final q = _state.searchQuery.trim().toLowerCase();
     final colId = _state.activeCollectionId;
     final kindFilter = _state.typeFilter;
+    final q = trimmedQuery.toLowerCase();
 
-    final filtered = _state.items.where((item) {
+    final sourceList = isSearching ? _state.searchResults : _state.items;
+    final filtered = sourceList.where((item) {
       if (colId != null && !item.isFolder) {
         final cols = vaultRepository.collectionIdsForItem(boxId, item.id);
         if (!cols.contains(colId)) return false;
       }
       if (kindFilter != null && item.kind != kindFilter) return false;
-      if (q.isNotEmpty && !item.name.toLowerCase().contains(q)) return false;
+      if (isSearching &&
+          _state.searchResults.isEmpty &&
+          !item.name.toLowerCase().contains(q)) {
+        return false;
+      }
       return true;
     }).toList();
 
@@ -175,6 +196,7 @@ class BoxBrowserViewModel extends ChangeNotifier {
     final result = List<VaultItem>.unmodifiable(sorted);
     _cachedVisibleItems = result;
     _cacheSourceItems = _state.items;
+    _cacheSearchResults = _state.searchResults;
     _cacheSearchQuery = _state.searchQuery;
     _cacheActiveCollectionId = _state.activeCollectionId;
     _cacheFolderId = folderId;
@@ -182,6 +204,11 @@ class BoxBrowserViewModel extends ChangeNotifier {
     _cacheSortMode = _state.sortMode;
     _cacheMetadataRevision = rev;
     return result;
+  }
+
+  List<String> searchFolderPathFor(String itemId) {
+    if (_state.searchQuery.trim().isEmpty) return const [];
+    return _state.searchResultFolderPaths[itemId] ?? const [];
   }
 
   Set<String> commonCollectionIdsForSelection() {
@@ -229,6 +256,9 @@ class BoxBrowserViewModel extends ChangeNotifier {
         clearActiveCollection: !keepActiveCol,
         isLoading: false,
       );
+      if (_state.searchQuery.trim().isNotEmpty) {
+        unawaited(_runBoxSearch(_state.searchQuery));
+      }
     } catch (e) {
       _state = _state.copyWith(
         isLoading: false,
@@ -255,6 +285,19 @@ class BoxBrowserViewModel extends ChangeNotifier {
     if (_state.folderStack.isEmpty) return;
     _state = _state.copyWith(
       folderStack: _state.folderStack.sublist(0, _state.folderStack.length - 1),
+      selectedIds: const {},
+    );
+    _safeNotify();
+    load();
+  }
+
+  /// Navigates directly to box root (`depth == 0`) or ancestor folder at
+  /// `folderStack[depth - 1]`.
+  void popToFolderDepth(int depth) {
+    final clamped = depth.clamp(0, _state.folderStack.length);
+    if (clamped == _state.folderStack.length) return;
+    _state = _state.copyWith(
+      folderStack: _state.folderStack.sublist(0, clamped),
       selectedIds: const {},
     );
     _safeNotify();
@@ -370,27 +413,172 @@ class BoxBrowserViewModel extends ChangeNotifier {
     _state = _state.copyWith(
       searchExpanded: expanded,
       searchQuery: expanded ? _state.searchQuery : '',
+      searchResults: expanded ? _state.searchResults : const [],
+      searchResultFolderPaths: expanded
+          ? _state.searchResultFolderPaths
+          : const {},
     );
+    if (!expanded) _searchGeneration++;
+    _invalidateVisibleCache();
     _safeNotify();
   }
 
   void setSearchQuery(String query) {
     if (_state.searchQuery == query) return;
+    final trimmed = query.trim();
+    _invalidateVisibleCache();
+    if (trimmed.isEmpty) {
+      _searchGeneration++;
+      _state = _state.copyWith(
+        searchQuery: query,
+        searchResults: const [],
+        searchResultFolderPaths: const {},
+      );
+      _safeNotify();
+      return;
+    }
     _state = _state.copyWith(searchQuery: query);
     _safeNotify();
+    unawaited(_runBoxSearch(query));
+  }
+
+  Future<void> _runBoxSearch(String query) async {
+    final generation = ++_searchGeneration;
+    try {
+      final hits = await vaultRepository.searchBox(boxId: boxId, query: query);
+      if (_disposed || generation != _searchGeneration) return;
+      _invalidateVisibleCache();
+      _state = _state.copyWith(
+        searchResults: [for (final hit in hits) hit.item],
+        searchResultFolderPaths: {
+          for (final hit in hits)
+            if (hit.folderPathNames.isNotEmpty) hit.item.id: hit.folderPathNames,
+        },
+      );
+      _safeNotify();
+    } catch (_) {
+      if (_disposed || generation != _searchGeneration) return;
+    }
   }
 
   void toggleSelection(String itemId) {
     final next = Set<String>.from(_state.selectedIds);
-    if (!next.add(itemId)) next.remove(itemId);
+    if (!next.add(itemId)) {
+      next.remove(itemId);
+    } else {
+      _lastSelectedItemId = itemId;
+    }
     _state = _state.copyWith(selectedIds: next);
     _safeNotify();
   }
 
+  void selectRangeTo(String itemId) {
+    final items = visibleItems;
+    final anchorId = _lastSelectedItemId;
+    if (anchorId == null) {
+      toggleSelection(itemId);
+      return;
+    }
+    final anchorIndex = items.indexWhere((i) => i.id == anchorId);
+    final targetIndex = items.indexWhere((i) => i.id == itemId);
+    if (anchorIndex < 0 || targetIndex < 0) {
+      toggleSelection(itemId);
+      return;
+    }
+    final start = anchorIndex < targetIndex ? anchorIndex : targetIndex;
+    final end = anchorIndex > targetIndex ? anchorIndex : targetIndex;
+    final next = Set<String>.from(_state.selectedIds);
+    for (var i = start; i <= end; i++) {
+      next.add(items[i].id);
+    }
+    _lastSelectedItemId = itemId;
+    _state = _state.copyWith(selectedIds: next);
+    _safeNotify();
+  }
+
+  void selectAll() {
+    final ids = visibleItems.map((i) => i.id).toSet();
+    if (ids.isEmpty) return;
+    _state = _state.copyWith(selectedIds: ids);
+    _safeNotify();
+  }
+
   void clearSelection() {
+    _lastSelectedItemId = null;
     if (_state.selectedIds.isEmpty) return;
     _state = _state.copyWith(selectedIds: const {});
     _safeNotify();
+  }
+
+  Future<void> renameItem(String itemId, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return;
+    await vaultRepository.renameItem(
+      boxId: boxId,
+      itemId: itemId,
+      name: trimmed,
+    );
+    await load(showSpinner: false);
+    if (_state.searchQuery.trim().isNotEmpty) {
+      await _runBoxSearch(_state.searchQuery);
+    }
+  }
+
+  Future<void> renameCollection(String collectionId, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return;
+    await vaultRepository.renameCollection(
+      boxId: boxId,
+      collectionId: collectionId,
+      name: trimmed,
+    );
+    await load(showSpinner: false);
+  }
+
+  Future<void> deleteCollection(String collectionId) async {
+    await vaultRepository.deleteCollection(
+      boxId: boxId,
+      collectionId: collectionId,
+    );
+    if (_state.activeCollectionId == collectionId) {
+      _state = _state.copyWith(clearActiveCollection: true);
+    }
+    await load(showSpinner: false);
+  }
+
+  Future<String?> moveItemsToFolder(
+    List<String> itemIds,
+    String? targetFolderId,
+  ) async {
+    if (itemIds.isEmpty) return null;
+    try {
+      await moveAndOrganizeUseCase.moveItems(
+        boxId: boxId,
+        itemIds: itemIds,
+        targetFolderId: targetFolderId,
+      );
+      final remaining = Set<String>.from(_state.selectedIds)
+        ..removeAll(itemIds);
+      _state = _state.copyWith(selectedIds: remaining);
+      await load(showSpinner: false);
+      return null;
+    } catch (e) {
+      return VaultErrorFormatter.format(e);
+    }
+  }
+
+  Future<void> assignItemsToCollection(
+    Iterable<String> itemIds,
+    String collectionId,
+  ) async {
+    if (itemIds.isEmpty) return;
+    await moveAndOrganizeUseCase.toggleCollectionMembership(
+      boxId: boxId,
+      itemIds: itemIds,
+      collectionId: collectionId,
+      member: true,
+    );
+    await load(showSpinner: false);
   }
 
   Future<void> createFolder(String name, {String? parentFolderId}) async {
@@ -484,12 +672,18 @@ class BoxBrowserViewModel extends ChangeNotifier {
     return importStagedFiles(staged);
   }
 
-  Future<ImportResult?> importStagedFiles(List<StagedImportFile> staged) async {
+  Future<ImportResult?> importStagedFiles(List<StagedImportFile> staged) =>
+      importStagedFilesToFolder(staged, parentFolderId: _state.currentFolderId);
+
+  Future<ImportResult?> importStagedFilesToFolder(
+    List<StagedImportFile> staged, {
+    required String? parentFolderId,
+  }) async {
     if (staged.isEmpty) return null;
     final res = await batchImportUseCase.importFiles(
       boxId: boxId,
       files: staged,
-      parentFolderId: _state.currentFolderId,
+      parentFolderId: parentFolderId,
     );
     await load();
     return res;

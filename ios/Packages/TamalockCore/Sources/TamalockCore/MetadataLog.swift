@@ -15,6 +15,52 @@ public enum VaultMetaOpKind: String, Codable, Sendable {
     case upsertClipBookmark = "upsert_clip_bookmark"
     case attachSubtitleTrack = "attach_subtitle_track"
     case setManualOrder = "set_manual_order"
+    case upsertMediaProgress = "upsert_media_progress"
+}
+
+/// Lossless JSON value wrapper allowing unknown future CRDT operation payloads
+/// to round-trip cleanly through decoding and log compaction.
+public enum MetadataJsonValue: Codable, Equatable, Sendable {
+    case string(String)
+    case number(Double)
+    case bool(Bool)
+    case object([String: MetadataJsonValue])
+    case array([MetadataJsonValue])
+    case nullValue
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .nullValue
+        } else if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Double.self) {
+            self = .number(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? container.decode([String: MetadataJsonValue].self) {
+            self = .object(value)
+        } else if let value = try? container.decode([MetadataJsonValue].self) {
+            self = .array(value)
+        } else {
+            throw DecodingError.dataCorruptedError(
+                in: container,
+                debugDescription: "Unsupported JSON value in metadata payload."
+            )
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let value): try container.encode(value)
+        case .number(let value): try container.encode(value)
+        case .bool(let value): try container.encode(value)
+        case .object(let value): try container.encode(value)
+        case .array(let value): try container.encode(value)
+        case .nullValue: try container.encodeNil()
+        }
+    }
 }
 
 // MARK: - Strongly-Typed CRDT Operation Payloads
@@ -143,6 +189,34 @@ public struct SetManualOrderPayload: Codable, Equatable, Sendable {
     }
 }
 
+public struct MediaProgressPayload: Codable, Equatable, Sendable {
+    public let positionMilliseconds: Int64
+    public let durationMilliseconds: Int64
+    public let playbackRate: Double?
+    public let audioTrackId: String?
+    public let primarySubtitleId: String?
+    public let secondarySubtitleId: String?
+    public let lastOpenedAtMilliseconds: Int64?
+
+    public init(
+        positionMilliseconds: Int64,
+        durationMilliseconds: Int64,
+        playbackRate: Double = 1.0,
+        audioTrackId: String? = nil,
+        primarySubtitleId: String? = nil,
+        secondarySubtitleId: String? = nil,
+        lastOpenedAtMilliseconds: Int64? = nil
+    ) {
+        self.positionMilliseconds = positionMilliseconds
+        self.durationMilliseconds = durationMilliseconds
+        self.playbackRate = playbackRate
+        self.audioTrackId = audioTrackId
+        self.primarySubtitleId = primarySubtitleId
+        self.secondarySubtitleId = secondarySubtitleId
+        self.lastOpenedAtMilliseconds = lastOpenedAtMilliseconds
+    }
+}
+
 public enum VaultMetaOpPayload: Equatable, Sendable {
     case upsertFolder(UpsertFolderPayload)
     case deleteFolder
@@ -157,8 +231,10 @@ public enum VaultMetaOpPayload: Equatable, Sendable {
     case upsertClipBookmark(ClipBookmarkPayload)
     case attachSubtitleTrack(SubtitleTrackPayload)
     case setManualOrder(SetManualOrderPayload)
+    case upsertMediaProgress(MediaProgressPayload)
+    case unknown(kind: String, rawPayload: MetadataJsonValue)
 
-    public var kind: VaultMetaOpKind {
+    public var kind: VaultMetaOpKind? {
         switch self {
         case .upsertFolder: return .upsertFolder
         case .deleteFolder: return .deleteFolder
@@ -173,6 +249,15 @@ public enum VaultMetaOpPayload: Equatable, Sendable {
         case .upsertClipBookmark: return .upsertClipBookmark
         case .attachSubtitleTrack: return .attachSubtitleTrack
         case .setManualOrder: return .setManualOrder
+        case .upsertMediaProgress: return .upsertMediaProgress
+        case .unknown: return nil
+        }
+    }
+
+    public var wireKind: String {
+        switch self {
+        case .unknown(let rawKind, _): return rawKind
+        default: return kind!.rawValue
         }
     }
 }
@@ -187,7 +272,8 @@ public struct VaultMetaOp: Codable, Equatable, Sendable {
     public let targetId: String
     public let body: VaultMetaOpPayload
 
-    public var kind: VaultMetaOpKind { body.kind }
+    public var kind: VaultMetaOpKind? { body.kind }
+    public var wireKind: String { body.wireKind }
 
     public init(
         opId: String = UUID().uuidString.lowercased(),
@@ -213,6 +299,8 @@ public struct VaultMetaOp: Codable, Equatable, Sendable {
         case .upsertClipBookmark: return "clip_bm:\(targetId)"
         case .attachSubtitleTrack: return "sub:\(targetId)"
         case .setManualOrder: return "manual_order:\(targetId)"
+        case .upsertMediaProgress: return "media_progress:\(targetId)"
+        case .unknown(let rawKind, _): return "unknown:\(rawKind):\(targetId):\(opId)"
         }
     }
 
@@ -225,7 +313,12 @@ public struct VaultMetaOp: Codable, Equatable, Sendable {
         self.opId = try c.decode(String.self, forKey: .opId)
         self.ts = try c.decode(HlcTimestamp.self, forKey: .ts)
         self.targetId = try c.decode(String.self, forKey: .targetId)
-        let kind = try c.decode(VaultMetaOpKind.self, forKey: .kind)
+        let rawKind = try c.decode(String.self, forKey: .kind)
+        guard let kind = VaultMetaOpKind(rawValue: rawKind) else {
+            let rawPayload = (try? c.decode(MetadataJsonValue.self, forKey: .payload)) ?? .object([:])
+            self.body = .unknown(kind: rawKind, rawPayload: rawPayload)
+            return
+        }
 
         switch kind {
         case .upsertFolder:
@@ -254,6 +347,8 @@ public struct VaultMetaOp: Codable, Equatable, Sendable {
             self.body = .attachSubtitleTrack(try c.decode(SubtitleTrackPayload.self, forKey: .payload))
         case .setManualOrder:
             self.body = .setManualOrder(try c.decode(SetManualOrderPayload.self, forKey: .payload))
+        case .upsertMediaProgress:
+            self.body = .upsertMediaProgress(try c.decode(MediaProgressPayload.self, forKey: .payload))
         }
     }
 
@@ -261,7 +356,7 @@ public struct VaultMetaOp: Codable, Equatable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(opId, forKey: .opId)
         try c.encode(ts, forKey: .ts)
-        try c.encode(body.kind, forKey: .kind)
+        try c.encode(body.wireKind, forKey: .kind)
         try c.encode(targetId, forKey: .targetId)
         switch body {
         case .upsertFolder(let p): try c.encode(p, forKey: .payload)
@@ -277,6 +372,8 @@ public struct VaultMetaOp: Codable, Equatable, Sendable {
         case .upsertClipBookmark(let p): try c.encode(p, forKey: .payload)
         case .attachSubtitleTrack(let p): try c.encode(p, forKey: .payload)
         case .setManualOrder(let p): try c.encode(p, forKey: .payload)
+        case .upsertMediaProgress(let p): try c.encode(p, forKey: .payload)
+        case .unknown(_, let rawPayload): try c.encode(rawPayload, forKey: .payload)
         }
     }
 }

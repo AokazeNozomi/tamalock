@@ -49,21 +49,33 @@ abstract final class AudioMetadataExtractor {
         bytes[2] == 0x61 &&
         bytes[3] == 0x43) {
       // fLaC
-      art = _parseFlacPicture(bytes);
+      final parsed = _parseFlacMetadata(bytes);
+      art = parsed.artworkBytes;
+      title = parsed.title;
+      artist = parsed.artist;
+      album = parsed.album;
     } else if (bytes.length >= 12 &&
         bytes[4] == 0x66 &&
         bytes[5] == 0x74 &&
         bytes[6] == 0x79 &&
         bytes[7] == 0x70) {
       // ISO BMFF (M4A / MP4 / ALAC)
-      art = _parseMp4Covr(bytes);
+      final parsed = _parseMp4Metadata(bytes);
+      art = parsed.artworkBytes;
+      title = parsed.title;
+      artist = parsed.artist;
+      album = parsed.album;
     } else if (bytes.length >= 28 &&
         bytes[0] == 0x4F &&
         bytes[1] == 0x67 &&
         bytes[2] == 0x67 &&
         bytes[3] == 0x53) {
       // OggS (Opus / Vorbis)
-      art = _parseOggPicture(bytes);
+      final parsed = _parseOggMetadata(bytes);
+      art = parsed.artworkBytes;
+      title = parsed.title;
+      artist = parsed.artist;
+      album = parsed.album;
     }
 
     final waveform = computeWaveformBars(bytes, barCount: barCount);
@@ -235,8 +247,12 @@ abstract final class AudioMetadataExtractor {
     return String.fromCharCodes(units);
   }
 
-  static Uint8List? _parseFlacPicture(Uint8List bytes) {
+  static ExtractedAudioMetadata _parseFlacMetadata(Uint8List bytes) {
     var pos = 4;
+    Uint8List? art;
+    String? title;
+    String? artist;
+    String? album;
     while (pos + 4 <= bytes.length) {
       final header = bytes[pos];
       final isLast = (header & 0x80) != 0;
@@ -244,15 +260,59 @@ abstract final class AudioMetadataExtractor {
       final len = (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3];
       pos += 4;
       if (pos + len > bytes.length) break;
-      if (blockType == 6) {
-        return _parseFlacPictureBlock(
-          Uint8List.sublistView(bytes, pos, pos + len),
-        );
+      final block = Uint8List.sublistView(bytes, pos, pos + len);
+      if (blockType == 6 && art == null) {
+        art = _parseFlacPictureBlock(block);
+      } else if (blockType == 4) {
+        final tags = _parseVorbisCommentBlock(block);
+        title ??= tags.title;
+        artist ??= tags.artist;
+        album ??= tags.album;
       }
       pos += len;
       if (isLast) break;
     }
-    return null;
+    return ExtractedAudioMetadata(
+      artworkBytes: art,
+      title: title,
+      artist: artist,
+      album: album,
+    );
+  }
+
+  static ({String? title, String? artist, String? album})
+  _parseVorbisCommentBlock(Uint8List block) {
+    if (block.length < 8) return (title: null, artist: null, album: null);
+    final bd = ByteData.sublistView(block);
+    var p = 0;
+    final vendorLen = bd.getUint32(p, Endian.little);
+    p += 4 + vendorLen;
+    if (p + 4 > block.length) return (title: null, artist: null, album: null);
+    final commentCount = bd.getUint32(p, Endian.little);
+    p += 4;
+    String? title;
+    String? artist;
+    String? album;
+    for (var i = 0; i < commentCount && i < 256; i++) {
+      if (p + 4 > block.length) break;
+      final len = bd.getUint32(p, Endian.little);
+      p += 4;
+      if (len <= 0 || len > block.length - p) break;
+      final raw = utf8.decode(
+        Uint8List.sublistView(block, p, p + len),
+        allowMalformed: true,
+      );
+      p += len;
+      final eq = raw.indexOf('=');
+      if (eq <= 0 || eq == raw.length - 1) continue;
+      final key = raw.substring(0, eq).toUpperCase();
+      final value = raw.substring(eq + 1).trim();
+      if (value.isEmpty) continue;
+      if (key == 'TITLE') title ??= value;
+      if (key == 'ARTIST') artist ??= value;
+      if (key == 'ALBUM') album ??= value;
+    }
+    return (title: title, artist: artist, album: album);
   }
 
   static Uint8List? _parseFlacPictureBlock(Uint8List block) {
@@ -271,20 +331,27 @@ abstract final class AudioMetadataExtractor {
     return Uint8List.fromList(block.sublist(p, p + dataLen));
   }
 
-  static Uint8List? _parseMp4Covr(Uint8List bytes) {
-    // Scan top-level & nested atoms for 'covr' -> 'data' payload.
-    return _scanMp4Atoms(bytes, 0, bytes.length, 0);
+  static ExtractedAudioMetadata _parseMp4Metadata(Uint8List bytes) {
+    final result = _Mp4TagAccumulator();
+    _scanMp4Atoms(bytes, 0, bytes.length, 0, result);
+    return ExtractedAudioMetadata(
+      artworkBytes: result.artworkBytes,
+      title: result.title,
+      artist: result.artist,
+      album: result.album,
+    );
   }
 
   static const int _maxMp4Depth = 16;
 
-  static Uint8List? _scanMp4Atoms(
+  static void _scanMp4Atoms(
     Uint8List bytes,
     int start,
     int end,
     int depth,
+    _Mp4TagAccumulator out,
   ) {
-    if (depth > _maxMp4Depth) return null;
+    if (depth > _maxMp4Depth) return;
     final bd = ByteData.sublistView(bytes);
     var pos = start;
     while (pos + 8 <= end) {
@@ -303,35 +370,54 @@ abstract final class AudioMetadataExtractor {
       final bodyStart = pos + headerLen;
       final bodyEnd = pos + size;
 
-      if (type == 'covr') {
-        // Inside covr, find 'data' atom (skip 8 bytes flags+locale).
-        var dp = bodyStart;
-        while (dp + 16 <= bodyEnd) {
-          final dSize = bd.getUint32(dp, Endian.big);
-          final dType = String.fromCharCodes(bytes.sublist(dp + 4, dp + 8));
-          if (dSize < 16 || dSize > bodyEnd - dp) break;
-          if (dType == 'data') {
-            return Uint8List.fromList(bytes.sublist(dp + 16, dp + dSize));
-          }
-          dp += dSize;
-        }
+      if (type == 'covr' && out.artworkBytes == null) {
+        out.artworkBytes = _readMp4DataAtom(bytes, bodyStart, bodyEnd);
+      } else if (type == '\u00A9nam' && out.title == null) {
+        final raw = _readMp4DataAtom(bytes, bodyStart, bodyEnd);
+        if (raw != null) out.title = _cleanTag(utf8.decode(raw, allowMalformed: true));
+      } else if (type == '\u00A9ART' && out.artist == null) {
+        final raw = _readMp4DataAtom(bytes, bodyStart, bodyEnd);
+        if (raw != null) out.artist = _cleanTag(utf8.decode(raw, allowMalformed: true));
+      } else if (type == '\u00A9alb' && out.album == null) {
+        final raw = _readMp4DataAtom(bytes, bodyStart, bodyEnd);
+        if (raw != null) out.album = _cleanTag(utf8.decode(raw, allowMalformed: true));
       } else if (type == 'moov' || type == 'udta' || type == 'ilst') {
-        final found = _scanMp4Atoms(bytes, bodyStart, bodyEnd, depth + 1);
-        if (found != null) return found;
+        _scanMp4Atoms(bytes, bodyStart, bodyEnd, depth + 1, out);
       } else if (type == 'meta' && bodyStart + 4 <= bodyEnd) {
-        final found = _scanMp4Atoms(bytes, bodyStart + 4, bodyEnd, depth + 1);
-        if (found != null) return found;
+        _scanMp4Atoms(bytes, bodyStart + 4, bodyEnd, depth + 1, out);
       }
       pos = bodyEnd;
+    }
+  }
+
+  static Uint8List? _readMp4DataAtom(Uint8List bytes, int bodyStart, int bodyEnd) {
+    final bd = ByteData.sublistView(bytes);
+    var dp = bodyStart;
+    while (dp + 16 <= bodyEnd) {
+      final dSize = bd.getUint32(dp, Endian.big);
+      final dType = String.fromCharCodes(bytes.sublist(dp + 4, dp + 8));
+      if (dSize < 16 || dSize > bodyEnd - dp) break;
+      if (dType == 'data') {
+        return Uint8List.fromList(bytes.sublist(dp + 16, dp + dSize));
+      }
+      dp += dSize;
     }
     return null;
   }
 
-  static Uint8List? _parseOggPicture(Uint8List bytes) {
-    // Search first 256 KiB for Vorbis comment `METADATA_BLOCK_PICTURE=<b64>`.
+  static String? _cleanTag(String raw) {
+    final cleaned = raw.replaceAll('\u0000', '').trim();
+    return cleaned.isEmpty ? null : cleaned;
+  }
+
+  static ExtractedAudioMetadata _parseOggMetadata(Uint8List bytes) {
+    // Search first 256 KiB for Vorbis comment `METADATA_BLOCK_PICTURE=<b64>`
+    // and `TITLE=` / `ARTIST=` / `ALBUM=` length-prefixed entries.
     const maxAttempts = 8;
     const maxCommentBytes = 2 * 1024 * 1024;
     final scanLen = math.min(bytes.length, 256 * 1024);
+    final bd = ByteData.sublistView(bytes);
+    Uint8List? art;
     final marker = ascii.encode('METADATA_BLOCK_PICTURE=');
     var attempts = 0;
     for (var i = 4; i + marker.length < scanLen; i++) {
@@ -344,10 +430,7 @@ abstract final class AudioMetadataExtractor {
       }
       if (!matched) continue;
       if (++attempts > maxAttempts) break;
-      final commentLen = ByteData.sublistView(bytes).getUint32(
-        i - 4,
-        Endian.little,
-      );
+      final commentLen = bd.getUint32(i - 4, Endian.little);
       if (commentLen <= marker.length || commentLen > maxCommentBytes) {
         continue;
       }
@@ -357,10 +440,44 @@ abstract final class AudioMetadataExtractor {
       try {
         final b64 = ascii.decode(bytes.sublist(b64Start, b64End));
         final raw = base64Decode(b64);
-        return _parseFlacPictureBlock(raw);
+        art ??= _parseFlacPictureBlock(raw);
       } catch (_) {}
     }
-    return null;
+
+    String? findTextComment(String prefix) {
+      final needle = ascii.encode(prefix);
+      for (var i = 4; i + needle.length < scanLen; i++) {
+        var match = true;
+        for (var j = 0; j < needle.length; j++) {
+          final byte = bytes[i + j];
+          final upper = (byte >= 0x61 && byte <= 0x7A) ? byte - 32 : byte;
+          if (upper != needle[j]) {
+            match = false;
+            break;
+          }
+        }
+        if (!match) continue;
+        final len = bd.getUint32(i - 4, Endian.little);
+        if (len <= needle.length || len > 1024 || i + len > bytes.length) {
+          continue;
+        }
+        final value = _cleanTag(
+          utf8.decode(
+            Uint8List.sublistView(bytes, i + needle.length, i + len),
+            allowMalformed: true,
+          ),
+        );
+        if (value != null) return value;
+      }
+      return null;
+    }
+
+    return ExtractedAudioMetadata(
+      artworkBytes: art,
+      title: findTextComment('TITLE='),
+      artist: findTextComment('ARTIST='),
+      album: findTextComment('ALBUM='),
+    );
   }
 
   static int _syncSafe32(Uint8List b, int offset) =>
@@ -368,4 +485,11 @@ abstract final class AudioMetadataExtractor {
       ((b[offset + 1] & 0x7F) << 14) |
       ((b[offset + 2] & 0x7F) << 7) |
       (b[offset + 3] & 0x7F);
+}
+
+class _Mp4TagAccumulator {
+  Uint8List? artworkBytes;
+  String? title;
+  String? artist;
+  String? album;
 }

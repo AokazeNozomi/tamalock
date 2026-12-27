@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
@@ -11,24 +14,29 @@ import '../../../../theme/app_theme.dart';
 import '../../../core/vault_lockout_guard.dart';
 import '../view_models/video_player_view_model.dart';
 
-/// Encrypted Liquid Glass Video Player built on `liquid_glass_kit` +
-/// `liquid_glass_media` (with `liquid_glass_renderer` scoped strictly to the
-/// custom trickplay scrubber).
+/// Encrypted Liquid Glass Video Player built on `liquid_glass_suite` +
+/// `liquid_glass_media` with HUD auto-hide, double-tap ±10s seeking, hold-for-2×,
+/// speed/audio-track/aspect controls, persisted trickplay preview frames, folder
+/// queue navigation, keyboard shortcuts, and CRDT playback resume.
 class VideoPlayerView extends StatefulWidget {
   const VideoPlayerView({
     super.key,
     required this.vaultRepository,
     required this.boxId,
     required this.item,
+    this.siblingVideos = const [],
     this.postureOverride,
     this.enableNativePlayback = true,
+    this.onBeforeNativePlayback,
   });
 
   final VaultRepository vaultRepository;
   final String boxId;
   final VaultItem item;
+  final List<VaultItem> siblingVideos;
   final FoldPostureGeometry? postureOverride;
   final bool enableNativePlayback;
+  final VoidCallback? onBeforeNativePlayback;
 
   @override
   State<VideoPlayerView> createState() => _VideoPlayerViewState();
@@ -36,18 +44,26 @@ class VideoPlayerView extends StatefulWidget {
 
 class _VideoPlayerViewState extends State<VideoPlayerView> {
   late VideoPlayerViewModel _vm;
+  late VaultItem _activeItem;
+  Timer? _hudAutoHideTimer;
+  Timer? _seekFeedbackTimer;
+  int _seekFeedbackDeltaSeconds = 0;
 
   @override
   void initState() {
     super.initState();
-    _vm = _createViewModel();
+    _activeItem = widget.item;
+    _vm = _createViewModel(_activeItem);
+    _vm.addListener(_onVmChanged);
+    _scheduleHudAutoHide();
   }
 
-  VideoPlayerViewModel _createViewModel() => VideoPlayerViewModel(
+  VideoPlayerViewModel _createViewModel(VaultItem item) => VideoPlayerViewModel(
     vaultRepository: widget.vaultRepository,
     boxId: widget.boxId,
-    item: widget.item,
+    item: item,
     enableNativePlayback: widget.enableNativePlayback,
+    onBeforeNativePlayback: widget.onBeforeNativePlayback,
   );
 
   @override
@@ -56,25 +72,123 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
     if (oldWidget.boxId != widget.boxId ||
         oldWidget.item.id != widget.item.id ||
         oldWidget.vaultRepository != widget.vaultRepository) {
+      _activeItem = widget.item;
+      _vm.removeListener(_onVmChanged);
       _vm.dispose();
-      _vm = _createViewModel();
+      _vm = _createViewModel(_activeItem);
+      _vm.addListener(_onVmChanged);
+      _scheduleHudAutoHide();
     }
+  }
+
+  void _onVmChanged() {
+    if (_vm.state.isPlaying && _vm.state.showHud && !_vm.state.isScrubbing) {
+      _scheduleHudAutoHide();
+    } else if (!_vm.state.isPlaying || _vm.state.isScrubbing) {
+      _hudAutoHideTimer?.cancel();
+    }
+  }
+
+  void _scheduleHudAutoHide() {
+    _hudAutoHideTimer?.cancel();
+    if (!_vm.state.isPlaying || _vm.state.isScrubbing) return;
+    _hudAutoHideTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted &&
+          _vm.state.isPlaying &&
+          !_vm.state.isScrubbing &&
+          !_vm.state.isHoldingFastForward) {
+        _vm.setHudVisible(false);
+      }
+    });
+  }
+
+  void _revealHud() {
+    _vm.setHudVisible(true);
+    _scheduleHudAutoHide();
+  }
+
+  void _toggleHudWithAutoHide() {
+    final next = !_vm.state.showHud;
+    _vm.setHudVisible(next);
+    if (next) {
+      _scheduleHudAutoHide();
+    } else {
+      _hudAutoHideTimer?.cancel();
+    }
+  }
+
+  void _doubleTapSeek(int deltaSeconds) {
+    _seekFeedbackTimer?.cancel();
+    final sameSign =
+        (_seekFeedbackDeltaSeconds >= 0 && deltaSeconds >= 0) ||
+        (_seekFeedbackDeltaSeconds <= 0 && deltaSeconds <= 0);
+    setState(() {
+      _seekFeedbackDeltaSeconds = sameSign
+          ? _seekFeedbackDeltaSeconds + deltaSeconds
+          : deltaSeconds;
+    });
+    _vm.skipBy(deltaSeconds.toDouble());
+    _seekFeedbackTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) setState(() => _seekFeedbackDeltaSeconds = 0);
+    });
+  }
+
+  void _switchToSibling(int delta) {
+    final queue = widget.siblingVideos;
+    if (queue.length < 2) return;
+    final currentIndex = queue.indexWhere((v) => v.id == _activeItem.id);
+    if (currentIndex < 0) return;
+    final nextIndex = currentIndex + delta;
+    if (nextIndex < 0 || nextIndex >= queue.length) return;
+    final nextItem = queue[nextIndex];
+    _vm.removeListener(_onVmChanged);
+    _vm.dispose();
+    setState(() {
+      _activeItem = nextItem;
+      _vm = _createViewModel(nextItem);
+      _vm.addListener(_onVmChanged);
+    });
+    _scheduleHudAutoHide();
+  }
+
+  bool get _hasPreviousVideo {
+    final idx = widget.siblingVideos.indexWhere((v) => v.id == _activeItem.id);
+    return idx > 0;
+  }
+
+  bool get _hasNextVideo {
+    final idx = widget.siblingVideos.indexWhere((v) => v.id == _activeItem.id);
+    return idx >= 0 && idx < widget.siblingVideos.length - 1;
+  }
+
+  Future<void> _confirmDelete() async {
+    final ok = await showGlassAlertConfirmation(
+      context: context,
+      title: 'Delete Video?',
+      message: '"${_activeItem.name}" will be permanently removed from this box.',
+      confirmLabel: 'Delete',
+      destructive: true,
+    );
+    if (ok != true || !mounted) return;
+    await _vm.deleteCurrent();
+    if (mounted) Navigator.of(context).maybePop();
+  }
+
+  void _showUnavailableTranscriptionNotice() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Import an .srt, .vtt, or .ass subtitle track below.'),
+      ),
+    );
   }
 
   @override
   void dispose() {
+    _hudAutoHideTimer?.cancel();
+    _seekFeedbackTimer?.cancel();
+    _vm.removeListener(_onVmChanged);
     _vm.dispose();
     super.dispose();
-  }
-
-  void _showPhase4Hook() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'On-device transcription & translation arrives in Phase 4B.',
-        ),
-      ),
-    );
   }
 
   @override
@@ -86,104 +200,241 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
     return VaultLockoutGuard(
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: ListenableBuilder(
-          listenable: _vm,
-          builder: (ctx, _) {
-            final s = _vm.state;
-            final videoSurface = _EncryptedVideoStage(
-              state: s,
-              positionSecondsListenable: _vm.positionSecondsListenable,
-              controller: _vm.videoController,
-              onToggleHud: _vm.toggleHud,
-            );
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.space): _vm.togglePlay,
+          const SingleActivator(LogicalKeyboardKey.keyK): _vm.togglePlay,
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              _vm.skipBy(-5),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              _vm.skipBy(5),
+          const SingleActivator(LogicalKeyboardKey.keyJ): () =>
+              _doubleTapSeek(-10),
+          const SingleActivator(LogicalKeyboardKey.keyL): () =>
+              _doubleTapSeek(10),
+          const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+              _vm.adjustVolume(5),
+          const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+              _vm.adjustVolume(-5),
+          const SingleActivator(LogicalKeyboardKey.keyM): _vm.toggleMute,
+          const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
+              _vm.stepPlaybackRate(-1),
+          const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
+              _vm.stepPlaybackRate(1),
+          const SingleActivator(LogicalKeyboardKey.keyB): _vm.markPointClip,
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              Navigator.of(context).maybePop(),
+        },
+        child: Focus(
+          autofocus: true,
+          child: MouseRegion(
+            onHover: (_) => _revealHud(),
+            child: Scaffold(
+              backgroundColor: Colors.black,
+              body: ListenableBuilder(
+                listenable: _vm,
+                builder: (ctx, _) {
+                  final s = _vm.state;
+                  final videoSurface = _EncryptedVideoStage(
+                    state: s,
+                    positionSecondsListenable: _vm.positionSecondsListenable,
+                    controller: _vm.videoController,
+                    seekFeedbackDeltaSeconds: _seekFeedbackDeltaSeconds,
+                    onToggleHud: _toggleHudWithAutoHide,
+                    onDoubleTapSeek: _doubleTapSeek,
+                    onToggleAspectFit: _vm.toggleAspectFit,
+                    onHoldFastForwardChanged: _vm.setHoldFastForward,
+                  );
 
-            if (fold.isHalfOpened) {
-              return _FoldSplitVideoLayout(
-                fold: fold,
-                topSafe: topSafe,
-                bottomSafe: mq.padding.bottom,
-                state: s,
-                videoSurface: videoSurface,
-                vm: _vm,
-                onClose: () => Navigator.of(context).maybePop(),
-                onMoreLanguages: _showPhase4Hook,
-              );
-            }
+                  if (fold.isHalfOpened) {
+                    return _FoldSplitVideoLayout(
+                      fold: fold,
+                      topSafe: topSafe,
+                      bottomSafe: mq.padding.bottom,
+                      state: s,
+                      videoSurface: videoSurface,
+                      vm: _vm,
+                      onClose: () => Navigator.of(context).maybePop(),
+                      onMoreLanguages: _showUnavailableTranscriptionNotice,
+                      onExport: _vm.exportCurrent,
+                      onDelete: _confirmDelete,
+                    );
+                  }
 
-            return _FullscreenVideoLayout(
-              topSafe: topSafe,
-              bottomSafe: mq.padding.bottom,
-              state: s,
-              videoSurface: videoSurface,
-              vm: _vm,
-              onClose: () => Navigator.of(context).maybePop(),
-              onMoreLanguages: _showPhase4Hook,
-            );
-          },
+                  return _FullscreenVideoLayout(
+                    topSafe: topSafe,
+                    bottomSafe: mq.padding.bottom,
+                    state: s,
+                    videoSurface: videoSurface,
+                    vm: _vm,
+                    hasPreviousVideo: _hasPreviousVideo,
+                    hasNextVideo: _hasNextVideo,
+                    onPreviousVideo: () => _switchToSibling(-1),
+                    onNextVideo: () => _switchToSibling(1),
+                    onClose: () => Navigator.of(context).maybePop(),
+                    onMoreLanguages: _showUnavailableTranscriptionNotice,
+                    onExport: _vm.exportCurrent,
+                    onDelete: _confirmDelete,
+                  );
+                },
+              ),
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _EncryptedVideoStage extends StatelessWidget {
+class _EncryptedVideoStage extends StatefulWidget {
   const _EncryptedVideoStage({
     required this.state,
     required this.positionSecondsListenable,
     required this.controller,
+    required this.seekFeedbackDeltaSeconds,
     required this.onToggleHud,
+    required this.onDoubleTapSeek,
+    required this.onToggleAspectFit,
+    required this.onHoldFastForwardChanged,
   });
 
   final VideoPlayerState state;
   final ValueListenable<double> positionSecondsListenable;
   final VideoController? controller;
+  final int seekFeedbackDeltaSeconds;
   final VoidCallback onToggleHud;
+  final ValueChanged<int> onDoubleTapSeek;
+  final VoidCallback onToggleAspectFit;
+  final ValueChanged<bool> onHoldFastForwardChanged;
+
+  @override
+  State<_EncryptedVideoStage> createState() => _EncryptedVideoStageState();
+}
+
+class _EncryptedVideoStageState extends State<_EncryptedVideoStage> {
+  Offset? _lastDoubleTapLocal;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onToggleHud,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (controller != null)
-            Video(
-              controller: controller!,
-              controls: NoVideoControls,
-              fit: BoxFit.contain,
-              fill: Colors.black,
-            )
-          else
-            _PreviewVideoCanvas(
-              state: state,
-              positionSecondsListenable: positionSecondsListenable,
-            ),
-          if (state.isInitializing)
-            const Center(
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                color: AppTheme.labelSecondary,
-              ),
-            ),
-          if (state.errorMessage != null)
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  state.errorMessage!,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: AppTheme.destructive,
-                    fontSize: 14,
-                  ),
+    final fit = widget.state.fitCover ? BoxFit.cover : BoxFit.contain;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: widget.onToggleHud,
+          onDoubleTapDown: (details) =>
+              _lastDoubleTapLocal = details.localPosition,
+          onDoubleTap: () {
+            final width = constraints.maxWidth;
+            final x = _lastDoubleTapLocal?.dx ?? (width / 2);
+            if (x < width / 3) {
+              widget.onDoubleTapSeek(-10);
+            } else if (x > width * 2 / 3) {
+              widget.onDoubleTapSeek(10);
+            } else {
+              widget.onToggleAspectFit();
+            }
+          },
+          onLongPressStart: (_) => widget.onHoldFastForwardChanged(true),
+          onLongPressEnd: (_) => widget.onHoldFastForwardChanged(false),
+          onLongPressCancel: () => widget.onHoldFastForwardChanged(false),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ZoomableMediaViewport(
+                minScale: 1.0,
+                maxScale: 4.0,
+                shouldHandleDoubleTap: (_, _) => false,
+                child: Center(
+                  child: widget.controller != null
+                      ? Video(
+                          controller: widget.controller!,
+                          controls: NoVideoControls,
+                          fit: fit,
+                          fill: Colors.black,
+                        )
+                      : _PreviewVideoCanvas(
+                          state: widget.state,
+                          fit: fit,
+                          positionSecondsListenable:
+                              widget.positionSecondsListenable,
+                        ),
                 ),
               ),
-            ),
-        ],
-      ),
+              if (widget.state.isHoldingFastForward)
+                const Positioned(
+                  top: 72,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Text(
+                        '2×',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          shadows: [Shadow(color: Colors.black, blurRadius: 8)],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (widget.seekFeedbackDeltaSeconds != 0)
+                IgnorePointer(
+                  child: Align(
+                    alignment: widget.seekFeedbackDeltaSeconds < 0
+                        ? const Alignment(-0.55, 0)
+                        : const Alignment(0.55, 0),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0x99000000),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        widget.seekFeedbackDeltaSeconds > 0
+                            ? '+${widget.seekFeedbackDeltaSeconds}s'
+                            : '${widget.seekFeedbackDeltaSeconds}s',
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (widget.state.isInitializing)
+                const Center(
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppTheme.labelSecondary,
+                  ),
+                ),
+              if (widget.state.errorMessage != null)
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(
+                      widget.state.errorMessage!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        color: AppTheme.destructive,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -191,10 +442,12 @@ class _EncryptedVideoStage extends StatelessWidget {
 class _PreviewVideoCanvas extends StatelessWidget {
   const _PreviewVideoCanvas({
     required this.state,
+    required this.fit,
     required this.positionSecondsListenable,
   });
 
   final VideoPlayerState state;
+  final BoxFit fit;
   final ValueListenable<double> positionSecondsListenable;
 
   @override
@@ -213,15 +466,16 @@ class _PreviewVideoCanvas extends StatelessWidget {
           if (state.thumbnailBytes != null && state.thumbnailBytes!.isNotEmpty)
             Image.memory(
               state.thumbnailBytes!,
-              fit: BoxFit.contain,
+              fit: fit,
               gaplessPlayback: true,
             )
-          else
+          else if (!state.showHud)
             Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  GlassIcon.photoLibrary(
+                  Icon(
+                    Icons.videocam_outlined,
                     size: 40,
                     color: Colors.white.withValues(alpha: 0.42),
                   ),
@@ -260,9 +514,7 @@ class _PreviewVideoCanvas extends StatelessWidget {
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
                             color: Colors.white,
-                            shadows: [
-                              Shadow(color: Colors.black, blurRadius: 8),
-                            ],
+                            shadows: [Shadow(color: Colors.black, blurRadius: 8)],
                           ),
                         ),
                       ),
@@ -298,8 +550,14 @@ class _FullscreenVideoLayout extends StatelessWidget {
     required this.state,
     required this.videoSurface,
     required this.vm,
+    required this.hasPreviousVideo,
+    required this.hasNextVideo,
+    required this.onPreviousVideo,
+    required this.onNextVideo,
     required this.onClose,
     required this.onMoreLanguages,
+    required this.onExport,
+    required this.onDelete,
   });
 
   final double topSafe;
@@ -307,11 +565,23 @@ class _FullscreenVideoLayout extends StatelessWidget {
   final VideoPlayerState state;
   final Widget videoSurface;
   final VideoPlayerViewModel vm;
+  final bool hasPreviousVideo;
+  final bool hasNextVideo;
+  final VoidCallback onPreviousVideo;
+  final VoidCallback onNextVideo;
   final VoidCallback onClose;
   final VoidCallback onMoreLanguages;
+  final VoidCallback onExport;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
+    final isDesktop =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.macOS ||
+            defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.linux);
+
     return BackdropGroup(
       child: Stack(
         fit: StackFit.expand,
@@ -330,6 +600,8 @@ class _FullscreenVideoLayout extends StatelessWidget {
                 vm: vm,
                 onClose: onClose,
                 onMoreLanguages: onMoreLanguages,
+                onExport: onExport,
+                onDelete: onDelete,
                 showTrailingCluster: true,
               ),
             ),
@@ -346,6 +618,19 @@ class _FullscreenVideoLayout extends StatelessWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (hasPreviousVideo) ...[
+                      GlassIconButton(
+                        size: 42,
+                        semanticLabel: 'Previous Video',
+                        icon: const Icon(
+                          Icons.skip_previous_rounded,
+                          size: 22,
+                          color: Colors.white,
+                        ),
+                        onPressed: onPreviousVideo,
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     GlassIconButton(
                       size: 46,
                       semanticLabel: 'Back 10s',
@@ -380,6 +665,19 @@ class _FullscreenVideoLayout extends StatelessWidget {
                       ),
                       onPressed: () => vm.skipBy(10),
                     ),
+                    if (hasNextVideo) ...[
+                      const SizedBox(width: 8),
+                      GlassIconButton(
+                        size: 42,
+                        semanticLabel: 'Next Video',
+                        icon: const Icon(
+                          Icons.skip_next_rounded,
+                          size: 22,
+                          color: Colors.white,
+                        ),
+                        onPressed: onNextVideo,
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -393,28 +691,65 @@ class _FullscreenVideoLayout extends StatelessWidget {
               visible: state.showHud,
               scaleFrom: 1.04,
               maintainState: false,
-              child: ValueListenableBuilder<double>(
-                valueListenable: vm.positionSecondsListenable,
-                builder: (_, pos, _) {
-                  final progress = state.isScrubbing
-                      ? state.scrubProgress
-                      : (state.durationSeconds <= 0
-                            ? 0.0
-                            : (pos / state.durationSeconds).clamp(0.0, 1.0));
-                  return LiquidGlassVideoScrubber(
-                    progress: progress,
-                    totalSeconds: state.durationSeconds.round(),
-                    selectedClip: state.selectedScrubberClip,
-                    activeLoopLabel: state.activeLoopLabel,
-                    onChanged: vm.onScrubChanged,
-                    onScrubbingChanged: vm.onScrubbingChanged,
-                    frameBuilder: (_, _) => state.thumbnailBytes != null
-                        ? Image.memory(
-                            state.thumbnailBytes!,
-                            fit: BoxFit.cover,
-                            gaplessPlayback: true,
-                          )
-                        : ColoredBox(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (isDesktop)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(22, 0, 22, 6),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 132,
+                            child: GlassSlider(
+                              value: state.muted ? 0.0 : state.volume / 100.0,
+                              onChanged: (v) => vm.setVolume(v * 100.0),
+                            ),
+                          ),
+                          const Spacer(),
+                          Text(
+                            '${state.playbackRate.toStringAsFixed(state.playbackRate % 1 == 0 ? 0 : 2)}×',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white70,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ValueListenableBuilder<double>(
+                    valueListenable: vm.positionSecondsListenable,
+                    builder: (_, pos, _) {
+                      final progress = state.isScrubbing
+                          ? state.scrubProgress
+                          : (state.durationSeconds <= 0
+                                ? 0.0
+                                : (pos / state.durationSeconds).clamp(
+                                    0.0,
+                                    1.0,
+                                  ));
+                      return LiquidGlassVideoScrubber(
+                        progress: progress,
+                        totalSeconds: state.durationSeconds.round(),
+                        selectedClip: state.selectedScrubberClip,
+                        activeLoopLabel: state.activeLoopLabel,
+                        onChanged: vm.onScrubChanged,
+                        onScrubbingChanged: vm.onScrubbingChanged,
+                        frameBuilder: (_, frameProgress) {
+                          final frame = state.trickplayPack?.frameBytesAt(
+                            frameProgress,
+                          );
+                          final displayBytes = frame ?? state.thumbnailBytes;
+                          if (displayBytes != null && displayBytes.isNotEmpty) {
+                            return Image.memory(
+                              displayBytes,
+                              fit: BoxFit.cover,
+                              gaplessPlayback: true,
+                            );
+                          }
+                          return ColoredBox(
                             color: const Color(0xFF16181F),
                             child: Center(
                               child: GlassIcon.photoLibrary(
@@ -422,9 +757,12 @@ class _FullscreenVideoLayout extends StatelessWidget {
                                 color: Colors.white54,
                               ),
                             ),
-                          ),
-                  );
-                },
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ],
               ),
             ),
           ),
@@ -440,6 +778,8 @@ class _VideoTopHudBar extends StatelessWidget {
     required this.vm,
     required this.onClose,
     required this.onMoreLanguages,
+    required this.onExport,
+    required this.onDelete,
     required this.showTrailingCluster,
   });
 
@@ -447,6 +787,8 @@ class _VideoTopHudBar extends StatelessWidget {
   final VideoPlayerViewModel vm;
   final VoidCallback onClose;
   final VoidCallback onMoreLanguages;
+  final VoidCallback onExport;
+  final VoidCallback onDelete;
   final bool showTrailingCluster;
 
   @override
@@ -475,6 +817,8 @@ class _VideoTopHudBar extends StatelessWidget {
               state: state,
               vm: vm,
               onMoreLanguages: onMoreLanguages,
+              onExport: onExport,
+              onDelete: onDelete,
             ),
           ],
         ],
@@ -490,7 +834,7 @@ class _VideoTitlePill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
 
     return GlassTitlePill(
       title: state.title,
@@ -543,6 +887,8 @@ class _FoldSplitVideoLayout extends StatelessWidget {
     required this.vm,
     required this.onClose,
     required this.onMoreLanguages,
+    required this.onExport,
+    required this.onDelete,
   });
 
   final FoldPostureGeometry fold;
@@ -553,6 +899,8 @@ class _FoldSplitVideoLayout extends StatelessWidget {
   final VideoPlayerViewModel vm;
   final VoidCallback onClose;
   final VoidCallback onMoreLanguages;
+  final VoidCallback onExport;
+  final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -577,6 +925,8 @@ class _FoldSplitVideoLayout extends StatelessWidget {
                 vm: vm,
                 onClose: onClose,
                 onMoreLanguages: onMoreLanguages,
+                onExport: onExport,
+                onDelete: onDelete,
                 showTrailingCluster: false,
               ),
             ),
@@ -603,6 +953,8 @@ class _FoldSplitVideoLayout extends StatelessWidget {
                     state: state,
                     vm: vm,
                     onMoreLanguages: onMoreLanguages,
+                    onExport: onExport,
+                    onDelete: onDelete,
                     clear: false,
                   ),
                 ),
@@ -667,16 +1019,21 @@ class _VideoTopRightCluster extends StatelessWidget {
     required this.state,
     required this.vm,
     required this.onMoreLanguages,
+    required this.onExport,
+    required this.onDelete,
     this.clear = true,
   });
 
   final VideoPlayerState state;
   final VideoPlayerViewModel vm;
   final VoidCallback onMoreLanguages;
+  final VoidCallback onExport;
+  final VoidCallback onDelete;
   final bool clear;
 
   @override
   Widget build(BuildContext context) {
+    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
     return MediaActionPlatter(
       currentSeconds: state.positionSeconds,
       pendingMarkStartSeconds: state.pendingMarkStartSeconds,
@@ -687,6 +1044,35 @@ class _VideoTopRightCluster extends StatelessWidget {
       secondaryTrackId: state.secondaryTrackId,
       muted: state.muted,
       clear: clear,
+      playbackRate: state.playbackRate,
+      playbackRatePresets: VideoPlayerViewModel.speedPresets,
+      onPlaybackRateChanged: vm.setPlaybackRate,
+      audioTracks: [
+        for (final t in state.audioTracks)
+          AudioTrackOption(id: t.id, label: t.label),
+      ],
+      selectedAudioTrackId: state.selectedAudioTrackId,
+      onSelectAudioTrack: vm.selectAudioTrack,
+      videoFitMode: state.fitCover
+          ? MediaVideoFitMode.fill
+          : MediaVideoFitMode.fit,
+      onVideoFitModeChanged: (mode) {
+        final wantCover = mode == MediaVideoFitMode.fill;
+        if (wantCover != state.fitCover) vm.toggleAspectFit();
+      },
+      overflowActions: [
+        MediaOverflowAction(
+          label: 'Export…',
+          icon: GlassIcon.share(size: 15, color: labelPrimary),
+          onSelected: onExport,
+        ),
+        MediaOverflowAction(
+          label: 'Delete',
+          icon: GlassIcon.trash(size: 15, color: AppTheme.destructive),
+          isDestructive: true,
+          onSelected: onDelete,
+        ),
+      ],
       onMarkPoint: vm.markPointClip,
       onMarkRangeToggle: vm.toggleMarkRangeClip,
       onSelectClip: vm.selectClip,

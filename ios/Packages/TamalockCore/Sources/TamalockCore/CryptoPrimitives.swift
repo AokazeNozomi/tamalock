@@ -126,6 +126,13 @@ public enum CryptoPrimitives {
         )
     }
 
+    public static func deriveTrickplayKey(masterKey: SymmetricKey, itemUuid: String) -> SymmetricKey {
+        hkdfSha512(
+            ikm: masterKey,
+            info: Data("tamalock.v2.trickplay:\(itemUuid.lowercased())".utf8)
+        )
+    }
+
     public static func deriveSubtitleKey(masterKey: SymmetricKey, subUuid: String) -> SymmetricKey {
         hkdfSha512(
             ikm: masterKey,

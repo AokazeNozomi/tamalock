@@ -97,7 +97,6 @@ class AppTheme {
 
     return base.copyWith(
       colorScheme: scheme,
-      extensions: const <ThemeExtension<dynamic>>[AdaptiveGlassColors.dark],
       scaffoldBackgroundColor: canvas,
       splashFactory: NoSplash.splashFactory,
       highlightColor: Colors.white.withValues(alpha: 0.06),
@@ -220,7 +219,7 @@ class AppTheme {
     );
   }
 
-  /// Light Liquid Glass theme calibrated for `liquid_glass_kit`.
+  /// Light Liquid Glass theme calibrated for `liquid_glass_suite`.
   static ThemeData lightTheme() {
     final base = ThemeData.light(useMaterial3: true);
     const scheme = ColorScheme.light(
@@ -235,7 +234,6 @@ class AppTheme {
     );
     return base.copyWith(
       colorScheme: scheme,
-      extensions: const <ThemeExtension<dynamic>>[AdaptiveGlassColors.light],
       scaffoldBackgroundColor: const Color(0xFFF2F2F7),
       splashFactory: NoSplash.splashFactory,
       dividerColor: const Color(0x18000000),

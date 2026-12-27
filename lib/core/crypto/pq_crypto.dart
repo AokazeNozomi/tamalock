@@ -235,6 +235,16 @@ abstract final class PqCrypto {
     ),
   );
 
+  static Future<Uint8List> deriveTrickplayKey(
+    Uint8List masterKey,
+    String itemUuid,
+  ) => hkdfSha512(
+    ikm: masterKey,
+    info: Uint8List.fromList(
+      utf8.encode('tamalock.v2.trickplay:${itemUuid.toLowerCase()}'),
+    ),
+  );
+
   static Future<Uint8List> deriveSubtitleKey(
     Uint8List masterKey,
     String subUuid,

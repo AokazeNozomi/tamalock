@@ -2,7 +2,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:tamalock/data/repositories/mock_vault_repository.dart';
@@ -17,6 +17,7 @@ import 'package:tamalock/ui/core/app_dependencies.dart';
 import 'package:tamalock/ui/features/box_auth/views/create_box_sheet.dart';
 import 'package:tamalock/ui/features/box_auth/views/unlock_box_sheet.dart';
 import 'package:tamalock/ui/features/box_browser/views/box_browser_view.dart';
+import 'package:tamalock/ui/features/box_browser/views/browser_drag_targets.dart';
 import 'package:tamalock/ui/features/box_browser/views/browser_item_cards.dart';
 import 'package:tamalock/ui/features/box_browser/views/browser_nested_folder_picker.dart';
 import 'package:tamalock/ui/features/box_browser/views/browser_selection_dock.dart';
@@ -186,7 +187,8 @@ void main() {
       final grid = tester.widget<MinimalistMasonryGrid>(
         find.byType(MinimalistMasonryGrid),
       );
-      expect(grid.padding.resolve(TextDirection.ltr).top, equals(6.0));
+      expect(grid.padding.resolve(TextDirection.ltr).top, greaterThanOrEqualTo(68.0));
+      expect(find.byType(GlassScrollEdgeEffect), findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(MinimalistMasonryGrid),
@@ -347,8 +349,8 @@ void main() {
       expect(find.byType(GlassMenuSectionHeader), findsNothing);
       expect(folderTile().folderPreviewItemIds.first, equals(oldestItem.id));
 
-      // Selecting Manual enables LongPressDraggable + DragTarget
-      expect(find.byType(LongPressDraggable<String>), findsNothing);
+      // Selecting Manual keeps BrowserDraggableTile + DragTarget<VaultDragPayload> active
+      expect(find.byType(BrowserDraggableTile), findsOneWidget);
       await tester.tap(find.bySemanticsLabel('Filter & Sort'));
       await tester.pumpAndSettle();
       await tester.tap(
@@ -359,8 +361,8 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byType(LongPressDraggable<String>), findsOneWidget);
-      expect(find.byType(DragTarget<String>), findsOneWidget);
+      expect(find.byType(BrowserDraggableTile), findsOneWidget);
+      expect(find.byType(DragTarget<VaultDragPayload>), findsOneWidget);
 
       // Context menu in Manual mode offers 'Move to Front' and 'Select'
       await tester.tap(
@@ -415,10 +417,10 @@ void main() {
       expect(find.text('On This iPad'), findsNothing);
 
       // Password field starts obscured and toggles via 'Show password'
-      TextField passwordField() => tester.widget<TextField>(
+      EditableText passwordField() => tester.widget<EditableText>(
         find.descendant(
           of: find.byType(GlassPasswordField),
-          matching: find.byType(TextField),
+          matching: find.byType(EditableText),
         ),
       );
       expect(passwordField().obscureText, isTrue);
@@ -525,10 +527,10 @@ void main() {
       await tester.tap(find.text('Open Unlock'));
       await tester.pumpAndSettle();
 
-      TextField passwordField() => tester.widget<TextField>(
+      EditableText passwordField() => tester.widget<EditableText>(
         find.descendant(
           of: find.byType(GlassPasswordField),
-          matching: find.byType(TextField),
+          matching: find.byType(EditableText),
         ),
       );
       expect(passwordField().obscureText, isTrue);

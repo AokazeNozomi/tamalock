@@ -7,10 +7,23 @@ import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../../../core/media/trickplay_pack.dart';
 import '../../../../data/repositories/vault_repository.dart';
 import '../../../../domain/models/vault_models.dart';
 import '../../../../services/encrypted_media_server.dart';
+import '../../../../services/trickplay_sprite_generator.dart';
 import '../../../core/media_clip_store.dart';
+
+@immutable
+class VideoAudioTrackOption {
+  const VideoAudioTrackOption({
+    required this.id,
+    required this.label,
+  });
+
+  final String id;
+  final String label;
+}
 
 @immutable
 class VideoPlayerState {
@@ -19,12 +32,19 @@ class VideoPlayerState {
     this.isInitializing = true,
     this.isPlaying = false,
     this.muted = false,
+    this.volume = 100.0,
+    this.playbackRate = 1.0,
+    this.isHoldingFastForward = false,
+    this.fitCover = false,
     this.showHud = true,
     this.isScrubbing = false,
     this.scrubProgress = 0.0,
     this.positionSeconds = 0.0,
     this.durationSeconds = 0.0,
     this.thumbnailBytes,
+    this.trickplayPack,
+    this.audioTracks = const [],
+    this.selectedAudioTrackId,
     this.tracks = const [],
     this.primaryTrackId,
     this.secondaryTrackId,
@@ -39,12 +59,19 @@ class VideoPlayerState {
   final bool isInitializing;
   final bool isPlaying;
   final bool muted;
+  final double volume;
+  final double playbackRate;
+  final bool isHoldingFastForward;
+  final bool fitCover;
   final bool showHud;
   final bool isScrubbing;
   final double scrubProgress;
   final double positionSeconds;
   final double durationSeconds;
   final Uint8List? thumbnailBytes;
+  final TrickplayPack? trickplayPack;
+  final List<VideoAudioTrackOption> audioTracks;
+  final String? selectedAudioTrackId;
   final List<CaptionTrackOption> tracks;
   final String? primaryTrackId;
   final String? secondaryTrackId;
@@ -92,12 +119,20 @@ class VideoPlayerState {
     bool? isInitializing,
     bool? isPlaying,
     bool? muted,
+    double? volume,
+    double? playbackRate,
+    bool? isHoldingFastForward,
+    bool? fitCover,
     bool? showHud,
     bool? isScrubbing,
     double? scrubProgress,
     double? positionSeconds,
     double? durationSeconds,
     Uint8List? thumbnailBytes,
+    TrickplayPack? trickplayPack,
+    List<VideoAudioTrackOption>? audioTracks,
+    String? selectedAudioTrackId,
+    bool clearSelectedAudioTrack = false,
     List<CaptionTrackOption>? tracks,
     String? primaryTrackId,
     bool clearPrimaryTrack = false,
@@ -117,12 +152,21 @@ class VideoPlayerState {
       isInitializing: isInitializing ?? this.isInitializing,
       isPlaying: isPlaying ?? this.isPlaying,
       muted: muted ?? this.muted,
+      volume: volume ?? this.volume,
+      playbackRate: playbackRate ?? this.playbackRate,
+      isHoldingFastForward: isHoldingFastForward ?? this.isHoldingFastForward,
+      fitCover: fitCover ?? this.fitCover,
       showHud: showHud ?? this.showHud,
       isScrubbing: isScrubbing ?? this.isScrubbing,
       scrubProgress: scrubProgress ?? this.scrubProgress,
       positionSeconds: positionSeconds ?? this.positionSeconds,
       durationSeconds: durationSeconds ?? this.durationSeconds,
       thumbnailBytes: thumbnailBytes ?? this.thumbnailBytes,
+      trickplayPack: trickplayPack ?? this.trickplayPack,
+      audioTracks: audioTracks ?? this.audioTracks,
+      selectedAudioTrackId: clearSelectedAudioTrack
+          ? null
+          : (selectedAudioTrackId ?? this.selectedAudioTrackId),
       tracks: tracks ?? this.tracks,
       primaryTrackId: clearPrimaryTrack
           ? null
@@ -145,17 +189,19 @@ class VideoPlayerState {
 
 /// ViewModel for the encrypted Liquid Glass Video Player:
 /// - Streams decrypted byte ranges strictly in RAM via [EncryptedMediaLoopbackServer]
-/// - Runs `media_kit` (`libmpv` + `libass`) with **dual subtitle tracks**:
-///   Primary (`①`) at bottom (`--sid`) and optional Secondary (`②`) at top
-///   (`--secondary-sid`) with full fansub `.ass`/`.ssa` fidelity
-/// - Manages CRDT [VaultClipBookmark]s with `<100ms` A–B loop enforcement and
-///   selected-clip-only progress bar highlighting.
+/// - Runs `media_kit` (`libmpv` + `libass`) with dual subtitle tracks, audio
+///   track selection, playback speed (`0.5×–2.0×`), temporary `2×` hold, and
+///   aspect Fit/Fill toggling
+/// - Loads/generates persisted encrypted `TMTP` trickplay packs
+/// - Persists CRDT [MediaPlaybackProgress] resume positions (auto-resume >5s/<95%)
+/// - Manages CRDT [VaultClipBookmark]s with A–B looping.
 class VideoPlayerViewModel extends ChangeNotifier {
   VideoPlayerViewModel({
     required this.vaultRepository,
     required this.boxId,
     required this.item,
     this.enableNativePlayback = true,
+    this.onBeforeNativePlayback,
   }) : _clipHelper = MediaClipAndTranscriptHelper(
          vaultRepository: vaultRepository,
          boxId: boxId,
@@ -169,10 +215,13 @@ class VideoPlayerViewModel extends ChangeNotifier {
     _init();
   }
 
+  static const List<double> speedPresets = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
   final VaultRepository vaultRepository;
   final String boxId;
   final VaultItem item;
   final bool enableNativePlayback;
+  final VoidCallback? onBeforeNativePlayback;
   final MediaClipAndTranscriptHelper _clipHelper;
 
   VideoPlayerState _state;
@@ -183,11 +232,14 @@ class VideoPlayerViewModel extends ChangeNotifier {
   EncryptedMediaLoopbackServer? _mediaServer;
   final List<StreamSubscription<dynamic>> _subs = [];
   List<SubtitleTrack> _embeddedSubtitles = const [];
+  List<AudioTrack> _embeddedAudioTracks = const [];
   final Map<String, String> _loadedVaultSidBySubId = {};
   final ValueNotifier<double> _positionSecondsNotifier = ValueNotifier<double>(
     0.0,
   );
   Timer? _simTimer;
+  Timer? _progressPersistTimer;
+  double? _lastPersistedPositionSeconds;
   bool _loopSeekInFlight = false;
   DateTime? _lastLoopSeekAt;
   bool _disposed = false;
@@ -205,7 +257,35 @@ class VideoPlayerViewModel extends ChangeNotifier {
           : null;
       if (_disposed || _boxLockedOut) return;
 
-      _state = _state.copyWith(thumbnailBytes: thumb);
+      TrickplayPack? trickplay;
+      try {
+        final rawPack = await vaultRepository.loadTrickplay(boxId, item.id);
+        if (rawPack != null && rawPack.isNotEmpty) {
+          trickplay = TrickplayPack.decode(rawPack);
+        }
+      } catch (_) {}
+      if (_disposed || _boxLockedOut) return;
+
+      final savedProgress =
+          vaultRepository.mediaProgressForItem(boxId, item.id) ??
+          item.mediaProgress;
+      final resumeSeconds =
+          (savedProgress != null &&
+              savedProgress.positionSeconds > 5.0 &&
+              savedProgress.fraction < 0.95)
+          ? savedProgress.positionSeconds
+          : 0.0;
+
+      _state = _state.copyWith(
+        thumbnailBytes: thumb,
+        trickplayPack: trickplay,
+        positionSeconds: resumeSeconds,
+        playbackRate: savedProgress?.playbackRate.clamp(0.5, 2.0) ?? 1.0,
+        primaryTrackId: savedProgress?.primarySubtitleId,
+        secondaryTrackId: savedProgress?.secondarySubtitleId,
+        selectedAudioTrackId: savedProgress?.audioTrackId,
+      );
+      _positionSecondsNotifier.value = resumeSeconds;
       _refreshClipsAndTracks(autoSelectFirst: true);
       await _reloadTranscriptCues();
       if (_disposed || _boxLockedOut) return;
@@ -217,6 +297,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
       if (_disposed || _boxLockedOut) return;
 
       if (enableNativePlayback && plaintextSize > 0) {
+        onBeforeNativePlayback?.call();
         Player? player;
         EncryptedMediaLoopbackServer? server;
         try {
@@ -241,15 +322,37 @@ class VideoPlayerViewModel extends ChangeNotifier {
           _videoController = controller;
           _mediaServer = server;
           _bindPlayerStreams(player);
-          await player.open(
-            Media(server.videoUri.toString()),
-            play: true,
-          );
+          await player.open(Media(server.videoUri.toString()), play: true);
           if (_disposed || _boxLockedOut) {
             _teardownPlayback();
             return;
           }
+          if ((_state.playbackRate - 1.0).abs() > 0.01) {
+            await player.setRate(_state.playbackRate);
+          }
+          if (resumeSeconds > 0) {
+            await player.seek(
+              Duration(milliseconds: (resumeSeconds * 1000).round()),
+            );
+          }
           await _applyDualSubtitlesToMpv();
+          if (trickplay == null && !item.hasTrickplay) {
+            unawaited(
+              TrickplaySpriteGenerator.generateAndPersist(
+                vaultRepository: vaultRepository,
+                boxId: boxId,
+                item: item,
+                mediaServer: server,
+                durationSeconds: _state.durationSeconds,
+                isCancelled: () => _disposed || _boxLockedOut,
+              ).then((generated) {
+                if (generated != null && !_disposed && !_boxLockedOut) {
+                  _state = _state.copyWith(trickplayPack: generated);
+                  _safeNotify();
+                }
+              }),
+            );
+          }
         } catch (_) {
           await player?.dispose();
           await server?.close();
@@ -261,6 +364,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
 
       if (_disposed || _boxLockedOut) return;
       _state = _state.copyWith(isInitializing: false, clearError: true);
+      _startProgressPersistenceTimer();
       _safeNotify();
     } catch (e) {
       _state = _state.copyWith(
@@ -271,11 +375,45 @@ class VideoPlayerViewModel extends ChangeNotifier {
     }
   }
 
+  void _startProgressPersistenceTimer() {
+    _progressPersistTimer?.cancel();
+    _progressPersistTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_disposed || _boxLockedOut) return;
+      if (_state.isPlaying) {
+        unawaited(_persistProgressNow());
+      }
+    });
+  }
+
+  Future<void> _persistProgressNow({bool completed = false}) async {
+    if (_disposed || _boxLockedOut || _state.durationSeconds <= 0) return;
+    final posSec = completed ? 0.0 : _state.positionSeconds;
+    if (!completed &&
+        _lastPersistedPositionSeconds != null &&
+        (posSec - _lastPersistedPositionSeconds!).abs() < 1.0) {
+      return;
+    }
+    _lastPersistedPositionSeconds = posSec;
+    try {
+      await vaultRepository.updateMediaProgress(
+        boxId: boxId,
+        itemId: item.id,
+        positionMilliseconds: (posSec * 1000).round(),
+        durationMilliseconds: (_state.durationSeconds * 1000).round(),
+        playbackRate: _state.playbackRate,
+        audioTrackId: _state.selectedAudioTrackId,
+        primarySubtitleId: _state.primaryTrackId,
+        secondarySubtitleId: _state.secondaryTrackId,
+      );
+    } catch (_) {}
+  }
+
   void _bindPlayerStreams(Player player) {
     _subs.add(
       player.stream.playing.listen((playing) {
         if (_disposed) return;
         _state = _state.copyWith(isPlaying: playing);
+        if (!playing) unawaited(_persistProgressNow());
         _safeNotify();
       }),
     );
@@ -299,9 +437,18 @@ class VideoPlayerViewModel extends ChangeNotifier {
       }),
     );
     _subs.add(
+      player.stream.completed.listen((done) {
+        if (_disposed || !done) return;
+        unawaited(_persistProgressNow(completed: true));
+      }),
+    );
+    _subs.add(
       player.stream.tracks.listen((tracks) {
         if (_disposed) return;
         _embeddedSubtitles = tracks.subtitle
+            .where((t) => t.id != 'auto' && t.id != 'no')
+            .toList();
+        _embeddedAudioTracks = tracks.audio
             .where((t) => t.id != 'auto' && t.id != 'no')
             .toList();
         _refreshClipsAndTracks();
@@ -329,6 +476,14 @@ class VideoPlayerViewModel extends ChangeNotifier {
         ),
     ];
 
+    final audioOptions = <VideoAudioTrackOption>[
+      for (final a in _embeddedAudioTracks)
+        VideoAudioTrackOption(
+          id: a.id,
+          label: a.title ?? a.language ?? 'Audio ${a.id}',
+        ),
+    ];
+
     var primary = _state.primaryTrackId;
     var secondary = _state.secondaryTrackId;
     if (autoSelectFirst && primary == null && options.isNotEmpty) {
@@ -342,6 +497,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
     _state = _state.copyWith(
       clips: clips,
       tracks: options,
+      audioTracks: audioOptions,
       primaryTrackId: primary,
       clearPrimaryTrack: primary == null,
       secondaryTrackId: secondary,
@@ -517,6 +673,63 @@ class VideoPlayerViewModel extends ChangeNotifier {
     _safeNotify();
   }
 
+  void setHudVisible(bool visible) {
+    if (_state.showHud == visible) return;
+    _state = _state.copyWith(showHud: visible);
+    _safeNotify();
+  }
+
+  void toggleAspectFit() {
+    _state = _state.copyWith(fitCover: !_state.fitCover);
+    _safeNotify();
+  }
+
+  Future<void> setPlaybackRate(double rate) async {
+    final clamped = rate.clamp(0.5, 2.0);
+    _state = _state.copyWith(playbackRate: clamped);
+    _safeNotify();
+    if (!_state.isHoldingFastForward) {
+      await _player?.setRate(clamped);
+    }
+    unawaited(_persistProgressNow());
+  }
+
+  Future<void> stepPlaybackRate(int delta) async {
+    final currentIndex = speedPresets.indexWhere(
+      (r) => (r - _state.playbackRate).abs() < 0.05,
+    );
+    final base = currentIndex < 0 ? 2 : currentIndex;
+    final nextIndex = (base + delta).clamp(0, speedPresets.length - 1);
+    await setPlaybackRate(speedPresets[nextIndex]);
+  }
+
+  Future<void> setHoldFastForward(bool holding) async {
+    if (_state.isHoldingFastForward == holding) return;
+    _state = _state.copyWith(isHoldingFastForward: holding);
+    _safeNotify();
+    await _player?.setRate(holding ? 2.0 : _state.playbackRate);
+  }
+
+  Future<void> selectAudioTrack(String trackId) async {
+    final match = _embeddedAudioTracks
+        .where((t) => t.id == trackId)
+        .firstOrNull;
+    if (match == null) return;
+    _state = _state.copyWith(selectedAudioTrackId: trackId);
+    _safeNotify();
+    await _player?.setAudioTrack(match);
+    unawaited(_persistProgressNow());
+  }
+
+  Future<void> setVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 100.0);
+    _state = _state.copyWith(volume: clamped, muted: clamped <= 0.1);
+    _safeNotify();
+    await _player?.setVolume(clamped);
+  }
+
+  Future<void> adjustVolume(double delta) => setVolume(_state.volume + delta);
+
   Future<void> togglePlay() async {
     if (_boxLockedOut) return;
     if (_player != null) {
@@ -532,7 +745,8 @@ class VideoPlayerViewModel extends ChangeNotifier {
           _simTimer?.cancel();
           return;
         }
-        final next = _state.positionSeconds + 0.1;
+        final speed = _state.isHoldingFastForward ? 2.0 : _state.playbackRate;
+        final next = _state.positionSeconds + 0.1 * speed;
         if (_state.durationSeconds > 0 && next >= _state.durationSeconds) {
           _state = _state.copyWith(
             positionSeconds: _state.durationSeconds,
@@ -540,6 +754,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
           );
           _positionSecondsNotifier.value = _state.durationSeconds;
           _simTimer?.cancel();
+          unawaited(_persistProgressNow(completed: true));
           _safeNotify();
         } else {
           _state = _state.copyWith(positionSeconds: next);
@@ -549,6 +764,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
       });
     } else {
       _simTimer?.cancel();
+      unawaited(_persistProgressNow());
     }
     _safeNotify();
   }
@@ -557,16 +773,13 @@ class VideoPlayerViewModel extends ChangeNotifier {
     final next = !_state.muted;
     _state = _state.copyWith(muted: next);
     _safeNotify();
-    await _player?.setVolume(next ? 0.0 : 100.0);
+    await _player?.setVolume(next ? 0.0 : _state.volume);
   }
 
   void onScrubChanged(double progress) {
     final p = progress.clamp(0.0, 1.0);
     final pos = p * _state.durationSeconds;
-    _state = _state.copyWith(
-      scrubProgress: p,
-      positionSeconds: pos,
-    );
+    _state = _state.copyWith(scrubProgress: p, positionSeconds: pos);
     _positionSecondsNotifier.value = pos;
     _safeNotify();
   }
@@ -580,16 +793,24 @@ class VideoPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> seekToSeconds(double seconds) async {
-    final clamped =
-        seconds.clamp(0.0, math.max(0.0, _state.durationSeconds)).toDouble();
+    final clamped = seconds
+        .clamp(0.0, math.max(0.0, _state.durationSeconds))
+        .toDouble();
     _state = _state.copyWith(positionSeconds: clamped);
     _positionSecondsNotifier.value = clamped;
     _safeNotify();
     await _player?.seek(Duration(milliseconds: (clamped * 1000).round()));
+    unawaited(_persistProgressNow());
   }
 
   Future<void> skipBy(double deltaSeconds) =>
       seekToSeconds(_state.positionSeconds + deltaSeconds);
+
+  Future<bool> exportCurrent() =>
+      vaultRepository.shareItems(boxId: boxId, itemIds: [item.id]);
+
+  Future<void> deleteCurrent() =>
+      vaultRepository.deleteItem(boxId: boxId, itemId: item.id);
 
   Future<void> selectPrimaryTrack(String? trackId) async {
     if (trackId == null) {
@@ -707,6 +928,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
 
   void _teardownPlayback() {
     _simTimer?.cancel();
+    _progressPersistTimer?.cancel();
     for (final s in _subs) {
       s.cancel();
     }
@@ -731,6 +953,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
       _boxLockedOut = true;
       _teardownPlayback();
       _embeddedSubtitles = const [];
+      _embeddedAudioTracks = const [];
       _loadedVaultSidBySubId.clear();
       _positionSecondsNotifier.value = 0.0;
       _state = const VideoPlayerState(
@@ -748,8 +971,10 @@ class VideoPlayerViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    unawaited(_persistProgressNow());
     _disposed = true;
     _simTimer?.cancel();
+    _progressPersistTimer?.cancel();
     vaultRepository.removeListener(_onVaultChanged);
     for (final s in _subs) {
       s.cancel();

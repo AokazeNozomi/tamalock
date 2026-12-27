@@ -14,6 +14,8 @@ class PhotoViewerState {
     this.currentCollectionNames = const [],
     this.showChrome = true,
     this.isSharing = false,
+    this.rotationQuarterTurns = 0,
+    this.isSlideshowPlaying = false,
   });
 
   final List<VaultItem> photos;
@@ -21,6 +23,8 @@ class PhotoViewerState {
   final List<String> currentCollectionNames;
   final bool showChrome;
   final bool isSharing;
+  final int rotationQuarterTurns;
+  final bool isSlideshowPlaying;
 
   VaultItem? get currentPhoto =>
       (currentIndex >= 0 && currentIndex < photos.length)
@@ -36,6 +40,8 @@ class PhotoViewerState {
     List<String>? currentCollectionNames,
     bool? showChrome,
     bool? isSharing,
+    int? rotationQuarterTurns,
+    bool? isSlideshowPlaying,
   }) {
     return PhotoViewerState(
       photos: photos ?? this.photos,
@@ -44,6 +50,8 @@ class PhotoViewerState {
           currentCollectionNames ?? this.currentCollectionNames,
       showChrome: showChrome ?? this.showChrome,
       isSharing: isSharing ?? this.isSharing,
+      rotationQuarterTurns: rotationQuarterTurns ?? this.rotationQuarterTurns,
+      isSlideshowPlaying: isSlideshowPlaying ?? this.isSlideshowPlaying,
     );
   }
 }
@@ -69,6 +77,7 @@ class PhotoViewerViewModel extends ChangeNotifier {
       _state = _state.copyWith(
         currentCollectionNames: collectionNamesFor(current),
       );
+      _prefetchNeighbors(_state.currentIndex);
     }
     vaultRepository.addListener(_onVaultChanged);
   }
@@ -113,6 +122,16 @@ class PhotoViewerViewModel extends ChangeNotifier {
     return tracked;
   }
 
+  void _prefetchNeighbors(int centerIndex) {
+    if (_boxLockedOut || _disposed) return;
+    for (final delta in const [1, -1]) {
+      final target = centerIndex + delta;
+      if (target >= 0 && target < _state.photos.length) {
+        loadPhotoBytes(_state.photos[target]).ignore();
+      }
+    }
+  }
+
   List<String> collectionNamesFor(VaultItem item) {
     final ids = vaultRepository.collectionIdsForItem(boxId, item.id);
     if (ids.isEmpty) return const [];
@@ -128,7 +147,63 @@ class PhotoViewerViewModel extends ChangeNotifier {
     _state = _state.copyWith(
       currentIndex: clamped,
       currentCollectionNames: collectionNamesFor(nextPhoto),
+      rotationQuarterTurns: 0,
     );
+    _prefetchNeighbors(clamped);
+    _safeNotify();
+  }
+
+  void rotateClockwise() {
+    _state = _state.copyWith(
+      rotationQuarterTurns: (_state.rotationQuarterTurns + 1) % 4,
+    );
+    _safeNotify();
+  }
+
+  void setSlideshowPlaying(bool playing) {
+    if (_state.isSlideshowPlaying == playing) return;
+    _state = _state.copyWith(isSlideshowPlaying: playing);
+    _safeNotify();
+  }
+
+  Future<void> renameCurrent(String newName) async {
+    final item = _state.currentPhoto;
+    final trimmed = newName.trim();
+    if (item == null || trimmed.isEmpty || _disposed) return;
+    final updated = await vaultRepository.renameItem(
+      boxId: boxId,
+      itemId: item.id,
+      name: trimmed,
+    );
+    if (_disposed) return;
+    final nextPhotos = List<VaultItem>.from(_state.photos);
+    nextPhotos[_state.currentIndex] = updated;
+    _state = _state.copyWith(photos: List.unmodifiable(nextPhotos));
+    _safeNotify();
+  }
+
+  Future<void> moveCurrentToFolder(String? targetFolderId) async {
+    final item = _state.currentPhoto;
+    if (item == null || _disposed) return;
+    await vaultRepository.moveItems(
+      boxId: boxId,
+      itemIds: [item.id],
+      targetFolderId: targetFolderId,
+    );
+  }
+
+  Future<void> toggleCollectionForCurrent(String collectionId) async {
+    final item = _state.currentPhoto;
+    if (item == null || _disposed) return;
+    final existing = vaultRepository.collectionIdsForItem(boxId, item.id);
+    await vaultRepository.setItemsInCollection(
+      boxId: boxId,
+      itemIds: [item.id],
+      collectionId: collectionId,
+      member: !existing.contains(collectionId),
+    );
+    if (_disposed) return;
+    _state = _state.copyWith(currentCollectionNames: collectionNamesFor(item));
     _safeNotify();
   }
 

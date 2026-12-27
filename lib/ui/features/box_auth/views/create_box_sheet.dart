@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/vault_repository.dart';
@@ -84,7 +84,7 @@ class _CreateBoxFormViewState extends State<_CreateBoxFormView> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
     final localDeviceLabel = AppTheme.localDeviceLabel(context);
@@ -240,7 +240,6 @@ class _CreateBoxFormViewState extends State<_CreateBoxFormView> {
               shape: _capsuleShape,
               style: GlassButtonStyle.prominent,
               tintColor: AppTheme.accentBlue,
-              color: AppTheme.accentBlue,
               enabled: !s.isSubmitting,
               onTap: _submit,
               child: s.isSubmitting

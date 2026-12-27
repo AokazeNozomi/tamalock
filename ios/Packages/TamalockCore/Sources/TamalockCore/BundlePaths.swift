@@ -289,6 +289,11 @@ public struct BundlePaths: @unchecked Sendable {
         return boxDir.appendingPathComponent("thumbs/\(safe).tmt")
     }
 
+    func trickplayURL(boxDir: URL, itemId: String) throws -> URL {
+        let safe = try Self.requireSafeId(itemId, fieldName: "itemId")
+        return boxDir.appendingPathComponent("thumbs/\(safe).tpt")
+    }
+
     func metaLogURL(boxDir: URL, deviceId: String) throws -> URL {
         let safe = try Self.requireSafeId(deviceId, fieldName: "deviceId")
         return boxDir.appendingPathComponent("meta/\(safe).tmm")

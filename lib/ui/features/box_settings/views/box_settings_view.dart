@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/vault_repository.dart';
@@ -72,7 +72,7 @@ class _BoxSettingsViewState extends State<BoxSettingsView> {
   }
 
   Future<void> _confirmDelete() async {
-    final confirmed = await showGlassConfirmDialog(
+    final confirmed = await showGlassAlertConfirmation(
       context: context,
       title: 'Delete "${_vm.state.box.name}"?',
       message:
@@ -289,7 +289,7 @@ class _BoxGeneralCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
     final labelSecondary = colors.labelSecondary;
     final labelTertiary = colors.labelTertiary;
     final valueStyle = TextStyle(fontSize: 14.5, color: labelSecondary);
@@ -298,7 +298,6 @@ class _BoxGeneralCard extends StatelessWidget {
         : localLabel;
 
     return GlassGroupedSection(
-      surfaceStyle: GlassSurfaceStyle.solid,
       margin: EdgeInsets.zero,
       header: const Text('GENERAL'),
       children: [
@@ -370,7 +369,6 @@ class _BoxSecurityCard extends StatelessWidget {
         : const Color(0xFF8E8E93);
 
     return GlassGroupedSection(
-      surfaceStyle: GlassSurfaceStyle.solid,
       margin: EdgeInsets.zero,
       header: const Text('SECURITY'),
       children: [
@@ -420,7 +418,6 @@ class _BoxActionsCard extends StatelessWidget {
         : const Color(0xFF8E8E93);
 
     return GlassGroupedSection(
-      surfaceStyle: GlassSurfaceStyle.solid,
       margin: EdgeInsets.zero,
       children: [
         GlassListTile(

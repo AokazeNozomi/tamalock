@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 
 import '../../domain/models/vault_models.dart';
@@ -173,7 +175,28 @@ abstract class VaultRepository extends ChangeNotifier {
       plaintextSize: size,
     );
   }
+  Future<void> decryptItemToFile({
+    required String boxId,
+    required String itemId,
+    required File destFile,
+  }) async {
+    final bytes = await readItemBytes(boxId: boxId, itemId: itemId);
+    await destFile.parent.create(recursive: true);
+    await destFile.writeAsBytes(bytes, flush: true);
+  }
   Future<Uint8List?> loadThumbnail(String boxId, String itemId);
+  Future<Uint8List?> loadTrickplay(String boxId, String itemId) async => null;
+  Future<void> saveTrickplay({
+    required String boxId,
+    required String itemId,
+    required Uint8List trickplayBytes,
+  }) async {}
+
+  // Recursive RAM-only box search
+  Future<List<VaultSearchHit>> searchBox({
+    required String boxId,
+    required String query,
+  }) async => const [];
 
   // Encrypted CRDT collections
   List<VaultCollection> collectionsForBox(String boxId);
@@ -182,6 +205,11 @@ abstract class VaultRepository extends ChangeNotifier {
     required String boxId,
     required String name,
   });
+  Future<VaultCollection> renameCollection({
+    required String boxId,
+    required String collectionId,
+    required String name,
+  }) async => VaultCollection(id: collectionId, name: name.trim());
   Future<void> deleteCollection({
     required String boxId,
     required String collectionId,
@@ -266,6 +294,15 @@ abstract class VaultRepository extends ChangeNotifier {
     required String boxId,
     required String itemId,
   });
+  Future<VaultSubtitleTrack?> attachSubtitleBytes({
+    required String boxId,
+    required String itemId,
+    required Uint8List subtitleBytes,
+    required String label,
+    required String languageCode,
+    required String format,
+    String source = 'imported',
+  }) async => null;
 
   // Encrypted comic & PDF reader sessions
   Future<ComicSessionManifest> openComicSession({
@@ -286,4 +323,19 @@ abstract class VaultRepository extends ChangeNotifier {
     required String layoutMode,
     required bool offsetFirstPage,
   });
+
+  // Encrypted audio/video playback resume progress
+  MediaPlaybackProgress? mediaProgressForItem(String boxId, String itemId) =>
+      null;
+  Future<void> updateMediaProgress({
+    required String boxId,
+    required String itemId,
+    required int positionMilliseconds,
+    required int durationMilliseconds,
+    double playbackRate = 1.0,
+    String? audioTrackId,
+    String? primarySubtitleId,
+    String? secondarySubtitleId,
+    int? lastOpenedAtMilliseconds,
+  }) async {}
 }

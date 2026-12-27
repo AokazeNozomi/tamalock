@@ -233,6 +233,68 @@ class ComicReadingProgress {
 }
 
 @immutable
+class MediaPlaybackProgress {
+  const MediaPlaybackProgress({
+    required this.positionMilliseconds,
+    required this.durationMilliseconds,
+    this.playbackRate = 1.0,
+    this.audioTrackId,
+    this.primarySubtitleId,
+    this.secondarySubtitleId,
+    required this.lastOpenedAtMilliseconds,
+  });
+
+  final int positionMilliseconds;
+  final int durationMilliseconds;
+  final double playbackRate;
+  final String? audioTrackId;
+  final String? primarySubtitleId;
+  final String? secondarySubtitleId;
+  final int lastOpenedAtMilliseconds;
+
+  double get positionSeconds => positionMilliseconds / 1000.0;
+  double get durationSeconds => durationMilliseconds / 1000.0;
+  double get fraction => durationMilliseconds <= 0
+      ? 0.0
+      : (positionMilliseconds / durationMilliseconds).clamp(0.0, 1.0);
+}
+
+enum VaultSearchMatchReason {
+  itemName,
+  folderName,
+  collection,
+  bookmark,
+}
+
+@immutable
+class VaultSearchHit {
+  const VaultSearchHit({
+    required this.item,
+    this.folderPathNames = const [],
+    this.matchReason = VaultSearchMatchReason.itemName,
+  });
+
+  final VaultItem item;
+  final List<String> folderPathNames;
+  final VaultSearchMatchReason matchReason;
+
+  String get formattedFolderPath => folderPathNames.join(' › ');
+}
+
+@immutable
+class VaultDragPayload {
+  const VaultDragPayload({
+    required this.boxId,
+    required this.itemIds,
+    this.includesFolders = false,
+  });
+
+  final String boxId;
+  final List<String> itemIds;
+  final bool includesFolders;
+}
+
+@immutable
 class VaultItem {
   const VaultItem({
     required this.id,
@@ -246,7 +308,10 @@ class VaultItem {
     this.height,
     this.durationSeconds,
     required this.hasThumbnail,
+    this.hasTrickplay = false,
     this.comicProgress,
+    this.mediaProgress,
+    this.lastOpenedAtMilliseconds,
     this.attachedToItemId,
     this.exif = const {},
   });
@@ -262,7 +327,10 @@ class VaultItem {
   final int? height;
   final double? durationSeconds;
   final bool hasThumbnail;
+  final bool hasTrickplay;
   final ComicReadingProgress? comicProgress;
+  final MediaPlaybackProgress? mediaProgress;
+  final int? lastOpenedAtMilliseconds;
   final String? attachedToItemId;
   final Map<String, dynamic> exif;
 
@@ -311,7 +379,11 @@ class VaultItem {
     bool clearParentFolderId = false,
     String? name,
     bool? hasThumbnail,
+    bool? hasTrickplay,
     ComicReadingProgress? comicProgress,
+    MediaPlaybackProgress? mediaProgress,
+    bool clearMediaProgress = false,
+    int? lastOpenedAtMilliseconds,
   }) {
     return VaultItem(
       id: id,
@@ -327,7 +399,13 @@ class VaultItem {
       height: height,
       durationSeconds: durationSeconds,
       hasThumbnail: hasThumbnail ?? this.hasThumbnail,
+      hasTrickplay: hasTrickplay ?? this.hasTrickplay,
       comicProgress: comicProgress ?? this.comicProgress,
+      mediaProgress: clearMediaProgress
+          ? null
+          : (mediaProgress ?? this.mediaProgress),
+      lastOpenedAtMilliseconds:
+          lastOpenedAtMilliseconds ?? this.lastOpenedAtMilliseconds,
       attachedToItemId: attachedToItemId,
       exif: exif,
     );
@@ -540,6 +618,7 @@ class VaultSubtitleTrack {
 enum BrowserSortMode {
   newest('Newest'),
   oldest('Oldest'),
+  recentlyViewed('Recently Viewed'),
   nameAsc('Name A–Z'),
   nameDesc('Name Z–A'),
   largest('Size'),
@@ -592,6 +671,13 @@ List<VaultItem> sortVaultItems(
         final n = lowerById![a.id]!.compareTo(lowerById[b.id]!);
         if (n != 0) return n;
         return a.id.compareTo(b.id);
+      }(),
+      BrowserSortMode.recentlyViewed => () {
+        final ra = a.lastOpenedAtMilliseconds ?? 0;
+        final rb = b.lastOpenedAtMilliseconds ?? 0;
+        final c = rb.compareTo(ra);
+        if (c != 0) return c;
+        return compareNewest(a, b);
       }(),
       BrowserSortMode.nameAsc => () {
         final c = lowerById![a.id]!.compareTo(lowerById[b.id]!);

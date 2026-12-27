@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/vault_models.dart';
@@ -15,7 +16,7 @@ import '../../../../theme/app_theme.dart';
 ///   tabular white duration numerals
 /// - Compact `1:1` audio tiles with waveform emblem & tabular duration
 /// - Apple Photos–style concentric sapphire `GlassSelectionHalo` on selected items.
-class BrowserMasonryTile extends StatelessWidget {
+class BrowserMasonryTile extends StatefulWidget {
   const BrowserMasonryTile({
     super.key,
     this.boxId = '',
@@ -28,7 +29,10 @@ class BrowserMasonryTile extends StatelessWidget {
     this.folderItemCount = 0,
     this.folderPreviewItemIds = const [],
     this.cornerRadius = 10.0,
+    this.searchFolderPath,
+    this.onTapDown,
     this.onSecondaryTapDown,
+    this.onToggleSelect,
   });
 
   final String boxId;
@@ -41,7 +45,10 @@ class BrowserMasonryTile extends StatelessWidget {
   final int folderItemCount;
   final List<String> folderPreviewItemIds;
   final double cornerRadius;
+  final String? searchFolderPath;
+  final GestureTapDownCallback? onTapDown;
   final GestureTapDownCallback? onSecondaryTapDown;
+  final VoidCallback? onToggleSelect;
 
   static double aspectRatioFor(VaultItem item) {
     if (item.isFolder) return FannedFolderCard.defaultAspectRatio;
@@ -53,41 +60,118 @@ class BrowserMasonryTile extends StatelessWidget {
   }
 
   @override
+  State<BrowserMasonryTile> createState() => _BrowserMasonryTileState();
+}
+
+class _BrowserMasonryTileState extends State<BrowserMasonryTile> {
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
+    final item = widget.item;
     final previewWidgets = item.isFolder
         ? [
-            for (final previewId in folderPreviewItemIds.take(4))
+            for (final previewId in widget.folderPreviewItemIds.take(4))
               _FolderPreviewThumb(
-                boxId: boxId,
+                boxId: widget.boxId,
                 itemId: previewId,
-                loadThumbnail: loadThumbnail,
+                loadThumbnail: widget.loadThumbnail,
               ),
           ]
         : const <Widget>[];
 
-    final Widget card = item.isFolder
+    Widget card = item.isFolder
         ? FannedFolderCard(
             title: item.name,
-            itemCount: folderItemCount,
+            itemCount: widget.folderItemCount,
             previews: previewWidgets,
-            cornerRadius: cornerRadius,
+            cornerRadius: widget.cornerRadius,
           )
         : _MediaItemCard(
-            boxId: boxId,
+            boxId: widget.boxId,
             item: item,
-            cornerRadius: cornerRadius,
-            loadThumbnail: loadThumbnail,
+            cornerRadius: widget.cornerRadius,
+            searchFolderPath: widget.searchFolderPath,
+            loadThumbnail: widget.loadThumbnail,
           );
 
-    return GlassSelectionHalo(
-      selected: selected,
-      selectionMode: selectionMode,
-      borderRadius: cornerRadius,
-      child: GestureDetector(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        onSecondaryTapDown: onSecondaryTapDown,
+    if (!item.isFolder && item.isPhoto && widget.boxId.isNotEmpty) {
+      card = Hero(
+        tag: 'vault-item-${widget.boxId}-${item.id}',
         child: card,
+      );
+    }
+
+    if (item.isFolder &&
+        widget.searchFolderPath != null &&
+        widget.searchFolderPath!.isNotEmpty) {
+      card = Stack(
+        fit: StackFit.passthrough,
+        children: [
+          card,
+          _SearchFolderBreadcrumbBadge(pathLabel: widget.searchFolderPath!),
+        ],
+      );
+    }
+
+    if (_hovered && !widget.selectionMode && widget.onToggleSelect != null) {
+      card = Stack(
+        fit: StackFit.passthrough,
+        children: [
+          card,
+          Positioned(
+            left: 8,
+            top: 8,
+            child: Semantics(
+              button: true,
+              label: widget.selected ? 'Deselect ${item.name}' : 'Select ${item.name}',
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: widget.onToggleSelect,
+                child: Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: widget.selected
+                        ? AppTheme.accentBlue
+                        : Colors.black.withValues(alpha: 0.45),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.85),
+                      width: 1.4,
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: widget.selected
+                      ? const Icon(
+                          Icons.check_rounded,
+                          size: 13,
+                          color: Colors.white,
+                        )
+                      : null,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GlassSelectionHalo(
+        selected: widget.selected,
+        selectionMode: widget.selectionMode,
+        borderRadius: widget.cornerRadius,
+        child: GestureDetector(
+          onTapDown: widget.onTapDown,
+          onTap: widget.onTap,
+          onLongPress: widget.onLongPress,
+          onSecondaryTapDown: widget.onSecondaryTapDown,
+          child: card,
+        ),
       ),
     );
   }
@@ -99,12 +183,14 @@ class _MediaItemCard extends StatelessWidget {
     required this.item,
     required this.cornerRadius,
     required this.loadThumbnail,
+    this.searchFolderPath,
   });
 
   final String boxId;
   final VaultItem item;
   final double cornerRadius;
   final Future<Uint8List?> Function(String itemId) loadThumbnail;
+  final String? searchFolderPath;
 
   @override
   Widget build(BuildContext context) {
@@ -117,6 +203,11 @@ class _MediaItemCard extends StatelessWidget {
       VaultItemKind.audio || VaultItemKind.file => 1.0,
       _ => item.aspectRatio.clamp(0.66, 1.68),
     };
+    final mediaFraction = item.mediaProgress?.fraction ?? 0.0;
+    final showMediaProgress =
+        (item.isVideo || item.isAudio) &&
+        mediaFraction > 0.02 &&
+        mediaFraction < 0.95;
 
     return ClipRSuperellipse(
       borderRadius: BorderRadius.circular(cornerRadius),
@@ -130,13 +221,15 @@ class _MediaItemCard extends StatelessWidget {
               item: item,
               loadThumbnail: loadThumbnail,
             ),
+            if (searchFolderPath != null && searchFolderPath!.isNotEmpty)
+              _SearchFolderBreadcrumbBadge(pathLabel: searchFolderPath!),
             if (item.isComic)
               _ComicCoverOverlay(item: item)
             else if ((item.isVideo || item.isAudio) &&
                 item.formattedDuration != null)
               Positioned(
                 right: 8,
-                bottom: 7,
+                bottom: showMediaProgress ? 10 : 7,
                 child: Text(
                   item.formattedDuration!,
                   style: const TextStyle(
@@ -153,6 +246,25 @@ class _MediaItemCard extends StatelessWidget {
                         offset: Offset(0, 1),
                       ),
                     ],
+                  ),
+                ),
+              ),
+            if (showMediaProgress)
+              Positioned(
+                left: 8,
+                right: 8,
+                bottom: 5,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: SizedBox(
+                    height: 2.5,
+                    child: LinearProgressIndicator(
+                      value: mediaFraction,
+                      backgroundColor: const Color(0x45FFFFFF),
+                      valueColor: const AlwaysStoppedAnimation<Color>(
+                        Color(0xFF409CFF),
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -173,6 +285,41 @@ class _MediaItemCard extends StatelessWidget {
                 ),
               ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SearchFolderBreadcrumbBadge extends StatelessWidget {
+  const _SearchFolderBreadcrumbBadge({required this.pathLabel});
+
+  final String pathLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      left: 8,
+      right: 8,
+      top: 8,
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          decoration: BoxDecoration(
+            color: const Color(0x9E000000),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            pathLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: Colors.white,
+            ),
+          ),
         ),
       ),
     );
@@ -268,7 +415,7 @@ class _FolderPreviewThumb extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final placeholder = ColoredBox(
-      color: AdaptiveGlassColors.of(context).trackFill,
+      color: GlassTheme.colorsOf(context).trackFill,
     );
 
     return LayoutBuilder(
@@ -326,8 +473,13 @@ class _AsyncVaultThumbnail extends StatelessWidget {
             size: 28,
             color: labelSecondary,
           ),
-          VaultItemKind.video => GlassIcon.photoLibrary(
+          VaultItemKind.photo => GlassIcon.photoLibrary(
             size: 26,
+            color: labelSecondary,
+          ),
+          VaultItemKind.video => Icon(
+            Icons.videocam_outlined,
+            size: 28,
             color: labelSecondary,
           ),
           VaultItemKind.audio => GlassIcon.waveform(

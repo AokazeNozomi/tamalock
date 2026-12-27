@@ -1,13 +1,14 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:flutter/services.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 
 /// Approved iPadOS 26 / macOS floating `28pt`-superellipse smoked-crystal
-/// Liquid Glass sidebar built on `liquid_glass_kit`:
+/// Liquid Glass sidebar built on `liquid_glass_suite`:
 /// - Top-left combined `[sidebarLeft | gear]` `40pt` nested pill
 /// - Top-right `newKey` `40pt` `GlassPullDownButton` (`New Box`, `Open Existing…`, `Lock All N`)
 /// - Bold `25pt` `Tamalock` title (zero `BOXES` micro-label, zero bottom footer)
@@ -29,6 +30,7 @@ class VaultSidebar extends StatelessWidget {
     required this.onSelectBox,
     required this.onOpenBoxSettings,
     required this.onLockBox,
+    this.onDropItemsToBox,
     this.pinnedLeadingToggle = false,
   });
 
@@ -45,6 +47,12 @@ class VaultSidebar extends StatelessWidget {
   final ValueChanged<BoxSummary> onSelectBox;
   final ValueChanged<BoxSummary> onOpenBoxSettings;
   final ValueChanged<BoxSummary> onLockBox;
+  final void Function(
+    VaultDragPayload payload,
+    BoxSummary targetBox,
+    bool moveInsteadOfCopy,
+  )?
+  onDropItemsToBox;
 
   /// When `true`, leaves the `40×40` leading toggle slot empty so an
   /// enclosing split-view workspace can pin a single persistent `sidebarLeft`
@@ -152,6 +160,10 @@ class VaultSidebar extends StatelessWidget {
                           onTap: () => onSelectBox(box),
                           onOpenBoxSettings: () => onOpenBoxSettings(box),
                           onLockBox: () => onLockBox(box),
+                          onDropItemsToBox: onDropItemsToBox == null
+                              ? null
+                              : (payload, move) =>
+                                    onDropItemsToBox!(payload, box, move),
                         ),
                       );
                     },
@@ -259,6 +271,7 @@ class _SidebarBoxRow extends StatelessWidget {
     required this.onTap,
     required this.onOpenBoxSettings,
     required this.onLockBox,
+    this.onDropItemsToBox,
   });
 
   final BoxSummary box;
@@ -266,6 +279,8 @@ class _SidebarBoxRow extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onOpenBoxSettings;
   final VoidCallback onLockBox;
+  final void Function(VaultDragPayload payload, bool moveInsteadOfCopy)?
+  onDropItemsToBox;
 
   @override
   Widget build(BuildContext context) {
@@ -286,7 +301,7 @@ class _SidebarBoxRow extends StatelessWidget {
         ? labelPrimary.withValues(alpha: 0.72)
         : labelTertiary;
 
-    return GlassContextMenu(
+    Widget buildRow(bool isDropHovering) => GlassContextMenu(
       menuWidth: 204,
       actions: [
         GlassContextMenuAction(
@@ -313,8 +328,13 @@ class _SidebarBoxRow extends StatelessWidget {
             height: 44,
             padding: const EdgeInsets.only(left: 14, right: 6),
             decoration: BoxDecoration(
-              color: selected ? selectedFill : Colors.transparent,
+              color: isDropHovering
+                  ? AppTheme.accentBlue.withValues(alpha: 0.22)
+                  : (selected ? selectedFill : Colors.transparent),
               borderRadius: BorderRadius.circular(22),
+              border: isDropHovering
+                  ? Border.all(color: AppTheme.accentBlue, width: 1.8)
+                  : null,
             ),
             child: Row(
               children: [
@@ -398,6 +418,20 @@ class _SidebarBoxRow extends StatelessWidget {
           ),
         ),
       ),
+    );
+
+    if (onDropItemsToBox == null || !box.isUnlocked) {
+      return buildRow(false);
+    }
+
+    return DragTarget<VaultDragPayload>(
+      onWillAcceptWithDetails: (details) =>
+          details.data.itemIds.isNotEmpty && details.data.boxId != box.id,
+      onAcceptWithDetails: (details) {
+        final movePressed = HardwareKeyboard.instance.isAltPressed;
+        onDropItemsToBox!(details.data, movePressed);
+      },
+      builder: (_, candidates, _) => buildRow(candidates.isNotEmpty),
     );
   }
 }

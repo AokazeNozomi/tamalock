@@ -90,6 +90,11 @@ final class BundlePaths {
     return File('${thumbsDir(bundleDir).path}/$safe.tmt');
   }
 
+  File trickplayFile(Directory bundleDir, String itemId) {
+    final safe = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
+    return File('${thumbsDir(bundleDir).path}/$safe.tpt');
+  }
+
   File subFile(Directory bundleDir, String subId) {
     final safe = VaultUuid.requireSafeId(subId, fieldName: 'subId');
     return File('${subsDir(bundleDir).path}/$safe.tms');

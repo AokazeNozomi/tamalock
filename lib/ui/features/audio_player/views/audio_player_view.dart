@@ -1,7 +1,7 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
@@ -9,11 +9,13 @@ import '../../../../data/repositories/vault_repository.dart';
 import '../../../../data/services/apple_platform_bridge.dart';
 import '../../../../domain/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
+import '../../../core/vault_audio_playback_controller.dart';
 import '../../../core/vault_lockout_guard.dart';
-import '../view_models/audio_player_view_model.dart';
 
 /// Encrypted Liquid Glass Studio Audio Player (**Approved 1B Studio Bottom
-/// Crystal Dock**) built on `liquid_glass_kit` + `liquid_glass_media`.
+/// Crystal Dock**) built on `liquid_glass_suite` + `liquid_glass_media` and
+/// backed by [VaultAudioPlaybackController] (shared app-scoped queue when
+/// passed via [audioController], or locally owned when omitted).
 class AudioPlayerView extends StatefulWidget {
   const AudioPlayerView({
     super.key,
@@ -21,6 +23,8 @@ class AudioPlayerView extends StatefulWidget {
     required this.preferencesRepository,
     required this.boxId,
     required this.item,
+    this.audioController,
+    this.siblingAudioItems = const [],
     this.platformBridge,
     this.postureOverride,
     this.enableNativePlayback = true,
@@ -30,6 +34,8 @@ class AudioPlayerView extends StatefulWidget {
   final PreferencesRepository preferencesRepository;
   final String boxId;
   final VaultItem item;
+  final VaultAudioPlaybackController? audioController;
+  final List<VaultItem> siblingAudioItems;
   final ApplePlatformBridge? platformBridge;
   final FoldPostureGeometry? postureOverride;
   final bool enableNativePlayback;
@@ -39,46 +45,105 @@ class AudioPlayerView extends StatefulWidget {
 }
 
 class _AudioPlayerViewState extends State<AudioPlayerView> {
-  late AudioPlayerViewModel _vm;
+  late VaultAudioPlaybackController _controller;
+  late bool _ownsController;
 
   @override
   void initState() {
     super.initState();
-    _vm = _createViewModel();
+    _attachController(initial: true);
   }
 
-  AudioPlayerViewModel _createViewModel() => AudioPlayerViewModel(
-    vaultRepository: widget.vaultRepository,
-    preferencesRepository: widget.preferencesRepository,
-    boxId: widget.boxId,
-    item: widget.item,
-    platformBridge: widget.platformBridge,
-    enableNativePlayback: widget.enableNativePlayback,
-  );
+  void _attachController({required bool initial}) {
+    if (widget.audioController != null) {
+      _controller = widget.audioController!;
+      _ownsController = false;
+      final current = _controller.state.currentEntry;
+      final alreadyLoaded =
+          current != null &&
+          current.boxId == widget.boxId &&
+          current.item.id == widget.item.id;
+      if (!alreadyLoaded) {
+        final queue = _resolvedQueue();
+        final idx = queue.indexWhere((i) => i.id == widget.item.id);
+        _controller.playQueue(
+          boxId: widget.boxId,
+          items: queue,
+          initialIndex: idx < 0 ? 0 : idx,
+          autoPlay: true,
+        );
+      }
+      return;
+    }
+
+    _controller = VaultAudioPlaybackController(
+      vaultRepository: widget.vaultRepository,
+      preferencesRepository: widget.preferencesRepository,
+      platformBridge: widget.platformBridge,
+      enableNativePlayback: widget.enableNativePlayback,
+    );
+    _ownsController = true;
+    final queue = _resolvedQueue();
+    final idx = queue.indexWhere((i) => i.id == widget.item.id);
+    _controller.playQueue(
+      boxId: widget.boxId,
+      items: queue,
+      initialIndex: idx < 0 ? 0 : idx,
+      autoPlay: false,
+    );
+    if (!initial && mounted) setState(() {});
+  }
+
+  List<VaultItem> _resolvedQueue() {
+    if (widget.siblingAudioItems.isNotEmpty) {
+      return widget.siblingAudioItems;
+    }
+    return [widget.item];
+  }
 
   @override
   void didUpdateWidget(covariant AudioPlayerView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.boxId != widget.boxId ||
+    final controllerChanged =
+        oldWidget.audioController != widget.audioController;
+    final itemChanged =
+        oldWidget.boxId != widget.boxId ||
         oldWidget.item.id != widget.item.id ||
-        oldWidget.vaultRepository != widget.vaultRepository) {
-      _vm.dispose();
-      _vm = _createViewModel();
+        oldWidget.vaultRepository != widget.vaultRepository;
+    if (controllerChanged || (itemChanged && _ownsController)) {
+      if (_ownsController) {
+        _controller.dispose();
+      }
+      _attachController(initial: false);
+    } else if (itemChanged && !_ownsController) {
+      final current = _controller.state.currentEntry;
+      if (current == null ||
+          current.boxId != widget.boxId ||
+          current.item.id != widget.item.id) {
+        final queue = _resolvedQueue();
+        final idx = queue.indexWhere((i) => i.id == widget.item.id);
+        _controller.playQueue(
+          boxId: widget.boxId,
+          items: queue,
+          initialIndex: idx < 0 ? 0 : idx,
+          autoPlay: true,
+        );
+      }
     }
   }
 
   @override
   void dispose() {
-    _vm.dispose();
+    if (_ownsController) {
+      _controller.dispose();
+    }
     super.dispose();
   }
 
-  void _showPhase4Hook() {
+  void _showUnavailableTranscriptionNotice() {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text(
-          'On-device transcription & translation arrives in Phase 4B.',
-        ),
+        content: Text('On-device transcription is not available on this device.'),
       ),
     );
   }
@@ -89,102 +154,345 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
     final topSafe = AppTheme.topChromeSafeInset(context);
     final fold = widget.postureOverride ?? FoldPostureGeometry.of(context);
 
-    return VaultLockoutGuard(
-      vaultRepository: widget.vaultRepository,
-      boxId: widget.boxId,
-      child: Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            const StudioAdaptiveBackdrop(),
-            ListenableBuilder(
-              listenable: _vm,
-              builder: (ctx, _) {
-                final s = _vm.state;
-                return LayoutBuilder(
-                  builder: (ctx, constraints) {
-                    final spec = AdaptiveLayoutSpec.fromSize(
-                      Size(constraints.maxWidth, constraints.maxHeight),
-                      fold: fold,
-                    );
+    return ListenableBuilder(
+      listenable: _controller,
+      builder: (ctx, _) {
+        final s = _controller.state;
+        final guardedBoxId = s.currentEntry?.boxId ?? widget.boxId;
 
-                    final dock = ValueListenableBuilder<double>(
-                      valueListenable: _vm.positionSecondsListenable,
-                      builder: (_, pos, _) {
-                        final progress = s.durationSeconds <= 0
-                            ? 0.0
-                            : (pos / s.durationSeconds).clamp(0.0, 1.0);
-                        return AudioStudioCrystalDock(
-                          progress: progress,
-                          durationSeconds: s.durationSeconds.round(),
-                          isPlaying: s.isPlaying,
-                          onSeek: _vm.seekToFraction,
-                          onTogglePlay: _vm.togglePlay,
-                          onSkipBackward: () => _vm.skipBy(-10),
-                          onSkipForward: () => _vm.skipBy(10),
-                          selectedClipStartFraction:
-                              s.selectedClipStartFraction,
-                          selectedClipEndFraction: s.selectedClipEndFraction,
-                          waveformHeights: s.waveformBars,
-                          leadingWing: MediaDockWingPill(
-                            label: s.pendingMarkStartSeconds != null
-                                ? 'End A–B'
-                                : 'Clip',
-                            active: s.pendingMarkStartSeconds != null,
-                            onTap: _vm.toggleMarkRangeClip,
-                          ),
-                          trailingWing: MediaDockWingPill(
-                            label:
-                                '${s.playbackRate.toStringAsFixed(s.playbackRate % 1 == 0 ? 0 : 2)}×',
-                            active: (s.playbackRate - 1.0).abs() > 0.05,
-                            onTap: _vm.cyclePlaybackRate,
-                          ),
+        return VaultLockoutGuard(
+          vaultRepository: widget.vaultRepository,
+          boxId: guardedBoxId,
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.space):
+                  _controller.togglePlay,
+              const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+                  _controller.skipBy(-10),
+              const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+                  _controller.skipBy(10),
+              const SingleActivator(LogicalKeyboardKey.keyM):
+                  _controller.toggleMute,
+              const SingleActivator(LogicalKeyboardKey.keyN):
+                  _controller.skipNext,
+              const SingleActivator(LogicalKeyboardKey.keyP):
+                  _controller.skipPrevious,
+              const SingleActivator(LogicalKeyboardKey.escape): () =>
+                  Navigator.of(context).maybePop(),
+            },
+            child: Focus(
+              autofocus: true,
+              child: Scaffold(
+                backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    const StudioAdaptiveBackdrop(),
+                    LayoutBuilder(
+                      builder: (ctx, constraints) {
+                        final spec = AdaptiveLayoutSpec.fromSize(
+                          Size(constraints.maxWidth, constraints.maxHeight),
+                          fold: fold,
+                        );
+
+                        final dock = ValueListenableBuilder<double>(
+                          valueListenable:
+                              _controller.positionSecondsListenable,
+                          builder: (_, pos, _) {
+                            final progress = s.durationSeconds <= 0
+                                ? 0.0
+                                : (pos / s.durationSeconds).clamp(0.0, 1.0);
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (s.queue.length > 1 ||
+                                    s.sleepTimerRemainingSeconds != null)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: _QueueControlStrip(
+                                      state: s,
+                                      controller: _controller,
+                                    ),
+                                  ),
+                                AudioStudioCrystalDock(
+                                  progress: progress,
+                                  durationSeconds: s.durationSeconds.round(),
+                                  isPlaying: s.isPlaying,
+                                  onSeek: _controller.seekToFraction,
+                                  onTogglePlay: _controller.togglePlay,
+                                  onSkipBackward: () => _controller.skipBy(-10),
+                                  onSkipForward: () => _controller.skipBy(10),
+                                  selectedClipStartFraction:
+                                      s.selectedClipStartFraction,
+                                  selectedClipEndFraction:
+                                      s.selectedClipEndFraction,
+                                  waveformHeights: s.waveformBars,
+                                  leadingWing: MediaDockWingPill(
+                                    label: s.pendingMarkStartSeconds != null
+                                        ? 'End A–B'
+                                        : 'Clip',
+                                    active: s.pendingMarkStartSeconds != null,
+                                    onTap: _controller.toggleMarkRangeClip,
+                                  ),
+                                  trailingWing: MediaDockWingPill(
+                                    label:
+                                        '${s.playbackRate.toStringAsFixed(s.playbackRate % 1 == 0 ? 0 : 2)}×',
+                                    active: (s.playbackRate - 1.0).abs() > 0.05,
+                                    onTap: _controller.cyclePlaybackRate,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        );
+
+                        if (fold.isTabletop) {
+                          return _TabletopAudioLayout(
+                            fold: fold,
+                            topSafe: topSafe,
+                            bottomSafe: mq.padding.bottom,
+                            state: s,
+                            dock: dock,
+                            onClose: () => Navigator.of(context).maybePop(),
+                            onMoreLanguages: _showUnavailableTranscriptionNotice,
+                            controller: _controller,
+                          );
+                        }
+
+                        if (spec.twoPaneStage || fold.isBookHalfOpened) {
+                          return _StudioWideAudioLayout(
+                            fold: fold,
+                            topSafe: topSafe,
+                            bottomSafe: mq.padding.bottom,
+                            state: s,
+                            dock: dock,
+                            onClose: () => Navigator.of(context).maybePop(),
+                            onMoreLanguages: _showUnavailableTranscriptionNotice,
+                            controller: _controller,
+                          );
+                        }
+
+                        return _CompactAudioLayout(
+                          topSafe: topSafe,
+                          bottomSafe: mq.padding.bottom,
+                          state: s,
+                          dock: dock,
+                          onClose: () => Navigator.of(context).maybePop(),
+                          onMoreLanguages: _showUnavailableTranscriptionNotice,
+                          controller: _controller,
                         );
                       },
-                    );
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
 
-                    if (fold.isTabletop) {
-                      return _TabletopAudioLayout(
-                        fold: fold,
-                        topSafe: topSafe,
-                        bottomSafe: mq.padding.bottom,
-                        state: s,
-                        dock: dock,
-                        onClose: () => Navigator.of(context).maybePop(),
-                        onMoreLanguages: _showPhase4Hook,
-                        vm: _vm,
-                      );
-                    }
+class _QueueControlStrip extends StatelessWidget {
+  const _QueueControlStrip({
+    required this.state,
+    required this.controller,
+  });
 
-                    if (spec.twoPaneStage || fold.isBookHalfOpened) {
-                      return _StudioWideAudioLayout(
-                        fold: fold,
-                        topSafe: topSafe,
-                        bottomSafe: mq.padding.bottom,
-                        state: s,
-                        dock: dock,
-                        onClose: () => Navigator.of(context).maybePop(),
-                        onMoreLanguages: _showPhase4Hook,
-                        vm: _vm,
-                      );
-                    }
+  final VaultAudioPlaybackState state;
+  final VaultAudioPlaybackController controller;
 
-                    return _CompactAudioLayout(
-                      topSafe: topSafe,
-                      bottomSafe: mq.padding.bottom,
-                      state: s,
-                      dock: dock,
-                      onClose: () => Navigator.of(context).maybePop(),
-                      onMoreLanguages: _showPhase4Hook,
-                      vm: _vm,
-                    );
-                  },
-                );
-              },
+  @override
+  Widget build(BuildContext context) {
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
+    final labelSecondary = colors.labelSecondary;
+    final repeatIcon = switch (state.repeatMode) {
+      AudioRepeatMode.off => Icons.repeat_rounded,
+      AudioRepeatMode.all => Icons.repeat_rounded,
+      AudioRepeatMode.one => Icons.repeat_one_rounded,
+    };
+    final sleepLeft = state.sleepTimerRemainingSeconds;
+    final sleepLabel = sleepLeft == null
+        ? null
+        : '${(sleepLeft / 60).ceil()}m';
+
+    return GlassLayer(
+      role: GlassSurfaceRole.chrome,
+      blendAmount: 18.0,
+      useBackdropGroup: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GlassIconButton(
+            size: 36,
+            semanticLabel: 'Shuffle',
+            icon: Icon(
+              Icons.shuffle_rounded,
+              size: 17,
+              color: state.shuffleEnabled
+                  ? AppTheme.accentBlue
+                  : labelSecondary,
+            ),
+            onPressed: controller.toggleShuffle,
+          ),
+          if (state.queue.length > 1) ...[
+            const SizedBox(width: 4),
+            GlassIconButton(
+              size: 36,
+              semanticLabel: 'Previous Track',
+              icon: Icon(
+                Icons.skip_previous_rounded,
+                size: 19,
+                color: state.hasPrevious ? labelPrimary : labelSecondary,
+              ),
+              onPressed: state.hasPrevious ? controller.skipPrevious : null,
+            ),
+            const SizedBox(width: 4),
+            GlassIconButton(
+              size: 36,
+              semanticLabel: 'Next Track',
+              icon: Icon(
+                Icons.skip_next_rounded,
+                size: 19,
+                color: state.hasNext ? labelPrimary : labelSecondary,
+              ),
+              onPressed: state.hasNext ? controller.skipNext : null,
             ),
           ],
-        ),
+          const SizedBox(width: 4),
+          GlassIconButton(
+            size: 36,
+            semanticLabel: 'Repeat: ${state.repeatMode.name}',
+            icon: Icon(
+              repeatIcon,
+              size: 17,
+              color: state.repeatMode == AudioRepeatMode.off
+                  ? labelSecondary
+                  : AppTheme.accentBlue,
+            ),
+            onPressed: controller.cycleRepeatMode,
+          ),
+          if (state.queue.length > 1) ...[
+            const SizedBox(width: 4),
+            GlassPopover(
+              inPlaceMorph: true,
+              popoverWidth: 268,
+              popoverBorderRadius: 28,
+              alignment: GlassMenuAlignment.topCenter,
+              semanticLabel: 'Up Next',
+              triggerBuilder: (_, toggle) => GlassIconButton(
+                size: 36,
+                semanticLabel: 'Up Next',
+                icon: Icon(
+                  Icons.queue_music_rounded,
+                  size: 18,
+                  color: labelPrimary,
+                ),
+                onPressed: toggle,
+              ),
+              contentBuilder: (_, close) => InheritedGlassSurfaceStyle(
+                surfaceStyle: GlassSurfaceStyle.solid,
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 280),
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Up Next',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: labelSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          for (var i = 0; i < state.queue.length; i++)
+                            GlassListTile(
+                              title: Text(
+                                state.queue[i].item.displayTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: i == state.currentIndex
+                                      ? FontWeight.w700
+                                      : FontWeight.w400,
+                                  color: i == state.currentIndex
+                                      ? AppTheme.accentBlue
+                                      : labelPrimary,
+                                ),
+                              ),
+                              onTap: () {
+                                close();
+                                controller.playTrackAtIndex(i);
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(width: 4),
+          GlassMenu(
+            menuWidth: 168,
+            menuBorderRadius: 26,
+            menuAlignment: GlassMenuAlignment.topRight,
+            useRootOverlay: true,
+            triggerBuilder: (_, toggle) => GlassButton.custom(
+              height: 36,
+              shape: const LiquidRoundedSuperellipse(borderRadius: 18),
+              onTap: toggle,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.bedtime_outlined,
+                      size: 15,
+                      color: sleepLeft != null
+                          ? AppTheme.accentBlue
+                          : labelSecondary,
+                    ),
+                    if (sleepLabel != null) ...[
+                      const SizedBox(width: 4),
+                      Text(
+                        sleepLabel,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppTheme.accentBlue,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            items: [
+              const GlassMenuSectionHeader(title: 'Sleep Timer'),
+              GlassMenuItem(
+                title: 'Off',
+                isSelected: sleepLeft == null,
+                onTap: () => controller.setSleepTimerMinutes(null),
+              ),
+              for (final minutes in const [15, 30, 60])
+                GlassMenuItem(
+                  title: '$minutes min',
+                  onTap: () => controller.setSleepTimerMinutes(minutes),
+                ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -195,21 +503,21 @@ class _AudioTopChrome extends StatelessWidget {
     required this.state,
     required this.onClose,
     required this.onMoreLanguages,
-    required this.vm,
+    required this.controller,
     this.showTitlePill = false,
     this.showTrailingPlatter = true,
   });
 
-  final AudioPlayerState state;
+  final VaultAudioPlaybackState state;
   final VoidCallback onClose;
   final VoidCallback onMoreLanguages;
-  final AudioPlayerViewModel vm;
+  final VaultAudioPlaybackController controller;
   final bool showTitlePill;
   final bool showTrailingPlatter;
 
   @override
   Widget build(BuildContext context) {
-    final labelPrimary = AdaptiveGlassColors.of(context).labelPrimary;
+    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
 
     return GlassLayer(
       role: GlassSurfaceRole.chrome,
@@ -237,7 +545,7 @@ class _AudioTopChrome extends StatelessWidget {
             _AudioActionPlatter(
               state: state,
               onMoreLanguages: onMoreLanguages,
-              vm: vm,
+              controller: controller,
             ),
           ],
         ],
@@ -249,11 +557,11 @@ class _AudioTopChrome extends StatelessWidget {
 class _AudioTitlePill extends StatelessWidget {
   const _AudioTitlePill({required this.state});
 
-  final AudioPlayerState state;
+  final VaultAudioPlaybackState state;
 
   @override
   Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
     final labelTertiary = colors.labelTertiary;
@@ -317,7 +625,7 @@ class _AudioMiniArtworkCircle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
     return Container(
       width: 30,
       height: 30,
@@ -325,7 +633,9 @@ class _AudioMiniArtworkCircle extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: bytes != null && bytes!.isNotEmpty
           ? Image.memory(bytes!, fit: BoxFit.cover, gaplessPlayback: true)
-          : Center(child: GlassIcon.waveform(size: 14, color: colors.labelSecondary)),
+          : Center(
+              child: GlassIcon.waveform(size: 14, color: colors.labelSecondary),
+            ),
     );
   }
 }
@@ -334,12 +644,12 @@ class _AudioActionPlatter extends StatelessWidget {
   const _AudioActionPlatter({
     required this.state,
     required this.onMoreLanguages,
-    required this.vm,
+    required this.controller,
   });
 
-  final AudioPlayerState state;
+  final VaultAudioPlaybackState state;
   final VoidCallback onMoreLanguages;
-  final AudioPlayerViewModel vm;
+  final VaultAudioPlaybackController controller;
 
   @override
   Widget build(BuildContext context) {
@@ -352,16 +662,33 @@ class _AudioActionPlatter extends StatelessWidget {
       primaryTrackId: state.primaryTrackId,
       secondaryTrackId: state.secondaryTrackId,
       muted: state.muted,
-      onMarkPoint: vm.markPointClip,
-      onMarkRangeToggle: vm.toggleMarkRangeClip,
-      onSelectClip: vm.selectClip,
-      onToggleLoopClip: vm.toggleLoopClip,
-      onDeleteClip: vm.deleteClip,
-      onSelectPrimaryTrack: vm.selectPrimaryTrack,
-      onToggleSecondaryTrack: vm.toggleSecondaryTrack,
+      playbackRate: state.playbackRate,
+      playbackRatePresets: VaultAudioPlaybackController.speedPresets,
+      onPlaybackRateChanged: (rate) async {
+        while ((controller.state.playbackRate - rate).abs() > 0.05) {
+          await controller.cyclePlaybackRate();
+        }
+      },
+      overflowActions: [
+        MediaOverflowAction(
+          label: state.sleepTimerRemainingSeconds == null
+              ? 'Sleep Timer (15m)'
+              : 'Cancel Sleep Timer',
+          onSelected: () => controller.setSleepTimerMinutes(
+            state.sleepTimerRemainingSeconds == null ? 15 : null,
+          ),
+        ),
+      ],
+      onMarkPoint: controller.markPointClip,
+      onMarkRangeToggle: controller.toggleMarkRangeClip,
+      onSelectClip: controller.selectClip,
+      onToggleLoopClip: controller.toggleLoopClip,
+      onDeleteClip: controller.deleteClip,
+      onSelectPrimaryTrack: controller.selectPrimaryTrack,
+      onToggleSecondaryTrack: controller.toggleSecondaryTrack,
       onMoreLanguages: onMoreLanguages,
-      onImportSubtitles: vm.importSubtitle,
-      onToggleMute: vm.toggleMute,
+      onImportSubtitles: controller.importSubtitle,
+      onToggleMute: controller.toggleMute,
     );
   }
 }
@@ -375,31 +702,31 @@ class _StudioWideAudioLayout extends StatelessWidget {
     required this.dock,
     required this.onClose,
     required this.onMoreLanguages,
-    required this.vm,
+    required this.controller,
   });
 
   final FoldPostureGeometry fold;
   final double topSafe;
   final double bottomSafe;
-  final AudioPlayerState state;
+  final VaultAudioPlaybackState state;
   final Widget dock;
   final VoidCallback onClose;
   final VoidCallback onMoreLanguages;
-  final AudioPlayerViewModel vm;
+  final VaultAudioPlaybackController controller;
 
   @override
   Widget build(BuildContext context) {
     final leftStage = _AudioHeroAndClipsStage(
       state: state,
-      onSelectClip: vm.selectClip,
-      onToggleLoop: vm.toggleLoopClip,
+      onSelectClip: controller.selectClip,
+      onToggleLoop: controller.toggleLoopClip,
     );
     final rightLyrics = ValueListenableBuilder<double>(
-      valueListenable: vm.positionSecondsListenable,
+      valueListenable: controller.positionSecondsListenable,
       builder: (_, pos, _) => SyncedLyricsView(
         cues: state.cues,
         currentSeconds: pos,
-        onTapCue: (cue) => vm.seekToSeconds(cue.startSeconds),
+        onTapCue: (cue) => controller.seekToSeconds(cue.startSeconds),
       ),
     );
 
@@ -414,7 +741,7 @@ class _StudioWideAudioLayout extends StatelessWidget {
                 state: state,
                 onClose: onClose,
                 onMoreLanguages: onMoreLanguages,
-                vm: vm,
+                controller: controller,
                 showTrailingPlatter: false,
               ),
               const SizedBox(height: 12),
@@ -434,24 +761,24 @@ class _StudioWideAudioLayout extends StatelessWidget {
                   child: _AudioActionPlatter(
                     state: state,
                     onMoreLanguages: onMoreLanguages,
-                    vm: vm,
+                    controller: controller,
                   ),
                 ),
               ),
               const SizedBox(height: 8),
               Expanded(
                 child: ValueListenableBuilder<double>(
-                  valueListenable: vm.positionSecondsListenable,
+                  valueListenable: controller.positionSecondsListenable,
                   builder: (_, pos, _) => MediaSplitDeck(
                     clips: state.clips,
                     cues: state.cues,
                     currentSeconds: pos,
                     selectedClipId: state.selectedClipId,
                     initialTab: 1,
-                    onSelectClip: vm.selectClip,
-                    onToggleLoopClip: vm.toggleLoopClip,
-                    onAddClip: vm.markPointClip,
-                    onTapCue: (c) => vm.seekToSeconds(c.startSeconds),
+                    onSelectClip: controller.selectClip,
+                    onToggleLoopClip: controller.toggleLoopClip,
+                    onAddClip: controller.markPointClip,
+                    onTapCue: (c) => controller.seekToSeconds(c.startSeconds),
                   ),
                 ),
               ),
@@ -472,7 +799,7 @@ class _StudioWideAudioLayout extends StatelessWidget {
               state: state,
               onClose: onClose,
               onMoreLanguages: onMoreLanguages,
-              vm: vm,
+              controller: controller,
             ),
             const SizedBox(height: 12),
             Expanded(
@@ -504,16 +831,16 @@ class _CompactAudioLayout extends StatelessWidget {
     required this.dock,
     required this.onClose,
     required this.onMoreLanguages,
-    required this.vm,
+    required this.controller,
   });
 
   final double topSafe;
   final double bottomSafe;
-  final AudioPlayerState state;
+  final VaultAudioPlaybackState state;
   final Widget dock;
   final VoidCallback onClose;
   final VoidCallback onMoreLanguages;
-  final AudioPlayerViewModel vm;
+  final VaultAudioPlaybackController controller;
 
   @override
   Widget build(BuildContext context) {
@@ -526,7 +853,7 @@ class _CompactAudioLayout extends StatelessWidget {
               children: [
                 Positioned.fill(
                   child: ValueListenableBuilder<double>(
-                    valueListenable: vm.positionSecondsListenable,
+                    valueListenable: controller.positionSecondsListenable,
                     builder: (_, pos, _) => SyncedLyricsView(
                       cues: state.cues,
                       currentSeconds: pos,
@@ -536,7 +863,7 @@ class _CompactAudioLayout extends StatelessWidget {
                         24,
                         24,
                       ),
-                      onTapCue: (c) => vm.seekToSeconds(c.startSeconds),
+                      onTapCue: (c) => controller.seekToSeconds(c.startSeconds),
                     ),
                   ),
                 ),
@@ -548,7 +875,7 @@ class _CompactAudioLayout extends StatelessWidget {
                     state: state,
                     onClose: onClose,
                     onMoreLanguages: onMoreLanguages,
-                    vm: vm,
+                    controller: controller,
                     showTitlePill: true,
                   ),
                 ),
@@ -574,17 +901,17 @@ class _TabletopAudioLayout extends StatelessWidget {
     required this.dock,
     required this.onClose,
     required this.onMoreLanguages,
-    required this.vm,
+    required this.controller,
   });
 
   final FoldPostureGeometry fold;
   final double topSafe;
   final double bottomSafe;
-  final AudioPlayerState state;
+  final VaultAudioPlaybackState state;
   final Widget dock;
   final VoidCallback onClose;
   final VoidCallback onMoreLanguages;
-  final AudioPlayerViewModel vm;
+  final VaultAudioPlaybackController controller;
 
   @override
   Widget build(BuildContext context) {
@@ -595,12 +922,12 @@ class _TabletopAudioLayout extends StatelessWidget {
         children: [
           Positioned.fill(
             child: ValueListenableBuilder<double>(
-              valueListenable: vm.positionSecondsListenable,
+              valueListenable: controller.positionSecondsListenable,
               builder: (_, pos, _) => SyncedLyricsView(
                 cues: state.cues,
                 currentSeconds: pos,
                 contentPadding: EdgeInsets.fromLTRB(24, topSafe + 56, 24, 16),
-                onTapCue: (c) => vm.seekToSeconds(c.startSeconds),
+                onTapCue: (c) => controller.seekToSeconds(c.startSeconds),
               ),
             ),
           ),
@@ -612,7 +939,7 @@ class _TabletopAudioLayout extends StatelessWidget {
               state: state,
               onClose: onClose,
               onMoreLanguages: onMoreLanguages,
-              vm: vm,
+              controller: controller,
               showTitlePill: true,
               showTrailingPlatter: false,
             ),
@@ -630,22 +957,22 @@ class _TabletopAudioLayout extends StatelessWidget {
                 child: _AudioActionPlatter(
                   state: state,
                   onMoreLanguages: onMoreLanguages,
-                  vm: vm,
+                  controller: controller,
                 ),
               ),
             ),
             Expanded(
               child: ValueListenableBuilder<double>(
-                valueListenable: vm.positionSecondsListenable,
+                valueListenable: controller.positionSecondsListenable,
                 builder: (_, pos, _) => MediaSplitDeck(
                   clips: state.clips,
                   cues: state.cues,
                   currentSeconds: pos,
                   selectedClipId: state.selectedClipId,
-                  onSelectClip: vm.selectClip,
-                  onToggleLoopClip: vm.toggleLoopClip,
-                  onAddClip: vm.markPointClip,
-                  onTapCue: (c) => vm.seekToSeconds(c.startSeconds),
+                  onSelectClip: controller.selectClip,
+                  onToggleLoopClip: controller.toggleLoopClip,
+                  onAddClip: controller.markPointClip,
+                  onTapCue: (c) => controller.seekToSeconds(c.startSeconds),
                 ),
               ),
             ),
@@ -665,13 +992,13 @@ class _AudioHeroAndClipsStage extends StatelessWidget {
     required this.onToggleLoop,
   });
 
-  final AudioPlayerState state;
+  final VaultAudioPlaybackState state;
   final ValueChanged<MediaClipBookmark> onSelectClip;
   final ValueChanged<MediaClipBookmark> onToggleLoop;
 
   @override
   Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
     final trackFill = colors.trackFill;
@@ -710,7 +1037,6 @@ class _AudioHeroAndClipsStage extends StatelessWidget {
               if (state.clips.isNotEmpty) ...[
                 const SizedBox(height: 18),
                 GlassGroupedSection(
-                  surfaceStyle: GlassSurfaceStyle.solid,
                   margin: EdgeInsets.zero,
                   header: const Text('CLIPS'),
                   children: [
@@ -783,7 +1109,7 @@ class _AudioArtworkSquare extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
     final cardFill = isDark ? const Color(0xFF16181F) : const Color(0xFFEAECEF);
     final cardBorder = isDark
         ? const Color(0x1EFFFFFF)

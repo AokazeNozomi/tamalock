@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -49,6 +49,8 @@ class MangaReaderView extends StatefulWidget {
 class _MangaReaderViewState extends State<MangaReaderView> {
   late MangaReaderViewModel _vm;
   late VisionOverlayController _vision;
+  final ZoomableMediaViewportController _zoomController =
+      ZoomableMediaViewportController();
   final GlobalKey _readerStageKey = GlobalKey();
 
   @override
@@ -105,6 +107,7 @@ class _MangaReaderViewState extends State<MangaReaderView> {
   @override
   void dispose() {
     _vm.removeListener(_onVmChanged);
+    _zoomController.dispose();
     _vision.dispose();
     _vm.dispose();
     super.dispose();
@@ -114,11 +117,20 @@ class _MangaReaderViewState extends State<MangaReaderView> {
     final src = _vm.source;
     if (src == null) return;
     final pageIndex = _vm.state.currentPage;
+    if (_zoomController.isZoomed) {
+      _zoomController.resetZoom(animate: false);
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+    }
+    if (!mounted) return;
+    setNativeMangaPageContextMenuSuspended(true);
     final notice = await _vision.toggle(
       mode: mode,
       stageKey: _readerStageKey,
       loadImageBytes: () => src.loadPageBytes(pageIndex),
     );
+    if (!_vision.isActive) {
+      setNativeMangaPageContextMenuSuspended(false);
+    }
     if (notice != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(notice)),
@@ -199,6 +211,7 @@ class _MangaReaderViewState extends State<MangaReaderView> {
           child: AdaptiveMangaReader(
             source: src,
             settingsController: _vm.settingsController,
+            zoomController: _zoomController,
             initialPage: s.currentPage,
             bookmarks: s.bookmarks,
             wideSpreadPages: s.wideSpreadPages,
@@ -208,6 +221,8 @@ class _MangaReaderViewState extends State<MangaReaderView> {
             pageContextMenuBuilder: widget.useNativeContextMenu
                 ? buildNativeMangaPageContextMenu
                 : null,
+            onPageInteractionActiveChanged:
+                setNativeMangaPageContextMenuSuspended,
             bottomRightOverlayVisible: _vision.hasAnyCapability,
             bottomRightOverlayBuilder: (_, _) => VisionActionControl(
               clear: true,
@@ -220,6 +235,7 @@ class _MangaReaderViewState extends State<MangaReaderView> {
             ),
             onPageChanged: (page) {
               _vision.dismiss();
+              setNativeMangaPageContextMenuSuspended(false);
               _vm.onPageChanged(page);
               _probeCurrentPage();
             },

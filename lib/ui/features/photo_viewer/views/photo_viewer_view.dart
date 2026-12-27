@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/vault_repository.dart';
@@ -11,16 +13,18 @@ import '../../../../domain/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_lockout_guard.dart';
 import '../../../core/vision_overlay_controller.dart';
+import '../../box_browser/views/browser_nested_folder_picker.dart';
 import '../view_models/photo_viewer_view_model.dart';
 
-/// Encrypted Liquid Glass Photo Viewer built on `liquid_glass_kit`:
-/// - **Flat**: Edge-to-edge pinch/zoom `PageView`, Apple HIG top-left Back `[<]`,
-///   top-left `GlassTitlePill` EXIF popover, top-right `[Share | Trash]`
-///   `GlassButtonGroup.icons`, and detection-gated bottom-right `VisionActionControl`.
-/// - **Tabletop & Book Pose**: Propped/left-pane photo + HIG top-left Back `[<]`,
-///   top-right `[Share | Trash]`, and bottom-right `VisionActionControl`
-///   (matching Manga Reader); lower/right pane renders `GlassGroupedSection`
-///   EXIF & Collections details + centered `< N / Total >` (zero filmstrip).
+/// Encrypted Liquid Glass Photo Viewer built on `liquid_glass_suite` (zero
+/// filmstrip — quiet borderless `N / Total` counter only in flat HUD):
+/// - **Flat**: Edge-to-edge `ZoomableMediaViewport` inside `PageView` (locks
+///   page physics while zoomed so panning never triggers accidental swipes),
+///   swipe-down-to-dismiss at `1.0×`, Hero transitions, Apple HIG Back `[<]`,
+///   top-left `GlassTitlePill` EXIF/action popover, top-right
+///   `[Share | Delete]` + actions menu, and detection-gated `VisionActionControl`.
+/// - **Tabletop & Book Pose**: Propped/left-pane photo + lower/right pane
+///   `GlassGroupedSection` EXIF & Collections details + `< N / Total >`.
 class PhotoViewerView extends StatefulWidget {
   const PhotoViewerView({
     super.key,
@@ -31,6 +35,12 @@ class PhotoViewerView extends StatefulWidget {
     this.platformBridge,
     this.postureOverride,
     this.previewVisionCapabilities,
+    this.onZoomChanged,
+    this.galleryIndexOverride,
+    this.galleryTotalOverride,
+    this.onNavigatePrevious,
+    this.onNavigateNext,
+    this.onItemDeleted,
   });
 
   final VaultRepository vaultRepository;
@@ -40,6 +50,12 @@ class PhotoViewerView extends StatefulWidget {
   final ApplePlatformBridge? platformBridge;
   final FoldPostureGeometry? postureOverride;
   final VisionCapabilities? previewVisionCapabilities;
+  final ValueChanged<bool>? onZoomChanged;
+  final int? galleryIndexOverride;
+  final int? galleryTotalOverride;
+  final VoidCallback? onNavigatePrevious;
+  final VoidCallback? onNavigateNext;
+  final VoidCallback? onItemDeleted;
 
   @override
   State<PhotoViewerView> createState() => _PhotoViewerViewState();
@@ -49,7 +65,12 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
   late PhotoViewerViewModel _vm;
   late PageController _pageController;
   late VisionOverlayController _vision;
+  final ZoomableMediaViewportController _zoomController =
+      ZoomableMediaViewportController();
   final GlobalKey _stageKey = GlobalKey();
+  bool _isCurrentPhotoZoomed = false;
+  double _dismissDragOffset = 0.0;
+  Timer? _slideshowTimer;
 
   @override
   void initState() {
@@ -79,12 +100,14 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
     if (oldWidget.boxId != widget.boxId ||
         oldWidget.vaultRepository != widget.vaultRepository ||
         oldWidget.photos != widget.photos) {
+      _stopSlideshow();
       _vm.removeListener(_onVmChanged);
       _vm.dispose();
       _vm = _createViewModel();
       _vm.addListener(_onVmChanged);
       _pageController.dispose();
       _pageController = PageController(initialPage: _vm.state.currentIndex);
+      _isCurrentPhotoZoomed = false;
       _vision.clearCache();
       _probeCurrentPhoto();
     }
@@ -100,23 +123,57 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
   }
 
   void _onVmChanged() {
-    if (_vm.isBoxLockedOut) return;
+    if (_vm.isBoxLockedOut) {
+      _stopSlideshow();
+      return;
+    }
     _probeCurrentPhoto();
   }
 
   @override
   void dispose() {
+    _stopSlideshow();
     _vm.removeListener(_onVmChanged);
+    _zoomController.dispose();
     _vision.dispose();
     _pageController.dispose();
     _vm.dispose();
     super.dispose();
   }
 
+  void _toggleSlideshow() {
+    if (_vm.state.isSlideshowPlaying) {
+      _stopSlideshow();
+      return;
+    }
+    _vm.setSlideshowPlaying(true);
+    _slideshowTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!mounted || !_vm.state.isSlideshowPlaying) return;
+      final hasNext = widget.galleryIndexOverride != null &&
+              widget.galleryTotalOverride != null
+          ? widget.galleryIndexOverride! < widget.galleryTotalOverride! - 1
+          : _vm.state.hasNext;
+      if (hasNext) {
+        _stepPage(1);
+      } else {
+        _stopSlideshow();
+      }
+    });
+  }
+
+  void _stopSlideshow() {
+    _slideshowTimer?.cancel();
+    _slideshowTimer = null;
+    if (!_vm.isBoxLockedOut && _vm.state.isSlideshowPlaying) {
+      _vm.setSlideshowPlaying(false);
+    }
+  }
+
   Future<void> _confirmDelete() async {
     final item = _vm.state.currentPhoto;
     if (item == null) return;
-    final ok = await showGlassConfirmDialog(
+    _stopSlideshow();
+    final ok = await showGlassAlertConfirmation(
       context: context,
       title: 'Delete Photo?',
       message: '"${item.name}" will be permanently removed from this box.',
@@ -125,13 +182,103 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
     );
     if (ok != true || !mounted) return;
     final empty = await _vm.deleteCurrent();
-    if (empty && mounted) {
+    if (!mounted) return;
+    if (widget.onItemDeleted != null) {
+      widget.onItemDeleted!();
+    } else if (empty) {
       Navigator.of(context).pop(true);
     }
   }
 
+  Future<void> _promptRename() async {
+    final item = _vm.state.currentPhoto;
+    if (item == null) return;
+    final next = await showGlassTextPromptDialog(
+      context: context,
+      title: 'Rename Photo',
+      placeholder: item.name,
+      initialValue: item.name,
+      confirmLabel: 'Rename',
+    );
+    if (next != null && next.trim().isNotEmpty) {
+      await _vm.renameCurrent(next);
+    }
+  }
+
+  Future<void> _promptMoveToFolder() async {
+    final tree = await widget.vaultRepository.listFolderTree(widget.boxId);
+    if (!mounted) return;
+    await GlassDialog.show<void>(
+      context: context,
+      title: 'Move Photo',
+      content: BrowserNestedFolderPicker(
+        headerTitle: 'Destination',
+        folderTree: tree,
+        onSelectFolder: (folderId) {
+          Navigator.of(context).pop();
+          _vm.moveCurrentToFolder(folderId);
+        },
+        onCreateFolder: () => Navigator.of(context).pop(),
+      ),
+      actions: [
+        GlassDialogAction(
+          label: 'Cancel',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _promptCollections() async {
+    final item = _vm.state.currentPhoto;
+    if (item == null) return;
+    await GlassDialog.show<void>(
+      context: context,
+      title: 'Collections',
+      content: StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final collections = widget.vaultRepository.collectionsForBox(
+            widget.boxId,
+          );
+          final selectedIds = widget.vaultRepository.collectionIdsForItem(
+            widget.boxId,
+            item.id,
+          );
+          return BrowserCollectionsMultiSelectPopover(
+            collections: collections,
+            selectedIds: selectedIds,
+            onToggle: (collectionId) async {
+              await _vm.toggleCollectionForCurrent(collectionId);
+              if (ctx.mounted) setDialogState(() {});
+            },
+            onCreateCollection: () => Navigator.of(ctx).pop(),
+          );
+        },
+      ),
+      actions: [
+        GlassDialogAction(
+          label: 'Done',
+          isPrimary: true,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+    );
+  }
+
   void _stepPage(int delta) {
     _vision.dismiss();
+    _zoomController.resetZoom(animate: false);
+    if (_isCurrentPhotoZoomed) {
+      setState(() => _isCurrentPhotoZoomed = false);
+    }
+    if (delta < 0 && widget.onNavigatePrevious != null) {
+      widget.onNavigatePrevious!();
+      return;
+    }
+    if (delta > 0 && widget.onNavigateNext != null) {
+      widget.onNavigateNext!();
+      return;
+    }
     final target = (_vm.state.currentIndex + delta)
         .clamp(0, math.max(0, _vm.state.photos.length - 1))
         .toInt();
@@ -148,16 +295,43 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
   Future<void> _toggleVision(VisionOverlayMode mode) async {
     final current = _vm.state.currentPhoto;
     if (current == null) return;
+    // Reset zoom to 1.0× before presenting VisionKit so hit-targets align.
+    if (_zoomController.isZoomed || _isCurrentPhotoZoomed) {
+      _zoomController.resetZoom(animate: false);
+      setState(() => _isCurrentPhotoZoomed = false);
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+    }
+    if (!mounted) return;
     final notice = await _vision.toggle(
       mode: mode,
       stageKey: _stageKey,
       loadImageBytes: () => _vm.loadPhotoBytes(current),
     );
     if (notice != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(notice)),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(notice)));
     }
+  }
+
+  void _handleDismissDragUpdate(DragUpdateDetails details) {
+    setState(
+      () => _dismissDragOffset = (_dismissDragOffset + details.delta.dy).clamp(
+        0.0,
+        420.0,
+      ),
+    );
+  }
+
+  void _handleDismissDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0.0;
+    if (_dismissDragOffset > 120 || velocity > 600) {
+      Navigator.of(context).maybePop();
+      return;
+    }
+    setState(() => _dismissDragOffset = 0.0);
+  }
+
+  void _handleDismissDragCancel() {
+    setState(() => _dismissDragOffset = 0.0);
   }
 
   @override
@@ -165,136 +339,240 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
     final mq = MediaQuery.of(context);
     final topSafe = AppTheme.topChromeSafeInset(context);
     final fold = widget.postureOverride ?? FoldPostureGeometry.of(context);
+    final isApple =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.macOS ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    final dismissFraction = (_dismissDragOffset / 280.0).clamp(0.0, 1.0);
+    final bgAlpha = (1.0 - dismissFraction * 0.65).clamp(0.25, 1.0);
 
     return VaultLockoutGuard(
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
-      onLocked: _vision.clearCache,
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: ListenableBuilder(
-          listenable: Listenable.merge([_vm, _vision]),
-          builder: (ctx, _) {
-            final s = _vm.state;
-            final current = s.currentPhoto;
-            if (current == null) {
-              return const SizedBox.shrink();
-            }
+      onLocked: () {
+        _stopSlideshow();
+        _vision.clearCache();
+      },
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+              _stepPage(-1),
+          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+              _stepPage(1),
+          const SingleActivator(LogicalKeyboardKey.escape): () =>
+              Navigator.of(context).maybePop(),
+          const SingleActivator(LogicalKeyboardKey.space): _vm.toggleChrome,
+          const SingleActivator(LogicalKeyboardKey.keyR): _vm.rotateClockwise,
+          const SingleActivator(LogicalKeyboardKey.keyS): _toggleSlideshow,
+          const SingleActivator(LogicalKeyboardKey.delete): _confirmDelete,
+          SingleActivator(
+            LogicalKeyboardKey.equal,
+            meta: isApple,
+            control: !isApple,
+          ): _zoomController.zoomIn,
+          SingleActivator(
+            LogicalKeyboardKey.minus,
+            meta: isApple,
+            control: !isApple,
+          ): _zoomController.zoomOut,
+          SingleActivator(
+            LogicalKeyboardKey.digit0,
+            meta: isApple,
+            control: !isApple,
+          ): () => _zoomController.resetZoom(),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Scaffold(
+            backgroundColor: Colors.black.withValues(alpha: bgAlpha),
+            body: ListenableBuilder(
+              listenable: Listenable.merge([_vm, _vision]),
+              builder: (ctx, _) {
+                final s = _vm.state;
+                final current = s.currentPhoto;
+                if (current == null) {
+                  return const SizedBox.shrink();
+                }
 
-            final pager = KeyedSubtree(
-              key: _stageKey,
-              child: PageView.builder(
-                controller: _pageController,
-                itemCount: s.photos.length,
-                onPageChanged: (idx) {
-                  _vision.dismiss();
-                  _vm.setIndex(idx);
-                },
-                itemBuilder: (_, idx) => _PhotoZoomCanvas(
-                  key: ValueKey<String>(s.photos[idx].id),
-                  item: s.photos[idx],
-                  loadBytes: _vm.loadPhotoBytes,
-                  onTap: () {
-                    if (_vision.isActive) {
-                      _vision.dismiss();
-                    } else {
-                      _vm.toggleChrome();
-                    }
-                  },
-                ),
-              ),
-            );
+                final displayIndex =
+                    widget.galleryIndexOverride ?? s.currentIndex;
+                final displayTotal =
+                    widget.galleryTotalOverride ?? s.photos.length;
+                final hasPrevious = widget.onNavigatePrevious != null
+                    ? displayIndex > 0
+                    : s.hasPrevious;
+                final hasNext = widget.onNavigateNext != null
+                    ? displayIndex < displayTotal - 1
+                    : s.hasNext;
 
-            if (fold.isHalfOpened) {
-              return _FoldSplitPhotoLayout(
-                fold: fold,
-                topSafe: topSafe,
-                bottomSafe: mq.padding.bottom,
-                state: s,
-                current: current,
-                collectionNames: s.currentCollectionNames,
-                pager: pager,
-                showLasso: _vision.hasSubject,
-                showLiveText: _vision.hasText,
-                lassoActive: _vision.isLassoActive,
-                liveTextActive: _vision.isLiveTextActive,
-                onBack: () => Navigator.of(context).maybePop(),
-                onShare: _vm.shareCurrent,
-                onDelete: _confirmDelete,
-                onPrevious: () => _stepPage(-1),
-                onNext: () => _stepPage(1),
-                onLasso: () => _toggleVision(VisionOverlayMode.subjectLift),
-                onLiveText: () => _toggleVision(VisionOverlayMode.liveText),
-              );
-            }
+                final pager = Transform.translate(
+                  offset: Offset(0, _dismissDragOffset),
+                  child: Transform.scale(
+                    scale: 1.0 - dismissFraction * 0.14,
+                    child: KeyedSubtree(
+                      key: _stageKey,
+                      child: PageView.builder(
+                        controller: _pageController,
+                        physics: _isCurrentPhotoZoomed || _vision.isActive
+                            ? const NeverScrollableScrollPhysics()
+                            : const BouncingScrollPhysics(),
+                        itemCount: s.photos.length,
+                        onPageChanged: (idx) {
+                          _vision.dismiss();
+                          _zoomController.resetZoom(animate: false);
+                          if (_isCurrentPhotoZoomed) {
+                            setState(() => _isCurrentPhotoZoomed = false);
+                          }
+                          _vm.setIndex(idx);
+                        },
+                        itemBuilder: (_, idx) {
+                          final item = s.photos[idx];
+                          final isActive = idx == s.currentIndex;
+                          return GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              if (_vision.isActive) {
+                                _vision.dismiss();
+                              } else {
+                                _vm.toggleChrome();
+                              }
+                            },
+                            child: ZoomableMediaViewport(
+                              key: ValueKey<String>(item.id),
+                              controller: isActive ? _zoomController : null,
+                              enableVerticalDismiss:
+                                  !fold.isHalfOpened && !_vision.isActive,
+                              onZoomChanged: isActive
+                                  ? (zoomed) {
+                                      if (mounted &&
+                                          zoomed != _isCurrentPhotoZoomed) {
+                                        setState(
+                                          () => _isCurrentPhotoZoomed = zoomed,
+                                        );
+                                        widget.onZoomChanged?.call(zoomed);
+                                      }
+                                    }
+                                  : null,
+                              onDismissDragUpdate: _handleDismissDragUpdate,
+                              onDismissDragEnd: _handleDismissDragEnd,
+                              onDismissDragCancel: _handleDismissDragCancel,
+                              child: Center(
+                                child: Hero(
+                                  tag: 'vault-item-${widget.boxId}-${item.id}',
+                                  child: RotatedBox(
+                                    quarterTurns: isActive
+                                        ? s.rotationQuarterTurns
+                                        : 0,
+                                    child: _PhotoImageContent(
+                                      item: item,
+                                      loadBytes: _vm.loadPhotoBytes,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                );
 
-            return _FlatPhotoLayout(
-              topSafe: topSafe,
-              bottomSafe: mq.padding.bottom,
-              state: s,
-              current: current,
-              collectionNames: s.currentCollectionNames,
-              pager: pager,
-              showLasso: _vision.hasSubject,
-              showLiveText: _vision.hasText,
-              lassoActive: _vision.isLassoActive,
-              liveTextActive: _vision.isLiveTextActive,
-              onBack: () => Navigator.of(context).maybePop(),
-              onShare: _vm.shareCurrent,
-              onDelete: _confirmDelete,
-              onLasso: () => _toggleVision(VisionOverlayMode.subjectLift),
-              onLiveText: () => _toggleVision(VisionOverlayMode.liveText),
-            );
-          },
+                if (fold.isHalfOpened) {
+                  return _FoldSplitPhotoLayout(
+                    fold: fold,
+                    topSafe: topSafe,
+                    bottomSafe: mq.padding.bottom,
+                    state: s,
+                    current: current,
+                    collectionNames: s.currentCollectionNames,
+                    displayIndex: displayIndex,
+                    displayTotal: displayTotal,
+                    hasPrevious: hasPrevious,
+                    hasNext: hasNext,
+                    pager: pager,
+                    showLasso: _vision.hasSubject,
+                    showLiveText: _vision.hasText,
+                    lassoActive: _vision.isLassoActive,
+                    liveTextActive: _vision.isLiveTextActive,
+                    onBack: () => Navigator.of(context).maybePop(),
+                    onShare: _vm.shareCurrent,
+                    onRename: _promptRename,
+                    onMove: _promptMoveToFolder,
+                    onCollections: _promptCollections,
+                    onRotate: _vm.rotateClockwise,
+                    onToggleSlideshow: _toggleSlideshow,
+                    onDelete: _confirmDelete,
+                    onPrevious: () => _stepPage(-1),
+                    onNext: () => _stepPage(1),
+                    onLasso: () => _toggleVision(VisionOverlayMode.subjectLift),
+                    onLiveText: () => _toggleVision(VisionOverlayMode.liveText),
+                  );
+                }
+
+                return _FlatPhotoLayout(
+                  topSafe: topSafe,
+                  bottomSafe: mq.padding.bottom,
+                  state: s,
+                  current: current,
+                  collectionNames: s.currentCollectionNames,
+                  displayIndex: displayIndex,
+                  displayTotal: displayTotal,
+                  pager: pager,
+                  showLasso: _vision.hasSubject,
+                  showLiveText: _vision.hasText,
+                  lassoActive: _vision.isLassoActive,
+                  liveTextActive: _vision.isLiveTextActive,
+                  onBack: () => Navigator.of(context).maybePop(),
+                  onShare: _vm.shareCurrent,
+                  onRename: _promptRename,
+                  onMove: _promptMoveToFolder,
+                  onCollections: _promptCollections,
+                  onRotate: _vm.rotateClockwise,
+                  onToggleSlideshow: _toggleSlideshow,
+                  onDelete: _confirmDelete,
+                  onLasso: () => _toggleVision(VisionOverlayMode.subjectLift),
+                  onLiveText: () => _toggleVision(VisionOverlayMode.liveText),
+                );
+              },
+            ),
+          ),
         ),
       ),
     );
   }
 }
 
-class _PhotoZoomCanvas extends StatelessWidget {
-  const _PhotoZoomCanvas({
-    super.key,
+class _PhotoImageContent extends StatelessWidget {
+  const _PhotoImageContent({
     required this.item,
     required this.loadBytes,
-    required this.onTap,
   });
 
   final VaultItem item;
   final Future<Uint8List> Function(VaultItem item) loadBytes;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: InteractiveViewer(
-        minScale: 1.0,
-        maxScale: 4.5,
-        child: Center(
-          child: FutureBuilder<Uint8List>(
-            future: loadBytes(item),
-            builder: (ctx, snap) {
-              final bytes = snap.data;
-              if (bytes != null && bytes.isNotEmpty) {
-                return Image.memory(
-                  bytes,
-                  fit: BoxFit.contain,
-                  gaplessPlayback: true,
-                );
-              }
-              if (snap.connectionState == ConnectionState.waiting) {
-                return const CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white54,
-                );
-              }
-              return _PhotoPreviewPlaceholder(item: item);
-            },
-          ),
-        ),
-      ),
+    return FutureBuilder<Uint8List>(
+      future: loadBytes(item),
+      builder: (ctx, snap) {
+        final bytes = snap.data;
+        if (bytes != null && bytes.isNotEmpty) {
+          return Image.memory(
+            bytes,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+          );
+        }
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const CircularProgressIndicator(
+            strokeWidth: 2,
+            color: Colors.white54,
+          );
+        }
+        return _PhotoPreviewPlaceholder(item: item);
+      },
     );
   }
 }
@@ -351,6 +629,8 @@ class _FlatPhotoLayout extends StatelessWidget {
     required this.state,
     required this.current,
     required this.collectionNames,
+    required this.displayIndex,
+    required this.displayTotal,
     required this.pager,
     required this.showLasso,
     required this.showLiveText,
@@ -358,6 +638,11 @@ class _FlatPhotoLayout extends StatelessWidget {
     required this.liveTextActive,
     required this.onBack,
     required this.onShare,
+    required this.onRename,
+    required this.onMove,
+    required this.onCollections,
+    required this.onRotate,
+    required this.onToggleSlideshow,
     required this.onDelete,
     required this.onLasso,
     required this.onLiveText,
@@ -368,6 +653,8 @@ class _FlatPhotoLayout extends StatelessWidget {
   final PhotoViewerState state;
   final VaultItem current;
   final List<String> collectionNames;
+  final int displayIndex;
+  final int displayTotal;
   final Widget pager;
   final bool showLasso;
   final bool showLiveText;
@@ -375,6 +662,11 @@ class _FlatPhotoLayout extends StatelessWidget {
   final bool liveTextActive;
   final VoidCallback onBack;
   final VoidCallback onShare;
+  final VoidCallback onRename;
+  final VoidCallback onMove;
+  final VoidCallback onCollections;
+  final VoidCallback onRotate;
+  final VoidCallback onToggleSlideshow;
   final VoidCallback onDelete;
   final VoidCallback onLasso;
   final VoidCallback onLiveText;
@@ -402,12 +694,39 @@ class _FlatPhotoLayout extends StatelessWidget {
                 current: current,
                 collectionNames: collectionNames,
                 isSharing: state.isSharing,
+                isSlideshowPlaying: state.isSlideshowPlaying,
                 onBack: onBack,
                 onShare: onShare,
+                onRename: onRename,
+                onMove: onMove,
+                onCollections: onCollections,
+                onRotate: onRotate,
+                onToggleSlideshow: onToggleSlideshow,
                 onDelete: onDelete,
               ),
             ),
           ),
+          // Quiet borderless index counter (strictly zero filmstrip).
+          if (state.showChrome && displayTotal > 1)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: bottomSafe + 22,
+              child: IgnorePointer(
+                child: Center(
+                  child: Text(
+                    '${displayIndex + 1} / $displayTotal',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xD8FFFFFF),
+                      fontFeatures: [FontFeature.tabularFigures()],
+                      shadows: [Shadow(color: Color(0xAA000000), blurRadius: 8)],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           Positioned(
             right: 16,
             bottom: bottomSafe + 18,
@@ -437,20 +756,34 @@ class _PhotoTopHudBar extends StatelessWidget {
     required this.current,
     required this.collectionNames,
     required this.isSharing,
+    required this.isSlideshowPlaying,
     required this.onBack,
     required this.onShare,
+    required this.onRename,
+    required this.onMove,
+    required this.onCollections,
+    required this.onRotate,
+    required this.onToggleSlideshow,
     required this.onDelete,
   });
 
   final VaultItem current;
   final List<String> collectionNames;
   final bool isSharing;
+  final bool isSlideshowPlaying;
   final VoidCallback onBack;
   final VoidCallback onShare;
+  final VoidCallback onRename;
+  final VoidCallback onMove;
+  final VoidCallback onCollections;
+  final VoidCallback onRotate;
+  final VoidCallback onToggleSlideshow;
   final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
+    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
+
     return GlassLayer(
       role: GlassSurfaceRole.chrome,
       blendAmount: 24.0,
@@ -470,7 +803,7 @@ class _PhotoTopHudBar extends StatelessWidget {
                 title: current.name,
                 semanticLabel: '${current.name} details',
                 clear: true,
-                popoverWidth: 268,
+                popoverWidth: 276,
                 popoverBorderRadius: 26,
                 popoverBuilder: (_, _) => _PhotoInfoPopoverBody(
                   item: current,
@@ -480,11 +813,11 @@ class _PhotoTopHudBar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          GlassButtonGroup.icons(
+          GlassButtonGroup(
             borderRadius: 22,
             iconSize: 18,
             itemPadding: const EdgeInsets.symmetric(
-              horizontal: 11,
+              horizontal: 10,
               vertical: 11,
             ),
             items: [
@@ -498,6 +831,59 @@ class _PhotoTopHudBar extends StatelessWidget {
                 label: 'Delete',
                 icon: GlassIcon.trash(size: 17, color: AppTheme.destructive),
                 onPressed: onDelete,
+              ),
+            ],
+          ),
+          const SizedBox(width: 6),
+          GlassMenu(
+            menuWidth: 214,
+            menuBorderRadius: 30,
+            menuAlignment: GlassMenuAlignment.bottomRight,
+            useRootOverlay: true,
+            triggerBuilder: (_, toggle) => GlassIconButton(
+              semanticLabel: 'Photo Actions',
+              icon: GlassIcon.ellipsis(size: 17, color: Colors.white),
+              onPressed: toggle,
+            ),
+            items: [
+              GlassMenuItem(
+                title: 'Rotate 90°',
+                icon: Icon(
+                  Icons.rotate_right_rounded,
+                  size: 16,
+                  color: labelPrimary,
+                ),
+                onTap: onRotate,
+              ),
+              GlassMenuItem(
+                title: isSlideshowPlaying ? 'Stop Slideshow' : 'Slideshow',
+                icon: Icon(
+                  isSlideshowPlaying
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
+                  size: 16,
+                  color: labelPrimary,
+                ),
+                onTap: onToggleSlideshow,
+              ),
+              GlassMenuItem(
+                title: 'Rename…',
+                icon: Icon(
+                  Icons.drive_file_rename_outline_rounded,
+                  size: 16,
+                  color: labelPrimary,
+                ),
+                onTap: onRename,
+              ),
+              GlassMenuItem(
+                title: 'Move to Folder…',
+                icon: GlassIcon.folder(size: 15, color: labelPrimary),
+                onTap: onMove,
+              ),
+              GlassMenuItem(
+                title: 'Collections…',
+                icon: GlassIcon.library(size: 15, color: labelPrimary),
+                onTap: onCollections,
               ),
             ],
           ),
@@ -515,6 +901,10 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
     required this.state,
     required this.current,
     required this.collectionNames,
+    required this.displayIndex,
+    required this.displayTotal,
+    required this.hasPrevious,
+    required this.hasNext,
     required this.pager,
     required this.showLasso,
     required this.showLiveText,
@@ -522,6 +912,11 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
     required this.liveTextActive,
     required this.onBack,
     required this.onShare,
+    required this.onRename,
+    required this.onMove,
+    required this.onCollections,
+    required this.onRotate,
+    required this.onToggleSlideshow,
     required this.onDelete,
     required this.onPrevious,
     required this.onNext,
@@ -535,6 +930,10 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
   final PhotoViewerState state;
   final VaultItem current;
   final List<String> collectionNames;
+  final int displayIndex;
+  final int displayTotal;
+  final bool hasPrevious;
+  final bool hasNext;
   final Widget pager;
   final bool showLasso;
   final bool showLiveText;
@@ -542,6 +941,11 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
   final bool liveTextActive;
   final VoidCallback onBack;
   final VoidCallback onShare;
+  final VoidCallback onRename;
+  final VoidCallback onMove;
+  final VoidCallback onCollections;
+  final VoidCallback onRotate;
+  final VoidCallback onToggleSlideshow;
   final VoidCallback onDelete;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
@@ -550,7 +954,7 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
     final labelTertiary = colors.labelTertiary;
@@ -558,6 +962,7 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
     final hasAnyVision = showLasso || showLiveText;
     final showVision =
         hasAnyVision && (state.showChrome || lassoActive || liveTextActive);
+    final exifRows = _extractExifRows(current.exif);
 
     return HingeSplitDeckLayout(
       postureOverride: fold,
@@ -577,8 +982,14 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
                 current: current,
                 collectionNames: collectionNames,
                 isSharing: state.isSharing,
+                isSlideshowPlaying: state.isSlideshowPlaying,
                 onBack: onBack,
                 onShare: onShare,
+                onRename: onRename,
+                onMove: onMove,
+                onCollections: onCollections,
+                onRotate: onRotate,
+                onToggleSlideshow: onToggleSlideshow,
                 onDelete: onDelete,
               ),
             ),
@@ -621,7 +1032,6 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       GlassGroupedSection(
-                        surfaceStyle: GlassSurfaceStyle.solid,
                         margin: EdgeInsets.zero,
                         header: const Text('DETAILS'),
                         children: [
@@ -653,12 +1063,16 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
                               style: valueStyle,
                             ),
                           ),
+                          for (final (label, value) in exifRows)
+                            GlassListTile(
+                              title: Text(label),
+                              trailing: Text(value, style: valueStyle),
+                            ),
                         ],
                       ),
                       if (collectionNames.isNotEmpty) ...[
                         const SizedBox(height: 16),
                         GlassGroupedSection(
-                          surfaceStyle: GlassSurfaceStyle.solid,
                           margin: EdgeInsets.zero,
                           header: const Text('COLLECTIONS'),
                           children: [
@@ -681,14 +1095,14 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
                       semanticLabel: 'Previous',
                       icon: GlassIcon.chevronLeft(
                         size: 17,
-                        color: state.hasPrevious ? labelPrimary : labelTertiary,
+                        color: hasPrevious ? labelPrimary : labelTertiary,
                       ),
-                      onPressed: state.hasPrevious ? onPrevious : null,
+                      onPressed: hasPrevious ? onPrevious : null,
                     ),
                     Expanded(
                       child: Center(
                         child: Text(
-                          '${state.currentIndex + 1} / ${state.photos.length}',
+                          '${displayIndex + 1} / $displayTotal',
                           style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w600,
@@ -704,9 +1118,9 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
                       icon: Icon(
                         Icons.chevron_right_rounded,
                         size: 20,
-                        color: state.hasNext ? labelPrimary : labelTertiary,
+                        color: hasNext ? labelPrimary : labelTertiary,
                       ),
-                      onPressed: state.hasNext ? onNext : null,
+                      onPressed: hasNext ? onNext : null,
                     ),
                   ],
                 ),
@@ -717,6 +1131,24 @@ class _FoldSplitPhotoLayout extends StatelessWidget {
       ),
     );
   }
+}
+
+List<(String, String)> _extractExifRows(Map<String, dynamic> exif) {
+  final rows = <(String, String)>[];
+  void addIfPresent(String key, String label) {
+    final value = exif[key];
+    if (value != null && value.toString().trim().isNotEmpty) {
+      rows.add((label, value.toString().trim()));
+    }
+  }
+
+  addIfPresent('dateTaken', 'Date');
+  addIfPresent('camera', 'Camera');
+  addIfPresent('lens', 'Lens');
+  addIfPresent('aperture', 'Aperture');
+  addIfPresent('shutterSpeed', 'Shutter');
+  addIfPresent('iso', 'ISO');
+  return rows;
 }
 
 class _PhotoInfoPopoverBody extends StatelessWidget {
@@ -730,7 +1162,8 @@ class _PhotoInfoPopoverBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
+    final exifRows = _extractExifRows(item.exif);
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -758,6 +1191,8 @@ class _PhotoInfoPopoverBody extends StatelessWidget {
             label: 'Format',
             value: item.extension.isEmpty ? 'PHOTO' : item.extension,
           ),
+          for (final (label, value) in exifRows)
+            _PopoverMetaRow(label: label, value: value),
           if (collectionNames.isNotEmpty)
             _PopoverMetaRow(
               label: 'Collections',
@@ -777,12 +1212,15 @@ class _PopoverMetaRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
-          Text(label, style: TextStyle(fontSize: 12.5, color: colors.labelSecondary)),
+          Text(
+            label,
+            style: TextStyle(fontSize: 12.5, color: colors.labelSecondary),
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Text(

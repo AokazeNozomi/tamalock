@@ -168,6 +168,87 @@ final class VaultBlobRepository {
     }
   }
 
+  static const int maxTrickplayBytes = 8 * 1024 * 1024; // 8 MiB
+
+  Future<void> writeTrickplay({
+    required Directory bundleDir,
+    required Uint8List masterKey,
+    required RamThumbnailLruCache cache,
+    required String itemId,
+    required Uint8List trickplayBytes,
+    void Function()? assertActive,
+  }) async {
+    assertActive?.call();
+    if (trickplayBytes.length > maxTrickplayBytes) {
+      throw const VaultCryptoException(
+        'invalid_argument',
+        'Trickplay pack exceeds maximum allowed size (8 MiB).',
+      );
+    }
+    final safeId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
+    final key = await PqCrypto.deriveTrickplayKey(masterKey, safeId);
+    try {
+      final sealed = await PqCrypto.sealBlob(
+        plaintext: trickplayBytes,
+        key: key,
+        aad: Uint8List.fromList(utf8.encode('tamalock.v2.trickplay:$safeId')),
+      );
+      assertActive?.call();
+      await BundlePaths.atomicWrite(
+        paths.trickplayFile(bundleDir, safeId),
+        sealed,
+      );
+      assertActive?.call();
+      cache.put('trickplay:$safeId', trickplayBytes);
+    } finally {
+      PqCrypto.zeroize(key);
+    }
+  }
+
+  Future<Uint8List?> readTrickplay({
+    required Directory bundleDir,
+    required Uint8List masterKey,
+    required RamThumbnailLruCache cache,
+    required String itemId,
+    void Function()? assertActive,
+  }) async {
+    final safeId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
+    final cacheKey = 'trickplay:$safeId';
+    final cached = cache.get(cacheKey);
+    if (cached != null) return Uint8List.fromList(cached);
+
+    final file = paths.trickplayFile(bundleDir, safeId);
+    if (await FileSystemEntity.isLink(file.path) || !await file.exists()) {
+      return null;
+    }
+    const maxSealedBytes = maxTrickplayBytes + 64;
+    if (await file.length() > maxSealedBytes) {
+      throw const VaultCryptoException(
+        'corrupted_container',
+        'Trickplay blob exceeds maximum safe size.',
+      );
+    }
+
+    final key = await PqCrypto.deriveTrickplayKey(masterKey, safeId);
+    try {
+      final plain = await PqCrypto.openBlob(
+        sealedBlob: await file.readAsBytes(),
+        key: key,
+        aad: Uint8List.fromList(utf8.encode('tamalock.v2.trickplay:$safeId')),
+      );
+      try {
+        assertActive?.call();
+      } catch (_) {
+        PqCrypto.zeroize(plain);
+        rethrow;
+      }
+      cache.put(cacheKey, plain);
+      return plain;
+    } finally {
+      PqCrypto.zeroize(key);
+    }
+  }
+
   Future<void> writeSubtitle({
     required Directory bundleDir,
     required Uint8List masterKey,
@@ -233,10 +314,13 @@ final class VaultBlobRepository {
   }) async {
     final safeId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
     cache.remove(safeId);
+    cache.remove('trickplay:$safeId');
     final blob = paths.itemFile(bundleDir, safeId);
     if (await blob.exists()) await blob.delete();
     final thumb = paths.thumbFile(bundleDir, safeId);
     if (await thumb.exists()) await thumb.delete();
+    final trickplay = paths.trickplayFile(bundleDir, safeId);
+    if (await trickplay.exists()) await trickplay.delete();
   }
 
   Future<void> deleteSubtitleBlob({

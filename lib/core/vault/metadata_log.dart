@@ -111,17 +111,16 @@ enum VaultMetaOpKind {
   setWideSpreadOverride('set_wide_spread_override'),
   upsertClipBookmark('upsert_clip_bookmark'),
   attachSubtitleTrack('attach_subtitle_track'),
-  setManualOrder('set_manual_order');
+  setManualOrder('set_manual_order'),
+  upsertMediaProgress('upsert_media_progress'),
+  unknown('unknown');
 
   const VaultMetaOpKind(this.wireValue);
   final String wireValue;
 
   static VaultMetaOpKind fromWire(String value) => values.firstWhere(
     (k) => k.wireValue == value,
-    orElse: () => throw VaultCryptoException(
-      'unknown_meta_op',
-      'Unknown metadata op kind: $value',
-    ),
+    orElse: () => VaultMetaOpKind.unknown,
   );
 }
 
@@ -141,13 +140,14 @@ sealed class VaultMetaOp {
   final String targetId;
 
   VaultMetaOpKind get kind;
+  String get wireKind => kind.wireValue;
   String get compactionKey;
   Map<String, dynamic> encodePayload();
 
   Map<String, dynamic> toJson() => {
     'opId': opId,
     'ts': timestamp.toJson(),
-    'kind': kind.wireValue,
+    'kind': wireKind,
     'targetId': targetId,
     'payload': encodePayload(),
   };
@@ -158,7 +158,8 @@ sealed class VaultMetaOp {
       Map<String, dynamic>.from(json['ts'] as Map),
     );
     final targetId = json['targetId'] as String;
-    final kind = VaultMetaOpKind.fromWire(json['kind'] as String);
+    final rawKind = json['kind'] as String;
+    final kind = VaultMetaOpKind.fromWire(rawKind);
     final p = Map<String, dynamic>.from((json['payload'] as Map?) ?? const {});
 
     return switch (kind) {
@@ -273,6 +274,28 @@ sealed class VaultMetaOp {
         orderedIds: ((p['orderedIds'] as List?) ?? const [])
             .map((e) => e.toString())
             .toList(),
+      ),
+      VaultMetaOpKind.upsertMediaProgress => UpsertMediaProgressOp(
+        opId: opId,
+        timestamp: ts,
+        targetId: targetId,
+        positionMilliseconds:
+            (p['positionMilliseconds'] as num?)?.toInt() ?? 0,
+        durationMilliseconds:
+            (p['durationMilliseconds'] as num?)?.toInt() ?? 0,
+        playbackRate: (p['playbackRate'] as num?)?.toDouble() ?? 1.0,
+        audioTrackId: p['audioTrackId'] as String?,
+        primarySubtitleId: p['primarySubtitleId'] as String?,
+        secondarySubtitleId: p['secondarySubtitleId'] as String?,
+        lastOpenedAtMilliseconds:
+            (p['lastOpenedAtMilliseconds'] as num?)?.toInt() ?? ts.wallMs,
+      ),
+      VaultMetaOpKind.unknown => UnknownMetaOp(
+        opId: opId,
+        timestamp: ts,
+        targetId: targetId,
+        rawKind: rawKind,
+        rawPayload: p,
       ),
     };
   }
@@ -616,6 +639,69 @@ final class SetManualOrderOp extends VaultMetaOp {
   String get compactionKey => 'manual_order:$targetId';
   @override
   Map<String, dynamic> encodePayload() => {'orderedIds': orderedIds};
+}
+
+final class UpsertMediaProgressOp extends VaultMetaOp {
+  const UpsertMediaProgressOp({
+    required super.opId,
+    required super.timestamp,
+    required super.targetId,
+    required this.positionMilliseconds,
+    required this.durationMilliseconds,
+    this.playbackRate = 1.0,
+    this.audioTrackId,
+    this.primarySubtitleId,
+    this.secondarySubtitleId,
+    required this.lastOpenedAtMilliseconds,
+  });
+
+  final int positionMilliseconds;
+  final int durationMilliseconds;
+  final double playbackRate;
+  final String? audioTrackId;
+  final String? primarySubtitleId;
+  final String? secondarySubtitleId;
+  final int lastOpenedAtMilliseconds;
+
+  @override
+  VaultMetaOpKind get kind => VaultMetaOpKind.upsertMediaProgress;
+  @override
+  String get compactionKey => 'media_progress:$targetId';
+  @override
+  Map<String, dynamic> encodePayload() => {
+    'positionMilliseconds': positionMilliseconds,
+    'durationMilliseconds': durationMilliseconds,
+    'playbackRate': playbackRate,
+    'audioTrackId': audioTrackId,
+    'primarySubtitleId': primarySubtitleId,
+    'secondarySubtitleId': secondarySubtitleId,
+    'lastOpenedAtMilliseconds': lastOpenedAtMilliseconds,
+  };
+}
+
+/// Forward-compatible preservation wrapper for unrecognized future CRDT ops.
+/// Preserves the original wire `kind` and `payload` losslessly across log
+/// compaction and re-encoding.
+final class UnknownMetaOp extends VaultMetaOp {
+  const UnknownMetaOp({
+    required super.opId,
+    required super.timestamp,
+    required super.targetId,
+    required this.rawKind,
+    required this.rawPayload,
+  });
+
+  final String rawKind;
+  final Map<String, dynamic> rawPayload;
+
+  @override
+  VaultMetaOpKind get kind => VaultMetaOpKind.unknown;
+  @override
+  String get wireKind => rawKind;
+  @override
+  String get compactionKey => 'unknown:$rawKind:$targetId:$opId';
+  @override
+  Map<String, dynamic> encodePayload() => rawPayload;
 }
 
 /// Append-friendly encrypted per-device metadata log (`meta/<device-uuid>.tmm`).

@@ -35,6 +35,8 @@ class MockVaultRepository extends VaultRepository {
   final Map<String, List<VaultClipBookmark>> _clipBookmarksByKey = {};
   final Map<String, List<VaultSubtitleTrack>> _subtitlesByKey = {};
   final Map<String, Uint8List> _subtitleBytesById = {};
+  final Map<String, Uint8List> _trickplayByKey = {};
+  final Map<String, MediaPlaybackProgress> _mediaProgressByKey = {};
   final Map<String, List<String>> _manualOrdersByKey = {};
   final Map<String, int> _metadataRevisions = {};
   bool _isInitialized = false;
@@ -712,6 +714,90 @@ class MockVaultRepository extends VaultRepository {
   Future<Uint8List?> loadThumbnail(String boxId, String itemId) async => null;
 
   @override
+  Future<Uint8List?> loadTrickplay(String boxId, String itemId) async =>
+      _trickplayByKey[_itemKey(boxId, itemId)];
+
+  @override
+  Future<void> saveTrickplay({
+    required String boxId,
+    required String itemId,
+    required Uint8List trickplayBytes,
+  }) async {
+    _trickplayByKey[_itemKey(boxId, itemId)] = Uint8List.fromList(trickplayBytes);
+    final list = _itemsByBox[boxId];
+    if (list != null) {
+      final idx = list.indexWhere((i) => i.id == itemId);
+      if (idx >= 0) list[idx] = list[idx].copyWith(hasTrickplay: true);
+    }
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+  }
+
+  @override
+  Future<List<VaultSearchHit>> searchBox({
+    required String boxId,
+    required String query,
+  }) async {
+    final trimmed = query.trim().toLowerCase();
+    if (trimmed.isEmpty) return const [];
+    final all = _itemsByBox[boxId] ?? const [];
+    final byId = {for (final item in all) item.id: item};
+    List<String> resolvePath(String? parentId) {
+      final out = <String>[];
+      final seen = <String>{};
+      var cursor = parentId;
+      while (cursor != null && seen.add(cursor)) {
+        final f = byId[cursor];
+        if (f == null) break;
+        out.add(f.name);
+        cursor = f.parentFolderId;
+      }
+      return out.reversed.toList(growable: false);
+    }
+
+    final matchedColIds = (_collectionsByBox[boxId] ?? const [])
+        .where((c) => c.name.toLowerCase().contains(trimmed))
+        .map((c) => c.id)
+        .toSet();
+
+    final hits = <VaultSearchHit>[];
+    for (final item in all) {
+      final nameMatch = item.name.toLowerCase().contains(trimmed);
+      final colMatch =
+          matchedColIds.isNotEmpty &&
+          collectionIdsForItem(
+            boxId,
+            item.id,
+          ).intersection(matchedColIds).isNotEmpty;
+      final bmMatch =
+          pageBookmarksForItem(boxId, item.id).any(
+            (b) =>
+                (b.note?.toLowerCase().contains(trimmed) ?? false) ||
+                (b.chapterLabel?.toLowerCase().contains(trimmed) ?? false),
+          ) ||
+          clipBookmarksForItem(
+            boxId,
+            item.id,
+          ).any((c) => c.label.toLowerCase().contains(trimmed));
+      if (!nameMatch && !colMatch && !bmMatch) continue;
+      hits.add(
+        VaultSearchHit(
+          item: item,
+          folderPathNames: resolvePath(item.parentFolderId),
+          matchReason: item.isFolder
+              ? VaultSearchMatchReason.folderName
+              : nameMatch
+              ? VaultSearchMatchReason.itemName
+              : colMatch
+              ? VaultSearchMatchReason.collection
+              : VaultSearchMatchReason.bookmark,
+        ),
+      );
+    }
+    return hits;
+  }
+
+  @override
   List<VaultCollection> collectionsForBox(String boxId) {
     final cols = _collectionsByBox[boxId] ?? const [];
     return [
@@ -740,6 +826,34 @@ class MockVaultRepository extends VaultRepository {
     _bumpMetadataRevision(boxId);
     notifyListeners();
     return col;
+  }
+
+  @override
+  Future<VaultCollection> renameCollection({
+    required String boxId,
+    required String collectionId,
+    required String name,
+  }) async {
+    final cols = _collectionsByBox.putIfAbsent(boxId, () => []);
+    final idx = cols.indexWhere((c) => c.id == collectionId);
+    final updated = VaultCollection(
+      id: collectionId,
+      name: name.trim(),
+      itemCount: _itemCollections.entries
+          .where(
+            (e) =>
+                e.key.startsWith('$boxId:') && e.value.contains(collectionId),
+          )
+          .length,
+    );
+    if (idx >= 0) {
+      cols[idx] = updated;
+    } else {
+      cols.add(updated);
+    }
+    _bumpMetadataRevision(boxId);
+    notifyListeners();
+    return updated;
   }
 
   @override
@@ -996,6 +1110,31 @@ class MockVaultRepository extends VaultRepository {
   }
 
   @override
+  Future<VaultSubtitleTrack?> attachSubtitleBytes({
+    required String boxId,
+    required String itemId,
+    required Uint8List subtitleBytes,
+    required String label,
+    required String languageCode,
+    required String format,
+    String source = 'imported',
+  }) async {
+    final id = _nextId('sub');
+    final track = VaultSubtitleTrack(
+      subId: id,
+      itemId: itemId,
+      label: label,
+      languageCode: languageCode,
+      format: format,
+      source: source,
+    );
+    _subtitlesByKey.putIfAbsent(_itemKey(boxId, itemId), () => []).add(track);
+    _subtitleBytesById[id] = Uint8List.fromList(subtitleBytes);
+    notifyListeners();
+    return track;
+  }
+
+  @override
   Future<ComicSessionManifest> openComicSession({
     required String boxId,
     required String itemId,
@@ -1052,10 +1191,53 @@ class MockVaultRepository extends VaultRepository {
         layoutMode: layoutMode,
         offsetFirstPage: offsetFirstPage,
       ),
+      lastOpenedAtMilliseconds: DateTime.now().toUtc().millisecondsSinceEpoch,
     );
     list[idx] = updated;
     _bumpMetadataRevision(boxId);
     return updated;
+  }
+
+  @override
+  MediaPlaybackProgress? mediaProgressForItem(String boxId, String itemId) =>
+      _mediaProgressByKey[_itemKey(boxId, itemId)];
+
+  @override
+  Future<void> updateMediaProgress({
+    required String boxId,
+    required String itemId,
+    required int positionMilliseconds,
+    required int durationMilliseconds,
+    double playbackRate = 1.0,
+    String? audioTrackId,
+    String? primarySubtitleId,
+    String? secondarySubtitleId,
+    int? lastOpenedAtMilliseconds,
+  }) async {
+    final openedAt =
+        lastOpenedAtMilliseconds ??
+        DateTime.now().toUtc().millisecondsSinceEpoch;
+    final progress = MediaPlaybackProgress(
+      positionMilliseconds: positionMilliseconds,
+      durationMilliseconds: durationMilliseconds,
+      playbackRate: playbackRate,
+      audioTrackId: audioTrackId,
+      primarySubtitleId: primarySubtitleId,
+      secondarySubtitleId: secondarySubtitleId,
+      lastOpenedAtMilliseconds: openedAt,
+    );
+    _mediaProgressByKey[_itemKey(boxId, itemId)] = progress;
+    final list = _itemsByBox[boxId];
+    if (list != null) {
+      final idx = list.indexWhere((i) => i.id == itemId);
+      if (idx >= 0) {
+        list[idx] = list[idx].copyWith(
+          mediaProgress: progress,
+          lastOpenedAtMilliseconds: openedAt,
+        );
+      }
+    }
+    _bumpMetadataRevision(boxId);
   }
 
   void _updateCount(String boxId) {

@@ -1,9 +1,9 @@
 # Tamalock Liquid Glass Design System
 
-The single source of truth for **Tamalock**'s Apple iOS 26 / iPadOS 26 **Liquid Glass** tokens, package boundaries, optical rules, iconography, and microcopy across iOS, iPadOS, macOS, Android, Windows, and Linux (powered by **`packages/liquid_glass_kit`** on **`liquid_glass_renderer: ^1.0.0-dev.3`** + Impeller Flutter GPU, with full **Light + Dark** optical parity).
+The single source of truth for **Tamalock**'s Apple iOS 26 / iPadOS 26 **Liquid Glass** tokens, package boundaries, optical rules, iconography, and microcopy across iOS, iPadOS, macOS, Android, Windows, and Linux (powered by **`liquid_glass_suite`** from [`AokazeNozomi/liquid_glass_suite`](https://github.com/AokazeNozomi/liquid_glass_suite) on **`liquid_glass_renderer: ^1.0.0-dev.3`** + Impeller Flutter GPU, with full **Light + Dark** optical parity).
 
 ```dart
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
@@ -13,12 +13,12 @@ import 'package:manga_reader_kit/manga_reader_kit.dart';
 
 ## 1. Package Boundaries
 
-Standard Liquid Glass controls come directly from **`packages/liquid_glass_kit`** powered by **`liquid_glass_renderer: ^1.0.0-dev.3`** (initialized via `LiquidGlass.precache()`, wrapped via `GlassTheme` with dual selectable `GlassOpticalProfile.clear` / `GlassOpticalProfile.regular` profiles, and re-exporting `liquid_glass_renderer` unaliased with zero `as lgr` collisions). Domain-neutral Tamalock widgets live in standalone workspace packages under `packages/` (zero imports from `tamalock`, zero `part` files, full Light + Dark parity):
+Standard Liquid Glass controls come directly from **`liquid_glass_suite`** powered by **`liquid_glass_renderer: ^1.0.0-dev.3`** (initialized via `LiquidGlass.precache()`, wrapped via `GlassTheme` with dual selectable `GlassOpticalProfile.clear` / `GlassOpticalProfile.regular` profiles, and re-exporting `liquid_glass_renderer` unaliased with zero `as lgr` collisions). The four domain-neutral UI kits live in the standalone [`AokazeNozomi/liquid_glass_suite`](https://github.com/AokazeNozomi/liquid_glass_suite) repository, consumed via pinned git dependencies in `pubspec.yaml` (zero imports from `tamalock`, zero `part` files, full Light + Dark parity):
 
-- **Core Liquid Glass Kit (`packages/liquid_glass_kit/`)**: `GlassTheme`, `GlassThemeData`, `GlassOpticalProfile` (`clear` & `regular`), `GlassPresets`, `GlassLayer`, `GlassContainer`, `GlassButton`, `GlassIconButton`, `GlassButtonGroup`, `GlassMenu`, `GlassPopover`, `GlassPullDownButton`, `GlassContextMenu`, `GlassModalSheet`, `GlassDialog`, `showGlassConfirmationDialog`, `GlassSegmentedControl`, `GlassSwitch`, `GlassSlider`, `GlassSearchBar`, `GlassTextField`, `GlassPasswordField`, `GlassPicker`, `GlassGroupedSection`, `GlassListTile`, `GlassMaterialize`, `GlassScrollEdgeEffect`, `InheritedGlassSurfaceStyle` (re-exporting `liquid_glass_renderer` unaliased).
-- **Adaptive & Fold Kit (`packages/adaptive_fold_kit/`)**: `AdaptiveLayoutSpec`, `AdaptiveGlassColors`, `FoldPostureGeometry`, `HingeSplitDeckLayout`, `StudioAdaptiveBackdrop`, `GlassIcon`, `GlassTitlePill`, `GlassPinchColumnZoom`, `GlassDropZone`, `GlassEmptyState`, `GlassFloatingProgressPill`, `MinimalistMasonryGrid`, `FannedFolderCard`, `GlassSelectionHalo`, `VisionActionControl`, `showFoldAwareGlassModal`, `showGlassConfirmDialog`, `showGlassTextPromptDialog`.
-- **Media Kit (`packages/liquid_glass_media/`)**: `LiquidGlassVideoScrubber`, `CompactVideoTransportDock`, `AudioStudioCrystalDock`, `MediaTransportRow`, `MediaDockWingPill`, `SyncedLyricsView`, `DualCaptionsMenu`, `ClipBookmarksPopoverContent`, `MediaActionPlatter`, `MediaSplitDeck`.
-- **Manga Reader Kit (`packages/manga_reader_kit/`)**: `AdaptiveMangaReader`, `ComicPageSource`, `SpreadLayoutEngine`, `LiquidGlassBookLeafScrubber`, `LiquidGlassVerticalBookLeafRail`, `ReaderSettingsPopoverContent`, `ReaderTitlePill`, `TabletopReaderDeck`, `MangaPageContextMenuHost`, `PageOverlaySlot`.
+- **Core Liquid Glass Suite (`liquid_glass_suite`)**: `GlassTheme`, `GlassThemeData`, `GlassOpticalProfile` (`clear` & `regular`), `GlassPresets`, `GlassLayer`, `GlassContainer`, `GlassButton`, `GlassIconButton`, `GlassButtonGroup`, `GlassMenu`, `GlassPopover`, `GlassPullDownButton`, `GlassContextMenu`, `GlassModalSheet`, `GlassDialog`, `showGlassConfirmationDialog`, `GlassSegmentedControl`, `GlassSwitch`, `GlassSlider`, `GlassSearchBar`, `GlassTextField`, `GlassPasswordField`, `GlassPicker`, `GlassGroupedSection`, `GlassListTile`, `GlassMaterialize`, `GlassScrollEdgeEffect`, `InheritedGlassSurfaceStyle` (re-exporting `liquid_glass_renderer` unaliased).
+- **Adaptive & Fold Kit (`adaptive_fold_kit`)**: `AdaptiveLayoutSpec`, `AdaptiveGlassColors`, `FoldPostureGeometry`, `HingeSplitDeckLayout`, `StudioAdaptiveBackdrop`, `GlassIcon`, `GlassTitlePill`, `GlassPinchColumnZoom`, `GlassDropZone`, `GlassEmptyState`, `GlassFloatingProgressPill`, `MinimalistMasonryGrid`, `FannedFolderCard`, `GlassSelectionHalo`, `VisionActionControl`, `showFoldAwareGlassModal`, `showGlassConfirmDialog`, `showGlassTextPromptDialog`.
+- **Media Kit (`liquid_glass_media`)**: `LiquidGlassVideoScrubber`, `CompactVideoTransportDock`, `AudioStudioCrystalDock`, `MediaTransportRow`, `MediaDockWingPill`, `SyncedLyricsView`, `DualCaptionsMenu`, `ClipBookmarksPopoverContent`, `MediaActionPlatter`, `MediaSplitDeck`.
+- **Manga Reader Kit (`manga_reader_kit`)**: `AdaptiveMangaReader`, `ComicPageSource`, `SpreadLayoutEngine`, `LiquidGlassBookLeafScrubber`, `LiquidGlassVerticalBookLeafRail`, `ReaderSettingsPopoverContent`, `ReaderTitlePill`, `TabletopReaderDeck`, `MangaPageContextMenuHost`, `PageOverlaySlot`.
 - **Tamalock App UI (`lib/ui/`)**: Strictly domain wiring (ViewModels, repositories, vault forms, platform bridges). Never hand-roll glass containers, switches, popovers, modal sheets, menus, or dialogs inside `lib/ui/`.
 
 ### Optical Profiles (`GlassOpticalProfile`)
@@ -38,7 +38,7 @@ Every screen, popover, modal, and control MUST satisfy all seven principles (WWD
 
 1. **Strict Layer Separation**: Liquid Glass belongs exclusively to the floating navigation and control layer (sidebars, toolbars, segmented bars, menus, media HUDs, alerts) — **never** to content cards, lists, settings rows, or form walls. Content scrolls full-bleed underneath floating chrome.
 2. **Real Lensing, Not Matte Plastic**: Preserve clear refractive edge bending, specular Fresnel highlights, and delicate negative chromatic edge dispersion (`-0.04` to `-0.08`). Never stack heavy dark matte fills, raw Material `AlertDialog` / `PopupMenuButton` / `showModalBottomSheet`, or solid-white sticker chips.
-3. **Zero Glass-on-Glass**: Every floating container has at most **one** optical glass layer. Enforce non-glass nested controls via `surfaceStyle: GlassSurfaceStyle.solid` on `GlassGroupedSection` and `InheritedGlassSurfaceStyle(surfaceStyle: GlassSurfaceStyle.solid)` inside sheets, sidebars, docks, and popovers. Use `GlassSurfaceRole.clearLens` (`liquid_glass_kit`, backed directly by unaliased `liquid_glass_renderer`) for transient pressed/dragged scrubber and magnifier lenses.
+3. **Zero Glass-on-Glass**: Every floating container has at most **one** optical glass layer. Enforce non-glass nested controls via `surfaceStyle: GlassSurfaceStyle.solid` on `GlassGroupedSection` and `InheritedGlassSurfaceStyle(surfaceStyle: GlassSurfaceStyle.solid)` inside sheets, sidebars, docks, and popovers. Use `GlassSurfaceRole.clearLens` (`liquid_glass_suite`, backed directly by unaliased `liquid_glass_renderer`) for transient pressed/dragged scrubber and magnifier lenses.
 4. **Fluid Morphing & Tactile Physicality**:
    - Menus and popovers morph bidirectionally directly from and back into their originating button or platter via `GlassMenu` / `GlassPopover`.
    - Neighboring toolbar controls share a single glass layer / blend group (`GlassButtonGroup`) to blend organically and minimize GPU backdrop captures.
@@ -59,7 +59,7 @@ Every screen, popover, modal, and control MUST satisfy all seven principles (WWD
 
 ## 3. Adaptive Semantic Tokens (`AdaptiveGlassColors`)
 
-Defined in `packages/adaptive_fold_kit/lib/theme/adaptive_glass_colors.dart` and registered as a `ThemeExtension` in `lib/theme/app_theme.dart`:
+Defined in `package:adaptive_fold_kit/theme/adaptive_glass_colors.dart` (from [`AokazeNozomi/liquid_glass_suite`](https://github.com/AokazeNozomi/liquid_glass_suite)) and registered as a `ThemeExtension` in `lib/theme/app_theme.dart`:
 
 | Token | Dark (`AdaptiveGlassColors.dark`) | Light (`AdaptiveGlassColors.light`) | Role |
 | --- | --- | --- | --- |
@@ -92,7 +92,7 @@ Driven strictly by live viewport `Size` and `MediaQuery.displayFeatures` (hinge 
 
 ## 5. Iconography (`GlassIcon`)
 
-All chrome icons are SF-Symbol-proportioned custom vectors in `packages/adaptive_fold_kit/lib/icons/glass_icons.dart` (never plain `+` icons or text labels beside toolbar icons):
+All chrome icons are SF-Symbol-proportioned custom vectors in `package:adaptive_fold_kit/icons/glass_icons.dart` (from [`AokazeNozomi/liquid_glass_suite`](https://github.com/AokazeNozomi/liquid_glass_suite); never plain `+` icons or text labels beside toolbar icons):
 
 `sidebarLeft`, `newKey`, `photoLibrary`, `gear`, `solidLock`, `lockClosed`, `lockOpen`, `filterSort`, `search`, `ellipsis`, `faceId`, `fingerprint`, `windowsHello`, `close`, `checkmark`, `folder`, `folderSync`, `cloud`, `device`, `chevronLeft`, `doublePage`, `sliders`, `share`, `trash`, `captions`, `waveform`, `translate`, `liveText`, `bookmark`, `lasso`, `chapters`, `library`, `document`.
 

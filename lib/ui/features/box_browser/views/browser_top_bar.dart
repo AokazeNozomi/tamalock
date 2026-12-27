@@ -1,6 +1,6 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/services.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/vault_models.dart';
@@ -8,7 +8,7 @@ import '../../../../theme/app_theme.dart';
 import '../view_models/box_browser_view_model.dart';
 
 /// Single-row `44pt` fluid Liquid Glass top chrome powered by
-/// `liquid_glass_kit` across iPhone, iPhone Duo, iPad, and macOS:
+/// `liquid_glass_suite` across iPhone, iPhone Duo, iPad, and macOS:
 /// - Optional collapsed `sidebarLeft` button
 /// - Inside nested folders: HIG Back `[<]` + Folder title & parent breadcrumb
 /// - At box root: fluid Collections (`GlassSegmentedControl` with automatic
@@ -24,11 +24,17 @@ class BrowserTopBar extends StatelessWidget {
   const BrowserTopBar({
     super.key,
     required this.state,
+    required this.boxId,
     required this.showSidebarButton,
     required this.onShowSidebar,
     required this.onPopFolder,
+    required this.onPopToFolderDepth,
+    required this.onDropItemsToFolder,
+    required this.onDropItemsToCollection,
     required this.onSelectCollection,
     required this.onCreateCollection,
+    this.onRenameCollection,
+    this.onDeleteCollection,
     required this.onSortChanged,
     required this.onTypeFilterChanged,
     required this.onSearchExpandedChanged,
@@ -46,14 +52,22 @@ class BrowserTopBar extends StatelessWidget {
   });
 
   final BoxBrowserState state;
+  final String boxId;
   final bool showSidebarButton;
   final bool supportsPhotoLibrary;
   final bool supportsCamera;
   final double leadingClearance;
   final VoidCallback? onShowSidebar;
   final VoidCallback onPopFolder;
+  final ValueChanged<int> onPopToFolderDepth;
+  final void Function(VaultDragPayload payload, String? targetFolderId)
+  onDropItemsToFolder;
+  final void Function(VaultDragPayload payload, String collectionId)
+  onDropItemsToCollection;
   final ValueChanged<String?> onSelectCollection;
   final VoidCallback onCreateCollection;
+  final ValueChanged<VaultCollection>? onRenameCollection;
+  final ValueChanged<VaultCollection>? onDeleteCollection;
   final ValueChanged<BrowserSortMode> onSortChanged;
   final ValueChanged<VaultItemKind?> onTypeFilterChanged;
   final ValueChanged<bool> onSearchExpandedChanged;
@@ -121,9 +135,11 @@ class BrowserTopBar extends StatelessWidget {
                 if (state.currentFolder != null)
                   Expanded(
                     child: _FolderBreadcrumbLeading(
-                      folder: state.currentFolder!,
-                      parent: state.parentFolder,
+                      boxId: boxId,
+                      folderStack: state.folderStack,
                       onBack: onPopFolder,
+                      onPopToDepth: onPopToFolderDepth,
+                      onDropItemsToFolder: onDropItemsToFolder,
                     ),
                   )
                 else
@@ -131,11 +147,15 @@ class BrowserTopBar extends StatelessWidget {
                     child: Align(
                       alignment: Alignment.centerLeft,
                       child: _FluidCollectionsControl(
+                        boxId: boxId,
                         collections: state.collections,
                         activeCollectionId: state.activeCollectionId,
                         useInlineBar: useInlineCollections,
                         onSelect: onSelectCollection,
                         onCreateCollection: onCreateCollection,
+                        onRenameCollection: onRenameCollection,
+                        onDeleteCollection: onDeleteCollection,
+                        onDropItemsToCollection: onDropItemsToCollection,
                       ),
                     ),
                   ),
@@ -181,14 +201,19 @@ class BrowserTopBar extends StatelessWidget {
 
 class _FolderBreadcrumbLeading extends StatelessWidget {
   const _FolderBreadcrumbLeading({
-    required this.folder,
-    this.parent,
+    required this.boxId,
+    required this.folderStack,
     required this.onBack,
+    required this.onPopToDepth,
+    required this.onDropItemsToFolder,
   });
 
-  final FolderCrumb folder;
-  final FolderCrumb? parent;
+  final String boxId;
+  final List<FolderCrumb> folderStack;
   final VoidCallback onBack;
+  final ValueChanged<int> onPopToDepth;
+  final void Function(VaultDragPayload payload, String? targetFolderId)
+  onDropItemsToFolder;
 
   @override
   Widget build(BuildContext context) {
@@ -199,6 +224,7 @@ class _FolderBreadcrumbLeading extends StatelessWidget {
     final labelSecondary = isDark
         ? AppTheme.labelSecondary
         : const Color(0xFF6E6E73);
+    final current = folderStack.last;
 
     return Row(
       children: [
@@ -213,19 +239,38 @@ class _FolderBreadcrumbLeading extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (parent != null)
-                Text(
-                  parent!.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w500,
-                    color: labelSecondary,
-                  ),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _DroppableCrumb(
+                      label: 'Box Root',
+                      boxId: boxId,
+                      targetFolderId: null,
+                      textColor: labelSecondary,
+                      onTap: () => onPopToDepth(0),
+                      onDrop: onDropItemsToFolder,
+                    ),
+                    for (var i = 0; i < folderStack.length - 1; i++) ...[
+                      Text(
+                        ' › ',
+                        style: TextStyle(fontSize: 11.5, color: labelSecondary),
+                      ),
+                      _DroppableCrumb(
+                        label: folderStack[i].name,
+                        boxId: boxId,
+                        targetFolderId: folderStack[i].id,
+                        textColor: labelSecondary,
+                        onTap: () => onPopToDepth(i + 1),
+                        onDrop: onDropItemsToFolder,
+                      ),
+                    ],
+                  ],
                 ),
+              ),
               Text(
-                folder.name,
+                current.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -243,20 +288,86 @@ class _FolderBreadcrumbLeading extends StatelessWidget {
   }
 }
 
+class _DroppableCrumb extends StatelessWidget {
+  const _DroppableCrumb({
+    required this.label,
+    required this.boxId,
+    required this.targetFolderId,
+    required this.textColor,
+    required this.onTap,
+    required this.onDrop,
+  });
+
+  final String label;
+  final String boxId;
+  final String? targetFolderId;
+  final Color textColor;
+  final VoidCallback onTap;
+  final void Function(VaultDragPayload payload, String? targetFolderId) onDrop;
+
+  @override
+  Widget build(BuildContext context) {
+    return DragTarget<VaultDragPayload>(
+      onWillAcceptWithDetails: (details) =>
+          details.data.boxId == boxId &&
+          details.data.itemIds.isNotEmpty &&
+          (targetFolderId == null ||
+              !details.data.itemIds.contains(targetFolderId)),
+      onAcceptWithDetails: (details) => onDrop(details.data, targetFolderId),
+      builder: (_, candidates, _) {
+        final hovering = candidates.isNotEmpty;
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: EdgeInsets.symmetric(horizontal: hovering ? 6 : 2, vertical: 1),
+            decoration: BoxDecoration(
+              color: hovering
+                  ? AppTheme.accentBlue.withValues(alpha: 0.2)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: hovering ? FontWeight.w700 : FontWeight.w500,
+                color: hovering ? AppTheme.accentBlue : textColor,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _FluidCollectionsControl extends StatelessWidget {
   const _FluidCollectionsControl({
+    required this.boxId,
     required this.collections,
     required this.activeCollectionId,
     required this.useInlineBar,
     required this.onSelect,
     required this.onCreateCollection,
+    required this.onDropItemsToCollection,
+    this.onRenameCollection,
+    this.onDeleteCollection,
   });
 
+  final String boxId;
   final List<VaultCollection> collections;
   final String? activeCollectionId;
   final bool useInlineBar;
   final ValueChanged<String?> onSelect;
   final VoidCallback onCreateCollection;
+  final void Function(VaultDragPayload payload, String collectionId)
+  onDropItemsToCollection;
+  final ValueChanged<VaultCollection>? onRenameCollection;
+  final ValueChanged<VaultCollection>? onDeleteCollection;
 
   static double _estimateSegmentWidth(String label) =>
       (label.length * 8.6 + 34.0).clamp(58.0, 160.0);
@@ -325,23 +436,51 @@ class _FluidCollectionsControl extends StatelessWidget {
             availW - (overflow.isNotEmpty ? 56.0 : 0.0),
           );
 
+          final activeCollection = activeCollectionId == null
+              ? null
+              : collections
+                    .where((c) => c.id == activeCollectionId)
+                    .firstOrNull;
           return Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
-                width: segmentWidth,
-                child: GlassSegmentedControl(
-                  segments: segments,
-                  selectedIndex: selectedIdx,
-                  height: 44,
-                  onSegmentSelected: (idx) =>
-                      onSelect(idx == 0 ? null : visible[idx - 1].id),
-                ),
+              DragTarget<VaultDragPayload>(
+                onWillAcceptWithDetails: (details) =>
+                    details.data.boxId == boxId &&
+                    activeCollectionId != null &&
+                    details.data.itemIds.isNotEmpty,
+                onAcceptWithDetails: (details) {
+                  if (activeCollectionId != null) {
+                    onDropItemsToCollection(details.data, activeCollectionId!);
+                  }
+                },
+                builder: (_, candidates, _) {
+                  final hovering = candidates.isNotEmpty;
+                  return AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(24),
+                      border: hovering
+                          ? Border.all(color: AppTheme.accentBlue, width: 2)
+                          : null,
+                    ),
+                    child: SizedBox(
+                      width: segmentWidth,
+                      child: GlassSegmentedControl(
+                        segments: segments,
+                        selectedIndex: selectedIdx,
+                        height: 44,
+                        onSegmentSelected: (idx) =>
+                            onSelect(idx == 0 ? null : visible[idx - 1].id),
+                      ),
+                    ),
+                  );
+                },
               ),
-              if (overflow.isNotEmpty) ...[
+              if (overflow.isNotEmpty || activeCollection != null) ...[
                 const SizedBox(width: 6),
                 GlassMenu(
-                  menuWidth: 210,
+                  menuWidth: 220,
                   menuBorderRadius: 30,
                   menuAlignment: GlassMenuAlignment.bottomLeft,
                   useRootOverlay: true,
@@ -361,6 +500,22 @@ class _FluidCollectionsControl extends StatelessWidget {
                         icon: GlassIcon.library(size: 16, color: labelPrimary),
                         isSelected: c.id == activeCollectionId,
                         onTap: () => onSelect(c.id),
+                      ),
+                    if (activeCollection != null && onRenameCollection != null)
+                      GlassMenuItem(
+                        title: 'Rename "${activeCollection.name}"…',
+                        icon: GlassIcon.gear(size: 15, color: labelPrimary),
+                        onTap: () => onRenameCollection!(activeCollection),
+                      ),
+                    if (activeCollection != null && onDeleteCollection != null)
+                      GlassMenuItem(
+                        title: 'Delete "${activeCollection.name}"',
+                        icon: GlassIcon.trash(
+                          size: 15,
+                          color: AppTheme.destructive,
+                        ),
+                        isDestructive: true,
+                        onTap: () => onDeleteCollection!(activeCollection),
                       ),
                     GlassMenuItem(
                       title: 'New Collection',
@@ -441,6 +596,23 @@ class _FluidCollectionsControl extends StatelessWidget {
               ),
               onTap: onCreateCollection,
             ),
+            if (activeCollectionId != null) ...[
+              for (final c in collections.where((c) => c.id == activeCollectionId)) ...[
+                if (onRenameCollection != null)
+                  GlassMenuItem(
+                    title: 'Rename "${c.name}"…',
+                    icon: GlassIcon.gear(size: 15, color: labelPrimary),
+                    onTap: () => onRenameCollection!(c),
+                  ),
+                if (onDeleteCollection != null)
+                  GlassMenuItem(
+                    title: 'Delete "${c.name}"',
+                    icon: GlassIcon.trash(size: 15, color: AppTheme.destructive),
+                    isDestructive: true,
+                    onTap: () => onDeleteCollection!(c),
+                  ),
+              ],
+            ],
           ],
         );
       },
@@ -585,6 +757,11 @@ class _BrowserActionPlatterState extends State<_BrowserActionPlatter> {
     ),
     BrowserSortMode.oldest => Icon(
       Icons.history_rounded,
+      size: 16,
+      color: color,
+    ),
+    BrowserSortMode.recentlyViewed => Icon(
+      Icons.visibility_outlined,
       size: 16,
       color: color,
     ),

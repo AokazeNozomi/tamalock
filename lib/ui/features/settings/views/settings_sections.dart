@@ -1,4 +1,4 @@
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/app_preferences.dart';
@@ -125,7 +125,6 @@ class _GeneralSettingsCard extends StatelessWidget {
     final syncedPath = capabilities.syncedFolderPath ?? preferences.syncedFolderPath;
 
     return GlassGroupedSection(
-      surfaceStyle: GlassSurfaceStyle.solid,
       margin: EdgeInsets.zero,
       header: const Text('GENERAL'),
       children: [
@@ -264,7 +263,6 @@ class _SecuritySettingsCard extends StatelessWidget {
     final valueStyle = TextStyle(fontSize: 14.5, color: labelSecondary);
 
     return GlassGroupedSection(
-      surfaceStyle: GlassSurfaceStyle.solid,
       margin: EdgeInsets.zero,
       header: const Text('SECURITY'),
       children: [
@@ -345,7 +343,6 @@ class _AboutSettingsCard extends StatelessWidget {
       color: isDark ? AppTheme.labelSecondary : const Color(0xFF6E6E73),
     );
     return GlassGroupedSection(
-      surfaceStyle: GlassSurfaceStyle.solid,
       margin: EdgeInsets.zero,
       header: const Text('ABOUT'),
       children: [

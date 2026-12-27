@@ -1,5 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
-import 'package:liquid_glass_kit/liquid_glass_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/vault_repository.dart';
@@ -24,7 +24,7 @@ Future<bool?> showSaveToTamalockSheet({
   return showFoldAwareGlassModal<bool>(
     context: context,
     secondaryFoldPaneBuilder: (ctx) {
-      final colors = AdaptiveGlassColors.of(ctx);
+      final colors = GlassTheme.colorsOf(ctx);
       return Center(
         child: GlassEmptyState(
           emblem: GlassIcon.solidLock(size: 32, color: colors.labelPrimary),
@@ -262,7 +262,7 @@ class _SaveToTamalockContentState extends State<_SaveToTamalockContent> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = AdaptiveGlassColors.of(context);
+    final colors = GlassTheme.colorsOf(context);
     final boxes = widget.vaultRepository.boxes;
     final selected = _selectedBox;
     final biometry = widget.vaultRepository.capabilities.biometryKind;
@@ -486,7 +486,6 @@ class _SaveToTamalockContentState extends State<_SaveToTamalockContent> {
           shape: _capsuleShape,
           style: GlassButtonStyle.prominent,
           tintColor: AppTheme.accentBlue,
-          color: AppTheme.accentBlue,
           enabled: !_isUnlocking && !_isSaving,
           onTap: selected.isUnlocked ? _saveItems : _unlockWithPassword,
           child: _isUnlocking

@@ -1,0 +1,455 @@
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+
+import '../../../../core/crypto/pq_crypto.dart';
+import '../../../../data/repositories/vault_repository.dart';
+import '../../../../domain/models/vault_models.dart';
+
+enum FileViewerMode {
+  markdown,
+  html,
+  svg,
+  json,
+  csv,
+  plainText,
+  binaryFallback,
+}
+
+enum SvgBackdropStyle {
+  dark('Dark'),
+  light('Light'),
+  checkerboard('Grid');
+
+  const SvgBackdropStyle(this.label);
+  final String label;
+}
+
+@immutable
+class FileViewerState {
+  const FileViewerState({
+    required this.item,
+    required this.mode,
+    this.isLoading = true,
+    this.showRaw = false,
+    this.wordWrap = true,
+    this.svgBackdrop = SvgBackdropStyle.checkerboard,
+    this.textContent,
+    this.rawBytes,
+    this.csvRows = const [],
+    this.findVisible = false,
+    this.findQuery = '',
+    this.matchOffsets = const [],
+    this.activeMatchIndex = 0,
+    this.exceedsPreviewLimit = false,
+    this.errorMessage,
+  });
+
+  final VaultItem item;
+  final FileViewerMode mode;
+  final bool isLoading;
+  final bool showRaw;
+  final bool wordWrap;
+  final SvgBackdropStyle svgBackdrop;
+  final String? textContent;
+  final Uint8List? rawBytes;
+  final List<List<String>> csvRows;
+  final bool findVisible;
+  final String findQuery;
+  final List<int> matchOffsets;
+  final int activeMatchIndex;
+  final bool exceedsPreviewLimit;
+  final String? errorMessage;
+
+  bool get supportsRawToggle =>
+      mode == FileViewerMode.markdown ||
+      mode == FileViewerMode.html ||
+      mode == FileViewerMode.svg;
+
+  FileViewerState copyWith({
+    VaultItem? item,
+    FileViewerMode? mode,
+    bool? isLoading,
+    bool? showRaw,
+    bool? wordWrap,
+    SvgBackdropStyle? svgBackdrop,
+    String? textContent,
+    bool clearText = false,
+    Uint8List? rawBytes,
+    bool clearBytes = false,
+    List<List<String>>? csvRows,
+    bool? findVisible,
+    String? findQuery,
+    List<int>? matchOffsets,
+    int? activeMatchIndex,
+    bool? exceedsPreviewLimit,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return FileViewerState(
+      item: item ?? this.item,
+      mode: mode ?? this.mode,
+      isLoading: isLoading ?? this.isLoading,
+      showRaw: showRaw ?? this.showRaw,
+      wordWrap: wordWrap ?? this.wordWrap,
+      svgBackdrop: svgBackdrop ?? this.svgBackdrop,
+      textContent: clearText ? null : (textContent ?? this.textContent),
+      rawBytes: clearBytes ? null : (rawBytes ?? this.rawBytes),
+      csvRows: csvRows ?? this.csvRows,
+      findVisible: findVisible ?? this.findVisible,
+      findQuery: findQuery ?? this.findQuery,
+      matchOffsets: matchOffsets ?? this.matchOffsets,
+      activeMatchIndex: activeMatchIndex ?? this.activeMatchIndex,
+      exceedsPreviewLimit: exceedsPreviewLimit ?? this.exceedsPreviewLimit,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
+/// RAM-only ViewModel for viewing Markdown, HTML, SVG, JSON, CSV/TSV, and
+/// plain-text/code files strictly offline (capped at 16 MiB). Zero plaintext
+/// files are ever written to disk, and buffers are zeroized on close or lock.
+class FileViewerViewModel extends ChangeNotifier {
+  FileViewerViewModel({
+    required this.vaultRepository,
+    required this.boxId,
+    required VaultItem item,
+  }) : _state = FileViewerState(
+         item: item,
+         mode: detectMode(item),
+       ) {
+    vaultRepository.addListener(_onVaultChanged);
+    _load();
+  }
+
+  static const int maxPreviewBytes = 16 * 1024 * 1024; // 16 MiB RAM cap
+
+  static const Set<String> _plainTextExtensions = {
+    'txt', 'text', 'log', 'ini', 'cfg', 'conf', 'env', 'yaml', 'yml', 'toml',
+    'xml', 'dart', 'swift', 'kt', 'kts', 'java', 'c', 'h', 'cpp', 'hpp', 'cc',
+    'rs', 'go', 'py', 'rb', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'css',
+    'scss', 'sql', 'sh', 'bash', 'zsh', 'fish', 'ps1', 'gradle', 'plist',
+    'gitignore', 'dockerfile', 'makefile',
+  };
+
+  final VaultRepository vaultRepository;
+  final String boxId;
+
+  FileViewerState _state;
+  FileViewerState get state => _state;
+
+  bool _disposed = false;
+  bool _boxLockedOut = false;
+  bool get isBoxLockedOut => _boxLockedOut;
+
+  static FileViewerMode detectMode(VaultItem item) {
+    final ext = item.extension.toLowerCase();
+    final mime = item.mimeType.toLowerCase();
+    if (ext == 'md' ||
+        ext == 'markdown' ||
+        ext == 'mdx' ||
+        mime == 'text/markdown') {
+      return FileViewerMode.markdown;
+    }
+    if (ext == 'html' || ext == 'htm' || mime == 'text/html') {
+      return FileViewerMode.html;
+    }
+    if (ext == 'svg' || ext == 'svgz' || mime == 'image/svg+xml') {
+      return FileViewerMode.svg;
+    }
+    if (ext == 'json' || mime == 'application/json') {
+      return FileViewerMode.json;
+    }
+    if (ext == 'csv' ||
+        ext == 'tsv' ||
+        mime == 'text/csv' ||
+        mime == 'text/tab-separated-values') {
+      return FileViewerMode.csv;
+    }
+    if (_plainTextExtensions.contains(ext) || mime.startsWith('text/')) {
+      return FileViewerMode.plainText;
+    }
+    return FileViewerMode.binaryFallback;
+  }
+
+  Future<void> _load() async {
+    final item = _state.item;
+    if (_state.mode == FileViewerMode.binaryFallback) {
+      _state = _state.copyWith(isLoading: false);
+      _safeNotify();
+      return;
+    }
+
+    try {
+      final size = await vaultRepository.readItemPlaintextSize(
+        boxId: boxId,
+        itemId: item.id,
+      );
+      if (_disposed || _boxLockedOut) return;
+
+      if (size > maxPreviewBytes || item.sizeBytes > maxPreviewBytes) {
+        _state = _state.copyWith(
+          isLoading: false,
+          exceedsPreviewLimit: true,
+          mode: FileViewerMode.binaryFallback,
+        );
+        _safeNotify();
+        return;
+      }
+
+      final bytes = await vaultRepository.readItemBytes(
+        boxId: boxId,
+        itemId: item.id,
+      );
+      if (_disposed || _boxLockedOut) {
+        PqCrypto.zeroize(bytes);
+        return;
+      }
+
+      if (bytes.isEmpty && size == 0) {
+        _state = _state.copyWith(
+          isLoading: false,
+          textContent: '',
+          rawBytes: bytes,
+        );
+        _safeNotify();
+        return;
+      }
+
+      // Copy into mutable Uint8List so we can zeroize on lock/dispose.
+      final owned = Uint8List.fromList(bytes);
+      final decoded = _decodeUtf8Safely(owned);
+      if (decoded == null && _state.mode != FileViewerMode.svg) {
+        PqCrypto.zeroize(owned);
+        _state = _state.copyWith(
+          isLoading: false,
+          mode: FileViewerMode.binaryFallback,
+        );
+        _safeNotify();
+        return;
+      }
+
+      var text = decoded ?? '';
+      var csvRows = const <List<String>>[];
+
+      if (_state.mode == FileViewerMode.json && text.trim().isNotEmpty) {
+        try {
+          final parsed = jsonDecode(text);
+          text = const JsonEncoder.withIndent('  ').convert(parsed);
+        } catch (_) {
+          // Display raw text if JSON is malformed.
+        }
+      } else if (_state.mode == FileViewerMode.csv) {
+        final delimiter = item.extension.toLowerCase() == 'tsv' ? '\t' : ',';
+        csvRows = parseDelimitedTable(text, delimiter: delimiter);
+      }
+
+      _state = _state.copyWith(
+        isLoading: false,
+        textContent: text,
+        rawBytes: owned,
+        csvRows: csvRows,
+        clearError: true,
+      );
+      _safeNotify();
+    } catch (e) {
+      if (_disposed || _boxLockedOut) return;
+      _state = _state.copyWith(
+        isLoading: false,
+        errorMessage: VaultErrorFormatter.format(e),
+      );
+      _safeNotify();
+    }
+  }
+
+  static String? _decodeUtf8Safely(Uint8List bytes) {
+    // Detect obvious binary payloads via NUL byte check in the first 4 KiB.
+    final probeLen = math.min(bytes.length, 4096);
+    for (var i = 0; i < probeLen; i++) {
+      if (bytes[i] == 0) return null;
+    }
+    try {
+      return utf8.decode(bytes);
+    } catch (_) {
+      return utf8.decode(bytes, allowMalformed: true);
+    }
+  }
+
+  static List<List<String>> parseDelimitedTable(
+    String input, {
+    required String delimiter,
+    int maxRows = 500,
+    int maxCols = 40,
+  }) {
+    final rows = <List<String>>[];
+    var row = <String>[];
+    final cell = StringBuffer();
+    var inQuotes = false;
+
+    for (var i = 0; i < input.length; i++) {
+      final ch = input[i];
+      if (ch == '"') {
+        if (inQuotes && i + 1 < input.length && input[i + 1] == '"') {
+          cell.write('"');
+          i++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (ch == delimiter && !inQuotes) {
+        if (row.length < maxCols) row.add(cell.toString());
+        cell.clear();
+      } else if ((ch == '\n' || ch == '\r') && !inQuotes) {
+        if (ch == '\r' && i + 1 < input.length && input[i + 1] == '\n') i++;
+        if (row.length < maxCols) row.add(cell.toString());
+        cell.clear();
+        if (row.any((c) => c.isNotEmpty)) {
+          rows.add(row);
+          if (rows.length >= maxRows) return rows;
+        }
+        row = <String>[];
+      } else {
+        cell.write(ch);
+      }
+    }
+    if (cell.isNotEmpty || row.isNotEmpty) {
+      if (row.length < maxCols) row.add(cell.toString());
+      if (row.any((c) => c.isNotEmpty)) rows.add(row);
+    }
+    return rows;
+  }
+
+  void toggleRaw() {
+    if (!_state.supportsRawToggle) return;
+    _state = _state.copyWith(showRaw: !_state.showRaw);
+    _safeNotify();
+  }
+
+  void toggleWordWrap() {
+    _state = _state.copyWith(wordWrap: !_state.wordWrap);
+    _safeNotify();
+  }
+
+  void setSvgBackdrop(SvgBackdropStyle style) {
+    _state = _state.copyWith(svgBackdrop: style);
+    _safeNotify();
+  }
+
+  void setFindVisible(bool visible) {
+    if (!visible) {
+      _state = _state.copyWith(
+        findVisible: false,
+        findQuery: '',
+        matchOffsets: const [],
+        activeMatchIndex: 0,
+      );
+    } else {
+      _state = _state.copyWith(findVisible: true);
+    }
+    _safeNotify();
+  }
+
+  void updateFindQuery(String query) {
+    final content = _state.textContent ?? '';
+    final needle = query.trim().toLowerCase();
+    if (needle.isEmpty || content.isEmpty) {
+      _state = _state.copyWith(
+        findQuery: query,
+        matchOffsets: const [],
+        activeMatchIndex: 0,
+      );
+      _safeNotify();
+      return;
+    }
+
+    final haystack = content.toLowerCase();
+    final offsets = <int>[];
+    var start = 0;
+    while (offsets.length < 500) {
+      final hit = haystack.indexOf(needle, start);
+      if (hit < 0) break;
+      offsets.add(hit);
+      start = hit + math.max(1, needle.length);
+    }
+
+    _state = _state.copyWith(
+      findQuery: query,
+      matchOffsets: offsets,
+      activeMatchIndex: 0,
+    );
+    _safeNotify();
+  }
+
+  void nextMatch() {
+    if (_state.matchOffsets.isEmpty) return;
+    final next = (_state.activeMatchIndex + 1) % _state.matchOffsets.length;
+    _state = _state.copyWith(activeMatchIndex: next);
+    _safeNotify();
+  }
+
+  void previousMatch() {
+    if (_state.matchOffsets.isEmpty) return;
+    final prev =
+        (_state.activeMatchIndex - 1 + _state.matchOffsets.length) %
+        _state.matchOffsets.length;
+    _state = _state.copyWith(activeMatchIndex: prev);
+    _safeNotify();
+  }
+
+  Future<void> exportCurrent() async {
+    if (_boxLockedOut) return;
+    await vaultRepository.shareItems(boxId: boxId, itemIds: [_state.item.id]);
+  }
+
+  Future<void> renameCurrent(String newName) async {
+    final trimmed = newName.trim();
+    if (_boxLockedOut || trimmed.isEmpty) return;
+    await vaultRepository.renameItem(
+      boxId: boxId,
+      itemId: _state.item.id,
+      name: trimmed,
+    );
+    final updated = _state.item.copyWith(name: trimmed);
+    _state = _state.copyWith(item: updated, mode: detectMode(updated));
+    _safeNotify();
+  }
+
+  Future<void> deleteCurrent() async {
+    if (_boxLockedOut) return;
+    await vaultRepository.deleteItems(boxId: boxId, itemIds: [_state.item.id]);
+  }
+
+  void _wipeBuffers() {
+    final bytes = _state.rawBytes;
+    if (bytes != null) {
+      PqCrypto.zeroize(bytes);
+    }
+    _state = _state.copyWith(
+      clearBytes: true,
+      clearText: true,
+      csvRows: const [],
+      matchOffsets: const [],
+    );
+  }
+
+  void _onVaultChanged() {
+    if (_disposed) return;
+    if (vaultRepository.findBox(boxId)?.isUnlocked != true) {
+      _boxLockedOut = true;
+      _wipeBuffers();
+      _safeNotify();
+    }
+  }
+
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    vaultRepository.removeListener(_onVaultChanged);
+    _wipeBuffers();
+    super.dispose();
+  }
+}
