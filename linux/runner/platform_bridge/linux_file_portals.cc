@@ -1260,7 +1260,7 @@ void LinuxFilePortals::PurgeTempStaging(bool include_drag_dirs) {
     }
     if (!match) continue;
 
-    // Security invariant (M-L5): only delete entries owned by our effective UID.
+    // Security invariant: only delete entries owned by our effective UID.
     struct stat st {};
     if (fstatat(dfd, ent->d_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
       continue;

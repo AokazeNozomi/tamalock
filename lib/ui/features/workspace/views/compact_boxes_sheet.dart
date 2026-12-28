@@ -3,7 +3,6 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/vault_models.dart';
-import '../../../../theme/app_theme.dart';
 
 /// Reusable Boxes switcher content (boxes list + live search + upward-morphing
 /// `newKey` menu) hosted inside [GlassPopover] (morphed directly from the bottom
@@ -49,12 +48,9 @@ class _CompactBoxesPopoverContentState
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
+    final labelSecondary = colors.labelSecondary;
     final selectedFill = isDark
         ? const Color(0x28FFFFFF)
         : const Color(0x16000000);

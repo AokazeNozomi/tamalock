@@ -396,13 +396,9 @@ class _BrowserActionPlatterState extends State<BrowserActionPlatter> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
+    final labelSecondary = colors.labelSecondary;
 
     final isFilteredOrSorted =
         widget.typeFilter != null || widget.sortMode != BrowserSortMode.newest;

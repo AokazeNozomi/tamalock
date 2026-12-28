@@ -405,7 +405,7 @@ final class TamalockCoreTests: XCTestCase {
         vault.lockBox(boxId: boxId)
     }
 
-    // MARK: - 4. Phase 5 Folder Tree, Streaming Importer, Darwin Notifier & TamalockGlassUI
+    // MARK: - 4. Folder Tree, Streaming Importer, Darwin Notifier & TamalockGlassUI
 
     func testPhase5FolderTreeDarwinNotifierAndGlassTokens() throws {
         let vault = try VaultManager(
@@ -489,7 +489,7 @@ final class TamalockCoreTests: XCTestCase {
         notifier.stopObserving()
     }
 
-    // MARK: - 5. Security Regression Suite (Round 1)
+    // MARK: - 5. Security Regression Suite
 
     func testSecurityRegressionsRound1() throws {
         // 5a. C Argon2id 32-bit integer overflow & parameter bounds
@@ -632,7 +632,7 @@ final class TamalockCoreTests: XCTestCase {
             tempRoot.standardizedFileURL.resolvingSymlinksInPath().path
         )
 
-        // 5g. Round 2: ChunkedCipher.readRange authenticates 0-byte empty file & rejects non-zero reserved bytes
+        // 5g. ChunkedCipher.readRange authenticates 0-byte empty file & rejects non-zero reserved bytes
         let forgedEmptyURL = tempRoot.appendingPathComponent("forged_empty.tmi")
         try tamperedEmpty.write(to: forgedEmptyURL)
         XCTAssertThrowsError(
@@ -649,7 +649,7 @@ final class TamalockCoreTests: XCTestCase {
         badReserved[5] = 0x01
         XCTAssertThrowsError(try ChunkedHeader.deserialize(badReserved))
 
-        // 5h. Round 2: biometricOnly box cannot disable biometrics
+        // 5h. biometricOnly box cannot disable biometrics
         let bioOnly = try vault.createBox(
             name: "Bio Only",
             unlockPolicy: .biometricOnly,
@@ -660,7 +660,7 @@ final class TamalockCoreTests: XCTestCase {
             "Disabling biometrics on a passwordless box must fail closed"
         )
 
-        // 5i. Round 2: Uppercase boxId in manifest.tml is canonicalized so lockBox() wipes RAM session
+        // 5i. Uppercase boxId in manifest.tml is canonicalized so lockBox() wipes RAM session
         let upperBundle = tempRoot.appendingPathComponent("sec_vault/\(bioOnly.id).tamalock/manifest.tml")
         var upperJson = try XCTUnwrap(
             JSONSerialization.jsonObject(with: Data(contentsOf: upperBundle)) as? [String: Any]
@@ -669,7 +669,7 @@ final class TamalockCoreTests: XCTestCase {
         let decodedUpper = try VaultManifestV2.decode(JSONSerialization.data(withJSONObject: upperJson))
         XCTAssertEqual(decodedUpper.boxId, bioOnly.id.lowercased())
 
-        // 5j. Round 2: Non-UUID itemId fails closed instead of skipping expectedFileId check
+        // 5j. Non-UUID itemId fails closed instead of skipping expectedFileId check
         XCTAssertThrowsError(try vault.readItemData(boxId: bioOnly.id, itemId: "not-a-uuid"))
     }
 

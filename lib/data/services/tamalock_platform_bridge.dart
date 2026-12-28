@@ -759,10 +759,9 @@ class _ChannelEventHandlers {
       unlockBoxRequested == null;
 }
 
-/// Bridges Phase 1's [BiometricPqSeedStore] interface to native hardware
-/// keystores (Apple Secure Enclave Keychain, Android StrongBox/TEE
-/// BiometricPrompt, Windows Hello TPM/DPAPI, Linux fprintd) via
-/// [TamalockPlatformBridge].
+/// Bridges [BiometricPqSeedStore] to native hardware keystores (Apple Secure
+/// Enclave Keychain, Android StrongBox/TEE BiometricPrompt, Windows Hello
+/// UserConsentVerifier/DPAPI, Linux fprintd) via [TamalockPlatformBridge].
 class PlatformBiometricPqSeedStore implements BiometricPqSeedStore {
   const PlatformBiometricPqSeedStore(this._bridge);
 

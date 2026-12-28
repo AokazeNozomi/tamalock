@@ -8,16 +8,16 @@ Tamalock uses a single Dart vault core paired with minimal native platform bridg
 tamalock/
 ├── lib/
 │   ├── core/                     # Hybrid PQ vault engine (Argon2id, ML-KEM-1024/X25519, TML2, CRDT metadata)
-│   ├── data/                     # Local vault repository, preferences, platform bridges & drop/share services
-│   ├── domain/                   # Domain models & use cases (batch import, lock, organize)
+│   │   └── documents/            # Offline HTML/document sanitization (`offline_document_sanitizer.dart`)
+│   ├── data/                     # Local vault repository, preferences, platform bridges, drop/share & loopback media services
+│   ├── domain/                   # Domain models, repository contracts (`repositories/vault_repository.dart`) & use cases
 │   ├── reader/                   # Encrypted CBZ/CBR/CB7/PDF readers & ASS/SRT/VTT/LRC subtitle parser
-│   ├── services/                 # RAM-only authenticated EncryptedMediaLoopbackServer
 │   ├── theme/                    # Monochrome Liquid Glass Light + Dark ThemeData
 │   └── ui/                       # Adaptive Flutter shell, workspace, readers, media players & settings
 ├── packages/
 │   └── tamalock_native_ffi/      # Native C11 Argon2id, in-memory libarchive (CBR/CB7) & libheif bindings
 ├── ios/
-│   ├── Packages/TamalockCore/    # Minimal Swift mirror (crypto + .tamalock I/O + TamalockGlassUI) for extensions
+│   ├── Packages/TamalockCore/    # Minimal Swift mirror (crypto + .tamalock I/O + TamalockGlassUI + runner-only TamalockAppleBridge)
 │   ├── Runner/                   # iOS/iPadOS host app, ApplePlatformBridge, opaque PrivacyOverlay
 │   ├── TamalockFileProvider/     # NSFileProviderReplicatedExtension (Files app)
 │   ├── TamalockFileProviderUI/   # Inline biometric/password unlock sheet for Files picker
@@ -50,6 +50,7 @@ All per-object keys are derived from `BMK` via `HKDF-SHA-512` with explicit doma
 - **Box header**: `tamalock.v2.header` (AAD: `tamalock.v2.header:<boxId>`)
 - **Item blob key & nonce key**: `tamalock.v2.item:<itemUuid>` and `tamalock.v2.item-nonce:<itemUuid>`
 - **Thumbnail**: `tamalock.v2.thumb:<itemUuid>`
+- **Trickplay pack**: `tamalock.v2.trickplay:<itemUuid>`
 - **Subtitle track**: `tamalock.v2.sub:<subUuid>`
 - **Device metadata log**: `tamalock.v2.meta:<deviceUuid>` (AAD: `tamalock.v2.meta:<boxId>:<deviceUuid>`)
 
@@ -75,6 +76,7 @@ Every item blob (`items/<uuid>.tmi`) uses a fixed-chunk AEAD container enabling 
 ├── manifest.tml               # Versioned key slots + AES-256-GCM encrypted box header (bounded read, symlink-rejected)
 ├── items/<itemUuid>.tmi       # TML2 chunked AES-256-GCM media/archive/file blobs
 ├── thumbs/<itemUuid>.tmt      # Encrypted thumbnail blobs
+├── thumbs/<itemUuid>.tpt      # Encrypted video trickplay preview packs (TMTP)
 ├── subs/<subUuid>.tms         # Encrypted sidecar/imported subtitle tracks
 └── meta/<deviceUuid>.tmm      # Per-device encrypted CRDT/LWW metadata logs (conflict-free sync)
 ```
@@ -87,7 +89,7 @@ Every item blob (`items/<uuid>.tmi`) uses a fixed-chunk AEAD container enabling 
 
 ## 3. Zero-Plaintext Media Playback & Readers
 
-- **Video & Lossless Audio**: `EncryptedMediaLoopbackServer` serves decrypted byte ranges directly from RAM over `127.0.0.1` using per-session bearer tokens and strict CORS/origin validation, feeding `media_kit` (`libmpv` + `libass`) with O(1) seeking and zero temporary plaintext files. Locking a box immediately invalidates active sessions.
+- **Video & Lossless Audio**: `EncryptedMediaLoopbackServer` serves decrypted byte ranges directly from RAM over `127.0.0.1` using a 256-bit cryptographically random per-session path token (`/video/<token>/<id>`) and strict origin validation, feeding `media_kit` (`libmpv` + `libass`) with O(1) seeking and zero temporary plaintext files. Locking a box immediately invalidates active sessions.
 - **Comics, Manga & PDF**: Encrypted CBZ/ZIP, CBR/RAR, CB7/7z, and PDF documents decode on demand in memory (`libarchive`/`SWCompression`/`UnrarKit`/`pdfrx_engine`) with adaptive single-page, double-page, wide-spread isolation, RTL/LTR/Webtoon modes, and foldable Tabletop/Book Pose layouts.
 
 ---
@@ -96,7 +98,7 @@ Every item blob (`items/<uuid>.tmi`) uses a fixed-chunk AEAD container enabling 
 
 | Capability | iOS / iPadOS | macOS | Android | Windows | Linux |
 | --- | --- | --- | --- | --- | --- |
-| **Biometric / Hardware Key Slot** | Secure Enclave Keychain (`biometryCurrentSet`) | Touch ID / Secure Enclave Keychain | Android Keystore (StrongBox / TEE) + `BiometricPrompt` | Windows Hello + TPM CNG / DPAPI | Password default; hardware `fprintd` / `polkit` presence gate |
+| **Biometric / Hardware Key Slot** | Secure Enclave Keychain (`biometryCurrentSet`) | Touch ID / Secure Enclave Keychain | Android Keystore (StrongBox / TEE) + `BiometricPrompt` | Windows Hello (UserConsentVerifier gate) + user-scoped DPAPI (TPM CNG key binding planned) | Password default; hardware `fprintd` / `polkit` presence gate |
 | **OS File Integration** | `TamalockFileProvider` + `FileProviderUI` | Finder `FileProvider` + `FileProviderUI` | SAF `TamalockDocumentsProvider` | Single-instance Explorer IPC + COM dialogs | XDG Desktop Portals (`GtkFileChooserNative`) |
 | **Share / Save Target** | `TamalockShareExtension` | macOS Share Extension | `ShareReceiverActivity` | `--save-files` single-instance named pipe | Desktop action + drag-and-drop |
 | **Sync & Portability** | Built-in iCloud Drive + local | Built-in iCloud Drive + local | Generic Synced Folder (SAF) + local | Generic Synced Folder + local | Generic Synced Folder + local |

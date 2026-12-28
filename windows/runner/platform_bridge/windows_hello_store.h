@@ -27,7 +27,7 @@ struct BiometricSeedResult {
 // UserConsentVerifier; fails closed when unavailable) and user-scoped DPAPI
 // sealed storage for 96-byte PQ biometric seeds and encrypted metadata blobs.
 //
-// Threat-model note (H-W3): User-scoped DPAPI protects seeds at rest against
+// Threat-model note: User-scoped DPAPI protects seeds at rest against
 // other local accounts and offline disk theft while WinRT UserConsentVerifier
 // enforces live Windows Hello presence before unsealing. Hardware-backed TPM
 // key binding via KeyCredentialManager / CNG MS_PLATFORM_CRYPTO_PROVIDER is

@@ -1161,8 +1161,8 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
 
     private func flutterError(_ error: Error) -> FlutterError {
         let code: String
-        if let lbError = error as? TamalockError {
-            switch lbError {
+        if let bridgeError = error as? TamalockError {
+            switch bridgeError {
             case .invalidCredentials: code = "invalid_credentials"
             case .biometricsUnavailable: code = "biometrics_unavailable"
             case .biometricKeyMissing: code = "biometric_key_missing"

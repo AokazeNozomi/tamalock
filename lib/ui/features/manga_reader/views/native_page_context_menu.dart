@@ -237,8 +237,7 @@ class _NativePageContextMenuWrapperState
   }
 
   Future<void> _openGlassContextMenu(Offset globalPos) async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final fg = isDark ? const Color(0xFFF5F5F7) : const Color(0xFF1C1C1E);
+    final fg = GlassTheme.colorsOf(context).labelPrimary;
     await showGlassConfirmationDialog(
       context: context,
       morphFromRect: Rect.fromCenter(center: globalPos, width: 4, height: 4),

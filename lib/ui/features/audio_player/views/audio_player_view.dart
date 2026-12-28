@@ -12,9 +12,8 @@ import '../../../core/vault_audio_playback_controller.dart';
 import '../../../core/vault_lockout_guard.dart';
 import 'audio_player_layouts.dart';
 
-/// Encrypted Liquid Glass Studio Audio Player (**Approved 1B Studio Bottom
-/// Crystal Dock**) built on `liquid_glass_suite` + `liquid_glass_media` and
-/// backed by [VaultAudioPlaybackController] (shared app-scoped queue when
+/// Encrypted Liquid Glass Studio Audio Player (studio bottom crystal dock)
+/// built on `liquid_glass_suite` + `liquid_glass_media` and backed by [VaultAudioPlaybackController] (shared app-scoped queue when
 /// passed via [audioController], or locally owned when omitted).
 class AudioPlayerView extends StatefulWidget {
   const AudioPlayerView({

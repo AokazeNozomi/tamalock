@@ -2,11 +2,11 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/services/import_staging_cleaner.dart';
 import '../../../../domain/models/vault_models.dart';
-import '../../../../theme/app_theme.dart';
 import '../../../core/app_dependencies.dart';
 import '../../box_auth/views/create_box_sheet.dart';
 import '../../box_auth/views/unlock_box_sheet.dart';
@@ -19,7 +19,7 @@ import 'workspace_layouts.dart';
 
 /// Unified adaptive root workspace shell powered by [AdaptiveLayoutSpec],
 /// [FoldPostureGeometry], and `liquid_glass_suite`:
-/// - `width < 840pt`: Direct 3B bottom Liquid Glass dock (`[Box Switcher] [Settings]`)
+/// - `width < 840pt`: Bottom Liquid Glass dock (`[Box Switcher] [Settings]`)
 /// - `width >= 840pt`: Collapsible floating `28pt` Liquid Glass sidebar (`236–264pt`)
 /// - **Book Pose**: Floating sidebar strictly left of `hinge.left`; active box
 ///   browser strictly right of `hinge.right`.
@@ -230,10 +230,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
+    final labelSecondary = GlassTheme.colorsOf(context).labelSecondary;
     final mq = MediaQuery.of(context);
     final fold = widget.postureOverride ?? FoldPostureGeometry.of(context);
     final windowSpec = AdaptiveLayoutSpec.fromSize(mq.size, fold: fold);

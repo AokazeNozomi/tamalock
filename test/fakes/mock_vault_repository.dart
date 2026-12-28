@@ -1,12 +1,43 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/domain/repositories/vault_repository.dart';
 
+/// In-memory [VaultItemRangeReader] for loopback streaming tests.
+final class MemoryVaultItemRangeReader implements VaultItemRangeReader {
+  MemoryVaultItemRangeReader(this._data, {this.onClose});
+
+  final Uint8List _data;
+  final VoidCallback? onClose;
+
+  @override
+  int get plaintextSize => _data.length;
+
+  @override
+  Future<Uint8List> readRange({
+    required int offset,
+    required int length,
+  }) async {
+    if (offset >= _data.length) return Uint8List(0);
+    final end = (offset + length).clamp(offset, _data.length);
+    return Uint8List.fromList(_data.sublist(offset, end));
+  }
+
+  @override
+  Future<void> close() async => onClose?.call();
+}
+
 /// In-memory [VaultRepository] for deterministic unit tests, widget tests, and
 /// live UI previews (zero filesystem or native channel dependencies).
+///
+/// Supports optional scenario hooks (`treeByFolder`, `bytesByItem`,
+/// `thumbsByItem`, `reportedSizeByItem`, `actualSizeByItem`, `itemGates`,
+/// `pageGates`, `failDecryptBeforeCommitIds`, callbacks, and counters) so
+/// tests can inject faults without multiplying subclasses.
 class MockVaultRepository extends VaultRepository {
   MockVaultRepository({
     bool seeded = true,
@@ -20,6 +51,71 @@ class MockVaultRepository extends VaultRepository {
              supportsCamera: true,
            ) {
     if (seeded) _seedDemoVault();
+  }
+
+  // Optional test-double overrides & counters.
+  bool useTreeOverride = false;
+  final Map<String?, List<VaultItem>> treeByFolder = {};
+  final Map<String, Uint8List> bytesByItem = {};
+  final Map<String, Uint8List> thumbsByItem = {};
+  final Map<int, Uint8List> comicPagesByIndex = {};
+  final Map<String, int> reportedSizeByItem = {};
+  final Map<String, int> actualSizeByItem = {};
+  final Map<String, Completer<void>> itemGates = {};
+  final Map<int, Completer<void>> pageGates = {};
+  final Set<String> failDecryptBeforeCommitIds = {};
+  final List<String> deletedItemIds = [];
+  final Map<String, int> thumbnailLoadCounts = {};
+  Uint8List? defaultThumbnailBytes;
+  Uint8List? defaultTrickplayBytes;
+  bool copyBytesOnRead = false;
+  bool returnEmptyPickerResults = false;
+  VoidCallback? onDecryptStart;
+  Future<void> Function(int index)? onBeforeImport;
+  Future<BoxSummary> Function(String boxId, String? password, bool useBiometric)?
+  onUnlockBox;
+  Future<BoxSummary> Function(String boxId, bool enabled)? onSetBiometricEnabled;
+  BoxSummary? Function(String boxId)? onFindBox;
+  Future<int> Function(String boxId, String itemId)? onReadItemPlaintextSize;
+  Future<Uint8List> Function(
+    String boxId,
+    String itemId,
+    int? maxPlaintextBytes,
+  )?
+  onReadItemBytes;
+  Future<Uint8List> Function(
+    String boxId,
+    String itemId,
+    int offset,
+    int length,
+  )?
+  onReadItemRange;
+  Future<Uint8List> Function(String boxId, String subId)? onReadSubtitleBytes;
+  List<VaultSubtitleTrack> Function(String boxId, String itemId)?
+  onSubtitleTracksForItem;
+  Future<VaultItemRangeReader> Function(String boxId, String itemId)?
+  onOpenItemRangeReader;
+  int listItemsCalls = 0;
+  int refreshBoxesCalls = 0;
+  int rangeReaderOpenedCount = 0;
+  int rangeReaderClosedCount = 0;
+  int pickPhotosCalls = 0;
+  int captureCameraCalls = 0;
+  int pickFilesCalls = 0;
+  int _importCallCount = 0;
+
+  void resetImportCounter() => _importCallCount = 0;
+
+  void putUtf8(String itemId, String content) {
+    bytesByItem[itemId] = Uint8List.fromList(utf8.encode(content));
+  }
+
+  void seedFolderWithPreviews({
+    required String boxId,
+    required VaultItem folder,
+    required List<VaultItem> children,
+  }) {
+    _itemsByBox[boxId] = [folder, ...children];
   }
 
   final VaultCapabilities _capabilities;
@@ -196,7 +292,7 @@ class MockVaultRepository extends VaultRepository {
     _itemCollections['box-manga:item-photo-1'] = {'col-favorites'};
     _itemCollections['box-manga:item-video-1'] = {'col-favorites'};
 
-    // Seed Phase 3 realistic bookmarks, clips & encrypted dual-subtitle tracks
+    // Seed realistic bookmarks, clips & encrypted dual-subtitle tracks
     _pageBookmarksByKey['box-manga::item-cbz-1'] = [
       VaultPageBookmark(
         id: 'pbm-1',
@@ -331,6 +427,7 @@ class MockVaultRepository extends VaultRepository {
 
   @override
   Future<void> refreshBoxes() async {
+    refreshBoxesCalls++;
     notifyListeners();
   }
 
@@ -363,11 +460,18 @@ class MockVaultRepository extends VaultRepository {
   }
 
   @override
+  BoxSummary? findBox(String boxId) =>
+      onFindBox != null ? onFindBox!(boxId) : super.findBox(boxId);
+
+  @override
   Future<BoxSummary> unlockBox({
     required String boxId,
     String? password,
     bool useBiometric = false,
   }) async {
+    if (onUnlockBox != null) {
+      return onUnlockBox!(boxId, password, useBiometric);
+    }
     final idx = _boxes.indexWhere((b) => b.id == boxId);
     if (idx < 0) throw Exception('Box not found.');
     final box = _boxes[idx];
@@ -458,6 +562,9 @@ class MockVaultRepository extends VaultRepository {
     required String boxId,
     required bool enabled,
   }) async {
+    if (onSetBiometricEnabled != null) {
+      return onSetBiometricEnabled!(boxId, enabled);
+    }
     final idx = _boxes.indexWhere((b) => b.id == boxId);
     final updated = _boxes[idx].copyWith(
       unlockPolicy: enabled
@@ -495,6 +602,14 @@ class MockVaultRepository extends VaultRepository {
 
   @override
   VaultItem? findItem(String boxId, String itemId) {
+    if (useTreeOverride) {
+      for (final items in treeByFolder.values) {
+        for (final item in items) {
+          if (item.id == itemId) return item;
+        }
+      }
+      return null;
+    }
     final box = findBox(boxId);
     if (box == null || !box.isUnlocked) return null;
     final items = _itemsByBox[boxId];
@@ -510,6 +625,10 @@ class MockVaultRepository extends VaultRepository {
     required String boxId,
     String? parentFolderId,
   }) async {
+    listItemsCalls++;
+    if (useTreeOverride) {
+      return treeByFolder[parentFolderId] ?? const [];
+    }
     final all = _itemsByBox[boxId] ?? const [];
     return all
         .where((i) => i.parentFolderId == parentFolderId && i.attachedToItemId == null)
@@ -679,6 +798,7 @@ class MockVaultRepository extends VaultRepository {
     required String boxId,
     required List<String> itemIds,
   }) async {
+    deletedItemIds.addAll(itemIds);
     final list = _itemsByBox[boxId];
     if (list == null) return;
     final toRemove = <String>{...itemIds};
@@ -706,6 +826,30 @@ class MockVaultRepository extends VaultRepository {
     required String itemId,
     int? maxPlaintextBytes,
   }) async {
+    if (onReadItemBytes != null) {
+      return onReadItemBytes!(boxId, itemId, maxPlaintextBytes);
+    }
+    final gate = itemGates[itemId];
+    if (gate != null) await gate.future;
+    final actualSize = actualSizeByItem[itemId];
+    if (actualSize != null &&
+        maxPlaintextBytes != null &&
+        actualSize > maxPlaintextBytes) {
+      throw const VaultCryptoException(
+        'size_limit_exceeded',
+        'Item grew between size check and read.',
+      );
+    }
+    final data = bytesByItem[itemId];
+    if (data != null) {
+      if (maxPlaintextBytes != null && data.length > maxPlaintextBytes) {
+        throw const VaultCryptoException(
+          'size_limit_exceeded',
+          'Item exceeds size limit.',
+        );
+      }
+      return copyBytesOnRead ? Uint8List.fromList(data) : data;
+    }
     final bytes = Uint8List(0);
     if (maxPlaintextBytes != null && bytes.length > maxPlaintextBytes) {
       throw const VaultCryptoException(
@@ -722,20 +866,85 @@ class MockVaultRepository extends VaultRepository {
     required String itemId,
     required int offset,
     required int length,
-  }) async => Uint8List(0);
+  }) async {
+    if (onReadItemRange != null) {
+      return onReadItemRange!(boxId, itemId, offset, length);
+    }
+    final data = bytesByItem[itemId];
+    if (data != null) {
+      if (offset >= data.length) return Uint8List(0);
+      final end = (offset + length).clamp(offset, data.length);
+      return Uint8List.sublistView(data, offset, end);
+    }
+    return Uint8List(0);
+  }
 
   @override
   Future<int> readItemPlaintextSize({
     required String boxId,
     required String itemId,
-  }) async => 0;
+  }) async {
+    if (onReadItemPlaintextSize != null) {
+      return onReadItemPlaintextSize!(boxId, itemId);
+    }
+    final reported = reportedSizeByItem[itemId];
+    if (reported != null) return reported;
+    final data = bytesByItem[itemId];
+    if (data != null) return data.length;
+    return 0;
+  }
 
   @override
-  Future<Uint8List?> loadThumbnail(String boxId, String itemId) async => null;
+  Future<VaultItemRangeReader> openItemRangeReader({
+    required String boxId,
+    required String itemId,
+  }) async {
+    if (onOpenItemRangeReader != null) {
+      return onOpenItemRangeReader!(boxId, itemId);
+    }
+    rangeReaderOpenedCount++;
+    final data = bytesByItem[itemId] ?? Uint8List(0);
+    return MemoryVaultItemRangeReader(
+      Uint8List.fromList(data),
+      onClose: () => rangeReaderClosedCount++,
+    );
+  }
+
+  @override
+  Future<void> decryptItemToFile({
+    required String boxId,
+    required String itemId,
+    required File destFile,
+    bool Function()? isCancelled,
+  }) async {
+    onDecryptStart?.call();
+    final gate = itemGates[itemId];
+    if (gate != null) await gate.future;
+    if (failDecryptBeforeCommitIds.contains(itemId) ||
+        isCancelled?.call() == true) {
+      throw const VaultCryptoException(
+        'operation_cancelled',
+        'Cancelled before commit.',
+      );
+    }
+    await destFile.parent.create(recursive: true);
+    await destFile.writeAsBytes(
+      bytesByItem[itemId] ?? utf8.encode('secret-$itemId'),
+      flush: true,
+    );
+  }
+
+  @override
+  Future<Uint8List?> loadThumbnail(String boxId, String itemId) async {
+    thumbnailLoadCounts[itemId] = (thumbnailLoadCounts[itemId] ?? 0) + 1;
+    final itemThumb = thumbsByItem[itemId];
+    if (itemThumb != null) return itemThumb;
+    return defaultThumbnailBytes;
+  }
 
   @override
   Future<Uint8List?> loadTrickplay(String boxId, String itemId) async =>
-      _trickplayByKey[_itemKey(boxId, itemId)];
+      _trickplayByKey[_itemKey(boxId, itemId)] ?? defaultTrickplayBytes;
 
   @override
   Future<void> saveTrickplay({
@@ -911,31 +1120,42 @@ class MockVaultRepository extends VaultRepository {
   @override
   Future<List<StagedImportFile>> pickPhotosForImport({
     required bool deleteOriginals,
-  }) async => [
-    StagedImportFile(
-      path: '/mock/IMG_$_idSeq.HEIC',
-      name: 'IMG_$_idSeq.HEIC',
-      kind: VaultItemKind.photo,
-      mimeType: 'image/heic',
-      width: 4032,
-      height: 3024,
-    ),
-  ];
+  }) async {
+    pickPhotosCalls++;
+    if (returnEmptyPickerResults) return const [];
+    return [
+      StagedImportFile(
+        path: '/mock/IMG_$_idSeq.HEIC',
+        name: 'IMG_$_idSeq.HEIC',
+        kind: VaultItemKind.photo,
+        mimeType: 'image/heic',
+        width: 4032,
+        height: 3024,
+      ),
+    ];
+  }
 
   @override
-  Future<List<StagedImportFile>> captureFromCameraForImport() async => const [];
+  Future<List<StagedImportFile>> captureFromCameraForImport() async {
+    captureCameraCalls++;
+    return const [];
+  }
 
   @override
-  Future<List<StagedImportFile>> pickFilesForImport() async => [
-    StagedImportFile(
-      path: '/mock/Archive_$_idSeq.cbz',
-      name: 'Archive_$_idSeq.cbz',
-      kind: VaultItemKind.comic,
-      mimeType: 'application/vnd.comicbook+zip',
-      width: 1200,
-      height: 1760,
-    ),
-  ];
+  Future<List<StagedImportFile>> pickFilesForImport() async {
+    pickFilesCalls++;
+    if (returnEmptyPickerResults) return const [];
+    return [
+      StagedImportFile(
+        path: '/mock/Archive_$_idSeq.cbz',
+        name: 'Archive_$_idSeq.cbz',
+        kind: VaultItemKind.comic,
+        mimeType: 'application/vnd.comicbook+zip',
+        width: 1200,
+        height: 1760,
+      ),
+    ];
+  }
 
   @override
   Future<VaultItem> importStagedFile({
@@ -944,6 +1164,10 @@ class MockVaultRepository extends VaultRepository {
     String? parentFolderId,
     bool deferRefresh = false,
   }) async {
+    final idx = _importCallCount++;
+    if (onBeforeImport != null) {
+      await onBeforeImport!(idx);
+    }
     final item = VaultItem(
       id: _nextId('item'),
       parentFolderId: parentFolderId,
@@ -1096,14 +1320,23 @@ class MockVaultRepository extends VaultRepository {
   }
 
   @override
-  List<VaultSubtitleTrack> subtitleTracksForItem(String boxId, String itemId) =>
-      List.unmodifiable(_subtitlesByKey[_itemKey(boxId, itemId)] ?? const []);
+  List<VaultSubtitleTrack> subtitleTracksForItem(String boxId, String itemId) {
+    if (onSubtitleTracksForItem != null) {
+      return onSubtitleTracksForItem!(boxId, itemId);
+    }
+    return List.unmodifiable(_subtitlesByKey[_itemKey(boxId, itemId)] ?? const []);
+  }
 
   @override
   Future<Uint8List> readSubtitleBytes({
     required String boxId,
     required String subId,
-  }) async => _subtitleBytesById[subId] ?? Uint8List(0);
+  }) async {
+    if (onReadSubtitleBytes != null) {
+      return onReadSubtitleBytes!(boxId, subId);
+    }
+    return _subtitleBytesById[subId] ?? Uint8List(0);
+  }
 
   @override
   Future<VaultSubtitleTrack?> importSubtitleForItem({
@@ -1186,7 +1419,11 @@ class MockVaultRepository extends VaultRepository {
   Future<Uint8List> readComicPage({
     required String sessionId,
     required int pageIndex,
-  }) async => Uint8List(0);
+  }) async {
+    final gate = pageGates[pageIndex];
+    if (gate != null) await gate.future;
+    return comicPagesByIndex[pageIndex] ?? Uint8List(0);
+  }
 
   @override
   Future<void> closeComicSession(String sessionId) async {}

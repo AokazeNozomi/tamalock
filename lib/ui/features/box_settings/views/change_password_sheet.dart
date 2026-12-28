@@ -76,10 +76,7 @@ class _ChangePasswordFormState extends State<_ChangePasswordForm> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
+    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
 
     return Column(
       mainAxisSize: MainAxisSize.min,

@@ -32,8 +32,9 @@ class _UncommittedExport {
   final List<String> createdDirs;
 }
 
-/// Manages active lazy external drag-out export sessions (macOS
-/// `NSFilePromiseProvider` and iOS/iPadOS `NSItemProvider`).
+/// Manages active lazy external drag-out export sessions across macOS
+/// (`NSFilePromiseProvider`), iOS/iPadOS (`NSItemProvider`), Windows (virtual
+/// file / OLE drag-drop), and Linux (portal/URI drag-drop).
 ///
 /// Decryption occurs strictly on demand when the destination OS app accepts
 /// the drop, recursively materializing folders while aborting immediately if

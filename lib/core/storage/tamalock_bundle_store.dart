@@ -255,7 +255,7 @@ final class TamalockBundleStore {
       } finally {
         completer.complete();
         if (identical(_boxLocks[safeId], current)) {
-          _boxLocks.remove(safeId);
+          unawaited(_boxLocks.remove(safeId));
         }
       }
     }

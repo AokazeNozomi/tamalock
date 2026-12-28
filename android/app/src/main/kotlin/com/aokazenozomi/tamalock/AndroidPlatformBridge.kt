@@ -43,6 +43,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Unified Android MethodChannel handler implementing:
  * - `com.aokazenozomi.tamalock/platform`
  * - `com.aokazenozomi.tamalock/share_target`
+ * - `com.aokazenozomi.tamalock/desktop_drop`
  *
  * Matches the cross-platform contract in `lib/data/services/tamalock_platform_bridge.dart`
  * and `lib/data/services/share_target_service.dart`.

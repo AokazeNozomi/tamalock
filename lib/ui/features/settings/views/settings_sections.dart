@@ -108,16 +108,10 @@ class _GeneralSettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
-    final labelTertiary = isDark
-        ? AppTheme.labelTertiary
-        : const Color(0xFF8E8E93);
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
+    final labelSecondary = colors.labelSecondary;
+    final labelTertiary = colors.labelTertiary;
     final selectedIdx = _modes.indexOf(preferences.themeMode).clamp(0, 2);
     final glassIdx = _glassProfiles
         .indexOf(preferences.glassOpticalProfile)
@@ -256,10 +250,7 @@ class _SecuritySettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
+    final labelSecondary = GlassTheme.colorsOf(context).labelSecondary;
     final valueStyle = TextStyle(fontSize: 14.5, color: labelSecondary);
 
     return GlassGroupedSection(
@@ -337,10 +328,9 @@ class _AboutSettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final valueStyle = TextStyle(
       fontSize: 14.5,
-      color: isDark ? AppTheme.labelSecondary : const Color(0xFF6E6E73),
+      color: GlassTheme.colorsOf(context).labelSecondary,
     );
     return GlassGroupedSection(
       margin: EdgeInsets.zero,

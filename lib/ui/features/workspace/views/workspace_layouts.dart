@@ -72,10 +72,7 @@ class SidebarWorkspaceLayout extends StatelessWidget {
     final pad = MediaQuery.paddingOf(context);
     final topSafe = AppTheme.topChromeSafeInset(context);
     final isMac = !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
+    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
     final sidebarVisible = !state.sidebarCollapsed;
     const inset = 12.0;
     final sidebarTop = isMac ? 8.0 : pad.top + 4.0;
@@ -315,13 +312,9 @@ class _CompactDockWorkspaceLayoutState
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
+    final labelSecondary = colors.labelSecondary;
     final dockH = widget.spec.bottomDockHeight;
     final dockMaxW = switch (widget.spec.sizeClass) {
       GlassSizeClass.compact => double.infinity,

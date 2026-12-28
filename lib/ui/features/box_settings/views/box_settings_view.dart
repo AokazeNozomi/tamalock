@@ -239,10 +239,7 @@ class _BoxSettingsHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
+    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
 
     return Row(
       children: [
@@ -361,13 +358,9 @@ class _BoxSecurityCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
-    final labelTertiary = isDark
-        ? AppTheme.labelTertiary
-        : const Color(0xFF8E8E93);
+    final colors = GlassTheme.colorsOf(context);
+    final labelSecondary = colors.labelSecondary;
+    final labelTertiary = colors.labelTertiary;
 
     return GlassGroupedSection(
       margin: EdgeInsets.zero,
@@ -413,10 +406,7 @@ class _BoxActionsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelTertiary = isDark
-        ? AppTheme.labelTertiary
-        : const Color(0xFF8E8E93);
+    final labelTertiary = GlassTheme.colorsOf(context).labelTertiary;
 
     return GlassGroupedSection(
       margin: EdgeInsets.zero,

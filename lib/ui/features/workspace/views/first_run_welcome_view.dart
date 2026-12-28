@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../theme/app_theme.dart';
 
-/// Approved First-Run Welcome screen when zero `.tamalock` vaults exist:
+/// First-Run Welcome screen when zero `.tamalock` vaults exist:
 /// `88pt` smoked-crystal circular padlock, `Tamalock`, concise subtitle,
 /// translucent sapphire `Create Box` CTA, and borderless `Open Existing…` link.
 class FirstRunWelcomeView extends StatelessWidget {
@@ -22,9 +22,7 @@ class FirstRunWelcomeView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
+    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
     final linkColor = isDark
         ? const Color(0xFF409CFF)
         : const Color(0xFF007AFF);

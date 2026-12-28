@@ -642,8 +642,11 @@ class _FileViewerBody extends StatelessWidget {
     }
   }
 
+  // `element` is `dom.Element` from transitive `package:html` via `flutter_widget_from_html_core`.
   Widget? _buildInlineSvgWidget(dynamic element) {
+    // ignore: avoid_dynamic_calls
     if (element.localName?.toLowerCase() != 'svg') return null;
+    // ignore: avoid_dynamic_calls
     final sanitized = sanitizeOfflineSvg(element.outerHtml as String);
     return SvgPicture.memory(
       Uint8List.fromList(utf8.encode(sanitized)),

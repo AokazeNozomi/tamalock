@@ -194,10 +194,7 @@ class _MediaItemCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
+    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
     final aspect = switch (item.kind) {
       VaultItemKind.comic => 2 / 3,
       VaultItemKind.audio || VaultItemKind.file => 1.0,
@@ -458,9 +455,8 @@ class _AsyncVaultThumbnail extends StatelessWidget {
     final cardBorder = isDark
         ? const Color(0x1EFFFFFF)
         : const Color(0x14000000);
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
+    final colors = GlassTheme.colorsOf(context);
+    final labelSecondary = colors.labelSecondary;
 
     final placeholder = DecoratedBox(
       decoration: BoxDecoration(

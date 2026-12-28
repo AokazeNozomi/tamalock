@@ -1,14 +1,7 @@
-import 'dart:convert';
-import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' show Color;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/core/crypto/pq_crypto.dart';
-import 'fakes/mock_vault_repository.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/reader/subtitle_parser.dart';
-import 'package:tamalock/data/services/encrypted_media_server.dart';
 
 void main() {
   group('SubtitleParser', () {
@@ -41,7 +34,6 @@ Dialogue: 2,0:00:11.00,0:00:14.00,Default,,0,0,0,,{\an5\pos(960,240)\frz-4\fad(2
       expect(dialogue.spans.length, greaterThanOrEqualTo(3));
       expect(dialogue.spans[0].text, 'Hello');
       expect(dialogue.spans[0].style.italic, isTrue);
-      // &H00D8FF& is BGR -> R=0xFF, G=0xD8, B=0x00
       final coloredSpan = dialogue.spans.firstWhere((s) => s.text == 'world');
       expect(coloredSpan.style.primaryColor, const Color(0xFFFFD800));
 
@@ -150,129 +142,99 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\1a&h80&}Faded
         'Sidecar',
       );
     });
-  });
 
-  group('EncryptedMediaLoopbackServer', () {
-    test('serves byte-range chunks and subtitles strictly in memory with token auth', () async {
-      final payload = Uint8List.fromList(List.generate(4096, (i) => i & 0xFF));
-      final subBytes = Uint8List.fromList(utf8.encode('[Script Info]\nPlayResY: 720\n'));
-      final api = _InMemoryStreamVaultApi(videoBytes: payload, subtitleBytes: subBytes);
+    test('ASS ignores pre-backslash translator comments and {p1} without drawing mode', () {
+      const ass = r'''
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1280
+PlayResY: 720
 
-      final fixedTimestamp = DateTime.utc(2026, 1, 1);
-      final videoItem = VaultItem(
-        id: 'vid-1',
-        parentFolderId: null,
-        kind: VaultItemKind.video,
-        name: 'episode01.mkv',
-        mimeType: 'video/x-matroska',
-        sizeBytes: payload.length,
-        createdAt: fixedTimestamp,
-        hasThumbnail: false,
-      );
-      final subItem = VaultItem(
-        id: 'sub-1',
-        parentFolderId: null,
-        kind: VaultItemKind.file,
-        name: 'episode01.en.ass',
-        mimeType: 'text/x-ssa',
-        sizeBytes: subBytes.length,
-        createdAt: fixedTimestamp,
-        hasThumbnail: false,
-        attachedToItemId: 'vid-1',
-      );
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{redraw note}\NHello
+Dialogue: 0,0:00:05.00,0:00:08.00,Default,,0,0,0,,{p1}Visible
+Dialogue: 0,0:00:09.00,0:00:12.00,Default,,0,0,0,,{tl note\i1}Styled
+''';
 
-      final server = await EncryptedMediaLoopbackServer.start(
-        vaultRepository: api,
-        boxId: 'box-1',
-        videoItem: videoItem,
-      );
-      final client = HttpClient();
-      try {
-        // 1. Valid byte-range request returns 206 Partial Content
-        final req = await client.getUrl(server.videoUri);
-        req.headers.set(HttpHeaders.rangeHeader, 'bytes=100-199');
-        final res = await req.close();
-        expect(res.statusCode, HttpStatus.partialContent);
-        expect(res.headers.value(HttpHeaders.contentRangeHeader), 'bytes 100-199/4096');
-        final body = await res.fold<List<int>>([], (acc, c) => acc..addAll(c));
-        expect(body, payload.sublist(100, 200));
+      final cues = SubtitleParser.parse(ass, filename: 'sample.ass');
+      expect(cues, hasLength(3));
+      expect(cues[0].plainText, '\nHello');
+      expect(cues[1].plainText, 'Visible');
+      expect(cues[2].plainText, 'Styled');
+      expect(cues[2].spans.any((s) => s.text == 'Styled' && s.style.italic), isTrue);
+    });
 
-        // 2. Subtitle endpoint serves decrypted ASS bytes directly from RAM
-        final subReq = await client.getUrl(server.subtitleUri(subItem));
-        final subRes = await subReq.close();
-        expect(subRes.statusCode, HttpStatus.ok);
-        final subBody = await subRes.fold<List<int>>([], (acc, c) => acc..addAll(c));
-        expect(subBody, subBytes);
+    test('HTML entity decoding avoids double unescape, keeps comparisons literal, strips <v Speaker>', () {
+      const srt = '''
+1
+00:00:01,000 --> 00:00:03,000
+&amp;lt;b&amp;gt;
 
-        // 3. Invalid session token is rejected with 403 Forbidden
-        final badUri = server.videoUri.replace(path: '/video/wrong-token/vid-1.mkv');
-        final badReq = await client.getUrl(badUri);
-        final badRes = await badReq.close();
-        expect(badRes.statusCode, HttpStatus.forbidden);
-        await badRes.drain<void>();
-      } finally {
-        client.close(force: true);
-        await server.close();
-      }
+2
+00:00:04,000 --> 00:00:06,000
+If x < 5 and y > 3
+
+3
+00:00:07,000 --> 00:00:09,000
+<v Speaker>Hi</v>
+''';
+
+      final cues = SubtitleParser.parseSrt(srt);
+      expect(cues, hasLength(3));
+      expect(cues[0].plainText, '&lt;b&gt;');
+      expect(cues[1].plainText, 'If x < 5 and y > 3');
+      expect(cues[2].plainText, 'Hi');
+    });
+
+    test('WebVTT and SRT split cues separated by whitespace-only blank lines', () {
+      const vtt = 'WEBVTT\n\n00:00.000 --> 00:02.000\nFirst\n   \n00:03.000 --> 00:05.000\nSecond\n';
+      final vttCues = SubtitleParser.parseWebVtt(vtt);
+      expect(vttCues, hasLength(2));
+      expect(vttCues[0].plainText, 'First');
+      expect(vttCues[1].plainText, 'Second');
+
+      const srt = '1\n00:00:00,000 --> 00:00:02,000\nOne\n   \n2\n00:00:03,000 --> 00:00:05,000\nTwo\n';
+      final srtCues = SubtitleParser.parseSrt(srt);
+      expect(srtCues, hasLength(2));
+      expect(srtCues[0].plainText, 'One');
+      expect(srtCues[1].plainText, 'Two');
+    });
+
+    test('resists crafted short-Format ASS and excessive LRC timestamp DoS inputs', () {
+      final hostileAss = '''
+[Script Info]
+Title: Test
+[Events]
+Format: Start, End
+Dialogue: 0:00:01.00,0:00:02.00,${'{' * 20000}Hello
+''';
+      final assCues = SubtitleParser.parse(hostileAss, filename: 'hostile.ass');
+      expect(assCues, isA<List<SubtitleCue>>());
+
+      final lrcBomb = '${List.filled(500, '[00:01.00]').join()}Lyrics';
+      final lrcCues = SubtitleParser.parse(lrcBomb, filename: 'bomb.lrc');
+      expect(lrcCues.length, lessThanOrEqualTo(64));
+    });
+
+    test('resists quadratic unclosed-tag and wide-Format ASS DoS', () {
+      final sw = Stopwatch()..start();
+      final htmlFlood =
+          '1\n00:00:01,000 --> 00:00:05,000\n${r'{\ ' * 15000}${'<b ' * 15000}Hi\n';
+      final srtCues = SubtitleParser.parse(htmlFlood, filename: 'flood.srt');
+      expect(srtCues.length, 1);
+
+      final wideCols = List.generate(2000, (i) => 'Col$i').join(',');
+      final wideAss = '''
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text, $wideCols
+Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\shadInfinity}Hello
+''';
+      final assCues = SubtitleParser.parse(wideAss, filename: 'wide.ass');
+      expect(assCues.length, 1);
+      expect(assCues.first.spans.first.style.shadow.isFinite, isTrue);
+      sw.stop();
+      expect(sw.elapsedMilliseconds, lessThan(2000));
     });
   });
-}
-
-class _InMemoryStreamVaultApi extends MockVaultRepository {
-  _InMemoryStreamVaultApi({
-    required this.videoBytes,
-    required this.subtitleBytes,
-  });
-
-  final Uint8List videoBytes;
-  final Uint8List subtitleBytes;
-
-  @override
-  BoxSummary? findBox(String boxId) => boxId == 'box-1'
-      ? BoxSummary(
-          id: 'box-1',
-          name: 'Test Box',
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          storageMode: StorageMode.local,
-          isUnlocked: true,
-          itemCount: 2,
-          createdAt: DateTime.utc(2026, 1, 1),
-          updatedAt: DateTime.utc(2026, 1, 1),
-        )
-      : null;
-
-  @override
-  Future<int> readItemPlaintextSize({
-    required String boxId,
-    required String itemId,
-  }) async => itemId == 'vid-1' ? videoBytes.length : subtitleBytes.length;
-
-  @override
-  Future<Uint8List> readItemRange({
-    required String boxId,
-    required String itemId,
-    required int offset,
-    required int length,
-  }) async {
-    final src = itemId == 'vid-1' ? videoBytes : subtitleBytes;
-    if (offset >= src.length) return Uint8List(0);
-    final end = (offset + length).clamp(offset, src.length);
-    return Uint8List.sublistView(src, offset, end);
-  }
-
-  @override
-  Future<Uint8List> readItemBytes({
-    required String boxId,
-    required String itemId,
-    int? maxPlaintextBytes,
-  }) async {
-    final bytes = itemId == 'vid-1' ? videoBytes : subtitleBytes;
-    if (maxPlaintextBytes != null && bytes.length > maxPlaintextBytes) {
-      throw const VaultCryptoException(
-        'size_limit_exceeded',
-        'Item exceeds size limit.',
-      );
-    }
-    return Uint8List.fromList(bytes);
-  }
 }

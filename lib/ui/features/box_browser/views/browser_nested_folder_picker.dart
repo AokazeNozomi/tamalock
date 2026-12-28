@@ -1,4 +1,5 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/vault_models.dart';
@@ -41,13 +42,9 @@ class _BrowserNestedFolderPickerState extends State<BrowserNestedFolderPicker> {
     List<VaultFolderNode> nodes,
     int depth,
   ) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
+    final labelSecondary = colors.labelSecondary;
     final rows = <Widget>[];
     for (final node in nodes) {
       final hasChildren = node.children.isNotEmpty;
@@ -74,13 +71,9 @@ class _BrowserNestedFolderPickerState extends State<BrowserNestedFolderPicker> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
+    final labelSecondary = colors.labelSecondary;
     final rootExpanded = _expandedIds.contains('__root__');
 
     return Padding(
@@ -224,7 +217,7 @@ class _FolderTreeRow extends StatelessWidget {
 }
 
 /// Multi-select collections menu with leading sapphire checkmarks only (no noisy
-/// per-row selection pills, per approved design review).
+/// per-row selection pills).
 class BrowserCollectionsMultiSelectPopover extends StatelessWidget {
   const BrowserCollectionsMultiSelectPopover({
     super.key,
@@ -241,13 +234,9 @@ class BrowserCollectionsMultiSelectPopover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
+    final labelSecondary = colors.labelSecondary;
 
     return Padding(
       padding: const EdgeInsets.all(10),

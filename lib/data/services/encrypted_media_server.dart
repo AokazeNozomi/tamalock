@@ -12,8 +12,9 @@ import '../../domain/repositories/vault_repository.dart';
 ///
 /// - Binds exclusively to `127.0.0.1` on an ephemeral OS port with a
 ///   256-bit cryptographically random per-session path token.
-/// - Streams decrypted `512 KiB` chunks directly from `VaultApi.readItemRange`
-///   with full RFC 7233 `206 Partial Content` seeking.
+/// - Streams decrypted `512 KiB` chunks directly from
+///   `VaultRepository.openItemRangeReader` with full RFC 7233
+///   `206 Partial Content` seeking.
 /// - Serves encrypted sidecar/imported subtitles (`.ass`, `.ssa`, `.srt`,
 ///   `.vtt`, `.sup`, `.sub`) straight from RAM with their exact filename
 ///   extension so `libmpv` + `libass` parses full fansub formatting with
@@ -329,9 +330,11 @@ class EncryptedMediaLoopbackServer {
     }
 
     var clientDisconnected = false;
-    response.done.then(
-      (_) => clientDisconnected = true,
-      onError: (_) => clientDisconnected = true,
+    unawaited(
+      response.done.then(
+        (_) => clientDisconnected = true,
+        onError: (_) => clientDisconnected = true,
+      ),
     );
 
     var cursor = start;

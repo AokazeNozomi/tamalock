@@ -6,8 +6,7 @@ import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../domain/models/app_preferences.dart';
 import '../../../../domain/models/vault_models.dart';
 
-/// Approved Option A Settings categories (cleanly ready for Phase 4's
-/// `Translation & Subtitles` category in 2-pane Tabletop / Book-Pose split).
+/// App Settings categories shown in the adaptive Settings view.
 enum SettingsCategory {
   general('General'),
   security('Security'),

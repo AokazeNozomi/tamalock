@@ -1012,7 +1012,7 @@ class AndroidBridgeUnitTest {
         bytes.joinToString("") { "%02x".format(it) }
 
     // -------------------------------------------------------------------------
-    // Phase 4: TamalockDragTokenRegistry & dragprovider security tests
+    // TamalockDragTokenRegistry & dragprovider security tests
     // -------------------------------------------------------------------------
 
     @Test
@@ -1297,7 +1297,7 @@ class AndroidBridgeUnitTest {
     }
 
     // -------------------------------------------------------------------------
-    // Pass 1 bugfix regression: validateAuthorizedBundleSource
+    // validateAuthorizedBundleSource security regression tests
     // -------------------------------------------------------------------------
 
     @Test

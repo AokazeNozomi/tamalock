@@ -18,12 +18,12 @@ Future<BoxSummary?> showCreateBoxSheet({
   return showFoldAwareGlassModal<BoxSummary>(
     context: context,
     secondaryFoldPaneBuilder: (ctx) {
-      final isDark = Theme.of(ctx).brightness == Brightness.dark;
+      final colors = GlassTheme.colorsOf(ctx);
       return Center(
         child: GlassEmptyState(
           emblem: GlassIcon.newKey(
             size: 32,
-            color: isDark ? AppTheme.labelPrimary : const Color(0xFF1C1C1E),
+            color: colors.labelPrimary,
           ),
           title: 'New Box',
         ),

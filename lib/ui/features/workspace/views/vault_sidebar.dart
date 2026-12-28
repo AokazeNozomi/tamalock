@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../domain/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 
-/// Approved iPadOS 26 / macOS floating `28pt`-superellipse smoked-crystal
+/// Adaptive iPadOS 26 / macOS floating `28pt`-superellipse smoked-crystal
 /// Liquid Glass sidebar built on `liquid_glass_suite`:
 /// - Top-left combined `[sidebarLeft | gear]` `40pt` nested pill
 /// - Top-right `newKey` `40pt` `GlassPullDownButton` (`New Box`, `Open Existing…`, `Lock All N`)
@@ -61,10 +61,7 @@ class VaultSidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
+    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
 
     return SizedBox(
       width: width,
@@ -194,9 +191,7 @@ class _SidebarLeadingPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
+    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
     final trackFill = isDark
         ? const Color(0x16FFFFFF)
         : const Color(0x0D000000);
@@ -285,15 +280,10 @@ class _SidebarBoxRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = isDark
-        ? AppTheme.labelPrimary
-        : const Color(0xFF1C1C1E);
-    final labelSecondary = isDark
-        ? AppTheme.labelSecondary
-        : const Color(0xFF6E6E73);
-    final labelTertiary = isDark
-        ? AppTheme.labelTertiary
-        : const Color(0xFF8E8E93);
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
+    final labelSecondary = colors.labelSecondary;
+    final labelTertiary = colors.labelTertiary;
     final selectedFill = isDark
         ? const Color(0x1EFFFFFF)
         : const Color(0x14000000);

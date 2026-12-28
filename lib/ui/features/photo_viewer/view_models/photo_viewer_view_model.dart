@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
@@ -137,7 +138,7 @@ class PhotoViewerViewModel extends ChangeNotifier {
         });
     tracked = future.catchError((Object e, StackTrace st) {
       if (identical(_cache[item.id], tracked)) {
-        _cache.remove(item.id);
+        unawaited(_cache.remove(item.id));
         final stale = _resolvedBuffers.remove(item.id);
         if (stale != null) PqCrypto.zeroize(stale);
       }
@@ -299,7 +300,7 @@ class PhotoViewerViewModel extends ChangeNotifier {
     if (item == null || _disposed || _boxLockedOut) return false;
     await vaultRepository.deleteItem(boxId: boxId, itemId: item.id);
     if (_disposed || _boxLockedOut) return false;
-    _cache.remove(item.id);
+    unawaited(_cache.remove(item.id));
     final removedBuf = _resolvedBuffers.remove(item.id);
     if (removedBuf != null) PqCrypto.zeroize(removedBuf);
     final remaining = List<VaultItem>.from(_state.photos);
