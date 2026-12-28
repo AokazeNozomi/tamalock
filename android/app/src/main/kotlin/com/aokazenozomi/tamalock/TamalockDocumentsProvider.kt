@@ -15,21 +15,28 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructPollfd
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.File
+import java.io.FileDescriptor
 import java.io.FileInputStream
 import java.io.FileNotFoundException
-import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
+import java.io.InterruptedIOException
 import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.Arrays
 import java.util.UUID
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.crypto.Cipher
@@ -94,10 +101,12 @@ class TamalockDocumentsProvider : DocumentsProvider() {
             4,
             30L,
             TimeUnit.SECONDS,
-            LinkedBlockingQueue(),
-        ) { r ->
-            Thread(r, "tamalock-saf-stream").apply { isDaemon = true }
-        }.apply {
+            ArrayBlockingQueue(32),
+            { r ->
+                Thread(r, "tamalock-saf-stream").apply { isDaemon = true }
+            },
+            ThreadPoolExecutor.AbortPolicy(),
+        ).apply {
             allowCoreThreadTimeOut(true)
         }
 
@@ -451,6 +460,193 @@ class TamalockDocumentsProvider : DocumentsProvider() {
             }
         }
 
+        internal fun submitStreamTask(task: Runnable) {
+            streamExecutor.execute(task)
+        }
+
+        internal fun searchRoots(ctx: Context): List<File> {
+            val roots = ArrayList<File>(2)
+            roots.add(File(ctx.noBackupFilesDir, "boxes"))
+            val synced = AndroidSessionKeyHolder.syncedFolderRootPath
+                ?: ctx.getSharedPreferences(AndroidPlatformBridge.PREFS_APP, Context.MODE_PRIVATE)
+                    .getString(AndroidPlatformBridge.KEY_PREF_SYNCED_FOLDER_PATH, null)
+            if (!synced.isNullOrBlank() && !synced.startsWith("content://")) {
+                val dir = File(synced)
+                if (!isSymlink(dir) && dir.isDirectory) roots.add(dir)
+            }
+            return roots
+        }
+
+        internal fun locateBundleDir(ctx: Context, boxId: String): File? {
+            for (root in searchRoots(ctx)) {
+                val candidate = File(root, "$boxId.tamalock")
+                val manifest = File(candidate, "manifest.tml")
+                if (!isSymlink(candidate) && candidate.isDirectory && !isSymlink(manifest) && manifest.isFile) {
+                    return candidate
+                }
+            }
+            return null
+        }
+
+        internal class PollablePipeOutputStream(
+            private val fd: FileDescriptor,
+            private val isCanceled: () -> Boolean,
+            private val maxStallMs: Long = 30_000L,
+        ) : OutputStream() {
+            private val pollFds = arrayOf(
+                StructPollfd().apply {
+                    fd = this@PollablePipeOutputStream.fd
+                    events = OsConstants.POLLOUT.toShort()
+                },
+            )
+            private val errorMask = OsConstants.POLLERR or OsConstants.POLLHUP or OsConstants.POLLNVAL
+
+            override fun write(b: Int) {
+                write(byteArrayOf(b.toByte()), 0, 1)
+            }
+
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (off < 0 || len < 0 || off > b.size - len) {
+                    throw IndexOutOfBoundsException("Invalid write bounds.")
+                }
+                if (len == 0) return
+                var offset = off
+                var remaining = len
+                var lastProgressNs = System.nanoTime()
+                while (remaining > 0) {
+                    if (isCanceled()) {
+                        throw OperationCanceledException("Decryption canceled.")
+                    }
+                    pollFds[0].revents = 0
+                    val ready = try {
+                        Os.poll(pollFds, 150)
+                    } catch (e: ErrnoException) {
+                        if (e.errno == OsConstants.EINTR || e.errno == OsConstants.EAGAIN) {
+                            checkStall(lastProgressNs)
+                            continue
+                        }
+                        throw IOException("Pipe poll failed: ${e.message}", e)
+                    }
+                    if (isCanceled()) {
+                        throw OperationCanceledException("Decryption canceled.")
+                    }
+                    if (ready == 0) {
+                        checkStall(lastProgressNs)
+                        continue
+                    }
+                    val revents = pollFds[0].revents.toInt()
+                    if ((revents and errorMask) != 0) {
+                        throw IOException("Pipe closed.")
+                    }
+                    if ((revents and OsConstants.POLLOUT) == 0) {
+                        checkStall(lastProgressNs)
+                        continue
+                    }
+                    val slice = min(remaining, 4096)
+                    val written = try {
+                        Os.write(fd, b, offset, slice)
+                    } catch (e: ErrnoException) {
+                        if (e.errno == OsConstants.EINTR || e.errno == OsConstants.EAGAIN) {
+                            checkStall(lastProgressNs)
+                            continue
+                        }
+                        throw IOException("Pipe write failed: ${e.message}", e)
+                    } catch (_: InterruptedIOException) {
+                        checkStall(lastProgressNs)
+                        continue
+                    }
+                    if (written > 0) {
+                        offset += written
+                        remaining -= written
+                        lastProgressNs = System.nanoTime()
+                    } else {
+                        checkStall(lastProgressNs)
+                    }
+                }
+            }
+
+            private fun checkStall(lastProgressNs: Long) {
+                val elapsedMs = (System.nanoTime() - lastProgressNs) / 1_000_000L
+                if (elapsedMs >= maxStallMs) {
+                    throw OperationCanceledException("Pipe write stalled.")
+                }
+            }
+        }
+
+        internal fun streamDecryptTml2ToPipe(
+            boxId: String,
+            encryptedFile: File,
+            expectedItemUuid: String,
+            masterKey: ByteArray,
+            writeFd: ParcelFileDescriptor,
+            signal: CancellationSignal?,
+            extraCancelCheck: () -> Boolean = { false },
+            onFinished: () -> Unit = {},
+        ) {
+            var closed = false
+            val isCanceled = {
+                signal?.isCanceled == true ||
+                    !AndroidSessionKeyHolder.isUnlocked(boxId) ||
+                    extraCancelCheck()
+            }
+            try {
+                // Write through PollablePipeOutputStream(writeFd.fileDescriptor) so
+                // writeFd stays single-owner for closeWithError() and pipe writes remain
+                // interruptible on cancellation, revocation, lock, or stalled readers.
+                val out = PollablePipeOutputStream(
+                    fd = writeFd.fileDescriptor,
+                    isCanceled = isCanceled,
+                )
+                FileInputStream(encryptedFile).use { input ->
+                    decryptTml2Stream(
+                        input = input,
+                        fileLen = encryptedFile.length(),
+                        expectedItemUuid = expectedItemUuid,
+                        masterKey = masterKey,
+                        output = out,
+                        isCanceled = isCanceled,
+                    )
+                }
+                if (isCanceled()) {
+                    throw OperationCanceledException("Decryption revoked")
+                }
+                out.flush()
+                writeFd.close()
+                closed = true
+            } catch (e: Exception) {
+                if (!closed) {
+                    val errorMessage = when {
+                        !AndroidSessionKeyHolder.isUnlocked(boxId) -> "Box locked"
+                        extraCancelCheck() -> "Drag canceled"
+                        else -> e.message ?: "Decryption error"
+                    }
+                    try {
+                        writeFd.closeWithError(errorMessage)
+                        closed = true
+                    } catch (_: Exception) {
+                        try {
+                            writeFd.close()
+                        } catch (_: Exception) {
+                        }
+                        closed = true
+                    }
+                }
+            } finally {
+                if (!closed) {
+                    try {
+                        writeFd.closeWithError("Decryption aborted")
+                    } catch (_: Exception) {
+                        try {
+                            writeFd.close()
+                        } catch (_: Exception) {
+                        }
+                    }
+                }
+                Arrays.fill(masterKey, 0.toByte())
+                onFinished()
+            }
+        }
+
         private fun readFully(input: BufferedInputStream, buf: ByteArray, len: Int) {
             var offset = 0
             while (offset < len) {
@@ -670,15 +866,28 @@ class TamalockDocumentsProvider : DocumentsProvider() {
         val readSide = pipe[0]
         val writeSide = pipe[1]
 
-        streamExecutor.execute {
-            streamDecryptTml2ToPipe(
-                boxId = boxId,
-                encryptedFile = encryptedFile,
-                expectedItemUuid = itemId,
-                masterKey = masterKey,
-                writeFd = writeSide,
-                signal = signal,
-            )
+        try {
+            streamExecutor.execute {
+                streamDecryptTml2ToPipe(
+                    boxId = boxId,
+                    encryptedFile = encryptedFile,
+                    expectedItemUuid = itemId,
+                    masterKey = masterKey,
+                    writeFd = writeSide,
+                    signal = signal,
+                )
+            }
+        } catch (_: RejectedExecutionException) {
+            try {
+                readSide.close()
+            } catch (_: Exception) {
+            }
+            try {
+                writeSide.close()
+            } catch (_: Exception) {
+            }
+            Arrays.fill(masterKey, 0.toByte())
+            throw FileNotFoundException("Too many concurrent vault streams.")
         }
 
         return readSide
@@ -719,72 +928,90 @@ class TamalockDocumentsProvider : DocumentsProvider() {
         val readSide = pipe[0]
         val writeSide = pipe[1]
 
-        streamExecutor.execute {
-            var thumbKey: ByteArray? = null
-            var plaintext: ByteArray? = null
-            var closed = false
-            try {
-                if (signal?.isCanceled == true) {
-                    throw OperationCanceledException("Thumbnail request canceled.")
-                }
-                if (!AndroidSessionKeyHolder.isUnlocked(boxId)) {
-                    throw OperationCanceledException("Box locked")
-                }
-                thumbKey = hkdfSha512(
-                    ikm = masterKey,
-                    info = "tamalock.v2.thumb:$itemId".toByteArray(Charsets.UTF_8),
-                    outputLength = 32,
-                )
-                val sealed = thumbFile.readBytes()
-                plaintext = openSealedBlob(
-                    sealed = sealed,
-                    key = thumbKey,
-                    aad = "tamalock.v2.thumb:$itemId".toByteArray(Charsets.UTF_8),
-                )
-                if (signal?.isCanceled == true) {
-                    throw OperationCanceledException("Thumbnail request canceled.")
-                }
-                if (!AndroidSessionKeyHolder.isUnlocked(boxId)) {
-                    throw OperationCanceledException("Box locked")
-                }
-                val out = FileOutputStream(writeSide.fileDescriptor)
-                out.write(plaintext)
-                out.flush()
-                writeSide.close()
-                closed = true
-            } catch (e: Exception) {
-                if (!closed) {
-                    val errorMessage = if (!AndroidSessionKeyHolder.isUnlocked(boxId)) {
-                        "Box locked"
-                    } else {
-                        e.message ?: "Failed to decrypt thumbnail."
+        try {
+            streamExecutor.execute {
+                var thumbKey: ByteArray? = null
+                var plaintext: ByteArray? = null
+                var closed = false
+                try {
+                    if (signal?.isCanceled == true) {
+                        throw OperationCanceledException("Thumbnail request canceled.")
                     }
-                    try {
-                        writeSide.closeWithError(errorMessage)
-                        closed = true
-                    } catch (_: Exception) {
-                        try {
-                            writeSide.close()
-                        } catch (_: Exception) {
+                    if (!AndroidSessionKeyHolder.isUnlocked(boxId)) {
+                        throw OperationCanceledException("Box locked")
+                    }
+                    thumbKey = hkdfSha512(
+                        ikm = masterKey,
+                        info = "tamalock.v2.thumb:$itemId".toByteArray(Charsets.UTF_8),
+                        outputLength = 32,
+                    )
+                    val sealed = thumbFile.readBytes()
+                    plaintext = openSealedBlob(
+                        sealed = sealed,
+                        key = thumbKey,
+                        aad = "tamalock.v2.thumb:$itemId".toByteArray(Charsets.UTF_8),
+                    )
+                    if (signal?.isCanceled == true) {
+                        throw OperationCanceledException("Thumbnail request canceled.")
+                    }
+                    if (!AndroidSessionKeyHolder.isUnlocked(boxId)) {
+                        throw OperationCanceledException("Box locked")
+                    }
+                    val out = PollablePipeOutputStream(
+                        fd = writeSide.fileDescriptor,
+                        isCanceled = {
+                            signal?.isCanceled == true || !AndroidSessionKeyHolder.isUnlocked(boxId)
+                        },
+                    )
+                    out.write(plaintext)
+                    out.flush()
+                    writeSide.close()
+                    closed = true
+                } catch (e: Exception) {
+                    if (!closed) {
+                        val errorMessage = if (!AndroidSessionKeyHolder.isUnlocked(boxId)) {
+                            "Box locked"
+                        } else {
+                            e.message ?: "Failed to decrypt thumbnail."
                         }
-                        closed = true
-                    }
-                }
-            } finally {
-                if (!closed) {
-                    try {
-                        writeSide.closeWithError("Thumbnail decryption aborted.")
-                    } catch (_: Exception) {
                         try {
-                            writeSide.close()
+                            writeSide.closeWithError(errorMessage)
+                            closed = true
                         } catch (_: Exception) {
+                            try {
+                                writeSide.close()
+                            } catch (_: Exception) {
+                            }
+                            closed = true
                         }
                     }
+                } finally {
+                    if (!closed) {
+                        try {
+                            writeSide.closeWithError("Thumbnail decryption aborted.")
+                        } catch (_: Exception) {
+                            try {
+                                writeSide.close()
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    Arrays.fill(masterKey, 0.toByte())
+                    thumbKey?.let { Arrays.fill(it, 0.toByte()) }
+                    plaintext?.let { Arrays.fill(it, 0.toByte()) }
                 }
-                Arrays.fill(masterKey, 0.toByte())
-                thumbKey?.let { Arrays.fill(it, 0.toByte()) }
-                plaintext?.let { Arrays.fill(it, 0.toByte()) }
             }
+        } catch (_: RejectedExecutionException) {
+            try {
+                readSide.close()
+            } catch (_: Exception) {
+            }
+            try {
+                writeSide.close()
+            } catch (_: Exception) {
+            }
+            Arrays.fill(masterKey, 0.toByte())
+            throw FileNotFoundException("Too many concurrent vault streams.")
         }
 
         return AssetFileDescriptor(readSide, 0L, AssetFileDescriptor.UNKNOWN_LENGTH)
@@ -873,30 +1100,6 @@ class TamalockDocumentsProvider : DocumentsProvider() {
         return prefs.getString(boxId, null)?.takeIf { it.isNotBlank() } ?: "Encrypted Box"
     }
 
-    private fun searchRoots(ctx: Context): List<File> {
-        val roots = ArrayList<File>(2)
-        roots.add(File(ctx.noBackupFilesDir, "boxes"))
-        val synced = AndroidSessionKeyHolder.syncedFolderRootPath
-            ?: ctx.getSharedPreferences(AndroidPlatformBridge.PREFS_APP, Context.MODE_PRIVATE)
-                .getString(AndroidPlatformBridge.KEY_PREF_SYNCED_FOLDER_PATH, null)
-        if (!synced.isNullOrBlank() && !synced.startsWith("content://")) {
-            val dir = File(synced)
-            if (!isSymlink(dir) && dir.isDirectory) roots.add(dir)
-        }
-        return roots
-    }
-
-    private fun locateBundleDir(ctx: Context, boxId: String): File? {
-        for (root in searchRoots(ctx)) {
-            val candidate = File(root, "$boxId.tamalock")
-            val manifest = File(candidate, "manifest.tml")
-            if (!isSymlink(candidate) && candidate.isDirectory && !isSymlink(manifest) && manifest.isFile) {
-                return candidate
-            }
-        }
-        return null
-    }
-
     private fun loadBoxIndexIfUnlocked(ctx: Context, boxId: String): DecryptedBoxIndex? {
         val masterKey = AndroidSessionKeyHolder.copyMasterKey(boxId) ?: return null
         try {
@@ -908,75 +1111,6 @@ class TamalockDocumentsProvider : DocumentsProvider() {
             val files = metaDir.listFiles()?.toList() ?: return DecryptedBoxIndex(emptyMap(), emptyMap())
             return replayMetaLogFiles(boxId, masterKey, files)
         } finally {
-            Arrays.fill(masterKey, 0.toByte())
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Chunked TML2 Streaming Decryption (O(1) RAM, Zero Disk Plaintext)
-    // -------------------------------------------------------------------------
-
-    private fun streamDecryptTml2ToPipe(
-        boxId: String,
-        encryptedFile: File,
-        expectedItemUuid: String,
-        masterKey: ByteArray,
-        writeFd: ParcelFileDescriptor,
-        signal: CancellationSignal?,
-    ) {
-        var closed = false
-        try {
-            // Write directly through FileOutputStream(writeFd.fileDescriptor) without
-            // AutoCloseOutputStream so writeFd stays open for closeWithError() on any
-            // GCM tag failure, truncation, cancellation, or vault lock.
-            val out = FileOutputStream(writeFd.fileDescriptor)
-            FileInputStream(encryptedFile).use { input ->
-                decryptTml2Stream(
-                    input = input,
-                    fileLen = encryptedFile.length(),
-                    expectedItemUuid = expectedItemUuid,
-                    masterKey = masterKey,
-                    output = out,
-                    isCanceled = {
-                        signal?.isCanceled == true || !AndroidSessionKeyHolder.isUnlocked(boxId)
-                    },
-                )
-            }
-            if (signal?.isCanceled == true || !AndroidSessionKeyHolder.isUnlocked(boxId)) {
-                throw OperationCanceledException("Box locked")
-            }
-            out.flush()
-            writeFd.close()
-            closed = true
-        } catch (e: Exception) {
-            if (!closed) {
-                val errorMessage = if (!AndroidSessionKeyHolder.isUnlocked(boxId)) {
-                    "Box locked"
-                } else {
-                    e.message ?: "Decryption error"
-                }
-                try {
-                    writeFd.closeWithError(errorMessage)
-                    closed = true
-                } catch (_: Exception) {
-                    try {
-                        writeFd.close()
-                    } catch (_: Exception) {
-                    }
-                    closed = true
-                }
-            }
-        } finally {
-            if (!closed) {
-                try {
-                    writeFd.closeWithError("Decryption aborted")
-                } catch (_: Exception) {
-                    try {
-                        writeFd.close()
-                    } catch (_: Exception) {
-                    }
-                }
-            }
             Arrays.fill(masterKey, 0.toByte())
         }
     }

@@ -59,6 +59,7 @@ class BrowserDraggableTile extends StatefulWidget {
     required this.onReorderItem,
     this.folderRegionKey,
     this.onExternalDragStarted,
+    this.onStationaryLongPress,
     required this.child,
   });
 
@@ -76,6 +77,7 @@ class BrowserDraggableTile extends StatefulWidget {
   final GlobalKey? folderRegionKey;
   final void Function(VaultDragPayload payload, Offset globalPosition)?
   onExternalDragStarted;
+  final VoidCallback? onStationaryLongPress;
   final Widget child;
 
   @override
@@ -87,6 +89,8 @@ class _BrowserDraggableTileState extends State<BrowserDraggableTile> {
   bool _isHoveringCenter = false;
   bool _isHoveringEdge = false;
   bool _externalDragInvoked = false;
+  bool _dragMovedPastSlop = false;
+  Offset? _dragStartPosition;
 
   bool get _isDesktopPointer =>
       !kIsWeb &&
@@ -270,6 +274,39 @@ class _BrowserDraggableTileState extends State<BrowserDraggableTile> {
                 dragAnchorStrategy: pointerDragAnchorStrategy,
                 feedback: feedback,
                 childWhenDragging: placeholder,
+                onDragStarted: () {
+                  _externalDragInvoked = false;
+                  _dragMovedPastSlop = false;
+                  _dragStartPosition = null;
+                },
+                onDragUpdate: (details) {
+                  final pos = details.globalPosition;
+                  final start = _dragStartPosition ??= pos;
+                  if ((pos - start).distance > 8.0) {
+                    _dragMovedPastSlop = true;
+                  }
+                  if (_externalDragInvoked ||
+                      widget.onExternalDragStarted == null ||
+                      kIsWeb ||
+                      defaultTargetPlatform != TargetPlatform.android) {
+                    return;
+                  }
+                  final windowSize = MediaQuery.sizeOf(context);
+                  final atWindowEdge =
+                      pos.dx <= 14 ||
+                      pos.dy <= 14 ||
+                      pos.dx >= windowSize.width - 14 ||
+                      pos.dy >= windowSize.height - 14;
+                  if (atWindowEdge) {
+                    _externalDragInvoked = true;
+                    widget.onExternalDragStarted!(widget.payload, pos);
+                  }
+                },
+                onDraggableCanceled: (_, _) {
+                  if (!_dragMovedPastSlop && !_externalDragInvoked) {
+                    widget.onStationaryLongPress?.call();
+                  }
+                },
                 child: widget.child,
               );
 

@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -74,7 +75,22 @@ class LinuxFilePortals {
 
   // Best-effort cleanup of current-user-owned tamalock_* ephemeral staging
   // entries in tmpdir. Safe to run on a background worker thread.
-  static void PurgeTempStaging();
+  static void PurgeTempStaging(bool include_drag_dirs = true);
+
+  // Creates an owner-only (0700) staging directory at
+  // `<tmp_dir>/tamalock_drag_<32-hex>`, verifying !S_ISLNK and st_uid == euid.
+  static std::string CreatePrivateDragStagingDir();
+
+  // Recursively deletes |dir_path| without following symlinks, verifying it is
+  // an owner-owned non-symlink `tamalock_drag_*` leaf inside `g_get_tmp_dir()`.
+  static void CleanupDragTempDir(const std::string& dir_path);
+
+  // UTF-8-safe export filename sanitizer (<= 180 UTF-8 bytes) and
+  // budget-aware case-insensitive deduplicator.
+  static std::string SanitizeExportName(const std::string& raw,
+                                        const std::string& fallback);
+  static std::string DeduplicateExportName(const std::string& base,
+                                           std::set<std::string>* used_lower);
 
   // Internal helpers for dialog response callbacks.
   bool UntrackDialog(GtkNativeDialog* native);

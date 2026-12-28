@@ -802,7 +802,13 @@ WindowsPlatformBridge::WindowsPlatformBridge(
   }
 
   if (privacy_guard_ != nullptr) {
-    privacy_guard_->SetOnSessionLocked([this]() { EmitOsSessionLocked(); });
+    privacy_guard_->SetOnSessionLocked([this]() {
+      if (on_session_lock_) {
+        on_session_lock_("");
+      }
+      WindowsFileDialogs::SweepStaleShareTempDirs();
+      EmitOsSessionLocked();
+    });
   }
 
   if (owner_hwnd_ != nullptr) {
@@ -834,10 +840,16 @@ void WindowsPlatformBridge::Detach() {
     privacy_guard_->SetOnSessionLocked(nullptr);
     privacy_guard_ = nullptr;
   }
+  on_session_lock_ = nullptr;
   if (smtc_bridge_) {
     smtc_bridge_->Detach();
   }
   owner_hwnd_ = nullptr;
+}
+
+void WindowsPlatformBridge::SetOnSessionLock(
+    std::function<void(const std::string& box_id)> cb) {
+  on_session_lock_ = std::move(cb);
 }
 
 uint64_t WindowsPlatformBridge::RegisterPendingResult(
@@ -1595,7 +1607,14 @@ void WindowsPlatformBridge::HandleMethodCall(
   }
 
   if (method == "syncSessionLock" || method == "syncSessionLockAll") {
-    WindowsFileDialogs::SweepStaleShareTempDirs();
+    const std::string lock_box_id =
+        (method == "syncSessionLock") ? GetStringArg(args, "boxId").value_or("")
+                                      : "";
+    if (on_session_lock_) {
+      on_session_lock_(lock_box_id);
+    }
+    WindowsFileDialogs::SweepStaleShareTempDirs(
+        /*include_drag_dirs=*/lock_box_id.empty());
     if (smtc_bridge_) {
       smtc_bridge_->ClearNowPlaying();
     }

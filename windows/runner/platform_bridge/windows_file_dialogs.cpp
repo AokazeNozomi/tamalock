@@ -4,6 +4,7 @@
 #pragma warning(disable : 4201)
 #include <bcrypt.h>
 #include <objbase.h>
+#include <sddl.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #pragma warning(pop)
@@ -987,17 +988,19 @@ bool WindowsFileDialogs::DeleteDirectoryRecursive(
   return DeleteDirectoryRecursiveImpl(dir_path, 0);
 }
 
-void WindowsFileDialogs::SweepStaleShareTempDirs() {
+void WindowsFileDialogs::SweepStaleShareTempDirs(bool include_drag_dirs) {
   const std::wstring temp_raw = GetTempDirPath();
   if (temp_raw.empty()) {
     return;
   }
-  static constexpr const wchar_t* kPrefixes[] = {
+  std::vector<const wchar_t*> prefixes = {
       L"tamalock_share_",
       L"tamalock_transfer_",
-      L"tamalock_drag_",
   };
-  for (const wchar_t* prefix : kPrefixes) {
+  if (include_drag_dirs) {
+    prefixes.push_back(L"tamalock_drag_");
+  }
+  for (const wchar_t* prefix : prefixes) {
     const std::wstring pattern = JoinPath(temp_raw, std::wstring(prefix) + L"*");
     WIN32_FIND_DATAW find_data{};
     HANDLE find_handle = ::FindFirstFileW(pattern.c_str(), &find_data);
@@ -1022,6 +1025,226 @@ void WindowsFileDialogs::SweepStaleShareTempDirs() {
     } while (::FindNextFileW(find_handle, &find_data) != FALSE);
 
     ::FindClose(find_handle);
+  }
+}
+
+namespace {
+
+constexpr size_t kMaxExportFileNameUnits = 180;
+
+std::wstring TruncateWideWithoutSplittingSurrogates(const std::wstring& value,
+                                                   size_t max_units) {
+  if (value.size() <= max_units) {
+    return value;
+  }
+  size_t len = max_units;
+  if (len > 0 && value[len - 1] >= 0xD800 && value[len - 1] <= 0xDBFF) {
+    --len;
+  }
+  return value.substr(0, len);
+}
+
+void TrimLeadingDotsAndSpaces(std::wstring* s) {
+  size_t start = 0;
+  while (start < s->size() && ((*s)[start] == L'.' || (*s)[start] == L' ')) {
+    ++start;
+  }
+  if (start > 0) {
+    s->erase(0, start);
+  }
+}
+
+void TrimTrailingDotsAndSpaces(std::wstring* s) {
+  while (!s->empty() && (s->back() == L'.' || s->back() == L' ')) {
+    s->pop_back();
+  }
+}
+
+std::wstring BuildOwnerOnlySecurityDescriptorString() {
+  HANDLE token = nullptr;
+  if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token) == FALSE) {
+    return std::wstring();
+  }
+  DWORD needed = 0;
+  ::GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+  if (needed == 0) {
+    ::CloseHandle(token);
+    return std::wstring();
+  }
+  std::vector<uint8_t> buf(needed, 0);
+  if (::GetTokenInformation(token, TokenUser, buf.data(), needed, &needed) ==
+      FALSE) {
+    ::CloseHandle(token);
+    return std::wstring();
+  }
+  ::CloseHandle(token);
+
+  const auto* token_user = reinterpret_cast<const TOKEN_USER*>(buf.data());
+  LPWSTR sid_str = nullptr;
+  if (::ConvertSidToStringSidW(token_user->User.Sid, &sid_str) == FALSE ||
+      sid_str == nullptr) {
+    return std::wstring();
+  }
+  std::wstring sddl =
+      L"D:P(A;OICI;GA;;;SY)(A;OICI;GA;;;" + std::wstring(sid_str) + L")";
+  ::LocalFree(sid_str);
+  return sddl;
+}
+
+}  // namespace
+
+std::wstring WindowsFileDialogs::SanitizeExportFileName(
+    const std::wstring& raw_name) {
+  std::wstring clean = SanitizeFileName(raw_name);
+  TrimLeadingDotsAndSpaces(&clean);
+  TrimTrailingDotsAndSpaces(&clean);
+  if (clean.empty() || clean == L"." || clean == L"..") {
+    return L"item";
+  }
+
+  if (clean.size() > kMaxExportFileNameUnits) {
+    const size_t dot = clean.find_last_of(L'.');
+    const std::wstring raw_ext =
+        (dot != std::wstring::npos && dot > 0) ? clean.substr(dot)
+                                               : std::wstring();
+    const bool keep_ext =
+        !raw_ext.empty() && raw_ext.size() <= (kMaxExportFileNameUnits / 2);
+    const std::wstring ext = keep_ext ? raw_ext : std::wstring();
+    const size_t stem_budget = kMaxExportFileNameUnits - ext.size();
+    std::wstring stem = TruncateWideWithoutSplittingSurrogates(
+        keep_ext ? clean.substr(0, dot) : clean, stem_budget);
+    TrimTrailingDotsAndSpaces(&stem);
+    clean = stem.empty() ? L"item" : (stem + ext);
+    TrimLeadingDotsAndSpaces(&clean);
+    TrimTrailingDotsAndSpaces(&clean);
+    if (clean.empty() || clean == L"." || clean == L"..") {
+      clean = L"item";
+    }
+  }
+
+  if (IsWindowsReservedDeviceName(clean)) {
+    clean.insert(clean.begin(), L'_');
+    if (clean.size() > kMaxExportFileNameUnits) {
+      const size_t dot = clean.find_last_of(L'.');
+      const std::wstring raw_ext =
+          (dot != std::wstring::npos && dot > 0) ? clean.substr(dot)
+                                                 : std::wstring();
+      const bool keep_ext =
+          !raw_ext.empty() && raw_ext.size() <= (kMaxExportFileNameUnits / 2);
+      const std::wstring ext = keep_ext ? raw_ext : std::wstring();
+      const size_t stem_budget = kMaxExportFileNameUnits - ext.size();
+      std::wstring stem = TruncateWideWithoutSplittingSurrogates(
+          keep_ext ? clean.substr(0, dot) : clean, stem_budget);
+      TrimTrailingDotsAndSpaces(&stem);
+      clean = stem.empty() ? L"item" : (stem + ext);
+      TrimTrailingDotsAndSpaces(&clean);
+      if (clean.empty() || clean == L"." || clean == L"..") {
+        clean = L"item";
+      }
+    }
+  }
+  return clean;
+}
+
+std::wstring WindowsFileDialogs::DeduplicateExportFileName(
+    const std::wstring& sanitized,
+    std::set<std::wstring>* used_lower) {
+  std::wstring clean = SanitizeExportFileName(sanitized);
+  if (used_lower == nullptr) {
+    return clean;
+  }
+  if (used_lower->insert(ToLowerWide(clean)).second) {
+    return clean;
+  }
+
+  const size_t dot = clean.find_last_of(L'.');
+  const bool has_ext =
+      (dot != std::wstring::npos && dot > 0 && dot + 1 < clean.size());
+  const std::wstring raw_ext = has_ext ? clean.substr(dot) : std::wstring();
+  const bool keep_ext =
+      !raw_ext.empty() && raw_ext.size() <= (kMaxExportFileNameUnits / 2);
+  const std::wstring ext = keep_ext ? raw_ext : std::wstring();
+  const std::wstring stem = keep_ext ? clean.substr(0, dot) : clean;
+
+  for (uint32_t suffix = 2; suffix < 100000U; ++suffix) {
+    const std::wstring tag = L" (" + std::to_wstring(suffix) + L")";
+    const size_t overhead = tag.size() + ext.size();
+    std::wstring candidate;
+    if (overhead < kMaxExportFileNameUnits) {
+      std::wstring trimmed = TruncateWideWithoutSplittingSurrogates(
+          stem, kMaxExportFileNameUnits - overhead);
+      TrimTrailingDotsAndSpaces(&trimmed);
+      if (trimmed.empty()) {
+        trimmed = L"item";
+      }
+      candidate = trimmed + tag + ext;
+    } else {
+      candidate = L"item_" + std::to_wstring(suffix);
+    }
+    if (used_lower->insert(ToLowerWide(candidate)).second) {
+      return candidate;
+    }
+  }
+  return clean;
+}
+
+std::wstring WindowsFileDialogs::CreatePrivateDragStagingDir() {
+  const std::wstring temp_raw = GetTempDirPath();
+  if (temp_raw.empty()) {
+    return std::wstring();
+  }
+  const std::wstring sddl = BuildOwnerOnlySecurityDescriptorString();
+  if (sddl.empty()) {
+    return std::wstring();
+  }
+
+  PSECURITY_DESCRIPTOR sd = nullptr;
+  if (::ConvertStringSecurityDescriptorToSecurityDescriptorW(
+          sddl.c_str(), SDDL_REVISION_1, &sd, nullptr) == FALSE ||
+      sd == nullptr) {
+    return std::wstring();
+  }
+
+  SECURITY_ATTRIBUTES sa{};
+  sa.nLength = sizeof(sa);
+  sa.lpSecurityDescriptor = sd;
+  sa.bInheritHandle = FALSE;
+
+  std::wstring created;
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    wchar_t hex[48] = {};
+    if (::swprintf_s(hex, sizeof(hex) / sizeof(hex[0]),
+                     L"tamalock_drag_%016llx%016llx",
+                     static_cast<unsigned long long>(GenerateRandomNonce64()),
+                     static_cast<unsigned long long>(GenerateRandomNonce64())) <
+        0) {
+      break;
+    }
+    const std::wstring candidate = JoinPath(temp_raw, hex);
+    if (::CreateDirectoryW(candidate.c_str(), &sa) != FALSE) {
+      const DWORD attrs = ::GetFileAttributesW(candidate.c_str());
+      if (attrs != INVALID_FILE_ATTRIBUTES &&
+          (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 &&
+          (attrs & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
+        created = candidate;
+      } else {
+        ::RemoveDirectoryW(candidate.c_str());
+      }
+      break;
+    }
+    if (::GetLastError() != ERROR_ALREADY_EXISTS) {
+      break;
+    }
+  }
+
+  ::LocalFree(sd);
+  return created;
+}
+
+void WindowsFileDialogs::CleanupDragTempDir(const std::wstring& dir_path) {
+  std::wstring validated_dir;
+  if (IsValidTempCleanupDir(dir_path, L"tamalock_drag_", &validated_dir)) {
+    DeleteDirectoryRecursiveImpl(validated_dir, 0);
   }
 }
 

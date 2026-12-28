@@ -1010,4 +1010,289 @@ class AndroidBridgeUnitTest {
 
     private fun bytesToHex(bytes: ByteArray): String =
         bytes.joinToString("") { "%02x".format(it) }
+
+    // -------------------------------------------------------------------------
+    // Phase 4: TamalockDragTokenRegistry & dragprovider security tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun dragTokenRegistry_registersSanitizesAndValidatesTokens() {
+        TamalockDragTokenRegistry.resetForTesting()
+        try {
+            val boxId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+            val itemId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+            val key = ByteArray(32) { 0x42.toByte() }
+            val spec = TamalockDragTokenRegistry.DragItemSpec(
+                itemId = itemId,
+                displayName = "../../secret\\report:1?.pdf",
+                mimeType = "application/pdf\r\nX-Injected: 1",
+                sizeBytes = -5L,
+            )
+
+            // Locked box must fail closed.
+            assertTrue(TamalockDragTokenRegistry.registerSession("d-locked", boxId, listOf(spec), nowMs = 1000L).isEmpty())
+
+            AndroidSessionKeyHolder.unlock(boxId, "Drag Box", key)
+            // Invalid itemId must be dropped.
+            assertTrue(
+                TamalockDragTokenRegistry.registerSession(
+                    "d-bad-item",
+                    boxId,
+                    listOf(spec.copy(itemId = "../evil")),
+                    nowMs = 1000L,
+                ).isEmpty(),
+            )
+
+            val entries = TamalockDragTokenRegistry.registerSession("drag-1", boxId, listOf(spec), nowMs = 1000L)
+            assertEquals(1, entries.size)
+            val entry = entries.first()
+            assertTrue(Regex("^[0-9a-f]{64}$").matches(entry.token))
+            assertFalse(entry.displayName.contains('/'))
+            assertFalse(entry.displayName.contains('\\'))
+            assertFalse(entry.displayName.contains(':'))
+            assertEquals("application/octet-stream", entry.mimeType)
+            assertEquals(0L, entry.sizeBytes)
+
+            // Duplicate dragId fails closed.
+            assertTrue(TamalockDragTokenRegistry.registerSession("drag-1", boxId, listOf(spec), nowMs = 1000L).isEmpty())
+
+            // Valid before TTL, evicted at/after TTL.
+            assertNotNull(TamalockDragTokenRegistry.resolveValidToken(entry.token, nowMs = 1000L + TamalockDragTokenRegistry.TOKEN_TTL_MS - 1))
+            assertNull(TamalockDragTokenRegistry.resolveValidToken(entry.token, nowMs = 1000L + TamalockDragTokenRegistry.TOKEN_TTL_MS))
+            assertFalse(TamalockDragTokenRegistry.isTokenActive(entry.token, nowMs = 1000L))
+        } finally {
+            TamalockDragTokenRegistry.resetForTesting()
+        }
+    }
+
+    @Test
+    fun dragTokenRegistry_enforcesSessionAndTotalCapsAndRevokesCleanly() {
+        TamalockDragTokenRegistry.resetForTesting()
+        try {
+            val boxA = "11111111-1111-4111-8111-111111111111"
+            val boxB = "22222222-2222-4222-8222-222222222222"
+            val itemId = "33333333-3333-4333-8333-333333333333"
+            AndroidSessionKeyHolder.unlock(boxA, "A", ByteArray(32) { 1 })
+            AndroidSessionKeyHolder.unlock(boxB, "B", ByteArray(32) { 2 })
+            val spec = TamalockDragTokenRegistry.DragItemSpec(itemId, "photo.jpg", "image/jpeg", 123L)
+
+            // Exceeding per-session cap fails closed.
+            assertTrue(
+                TamalockDragTokenRegistry.registerSession(
+                    "oversize",
+                    boxA,
+                    List(TamalockDragTokenRegistry.MAX_TOKENS_PER_SESSION + 1) { spec },
+                    nowMs = 100L,
+                ).isEmpty(),
+            )
+
+            // Fill MAX_ACTIVE_SESSIONS.
+            for (i in 0 until TamalockDragTokenRegistry.MAX_ACTIVE_SESSIONS) {
+                val created = TamalockDragTokenRegistry.registerSession(
+                    "sess-$i",
+                    if (i % 2 == 0) boxA else boxB,
+                    listOf(spec),
+                    nowMs = 100L,
+                )
+                assertEquals(1, created.size)
+            }
+            assertTrue(TamalockDragTokenRegistry.registerSession("sess-overflow", boxA, listOf(spec), nowMs = 100L).isEmpty())
+
+            // revokeForBox clears only boxA.
+            val revokedA = TamalockDragTokenRegistry.revokeForBox(boxA)
+            assertEquals(TamalockDragTokenRegistry.MAX_ACTIVE_SESSIONS / 2, revokedA.size)
+
+            // revokeAll clears remaining sessions.
+            val revokedAll = TamalockDragTokenRegistry.revokeAll()
+            assertEquals(TamalockDragTokenRegistry.MAX_ACTIVE_SESSIONS / 2, revokedAll.size)
+
+            // Total token cap across sessions fails closed.
+            for (s in 0 until 4) {
+                val created = TamalockDragTokenRegistry.registerSession(
+                    "bulk-$s",
+                    boxA,
+                    List(TamalockDragTokenRegistry.MAX_TOKENS_PER_SESSION) { spec },
+                    nowMs = 200L,
+                )
+                assertEquals(TamalockDragTokenRegistry.MAX_TOKENS_PER_SESSION, created.size)
+            }
+            assertTrue(TamalockDragTokenRegistry.registerSession("bulk-over", boxA, listOf(spec), nowMs = 200L).isEmpty())
+
+            // revokeSession clears a single session.
+            TamalockDragTokenRegistry.revokeSession("bulk-0")
+            val refilled = TamalockDragTokenRegistry.registerSession("refill", boxA, listOf(spec), nowMs = 200L)
+            assertEquals(1, refilled.size)
+            // Locking box invalidates token resolution immediately.
+            AndroidSessionKeyHolder.lock(boxA)
+            assertNull(TamalockDragTokenRegistry.resolveValidToken(refilled.first().token, nowMs = 200L))
+        } finally {
+            TamalockDragTokenRegistry.resetForTesting()
+        }
+    }
+
+    @Test
+    fun dragTokenRegistry_enforcesOpenBudgetAndRevocation() {
+        TamalockDragTokenRegistry.resetForTesting()
+        try {
+            val boxId = "55555555-5555-4555-8555-555555555555"
+            val itemId = "66666666-6666-4666-8666-666666666666"
+            AndroidSessionKeyHolder.unlock(boxId, "Budget", ByteArray(32) { 7 })
+            val spec = TamalockDragTokenRegistry.DragItemSpec(itemId, "doc.pdf", "application/pdf", 64L)
+            val entry = TamalockDragTokenRegistry.registerSession("drag-budget", boxId, listOf(spec), nowMs = 500L).single()
+
+            for (i in 0 until TamalockDragTokenRegistry.MAX_OPENS_PER_TOKEN) {
+                assertNotNull(TamalockDragTokenRegistry.consumeOpenBudget(entry.token, nowMs = 500L))
+            }
+            assertNull(TamalockDragTokenRegistry.consumeOpenBudget(entry.token, nowMs = 500L))
+
+            TamalockDragTokenRegistry.revokeSession("drag-budget")
+            assertNull(TamalockDragTokenRegistry.consumeOpenBudget(entry.token, nowMs = 500L))
+
+            val lockedEntry = TamalockDragTokenRegistry.registerSession("drag-lock", boxId, listOf(spec), nowMs = 600L).single()
+            AndroidSessionKeyHolder.lock(boxId)
+            assertNull(TamalockDragTokenRegistry.consumeOpenBudget(lockedEntry.token, nowMs = 600L))
+        } finally {
+            TamalockDragTokenRegistry.resetForTesting()
+        }
+    }
+
+    @Test
+    fun dragTokenRegistry_activeDragPipeCancelsCooperativelyOnRevokeAndLock() {
+        TamalockDragTokenRegistry.resetForTesting()
+        try {
+            val boxA = "55555555-5555-4555-8555-555555555551"
+            val boxB = "55555555-5555-4555-8555-555555555552"
+            val itemId = "66666666-6666-4666-8666-666666666661"
+            AndroidSessionKeyHolder.unlock(boxA, "BoxA", ByteArray(32) { 1 })
+            AndroidSessionKeyHolder.unlock(boxB, "BoxB", ByteArray(32) { 2 })
+            val spec = TamalockDragTokenRegistry.DragItemSpec(itemId, "doc.pdf", "application/pdf", 64L)
+
+            val entrySess = TamalockDragTokenRegistry.registerSession("sess-cancel", boxA, listOf(spec), nowMs = 100L).single()
+            val pipeSess = TamalockDragTokenRegistry.ActiveDragPipe(entrySess.token, entrySess.dragId, boxA)
+            assertTrue(TamalockDragTokenRegistry.registerActivePipe(pipeSess))
+            assertFalse(pipeSess.canceled.get())
+            TamalockDragTokenRegistry.revokeSession("sess-cancel")
+            assertTrue(pipeSess.canceled.get())
+            assertFalse(TamalockDragTokenRegistry.registerActivePipe(pipeSess))
+
+            val entryBox = TamalockDragTokenRegistry.registerSession("box-cancel", boxA, listOf(spec), nowMs = 100L).single()
+            val pipeBox = TamalockDragTokenRegistry.ActiveDragPipe(entryBox.token, entryBox.dragId, boxA)
+            val entryOther = TamalockDragTokenRegistry.registerSession("other-keep", boxB, listOf(spec), nowMs = 100L).single()
+            val pipeOther = TamalockDragTokenRegistry.ActiveDragPipe(entryOther.token, entryOther.dragId, boxB)
+            assertTrue(TamalockDragTokenRegistry.registerActivePipe(pipeBox))
+            assertTrue(TamalockDragTokenRegistry.registerActivePipe(pipeOther))
+            TamalockDragTokenRegistry.revokeForBox(boxA)
+            assertTrue(pipeBox.canceled.get())
+            assertFalse(pipeOther.canceled.get())
+
+            TamalockDragTokenRegistry.revokeAll()
+            assertTrue(pipeOther.canceled.get())
+
+            val lockedEntry = TamalockDragTokenRegistry.registerSession("locked-pipe", boxB, listOf(spec), nowMs = 100L).single()
+            val lockedPipe = TamalockDragTokenRegistry.ActiveDragPipe(lockedEntry.token, lockedEntry.dragId, boxB)
+            AndroidSessionKeyHolder.lock(boxB)
+            assertFalse(TamalockDragTokenRegistry.registerActivePipe(lockedPipe))
+        } finally {
+            TamalockDragTokenRegistry.resetForTesting()
+        }
+    }
+
+    @Test
+    fun mediaMetadataHelper_rejectsOwnDragProviderUri() {
+        val pkg = "com.aokazenozomi.tamalock"
+        val token = "a".repeat(64)
+        assertFalse(
+            MediaMetadataHelper.isSafeExternalContentUri(
+                packageName = pkg,
+                scheme = "content",
+                authority = "$pkg.dragprovider",
+            ),
+        )
+        assertTrue(
+            MediaMetadataHelper.isSafeExternalContentUri(
+                packageName = pkg,
+                scheme = "content",
+                authority = "com.android.providers.downloads.documents",
+            ),
+        )
+        assertFalse(
+            MediaMetadataHelper.isSafeExternalContentUri(
+                packageName = pkg,
+                scheme = "file",
+                authority = "com.android.externalstorage.documents",
+            ),
+        )
+    }
+
+    @Test
+    fun decryptTml2Stream_abortsOnTokenRevocation() {
+        val itemUuid = "44444444-4444-4444-8444-444444444444"
+        val masterKey = ByteArray(32) { (it + 9).toByte() }
+        val plain = ByteArray(1024) { (it and 0xFF).toByte() }
+        val encrypted = encryptTml2ForTest(itemUuid, masterKey, plain, chunkSize = 64)
+        val out = ByteArrayOutputStream()
+        var checks = 0
+        try {
+            TamalockDocumentsProvider.decryptTml2Stream(
+                input = ByteArrayInputStream(encrypted),
+                fileLen = encrypted.size.toLong(),
+                expectedItemUuid = itemUuid,
+                masterKey = masterKey,
+                output = out,
+                isCanceled = {
+                    checks++
+                    checks > 3
+                },
+            )
+            fail("Expected OperationCanceledException on revoked drag token.")
+        } catch (_: OperationCanceledException) {
+            assertTrue(out.size() < plain.size)
+        }
+    }
+
+    private fun encryptTml2ForTest(
+        itemUuid: String,
+        masterKey: ByteArray,
+        plaintext: ByteArray,
+        chunkSize: Int,
+    ): ByteArray {
+        val uuidBytes = hexToBytes(itemUuid.replace("-", ""))
+        val fileKey = TamalockDocumentsProvider.hkdfSha512(
+            ikm = masterKey,
+            info = "tamalock.v2.item:$itemUuid".toByteArray(Charsets.UTF_8),
+            outputLength = 32,
+        )
+        val noncePrefix = TamalockDocumentsProvider.hkdfSha512(
+            ikm = masterKey,
+            info = "tamalock.v2.item-nonce:$itemUuid".toByteArray(Charsets.UTF_8),
+            outputLength = 4,
+        )
+        val header = ByteArray(48)
+        header[0] = 0x54; header[1] = 0x4D; header[2] = 0x4C; header[3] = 0x32; header[4] = 2
+        val bb = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN)
+        bb.putInt(8, chunkSize)
+        bb.putLong(12, plaintext.size.toLong())
+        System.arraycopy(uuidBytes, 0, header, 20, 16)
+
+        val chunkCount = if (plaintext.isEmpty()) 1L else ((plaintext.size - 1L) / chunkSize) + 1L
+        val out = ByteArrayOutputStream()
+        out.write(header)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        val keySpec = SecretKeySpec(fileKey, "AES")
+        for (idx in 0L until chunkCount) {
+            val start = (idx * chunkSize).toInt()
+            val len = minOf(chunkSize, plaintext.size - start)
+            val nonce = ByteArray(12)
+            System.arraycopy(noncePrefix, 0, nonce, 0, 4)
+            ByteBuffer.wrap(nonce).order(ByteOrder.BIG_ENDIAN).putLong(4, idx)
+            val aad = ByteArray(25)
+            System.arraycopy(uuidBytes, 0, aad, 0, 16)
+            ByteBuffer.wrap(aad).order(ByteOrder.BIG_ENDIAN).putLong(16, idx)
+            aad[24] = if (idx == chunkCount - 1L) 1 else 0
+            cipher.init(Cipher.ENCRYPT_MODE, keySpec, GCMParameterSpec(128, nonce))
+            cipher.updateAAD(aad)
+            out.write(cipher.doFinal(plaintext, start, len))
+        }
+        return out.toByteArray()
+    }
 }

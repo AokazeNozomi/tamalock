@@ -388,7 +388,13 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     final exporter = widget.externalDragExporter;
     final dropService = widget.desktopDropService;
     if (exporter == null || dropService == null) return;
-    if (!kIsWeb && defaultTargetPlatform != TargetPlatform.macOS) return;
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.macOS &&
+            defaultTargetPlatform != TargetPlatform.windows &&
+            defaultTargetPlatform != TargetPlatform.linux &&
+            defaultTargetPlatform != TargetPlatform.android)) {
+      return;
+    }
 
     final dragId = exporter.registerSession(
       boxId: payload.boxId,
@@ -399,6 +405,9 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     for (final id in payload.itemIds) {
       final item = allVisible.where((i) => i.id == id).firstOrNull;
       if (item == null) continue;
+      if (defaultTargetPlatform == TargetPlatform.android && item.isFolder) {
+        continue;
+      }
       itemsMeta.add({
         'id': item.id,
         'name': item.name,
@@ -765,6 +774,14 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                                 includesFolders: includesFolders,
                               );
 
+                              final isDesktopPlatform =
+                                  !kIsWeb &&
+                                  (defaultTargetPlatform ==
+                                          TargetPlatform.macOS ||
+                                      defaultTargetPlatform ==
+                                          TargetPlatform.windows ||
+                                      defaultTargetPlatform ==
+                                          TargetPlatform.linux);
                               final tile = BrowserMasonryTile(
                                 boxId: widget.boxId,
                                 item: item,
@@ -794,7 +811,9 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                                     widget.onOpenItem(item, mediaItems);
                                   }
                                 },
-                                onLongPress: () => _vm.toggleSelection(item.id),
+                                onLongPress: isDesktopPlatform
+                                    ? () => _vm.toggleSelection(item.id)
+                                    : null,
                                 onSecondaryTapDown: (d) => _showItemContextMenu(
                                   item,
                                   mediaItems,
@@ -827,6 +846,9 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                                       targetId: targetId,
                                     ),
                                 onExternalDragStarted: _handleExternalDragStart,
+                                onStationaryLongPress: !isDesktopPlatform
+                                    ? () => _vm.toggleSelection(item.id)
+                                    : null,
                                 child: tile,
                               );
                             },

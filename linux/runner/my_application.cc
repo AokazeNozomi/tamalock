@@ -32,6 +32,9 @@ static void teardown_bridges(MyApplication* self) {
   delete self->privacy_guard;
   self->privacy_guard = nullptr;
 
+  if (self->platform_bridge != nullptr) {
+    self->platform_bridge->SetOnSessionLock(nullptr);
+  }
   delete self->drop_target;
   self->drop_target = nullptr;
 
@@ -109,10 +112,22 @@ static void my_application_activate(GApplication* application) {
 
   self->drop_target =
       new tamalock::LinuxDropTarget(messenger, GTK_WIDGET(view));
+  self->platform_bridge->SetOnSessionLock([self](const std::string& box_id) {
+    if (self->drop_target == nullptr) return;
+    if (box_id.empty()) {
+      self->drop_target->CancelAllActiveExternalDrags();
+    } else {
+      self->drop_target->CancelExternalDragsForBox(box_id);
+    }
+  });
 
   self->privacy_guard = new tamalock::LinuxPrivacyGuard([self]() {
-    // Synchronously clear MPRIS2 metadata BEFORE notifying Dart so desktop
-    // lock screens cannot display sensitive track titles during lock handoff.
+    // Synchronously clear MPRIS2 metadata and revoke outgoing drags BEFORE
+    // notifying Dart so lock screens cannot display sensitive titles and temp
+    // drag staging cannot linger.
+    if (self->drop_target != nullptr) {
+      self->drop_target->CancelAllActiveExternalDrags();
+    }
     if (self->mpris_bridge != nullptr) {
       self->mpris_bridge->ClearNowPlaying();
     }

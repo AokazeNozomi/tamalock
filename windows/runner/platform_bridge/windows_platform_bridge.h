@@ -15,6 +15,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -48,6 +49,10 @@ class WindowsPlatformBridge {
   // Tears down channel handlers, pending async results, and SMTC subscriptions
   // before window destroy.
   void Detach();
+
+  // Optional callback invoked synchronously when a box locks (non-empty
+  // |box_id|) or all boxes / OS session lock (empty |box_id|).
+  void SetOnSessionLock(std::function<void(const std::string& box_id)> cb);
 
  private:
   struct AsyncWorkSharedState;
@@ -98,6 +103,7 @@ class WindowsPlatformBridge {
 
   std::shared_ptr<WindowsHelloStore> hello_store_;
   std::unique_ptr<WindowsSmtcBridge> smtc_bridge_;
+  std::function<void(const std::string& box_id)> on_session_lock_;
 };
 
 }  // namespace tamalock

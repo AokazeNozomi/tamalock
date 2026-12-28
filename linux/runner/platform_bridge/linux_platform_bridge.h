@@ -5,6 +5,7 @@
 #include <gtk/gtk.h>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -43,6 +44,10 @@ class LinuxPlatformBridge {
   // `com.aokazenozomi.tamalock/share_target`.
   void EnqueueSharedFilePaths(std::vector<std::string> paths);
 
+  // Optional callback invoked synchronously when a box locks (non-empty
+  // |box_id|) or all boxes lock (empty |box_id|).
+  void SetOnSessionLock(std::function<void(const std::string& box_id)> cb);
+
  private:
   static void OnPlatformMethodCall(FlMethodChannel* channel,
                                    FlMethodCall* method_call,
@@ -61,7 +66,8 @@ class LinuxPlatformBridge {
   void HandleGetBoxLabels(FlMethodCall* method_call);
   void HandleSetBoxLabel(FlMethodCall* method_call, FlValue* args);
   void HandleDeleteBoxLabel(FlMethodCall* method_call, FlValue* args);
-  void HandleSyncSessionLock(FlMethodCall* method_call);
+  void HandleSyncSessionLock(FlMethodCall* method_call,
+                             const std::string& box_id);
   void HandleUpdateNowPlaying(FlMethodCall* method_call, FlValue* args);
   void DeliverStagedSharedFiles(std::vector<StagedFileInfo> staged);
 
@@ -75,6 +81,7 @@ class LinuxPlatformBridge {
 
   bool share_target_ready_ = false;
   std::vector<StagedFileInfo> pending_shared_files_;
+  std::function<void(const std::string& box_id)> on_session_lock_;
 };
 
 }  // namespace tamalock

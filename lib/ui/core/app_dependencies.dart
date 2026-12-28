@@ -101,7 +101,8 @@ class AppDependencies {
         (defaultTargetPlatform == TargetPlatform.macOS ||
             defaultTargetPlatform == TargetPlatform.iOS ||
             defaultTargetPlatform == TargetPlatform.windows ||
-            defaultTargetPlatform == TargetPlatform.linux);
+            defaultTargetPlatform == TargetPlatform.linux ||
+            defaultTargetPlatform == TargetPlatform.android);
     final bindShareTarget =
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.android ||

@@ -25,7 +25,7 @@ class BrowserMasonryTile extends StatefulWidget {
     required this.selectionMode,
     required this.loadThumbnail,
     required this.onTap,
-    required this.onLongPress,
+    this.onLongPress,
     this.folderItemCount = 0,
     this.folderPreviewItemIds = const [],
     this.cornerRadius = 10.0,
@@ -41,7 +41,7 @@ class BrowserMasonryTile extends StatefulWidget {
   final bool selectionMode;
   final Future<Uint8List?> Function(String itemId) loadThumbnail;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
+  final VoidCallback? onLongPress;
   final int folderItemCount;
   final List<String> folderPreviewItemIds;
   final double cornerRadius;

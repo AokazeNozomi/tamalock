@@ -234,6 +234,12 @@ LinuxPlatformBridge::~LinuxPlatformBridge() {
                                               nullptr, nullptr);
     g_clear_object(&share_target_channel_);
   }
+  on_session_lock_ = nullptr;
+}
+
+void LinuxPlatformBridge::SetOnSessionLock(
+    std::function<void(const std::string& box_id)> cb) {
+  on_session_lock_ = std::move(cb);
 }
 
 void LinuxPlatformBridge::EmitOsSessionLocked() {
@@ -490,10 +496,13 @@ void LinuxPlatformBridge::HandlePlatformMethodCall(FlMethodCall* method_call) {
     return;
   }
 
-  // Session lock hooks: synchronously clear Now Playing and offload temp purge.
+  // Session lock hooks: synchronously clear Now Playing and revoke drags.
   if (std::strcmp(method, "syncSessionLock") == 0 ||
       std::strcmp(method, "syncSessionLockAll") == 0) {
-    HandleSyncSessionLock(method_call);
+    const std::string box_id = (std::strcmp(method, "syncSessionLock") == 0)
+                                   ? LookupStringArg(args, "boxId")
+                                   : "";
+    HandleSyncSessionLock(method_call, box_id);
     return;
   }
 
@@ -675,16 +684,21 @@ void LinuxPlatformBridge::HandleDeleteBoxLabel(FlMethodCall* method_call,
   }).detach();
 }
 
-void LinuxPlatformBridge::HandleSyncSessionLock(FlMethodCall* method_call) {
+void LinuxPlatformBridge::HandleSyncSessionLock(FlMethodCall* method_call,
+                                                const std::string& box_id) {
+  if (on_session_lock_) {
+    on_session_lock_(box_id);
+  }
   if (mpris_bridge_ != nullptr) {
     mpris_bridge_->ClearNowPlaying();
   }
 
+  const bool include_drag_dirs = box_id.empty();
   FlMethodCall* call_ref = FL_METHOD_CALL(g_object_ref(method_call));
   std::shared_ptr<std::atomic<bool>> alive = alive_;
 
-  std::thread([call_ref, alive = std::move(alive)]() {
-    LinuxFilePortals::PurgeTempStaging();
+  std::thread([call_ref, alive = std::move(alive), include_drag_dirs]() {
+    LinuxFilePortals::PurgeTempStaging(include_drag_dirs);
     auto* d = new VoidDispatch{call_ref, alive};
     g_idle_add(DeliverVoidOnMainLoop, d);
   }).detach();

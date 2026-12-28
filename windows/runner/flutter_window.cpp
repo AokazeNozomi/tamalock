@@ -46,6 +46,16 @@ bool FlutterWindow::OnCreate() {
   if (!drop_target_->Attach(child_hwnd)) {
     drop_target_->Attach(GetHandle());
   }
+  platform_bridge_->SetOnSessionLock([this](const std::string& box_id) {
+    if (!drop_target_) {
+      return;
+    }
+    if (box_id.empty()) {
+      drop_target_->CancelAllActiveExternalDrags();
+    } else {
+      drop_target_->CancelExternalDragsForBox(box_id);
+    }
+  });
 
   ipc_share_ = std::make_unique<tamalock::WindowsIpcShare>(
       messenger, GetHandle(), std::move(initial_shared_files_));
@@ -68,13 +78,14 @@ void FlutterWindow::OnDestroy() {
     ipc_share_->Stop();
     ipc_share_.reset();
   }
+  if (platform_bridge_) {
+    platform_bridge_->SetOnSessionLock(nullptr);
+    platform_bridge_->Detach();
+    platform_bridge_.reset();
+  }
   if (drop_target_) {
     drop_target_->Detach();
     drop_target_.reset();
-  }
-  if (platform_bridge_) {
-    platform_bridge_->Detach();
-    platform_bridge_.reset();
   }
   if (privacy_guard_) {
     privacy_guard_->Detach();

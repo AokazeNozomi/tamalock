@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -111,7 +112,25 @@ class WindowsFileDialogs {
 
   // Removes any stale %TEMP%\tamalock_share_* directories left behind by a
   // previous crash or session lock.
-  static void SweepStaleShareTempDirs();
+  static void SweepStaleShareTempDirs(bool include_drag_dirs = true);
+
+  // Sanitizes an untrusted export filename for Windows (illegal chars, leading/
+  // trailing dots/spaces, DOS reserved names, and UTF-16 length <= 180).
+  static std::wstring SanitizeExportFileName(const std::wstring& raw_name);
+
+  // Deduplicates a sanitized export filename case-insensitively while keeping
+  // total length <= 180 UTF-16 code units.
+  static std::wstring DeduplicateExportFileName(
+      const std::wstring& sanitized,
+      std::set<std::wstring>* used_lower);
+
+  // Creates an owner-only DACL staging directory at %TEMP%\tamalock_drag_<hex>
+  // for OLE external drag-out, failing closed on DACL or reparse-point errors.
+  static std::wstring CreatePrivateDragStagingDir();
+
+  // Validates |dir_path| as a non-reparse %TEMP%\tamalock_drag_* leaf directory
+  // and recursively deletes it without following reparse points.
+  static void CleanupDragTempDir(const std::wstring& dir_path);
 };
 
 }  // namespace tamalock

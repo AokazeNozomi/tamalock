@@ -1166,11 +1166,10 @@ void LinuxFilePortals::ShareStagedFiles(GtkWindow* parent,
   gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
 }
 
-void LinuxFilePortals::PurgeTempStaging() {
+void LinuxFilePortals::PurgeTempStaging(bool include_drag_dirs) {
   static constexpr const char* kPrefixes[] = {
       "tamalock_stage_", "tamalock_share_", "tamalock_export_",
       "tamalock_bundle_", "tamalock_comic_", "tamalock_transfer_",
-      "tamalock_drag_",
   };
 
   const char* tmp_dir = g_get_tmp_dir();
@@ -1196,6 +1195,9 @@ void LinuxFilePortals::PurgeTempStaging() {
         break;
       }
     }
+    if (!match && include_drag_dirs && HasPrefix(name, "tamalock_drag_")) {
+      match = true;
+    }
     if (!match) continue;
 
     // Security invariant (M-L5): only delete entries owned by our effective UID.
@@ -1213,6 +1215,146 @@ void LinuxFilePortals::PurgeTempStaging() {
     RecursiveDeleteNoFollow(full);
   }
   closedir(dir);  // Closes dir_fd.
+}
+
+namespace {
+
+constexpr size_t kMaxExportUtf8Bytes = 180;
+
+std::string TruncateUtf8Safe(const std::string& s, size_t max_bytes) {
+  if (s.size() <= max_bytes) return s;
+  size_t len = max_bytes;
+  while (len > 0 && (static_cast<unsigned char>(s[len]) & 0xC0U) == 0x80U) {
+    --len;
+  }
+  return s.substr(0, len);
+}
+
+void TrimTrailingDotsAndSpacesUtf8(std::string* s) {
+  while (!s->empty() && (s->back() == '.' || s->back() == ' ')) {
+    s->pop_back();
+  }
+}
+
+std::string ValidateDragCleanupDir(const std::string& raw_path) {
+  if (raw_path.empty()) return "";
+  struct stat st {};
+  if (lstat(raw_path.c_str(), &st) != 0 || S_ISLNK(st.st_mode) ||
+      !S_ISDIR(st.st_mode) || st.st_uid != geteuid()) {
+    return "";
+  }
+  const std::string base = BasenameOf(raw_path);
+  if (!HasPrefix(base, "tamalock_drag_")) return "";
+  const std::string canonical = CanonicalPath(raw_path);
+  if (canonical.empty()) return "";
+  const std::string parent = ParentDirOf(canonical);
+  const char* tmp_dir = g_get_tmp_dir();
+  if (!tmp_dir || tmp_dir[0] == '\0') return "";
+  const std::string canon_tmp = CanonicalPath(tmp_dir);
+  if (canon_tmp.empty() || parent != canon_tmp) return "";
+  return canonical;
+}
+
+}  // namespace
+
+std::string LinuxFilePortals::CreatePrivateDragStagingDir() {
+  const char* tmp_dir = g_get_tmp_dir();
+  if (!tmp_dir || tmp_dir[0] == '\0') return "";
+  std::string root(tmp_dir);
+  if (!root.empty() && root.back() != '/') root.push_back('/');
+
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    const std::string token = RandomHexToken(16);
+    if (token.empty()) return "";
+    const std::string candidate = root + "tamalock_drag_" + token;
+    if (mkdir(candidate.c_str(), 0700) == 0) {
+      struct stat st {};
+      if (lstat(candidate.c_str(), &st) == 0 && !S_ISLNK(st.st_mode) &&
+          S_ISDIR(st.st_mode) && st.st_uid == geteuid()) {
+        chmod(candidate.c_str(), 0700);
+        return candidate;
+      }
+      rmdir(candidate.c_str());
+      return "";
+    }
+    if (errno != EEXIST) return "";
+  }
+  return "";
+}
+
+void LinuxFilePortals::CleanupDragTempDir(const std::string& dir_path) {
+  const std::string validated = ValidateDragCleanupDir(dir_path);
+  if (!validated.empty()) {
+    RecursiveDeleteNoFollow(validated);
+  }
+}
+
+std::string LinuxFilePortals::SanitizeExportName(const std::string& raw,
+                                                 const std::string& fallback) {
+  std::string clean = SanitizeExportFilename(raw, fallback);
+  TrimTrailingDotsAndSpacesUtf8(&clean);
+  if (clean.empty() || clean == "." || clean == "..") {
+    return fallback;
+  }
+  if (clean.size() > kMaxExportUtf8Bytes) {
+    const size_t dot = clean.find_last_of('.');
+    const bool has_ext =
+        (dot != std::string::npos && dot > 0 && dot + 1 < clean.size());
+    const std::string raw_ext = has_ext ? clean.substr(dot) : "";
+    const bool keep_ext =
+        !raw_ext.empty() && raw_ext.size() <= (kMaxExportUtf8Bytes / 2);
+    const std::string ext = keep_ext ? raw_ext : "";
+    const size_t stem_budget = kMaxExportUtf8Bytes - ext.size();
+    std::string stem =
+        TruncateUtf8Safe(keep_ext ? clean.substr(0, dot) : clean, stem_budget);
+    TrimTrailingDotsAndSpacesUtf8(&stem);
+    clean = stem.empty() ? fallback : (stem + ext);
+    while (!clean.empty() && (clean.front() == '.' || clean.front() == ' ')) {
+      clean.erase(clean.begin());
+    }
+    TrimTrailingDotsAndSpacesUtf8(&clean);
+    if (clean.empty() || clean == "." || clean == "..") {
+      return fallback;
+    }
+  }
+  return clean;
+}
+
+std::string LinuxFilePortals::DeduplicateExportName(
+    const std::string& base,
+    std::set<std::string>* used_lower) {
+  const std::string clean = SanitizeExportName(base, "item");
+  if (used_lower == nullptr) return clean;
+  if (used_lower->insert(ToLowerAscii(clean)).second) {
+    return clean;
+  }
+  const size_t dot = clean.find_last_of('.');
+  const bool has_ext =
+      (dot != std::string::npos && dot > 0 && dot + 1 < clean.size());
+  const std::string raw_ext = has_ext ? clean.substr(dot) : "";
+  const bool keep_ext =
+      !raw_ext.empty() && raw_ext.size() <= (kMaxExportUtf8Bytes / 2);
+  const std::string ext = keep_ext ? raw_ext : "";
+  const std::string stem = keep_ext ? clean.substr(0, dot) : clean;
+
+  for (uint32_t suffix = 2; suffix < 100000U; ++suffix) {
+    const std::string tag = " (" + std::to_string(suffix) + ")";
+    const size_t overhead = tag.size() + ext.size();
+    std::string candidate;
+    if (overhead < kMaxExportUtf8Bytes) {
+      std::string trimmed =
+          TruncateUtf8Safe(stem, kMaxExportUtf8Bytes - overhead);
+      TrimTrailingDotsAndSpacesUtf8(&trimmed);
+      if (trimmed.empty()) trimmed = "item";
+      candidate = trimmed + tag + ext;
+    } else {
+      candidate = "item_" + std::to_string(suffix);
+    }
+    if (used_lower->insert(ToLowerAscii(candidate)).second) {
+      return candidate;
+    }
+  }
+  return clean;
 }
 
 }  // namespace tamalock
