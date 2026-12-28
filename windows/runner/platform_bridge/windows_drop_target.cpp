@@ -924,7 +924,7 @@ void WindowsDropTarget::FulfillNextDragItem(
       flutter::EncodableValue(drag->drag_id);
   args[flutter::EncodableValue("itemId")] = flutter::EncodableValue(spec.id);
   args[flutter::EncodableValue("destinationPath")] =
-      flutter::EncodableValue(Utf8FromUtf16(spec.dest_path));
+      flutter::EncodableValue(Utf8FromUtf16(spec.dest_path.c_str()));
 
   const auto alive = alive_;
   auto handler = std::make_unique<
@@ -1174,7 +1174,7 @@ void WindowsDropTarget::EmitCommitExternalDrag(
   args[flutter::EncodableValue("dragId")] = flutter::EncodableValue(drag_id);
   args[flutter::EncodableValue("itemId")] = flutter::EncodableValue(item_id);
   args[flutter::EncodableValue("destinationPath")] =
-      flutter::EncodableValue(Utf8FromUtf16(destination_path));
+      flutter::EncodableValue(Utf8FromUtf16(destination_path.c_str()));
   channel_->InvokeMethod("commitExternalDragItem",
                          std::make_unique<flutter::EncodableValue>(args));
 }
