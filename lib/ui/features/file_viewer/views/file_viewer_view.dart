@@ -6,14 +6,17 @@ import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
-import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/vault_repository.dart';
 import '../../../../domain/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_lockout_guard.dart';
+import '../offline_document_sanitizer.dart';
 import '../view_models/file_viewer_view_model.dart';
+
+export '../offline_document_sanitizer.dart'
+    show sanitizeOfflineHtml, sanitizeOfflineSvg;
 
 /// Strictly offline HTML `WidgetFactory` blocking all remote (`http`/`https`),
 /// `file:`, and `asset:` image/CSS/media fetches synchronously with zero
@@ -64,83 +67,6 @@ class OfflineVaultHtmlWidgetFactory extends WidgetFactory {
     onBlockedExternalMedia?.call(src.url);
     return const _BlockedMediaBadge(label: 'External media blocked');
   }
-}
-
-/// Strips active tags (`<script>`, `<iframe>`, `<object>`, `<embed>`, `<link>`,
-/// `<meta>`, `<video>`, `<audio>`) and remote CSS `@import` / `url(...)` rules
-/// so decrypted vault documents render strictly offline.
-String sanitizeOfflineHtml(String rawHtml) {
-  var html = rawHtml;
-  const blockedTags = [
-    'script',
-    'iframe',
-    'object',
-    'embed',
-    'video',
-    'audio',
-    'noscript',
-  ];
-  for (final tag in blockedTags) {
-    html = html.replaceAll(
-      RegExp(
-        '<$tag\\b[^>]*>[\\s\\S]*?<\\/$tag\\s*>',
-        caseSensitive: false,
-      ),
-      '',
-    );
-    html = html.replaceAll(
-      RegExp('<$tag\\b[^>]*\\/?>', caseSensitive: false),
-      '',
-    );
-  }
-  html = html.replaceAll(
-    RegExp('<(?:link|meta|base)\\b[^>]*\\/?>', caseSensitive: false),
-    '',
-  );
-  html = html.replaceAll(
-    RegExp('@import\\b[^;]*;?', caseSensitive: false),
-    '',
-  );
-  html = html.replaceAll(
-    RegExp(
-      'url\\(\\s*["\']?\\s*(?:https?:|//|file:|ftp:)[^)]*\\)',
-      caseSensitive: false,
-    ),
-    'none',
-  );
-  return html;
-}
-
-/// Strips `<script>`, foreignObject, and external `href` / `xlink:href` /
-/// CSS `url(...)` references from SVG markup before rendering in memory.
-String sanitizeOfflineSvg(String rawSvg) {
-  var svg = rawSvg;
-  svg = svg.replaceAll(
-    RegExp('<script\\b[^>]*>[\\s\\S]*?<\\/script\\s*>', caseSensitive: false),
-    '',
-  );
-  svg = svg.replaceAll(
-    RegExp(
-      '<foreignObject\\b[^>]*>[\\s\\S]*?<\\/foreignObject\\s*>',
-      caseSensitive: false,
-    ),
-    '',
-  );
-  svg = svg.replaceAll(
-    RegExp(
-      '(?:xlink:)?href\\s*=\\s*["\']\\s*(?:https?:|//|file:|ftp:)[^"\']*["\']',
-      caseSensitive: false,
-    ),
-    '',
-  );
-  svg = svg.replaceAll(
-    RegExp(
-      'url\\(\\s*["\']?\\s*(?:https?:|//|file:|ftp:)[^)]*\\)',
-      caseSensitive: false,
-    ),
-    'none',
-  );
-  return svg;
 }
 
 class _BlockedMediaBadge extends StatelessWidget {
@@ -712,12 +638,7 @@ class _FileViewerBody extends StatelessWidget {
 
     switch (mode) {
       case FileViewerMode.markdown:
-        final html = sanitizeOfflineHtml(
-          md.markdownToHtml(
-            state.textContent ?? '',
-            extensionSet: md.ExtensionSet.gitHubWeb,
-          ),
-        );
+        final html = state.renderedHtml ?? '';
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(20, topPadding, 20, bottomPadding),
           child: Center(
@@ -741,7 +662,7 @@ class _FileViewerBody extends StatelessWidget {
         );
 
       case FileViewerMode.html:
-        final html = sanitizeOfflineHtml(state.textContent ?? '');
+        final html = state.renderedHtml ?? '';
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(20, topPadding, 20, bottomPadding),
           child: Center(
@@ -765,13 +686,7 @@ class _FileViewerBody extends StatelessWidget {
         );
 
       case FileViewerMode.svg:
-        final rawText =
-            state.textContent ??
-            (state.rawBytes != null
-                ? utf8.decode(state.rawBytes!, allowMalformed: true)
-                : '');
-        final sanitized = sanitizeOfflineSvg(rawText);
-        final svgBytes = Uint8List.fromList(utf8.encode(sanitized));
+        final svgBytes = state.sanitizedSvgBytes ?? Uint8List(0);
         return Padding(
           padding: EdgeInsets.fromLTRB(16, topPadding, 16, bottomPadding),
           child: _SvgCanvas(

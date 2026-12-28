@@ -300,33 +300,38 @@ abstract final class ChunkedCipherV2 {
   }) async {
     assertActive?.call();
     final canonical = itemUuid.toLowerCase();
-    final plaintextSize = await sourceFile.length();
-    final header = ChunkedHeaderV2(
-      itemUuid: canonical,
-      plaintextSize: plaintextSize,
-      chunkSize: chunkSize,
-    );
-    final ctx = await ItemCipherContext.derive(
-      masterKey: masterKey,
-      itemUuid: canonical,
-    );
-
-    final tempFile = File('${destFile.path}.tmp.${VaultUuid.generateV4()}');
-
-    final chunksPerBatch = math.max(
-      1,
-      _fileEncryptBatchTargetBytes ~/ chunkSize,
-    );
-    final batchBufSize = chunksPerBatch * chunkSize;
-    RandomAccessFile? reader;
-    RandomAccessFile? writer;
-    final buffer = Uint8List(batchBufSize);
+    final RegularFileReader reader;
     try {
+      reader = await AtomicFileIo.openRegularFileReadOnly(sourceFile);
+    } on BoundedFileReadException catch (e) {
+      throw VaultCryptoException(
+        'corrupted_container',
+        'Refusing to encrypt symlinked, missing, or non-regular file: ${e.message}',
+      );
+    }
+    final tempFile = File('${destFile.path}.tmp.${VaultUuid.generateV4()}');
+    ExclusivePrivateFileWriter? writer;
+    ItemCipherContext? ctx;
+    try {
+      final plaintextSize = await reader.length();
+      final header = ChunkedHeaderV2(
+        itemUuid: canonical,
+        plaintextSize: plaintextSize,
+        chunkSize: chunkSize,
+      );
+      ctx = await ItemCipherContext.derive(
+        masterKey: masterKey,
+        itemUuid: canonical,
+      );
+
+      final chunksPerBatch = math.max(
+        1,
+        _fileEncryptBatchTargetBytes ~/ chunkSize,
+      );
       assertActive?.call();
       await destFile.parent.create(recursive: true);
-      reader = await sourceFile.open(mode: FileMode.read);
       assertActive?.call();
-      writer = await tempFile.open(mode: FileMode.write);
+      writer = await AtomicFileIo.openExclusivePrivateFile(tempFile.path);
       await writer.writeFrom(header.serialize());
 
       final totalChunks = header.chunkCount;
@@ -353,39 +358,39 @@ abstract final class ChunkedCipherV2 {
             batchChunks * chunkSize,
             plaintextSize - startOffset,
           );
-          final readLen = await reader.readInto(buffer, 0, expectedLen);
-          if (readLen != expectedLen) {
-            throw const VaultCryptoException(
-              'io_error',
-              'Unexpected EOF while encrypting file.',
+          final batch = await reader.read(expectedLen);
+          try {
+            if (batch.length != expectedLen) {
+              throw const VaultCryptoException(
+                'io_error',
+                'Unexpected EOF while encrypting file.',
+              );
+            }
+            final encryptedBatch = await CryptoWorker.instance.encryptChunks(
+              fileKey: ctx.fileKey,
+              noncePrefix: ctx.noncePrefix,
+              uuidBytes: ctx.uuidBytes,
+              plaintext: batch,
+              chunkSize: chunkSize,
+              startChunkIndex: index,
+              totalChunks: totalChunks,
             );
+            assertActive?.call();
+            await writer.writeFrom(encryptedBatch);
+          } finally {
+            PqCrypto.zeroize(batch);
           }
-          final encryptedBatch = await CryptoWorker.instance.encryptChunks(
-            fileKey: ctx.fileKey,
-            noncePrefix: ctx.noncePrefix,
-            uuidBytes: ctx.uuidBytes,
-            plaintext: Uint8List.sublistView(buffer, 0, readLen),
-            chunkSize: chunkSize,
-            startChunkIndex: index,
-            totalChunks: totalChunks,
-          );
-          assertActive?.call();
-          await writer.writeFrom(encryptedBatch);
         }
       }
       await writer.flush();
       await writer.close();
       writer = null;
       await reader.close();
-      reader = null;
 
       assertActive?.call();
       await _atomicReplace(tempFile, destFile);
       return header;
     } catch (_) {
-      try {
-        await reader?.close();
-      } catch (_) {}
       try {
         await writer?.close();
       } catch (_) {}
@@ -396,8 +401,10 @@ abstract final class ChunkedCipherV2 {
       }
       rethrow;
     } finally {
-      PqCrypto.zeroize(buffer);
-      ctx.dispose();
+      try {
+        await reader.close();
+      } catch (_) {}
+      ctx?.dispose();
     }
   }
 
@@ -406,21 +413,25 @@ abstract final class ChunkedCipherV2 {
     await AtomicFileIo.replaceAtomically(tempFile, destFile);
   }
 
-  /// Reads and validates the 48-byte `TML2` header from [encryptedFile].
+  /// Reads and validates the 48-byte `TML2` header from [encryptedFile] using
+  /// a single `O_NOFOLLOW | O_NONBLOCK` regular-file handle.
   static Future<ChunkedHeaderV2> readHeaderFromFile(
     File encryptedFile, {
     String? expectedItemUuid,
   }) async {
-    if (await FileSystemEntity.isLink(encryptedFile.path)) {
-      throw const VaultCryptoException(
+    final RegularFileReader reader;
+    try {
+      reader = await AtomicFileIo.openRegularFileReadOnly(encryptedFile);
+    } on BoundedFileReadException catch (e) {
+      throw VaultCryptoException(
         'corrupted_container',
-        'Refusing to read symlinked item blob.',
+        'Refusing to read symlinked, missing, or non-regular item blob: ${e.message}',
       );
     }
-    final raf = await encryptedFile.open(mode: FileMode.read);
     try {
+      await reader.setPosition(0);
       final header = ChunkedHeaderV2.deserialize(
-        await raf.read(ChunkedHeaderV2.headerSize),
+        await reader.read(ChunkedHeaderV2.headerSize),
       );
       if (expectedItemUuid != null &&
           header.itemUuid.toLowerCase() != expectedItemUuid.toLowerCase()) {
@@ -431,11 +442,12 @@ abstract final class ChunkedCipherV2 {
       }
       return header;
     } finally {
-      await raf.close();
+      await reader.close();
     }
   }
 
-  /// O(1) random-access byte-range decryption directly from disk.
+  /// O(1) random-access byte-range decryption directly from disk using a single
+  /// `O_NOFOLLOW | O_NONBLOCK` regular-file handle.
   static Future<Uint8List> readRangeFromFile({
     required File encryptedFile,
     required Uint8List masterKey,
@@ -449,26 +461,53 @@ abstract final class ChunkedCipherV2 {
         'Offset and length must be non-negative.',
       );
     }
-    if (await FileSystemEntity.isLink(encryptedFile.path)) {
-      throw const VaultCryptoException(
+    final RegularFileReader reader;
+    try {
+      reader = await AtomicFileIo.openRegularFileReadOnly(encryptedFile);
+    } on BoundedFileReadException catch (e) {
+      throw VaultCryptoException(
         'corrupted_container',
-        'Refusing to read symlinked item blob.',
+        'Refusing to read symlinked, missing, or non-regular item blob: ${e.message}',
       );
     }
-    final raf = await encryptedFile.open(mode: FileMode.read);
     try {
-      return await readRangeFromOpenFile(
-        raf: raf,
-        fileLength: await raf.length(),
+      return await readRangeFromRegularFile(
+        reader: reader,
+        fileLength: await reader.length(),
         masterKey: masterKey,
         offset: offset,
         length: length,
         expectedItemUuid: expectedItemUuid,
       );
     } finally {
-      await raf.close();
+      await reader.close();
     }
   }
+
+  /// O(1) random-access range decryption on an already-open verified
+  /// [RegularFileReader].
+  static Future<Uint8List> readRangeFromRegularFile({
+    required RegularFileReader reader,
+    required int fileLength,
+    Uint8List? masterKey,
+    ItemCipherContext? cachedContext,
+    required int offset,
+    required int length,
+    ChunkedHeaderV2? cachedHeader,
+    String? expectedItemUuid,
+  }) => _readRangeWithReader(
+    readAt: (position, count) async {
+      await reader.setPosition(position);
+      return reader.read(count);
+    },
+    fileLength: fileLength,
+    masterKey: masterKey,
+    cachedContext: cachedContext,
+    offset: offset,
+    length: length,
+    cachedHeader: cachedHeader,
+    expectedItemUuid: expectedItemUuid,
+  );
 
   /// O(1) random-access range decryption on an already-open [RandomAccessFile].
   ///
@@ -476,6 +515,29 @@ abstract final class ChunkedCipherV2 {
   /// leaves context ownership with the caller.
   static Future<Uint8List> readRangeFromOpenFile({
     required RandomAccessFile raf,
+    required int fileLength,
+    Uint8List? masterKey,
+    ItemCipherContext? cachedContext,
+    required int offset,
+    required int length,
+    ChunkedHeaderV2? cachedHeader,
+    String? expectedItemUuid,
+  }) => _readRangeWithReader(
+    readAt: (position, count) async {
+      await raf.setPosition(position);
+      return raf.read(count);
+    },
+    fileLength: fileLength,
+    masterKey: masterKey,
+    cachedContext: cachedContext,
+    offset: offset,
+    length: length,
+    cachedHeader: cachedHeader,
+    expectedItemUuid: expectedItemUuid,
+  );
+
+  static Future<Uint8List> _readRangeWithReader({
+    required Future<Uint8List> Function(int position, int count) readAt,
     required int fileLength,
     Uint8List? masterKey,
     ItemCipherContext? cachedContext,
@@ -496,7 +558,9 @@ abstract final class ChunkedCipherV2 {
         'Either masterKey or cachedContext must be provided.',
       );
     }
-    final header = cachedHeader ?? await _readHeaderAtZero(raf);
+    final header =
+        cachedHeader ??
+        ChunkedHeaderV2.deserialize(await readAt(0, ChunkedHeaderV2.headerSize));
     if (expectedItemUuid != null &&
         header.itemUuid.toLowerCase() != expectedItemUuid.toLowerCase()) {
       throw const VaultCryptoException(
@@ -521,8 +585,10 @@ abstract final class ChunkedCipherV2 {
     try {
       if (header.plaintextSize == 0) {
         // Always verify the empty-file final GCM tag even when offset >= 0 or length == 0.
-        await raf.setPosition(ChunkedHeaderV2.headerSize);
-        final tag = await raf.read(ChunkedHeaderV2.tagSize);
+        final tag = await readAt(
+          ChunkedHeaderV2.headerSize,
+          ChunkedHeaderV2.tagSize,
+        );
         if (tag.length != ChunkedHeaderV2.tagSize) {
           throw const VaultCryptoException(
             'corrupted_container',
@@ -563,7 +629,7 @@ abstract final class ChunkedCipherV2 {
       );
       if (lastChunk - firstChunk + 1 <= chunksPerBatch) {
         return await _readAndDecryptChunkRange(
-          raf: raf,
+          readAt: readAt,
           header: header,
           ctx: ctx,
           firstChunk: firstChunk,
@@ -594,7 +660,7 @@ abstract final class ChunkedCipherV2 {
             : batchPlainEnd - batchPlainStart;
         final sliceLen = sliceEnd - sliceStart;
         final batchPlain = await _readAndDecryptChunkRange(
-          raf: raf,
+          readAt: readAt,
           header: header,
           ctx: ctx,
           firstChunk: batchFirst,
@@ -618,7 +684,7 @@ abstract final class ChunkedCipherV2 {
   }
 
   static Future<Uint8List> _readAndDecryptChunkRange({
-    required RandomAccessFile raf,
+    required Future<Uint8List> Function(int position, int count) readAt,
     required ChunkedHeaderV2 header,
     required ItemCipherContext ctx,
     required int firstChunk,
@@ -639,10 +705,10 @@ abstract final class ChunkedCipherV2 {
         lastChunkPlainLen +
         ChunkedHeaderV2.tagSize;
 
-    await raf.setPosition(
+    final blocks = await readAt(
       ChunkedHeaderV2.headerSize + firstChunk * encryptedStride,
+      totalEncryptedLen,
     );
-    final blocks = await raf.read(totalEncryptedLen);
     if (blocks.length != totalEncryptedLen) {
       throw VaultCryptoException(
         'corrupted_container',
@@ -665,29 +731,28 @@ abstract final class ChunkedCipherV2 {
     );
   }
 
-  static Future<ChunkedHeaderV2> _readHeaderAtZero(RandomAccessFile raf) async {
-    await raf.setPosition(0);
-    return ChunkedHeaderV2.deserialize(
-      await raf.read(ChunkedHeaderV2.headerSize),
-    );
-  }
-
-  /// Decrypts an entire encrypted [encryptedFile] into memory in a single handle
-  /// via [CryptoWorker].
+  /// Decrypts an entire encrypted [encryptedFile] into memory in a single
+  /// verified `O_NOFOLLOW | O_NONBLOCK` handle via [CryptoWorker].
   static Future<Uint8List> decryptFile({
     required File encryptedFile,
     required Uint8List masterKey,
     String? expectedItemUuid,
+    int? maxPlaintextBytes,
   }) async {
-    if (await FileSystemEntity.isLink(encryptedFile.path)) {
-      throw const VaultCryptoException(
+    final RegularFileReader reader;
+    try {
+      reader = await AtomicFileIo.openRegularFileReadOnly(encryptedFile);
+    } on BoundedFileReadException catch (e) {
+      throw VaultCryptoException(
         'corrupted_container',
-        'Refusing to read symlinked item blob.',
+        'Refusing to read symlinked, missing, or non-regular item blob: ${e.message}',
       );
     }
-    final raf = await encryptedFile.open(mode: FileMode.read);
     try {
-      final header = await _readHeaderAtZero(raf);
+      await reader.setPosition(0);
+      final header = ChunkedHeaderV2.deserialize(
+        await reader.read(ChunkedHeaderV2.headerSize),
+      );
       if (expectedItemUuid != null &&
           header.itemUuid.toLowerCase() != expectedItemUuid.toLowerCase()) {
         throw const VaultCryptoException(
@@ -695,15 +760,25 @@ abstract final class ChunkedCipherV2 {
           'Encrypted blob UUID does not match requested item.',
         );
       }
-      final actualLen = await raf.length();
+      final actualLen = await reader.length();
       if (actualLen != header.expectedEncryptedSize) {
         throw const VaultCryptoException(
           'corrupted_container',
           'Encrypted file length mismatch.',
         );
       }
-      return await readRangeFromOpenFile(
-        raf: raf,
+      if (maxPlaintextBytes != null &&
+          header.plaintextSize > maxPlaintextBytes) {
+        throw VaultCryptoException(
+          'size_limit_exceeded',
+          'Encrypted item plaintext (${header.plaintextSize} bytes) exceeds limit ($maxPlaintextBytes bytes).',
+        );
+      }
+      return await _readRangeWithReader(
+        readAt: (position, count) async {
+          await reader.setPosition(position);
+          return reader.read(count);
+        },
         fileLength: actualLen,
         masterKey: masterKey,
         offset: 0,
@@ -712,7 +787,7 @@ abstract final class ChunkedCipherV2 {
         expectedItemUuid: expectedItemUuid,
       );
     } finally {
-      await raf.close();
+      await reader.close();
     }
   }
 }

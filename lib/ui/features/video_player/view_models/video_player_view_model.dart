@@ -7,6 +7,7 @@ import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../core/media/trickplay_pack.dart';
 import '../../../../data/repositories/vault_repository.dart';
 import '../../../../domain/models/vault_models.dart';
@@ -250,21 +251,38 @@ class VideoPlayerViewModel extends ChangeNotifier {
       _positionSecondsNotifier;
   bool get isBoxLockedOut => _boxLockedOut;
 
+  void _zeroizeMediaBuffers() {
+    final thumb = _state.thumbnailBytes;
+    if (thumb != null) PqCrypto.zeroize(thumb);
+    _state.trickplayPack?.zeroize();
+  }
+
   Future<void> _init() async {
     try {
       final thumb = item.hasThumbnail
           ? await vaultRepository.loadThumbnail(boxId, item.id)
           : null;
-      if (_disposed || _boxLockedOut) return;
+      if (_disposed || _boxLockedOut) {
+        if (thumb != null) PqCrypto.zeroize(thumb);
+        return;
+      }
 
       TrickplayPack? trickplay;
+      Uint8List? rawPack;
       try {
-        final rawPack = await vaultRepository.loadTrickplay(boxId, item.id);
+        rawPack = await vaultRepository.loadTrickplay(boxId, item.id);
         if (rawPack != null && rawPack.isNotEmpty) {
           trickplay = TrickplayPack.decode(rawPack);
+          rawPack = null;
         }
-      } catch (_) {}
-      if (_disposed || _boxLockedOut) return;
+      } catch (_) {
+        if (rawPack != null) PqCrypto.zeroize(rawPack);
+      }
+      if (_disposed || _boxLockedOut) {
+        if (thumb != null) PqCrypto.zeroize(thumb);
+        trickplay?.zeroize();
+        return;
+      }
 
       final savedProgress =
           vaultRepository.mediaProgressForItem(boxId, item.id) ??
@@ -346,9 +364,13 @@ class VideoPlayerViewModel extends ChangeNotifier {
                 durationSeconds: _state.durationSeconds,
                 isCancelled: () => _disposed || _boxLockedOut,
               ).then((generated) {
-                if (generated != null && !_disposed && !_boxLockedOut) {
+                if (generated == null) return;
+                if (!_disposed && !_boxLockedOut) {
+                  _state.trickplayPack?.zeroize();
                   _state = _state.copyWith(trickplayPack: generated);
                   _safeNotify();
+                } else {
+                  generated.zeroize();
                 }
               }),
             );
@@ -952,6 +974,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
     if (box == null || !box.isUnlocked) {
       _boxLockedOut = true;
       _teardownPlayback();
+      _zeroizeMediaBuffers();
       _embeddedSubtitles = const [];
       _embeddedAudioTracks = const [];
       _loadedVaultSidBySubId.clear();
@@ -979,6 +1002,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
     for (final s in _subs) {
       s.cancel();
     }
+    _zeroizeMediaBuffers();
     _player?.dispose();
     _mediaServer?.close();
     _positionSecondsNotifier.dispose();

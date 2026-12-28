@@ -49,7 +49,14 @@ class AppDependencies {
         }
       },
       onFulfill: this.externalDragExporter.fulfillItem,
-      onCancel: this.externalDragExporter.cancelSession,
+      onCommit: this.externalDragExporter.commitItem,
+      onCancel: (dragId, {rollback = false, itemId, destinationPath}) =>
+          this.externalDragExporter.cancelSession(
+            dragId,
+            rollback: rollback,
+            itemId: itemId,
+            destinationPath: destinationPath,
+          ),
     );
     this.batchImportUseCase =
         batchImportUseCase ??
@@ -85,7 +92,10 @@ class AppDependencies {
     final prefsRepo = PreferencesRepository(
       service: AppleGroupPreferencesService(bridge),
     );
-    final vaultRepo = LocalVaultRepository(platformBridge: bridge);
+    final vaultRepo = LocalVaultRepository(
+      platformBridge: bridge,
+      onBoxLocked: LockVaultUseCase.evictGlobalRenderCaches,
+    );
     final bindDrop =
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.macOS ||

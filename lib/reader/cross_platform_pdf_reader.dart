@@ -13,11 +13,12 @@ import '../domain/models/vault_models.dart';
 /// Opens PDF documents strictly from decrypted [Uint8List] bytes in memory
 /// (`PdfDocument.openData`) with **zero plaintext files written to disk**.
 final class CrossPlatformPdfReader {
-  CrossPlatformPdfReader._(this._document);
+  CrossPlatformPdfReader._(this._document, this._sourceBytes);
 
   static bool _initialized = false;
 
   final PdfDocument _document;
+  Uint8List? _sourceBytes;
   bool _closed = false;
 
   static Future<void> _ensureInitialized() async {
@@ -31,13 +32,15 @@ final class CrossPlatformPdfReader {
   static Future<CrossPlatformPdfReader?> openFromBytes(
     Uint8List pdfBytes,
   ) async {
+    if (pdfBytes.isEmpty) return null;
     try {
       await _ensureInitialized();
       final doc = await PdfDocument.openData(
         pdfBytes,
         sourceName: 'memory://tamalock.pdf',
+        maxSizeToCacheOnMemory: 0,
       );
-      return CrossPlatformPdfReader._(doc);
+      return CrossPlatformPdfReader._(doc, pdfBytes);
     } catch (_) {
       return null;
     }
@@ -84,12 +87,16 @@ final class CrossPlatformPdfReader {
       priority: priority,
     );
     if (img == null) return null;
+    Uint8List? bgraCopy;
     try {
+      if (_closed) return null;
       final w = img.width;
       final h = img.height;
-      final bgraCopy = Uint8List.fromList(img.pixels);
-      return await Isolate.run(() => _bgraToPng(w, h, bgraCopy));
+      bgraCopy = Uint8List.fromList(img.pixels);
+      final owned = bgraCopy;
+      return await Isolate.run(() => _bgraToPng(w, h, owned));
     } finally {
+      bgraCopy?.fillRange(0, bgraCopy.length, 0);
       img.dispose();
     }
   }
@@ -97,7 +104,15 @@ final class CrossPlatformPdfReader {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    await _document.dispose();
+    final buf = _sourceBytes;
+    _sourceBytes = null;
+    try {
+      await _document.dispose();
+    } finally {
+      if (buf != null) {
+        buf.fillRange(0, buf.length, 0);
+      }
+    }
   }
 
   static Uint8List _bgraToPng(int width, int height, Uint8List bgra) {

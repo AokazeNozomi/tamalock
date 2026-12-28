@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/data/repositories/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/data/services/preferences_service.dart';
@@ -45,10 +46,23 @@ class _InMemoryFileMockRepo extends MockVaultRepository {
   Future<Uint8List> readItemBytes({
     required String boxId,
     required String itemId,
+    int? maxPlaintextBytes,
   }) async {
     final data = _fileBytes[itemId];
-    if (data != null) return Uint8List.fromList(data);
-    return super.readItemBytes(boxId: boxId, itemId: itemId);
+    if (data != null) {
+      if (maxPlaintextBytes != null && data.length > maxPlaintextBytes) {
+        throw const VaultCryptoException(
+          'size_limit_exceeded',
+          'Item exceeds size limit.',
+        );
+      }
+      return Uint8List.fromList(data);
+    }
+    return super.readItemBytes(
+      boxId: boxId,
+      itemId: itemId,
+      maxPlaintextBytes: maxPlaintextBytes,
+    );
   }
 }
 

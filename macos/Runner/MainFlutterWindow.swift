@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import TamalockCore
 import UniformTypeIdentifiers
 
 class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFilePromiseProviderDelegate {
@@ -7,11 +8,13 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFi
     "com.aokazenozomi.tamalock.vault-items"
   )
 
+  private let sessionStore = SharedSessionKeyStore()
   private var privacyOverlay: MacPrivacyOverlay?
   private var dropChannel: FlutterMethodChannel?
   private var mouseMonitor: Any?
   private var lastMouseEvent: NSEvent?
-  private var activeDragId: String?
+  private var dragIdsBySession: [ObjectIdentifier: String] = [:]
+  private var dragBoxIdsByDragId: [String: String] = [:]
   private var pendingPromiseCountsByDragId: [String: Int] = [:]
   private let filePromiseQueue: OperationQueue = {
     let queue = OperationQueue()
@@ -85,7 +88,8 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFi
           !rawItems.isEmpty,
           let hostView = self.contentViewController?.view,
           let event = self.lastMouseEvent,
-          (NSEvent.pressedMouseButtons & 1) != 0 else {
+          (NSEvent.pressedMouseButtons & 1) != 0,
+          sessionStore.activeUnlockedBoxIds().contains(boxId.lowercased()) else {
       result(false)
       return
     }
@@ -105,8 +109,6 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFi
         : NSWorkspace.shared.icon(for: .data)
       previewImage.size = NSSize(width: 64, height: 64)
     }
-
-    activeDragId = dragId
 
     var draggingItems: [NSDraggingItem] = []
     for (index, item) in rawItems.enumerated() {
@@ -141,15 +143,45 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFi
     }
 
     guard !draggingItems.isEmpty else {
-      activeDragId = nil
       result(false)
       return
     }
 
     pendingPromiseCountsByDragId[dragId] = draggingItems.count
+    dragBoxIdsByDragId[dragId] = boxId.lowercased()
     let session = hostView.beginDraggingSession(with: draggingItems, event: event, source: self)
     session.animatesToStartingPositionsOnCancelOrFail = true
+    dragIdsBySession[ObjectIdentifier(session)] = dragId
     result(true)
+  }
+
+  func cancelAllActiveExternalDrags() {
+    var dragIds = Set(pendingPromiseCountsByDragId.keys)
+    dragIds.formUnion(dragIdsBySession.values)
+    dragIds.formUnion(dragBoxIdsByDragId.keys)
+    pendingPromiseCountsByDragId.removeAll()
+    dragIdsBySession.removeAll()
+    dragBoxIdsByDragId.removeAll()
+    for dragId in dragIds {
+      dropChannel?.invokeMethod("cancelExternalDragSession", arguments: ["dragId": dragId])
+    }
+  }
+
+  func cancelExternalDrags(keepingActiveBoxIds activeBoxIds: Set<String>) {
+    let activeLower = Set(activeBoxIds.map { $0.lowercased() })
+    let revokedDragIds = dragBoxIdsByDragId.compactMap { dragId, boxId -> String? in
+      activeLower.contains(boxId) ? nil : dragId
+    }
+    guard !revokedDragIds.isEmpty else { return }
+    let revokedSet = Set(revokedDragIds)
+    for dragId in revokedDragIds {
+      dragBoxIdsByDragId.removeValue(forKey: dragId)
+      pendingPromiseCountsByDragId.removeValue(forKey: dragId)
+    }
+    dragIdsBySession = dragIdsBySession.filter { !revokedSet.contains($0.value) }
+    for dragId in revokedDragIds {
+      dropChannel?.invokeMethod("cancelExternalDragSession", arguments: ["dragId": dragId])
+    }
   }
 
   // MARK: - NSDraggingSource
@@ -166,10 +198,12 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFi
     endedAt screenPoint: NSPoint,
     operation: NSDragOperation
   ) {
-    guard let dragId = activeDragId else { return }
-    activeDragId = nil
+    guard let dragId = dragIdsBySession.removeValue(forKey: ObjectIdentifier(session)) else {
+      return
+    }
     if operation.isEmpty {
       pendingPromiseCountsByDragId.removeValue(forKey: dragId)
+      dragBoxIdsByDragId.removeValue(forKey: dragId)
       dropChannel?.invokeMethod("cancelExternalDragSession", arguments: ["dragId": dragId])
       return
     }
@@ -179,15 +213,44 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFi
       guard let self, self.pendingPromiseCountsByDragId.removeValue(forKey: dragId) != nil else {
         return
       }
+      self.dragBoxIdsByDragId.removeValue(forKey: dragId)
       self.dropChannel?.invokeMethod("cancelExternalDragSession", arguments: ["dragId": dragId])
     }
   }
 
-  private func completeFilePromise(dragId: String) {
-    guard let remaining = pendingPromiseCountsByDragId[dragId] else { return }
-    if remaining <= 1 {
+  private func completeFilePromise(
+    dragId: String,
+    rollback: Bool = false,
+    itemId: String? = nil,
+    destinationPath: String? = nil
+  ) {
+    func makeCancelArgs() -> [String: Any] {
+      var args: [String: Any] = ["dragId": dragId]
+      if rollback {
+        args["rollback"] = true
+        if let itemId {
+          args["itemId"] = itemId
+        }
+        if let destinationPath {
+          args["destinationPath"] = destinationPath
+        }
+      }
+      return args
+    }
+    guard let remaining = pendingPromiseCountsByDragId[dragId] else {
+      if rollback {
+        dropChannel?.invokeMethod(
+          "cancelExternalDragSession",
+          arguments: makeCancelArgs()
+        )
+      }
+      return
+    }
+    if remaining <= 1 || rollback {
       pendingPromiseCountsByDragId.removeValue(forKey: dragId)
-      dropChannel?.invokeMethod("cancelExternalDragSession", arguments: ["dragId": dragId])
+      dragBoxIdsByDragId.removeValue(forKey: dragId)
+      dragIdsBySession = dragIdsBySession.filter { $0.value != dragId }
+      dropChannel?.invokeMethod("cancelExternalDragSession", arguments: makeCancelArgs())
     } else {
       pendingPromiseCountsByDragId[dragId] = remaining - 1
     }
@@ -201,11 +264,7 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFi
   ) -> String {
     let info = filePromiseProvider.userInfo as? [String: Any]
     let rawName = (info?["name"] as? String) ?? "item"
-    let sanitized = rawName
-      .replacingOccurrences(of: "/", with: "_")
-      .replacingOccurrences(of: "\\", with: "_")
-      .replacingOccurrences(of: "\0", with: "")
-    return sanitized.isEmpty ? "item" : sanitized
+    return BundlePaths.sanitizeExportFilename(rawName, fallback: "item")
   }
 
   func operationQueue(for filePromiseProvider: NSFilePromiseProvider) -> OperationQueue {
@@ -219,13 +278,30 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFi
   ) {
     guard let info = filePromiseProvider.userInfo as? [String: Any],
           let dragId = info["dragId"] as? String,
+          let rawBoxId = info["boxId"] as? String,
+          !rawBoxId.isEmpty,
           let itemId = info["itemId"] as? String,
           let channel = self.dropChannel else {
       completionHandler(CocoaError(.fileWriteUnknown))
       return
     }
+    let boxId = rawBoxId.lowercased()
 
     DispatchQueue.main.async { [weak self] in
+      guard let self,
+            self.pendingPromiseCountsByDragId[dragId] != nil,
+            self.sessionStore.activeUnlockedBoxIds().contains(boxId) else {
+        completionHandler(CocoaError(.userCancelled))
+        self?.completeFilePromise(dragId: dragId)
+        return
+      }
+      if BundlePaths.isSymbolicLink(url) {
+        completionHandler(CocoaError(.fileWriteNoPermission))
+        self.completeFilePromise(dragId: dragId)
+        return
+      }
+      var isDir: ObjCBool = false
+      let existedBefore = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
       channel.invokeMethod(
         "fulfillExternalDragItem",
         arguments: [
@@ -234,12 +310,51 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFi
           "destinationPath": url.path,
         ]
       ) { [weak self] response in
-        if let ok = response as? Bool, ok {
+        let ok = (response as? Bool) == true
+        if let self,
+           ok,
+           self.pendingPromiseCountsByDragId[dragId] != nil,
+           self.sessionStore.activeUnlockedBoxIds().contains(boxId) {
           completionHandler(nil)
+          channel.invokeMethod(
+            "commitExternalDragItem",
+            arguments: [
+              "dragId": dragId,
+              "itemId": itemId,
+              "destinationPath": url.path,
+            ]
+          )
+          self.completeFilePromise(dragId: dragId)
         } else {
+          var needsRollback = false
+          if ok {
+            if (!existedBefore || !isDir.boolValue), !BundlePaths.isSymbolicLink(url) {
+              try? FileManager.default.removeItem(at: url)
+            }
+            needsRollback = true
+          } else if !existedBefore, !BundlePaths.isSymbolicLink(url) {
+            try? FileManager.default.removeItem(at: url)
+          }
           completionHandler(CocoaError(.userCancelled))
+          if let self {
+            self.completeFilePromise(
+              dragId: dragId,
+              rollback: needsRollback,
+              itemId: needsRollback ? itemId : nil,
+              destinationPath: needsRollback ? url.path : nil
+            )
+          } else if needsRollback {
+            channel.invokeMethod(
+              "cancelExternalDragSession",
+              arguments: [
+                "dragId": dragId,
+                "rollback": true,
+                "itemId": itemId,
+                "destinationPath": url.path,
+              ]
+            )
+          }
         }
-        self?.completeFilePromise(dragId: dragId)
       }
     }
   }

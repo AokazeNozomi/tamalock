@@ -1595,9 +1595,7 @@ void WindowsPlatformBridge::HandleMethodCall(
   }
 
   if (method == "syncSessionLock" || method == "syncSessionLockAll") {
-    if (method == "syncSessionLockAll") {
-      WindowsFileDialogs::SweepStaleShareTempDirs();
-    }
+    WindowsFileDialogs::SweepStaleShareTempDirs();
     if (smtc_bridge_) {
       smtc_bridge_->ClearNowPlaying();
     }

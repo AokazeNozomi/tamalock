@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' show Color;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/data/repositories/mock_vault_repository.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/reader/subtitle_parser.dart';
@@ -263,5 +264,15 @@ class _InMemoryStreamVaultApi extends MockVaultRepository {
   Future<Uint8List> readItemBytes({
     required String boxId,
     required String itemId,
-  }) async => itemId == 'vid-1' ? videoBytes : subtitleBytes;
+    int? maxPlaintextBytes,
+  }) async {
+    final bytes = itemId == 'vid-1' ? videoBytes : subtitleBytes;
+    if (maxPlaintextBytes != null && bytes.length > maxPlaintextBytes) {
+      throw const VaultCryptoException(
+        'size_limit_exceeded',
+        'Item exceeds size limit.',
+      );
+    }
+    return Uint8List.fromList(bytes);
+  }
 }

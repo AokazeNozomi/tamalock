@@ -80,7 +80,7 @@ final class TamalockItemRangeReader {
   TamalockItemRangeReader._(
     this._session,
     this._assertSessionActive,
-    this._raf,
+    this._reader,
     this._fileLength,
     this._header,
     this._context,
@@ -88,7 +88,7 @@ final class TamalockItemRangeReader {
 
   final UnlockedBoxSession _session;
   final void Function() _assertSessionActive;
-  final RandomAccessFile _raf;
+  final RegularFileReader _reader;
   final int _fileLength;
   final ChunkedHeaderV2 _header;
   final ItemCipherContext _context;
@@ -144,8 +144,8 @@ final class TamalockItemRangeReader {
     try {
       bytes = await _serializeRaf(() async {
         _ensureOpenAndActive();
-        return ChunkedCipherV2.readRangeFromOpenFile(
-          raf: _raf,
+        return ChunkedCipherV2.readRangeFromRegularFile(
+          reader: _reader,
           fileLength: _fileLength,
           cachedContext: _context,
           offset: offset,
@@ -181,7 +181,7 @@ final class TamalockItemRangeReader {
       if (_rafClosed) return;
       _rafClosed = true;
       try {
-        await _raf.close();
+        await _reader.close();
       } catch (_) {}
     });
   }
@@ -787,6 +787,18 @@ final class TamalockBundleStore {
           'Folder $folderId not found.',
         );
       }
+      if (updateParent && newParentFolderId != null) {
+        if (newParentFolderId == folderId ||
+            session.index
+                .collectDescendants(folderId)
+                .folderIds
+                .contains(newParentFolderId)) {
+          throw const VaultCryptoException(
+            'invalid_move',
+            'Cannot move a folder into itself or a descendant.',
+          );
+        }
+      }
       await _commitOpsUnlocked(session, [
         UpsertFolderOp(
           opId: VaultUuid.generateV4(),
@@ -1030,6 +1042,7 @@ final class TamalockBundleStore {
   Future<Uint8List> readItemBytes({
     required String boxId,
     required String itemId,
+    int? maxPlaintextBytes,
   }) async {
     final session = requireUnlocked(boxId);
     _requireActiveSession(session);
@@ -1039,6 +1052,7 @@ final class TamalockBundleStore {
         bundleDir: session.bundleDir,
         masterKey: keyCopy,
         itemId: itemId,
+        maxPlaintextBytes: maxPlaintextBytes,
       );
       if (session.isDisposed || !identical(_unlocked[session.boxId], session)) {
         PqCrypto.zeroize(bytes);
@@ -1091,21 +1105,23 @@ final class TamalockBundleStore {
     final session = requireUnlocked(boxId);
     _requireActiveSession(session);
     final file = paths.itemFile(session.bundleDir, safeItemId);
-    if (await FileSystemEntity.isLink(file.path)) {
-      throw const VaultCryptoException(
-        'corrupted_container',
-        'Refusing to read symlinked item blob.',
-      );
-    }
     final keyCopy = Uint8List.fromList(session.masterKey);
-    RandomAccessFile? raf;
+    RegularFileReader? fileReader;
     ItemCipherContext? ctx;
     try {
       _requireActiveSession(session);
-      raf = await file.open(mode: FileMode.read);
-      final fileLength = await raf.length();
+      try {
+        fileReader = await AtomicFileIo.openRegularFileReadOnly(file);
+      } on BoundedFileReadException catch (e) {
+        throw VaultCryptoException(
+          'corrupted_container',
+          'Refusing to read symlinked, missing, or non-regular item blob: ${e.message}',
+        );
+      }
+      final fileLength = await fileReader.length();
+      await fileReader.setPosition(0);
       final header = ChunkedHeaderV2.deserialize(
-        await raf.read(ChunkedHeaderV2.headerSize),
+        await fileReader.read(ChunkedHeaderV2.headerSize),
       );
       if (header.itemUuid.toLowerCase() != safeItemId.toLowerCase()) {
         throw const VaultCryptoException(
@@ -1127,20 +1143,20 @@ final class TamalockBundleStore {
       final reader = TamalockItemRangeReader._(
         session,
         () => _requireActiveSession(session),
-        raf,
+        fileReader,
         fileLength,
         header,
         ctx,
       );
       session._registerRangeReader(reader);
-      raf = null;
+      fileReader = null;
       ctx = null;
       return reader;
     } finally {
       PqCrypto.zeroize(keyCopy);
       ctx?.dispose();
       try {
-        await raf?.close();
+        await fileReader?.close();
       } catch (_) {}
     }
   }
@@ -1344,31 +1360,53 @@ final class TamalockBundleStore {
     required String boxId,
     required String itemId,
     required File destFile,
+    bool Function()? isCancelled,
   }) async {
+    void checkCancelled() {
+      if (isCancelled?.call() == true) {
+        throw const VaultCryptoException(
+          'operation_cancelled',
+          'Decryption cancelled.',
+        );
+      }
+    }
+
     final session = requireUnlocked(boxId);
     _requireActiveSession(session);
+    checkCancelled();
     final encryptedFile = paths.itemFile(session.bundleDir, itemId);
-    if (await FileSystemEntity.isLink(encryptedFile.path)) {
+    if (await FileSystemEntity.isLink(destFile.path)) {
       throw const VaultCryptoException(
         'corrupted_container',
-        'Refusing to decrypt symlinked item blob.',
+        'Refusing to overwrite symlinked destination path.',
       );
     }
+    checkCancelled();
     await destFile.parent.create(recursive: true);
     _requireActiveSession(session);
+    checkCancelled();
     final keyCopy = Uint8List.fromList(session.masterKey);
     final tmpFile = File('${destFile.path}.tmp.${VaultUuid.generateV4()}');
-    RandomAccessFile? raf;
-    RandomAccessFile? writer;
+    RegularFileReader? reader;
+    ExclusivePrivateFileWriter? writer;
     ItemCipherContext? ctx;
     var committed = false;
     try {
       _requireActiveSession(session);
-      raf = await encryptedFile.open(mode: FileMode.read);
-      writer = await tmpFile.open(mode: FileMode.write);
-      final fileLen = await raf.length();
+      checkCancelled();
+      try {
+        reader = await AtomicFileIo.openRegularFileReadOnly(encryptedFile);
+      } on BoundedFileReadException catch (e) {
+        throw VaultCryptoException(
+          'corrupted_container',
+          'Refusing to decrypt symlinked, missing, or non-regular item blob: ${e.message}',
+        );
+      }
+      writer = await AtomicFileIo.openExclusivePrivateFile(tmpFile.path);
+      final fileLen = await reader.length();
+      await reader.setPosition(0);
       final header = ChunkedHeaderV2.deserialize(
-        await raf.read(ChunkedHeaderV2.headerSize),
+        await reader.read(ChunkedHeaderV2.headerSize),
       );
       if (header.itemUuid.toLowerCase() != itemId.toLowerCase()) {
         throw const VaultCryptoException(
@@ -1382,9 +1420,10 @@ final class TamalockBundleStore {
       );
       if (header.plaintextSize == 0) {
         _requireActiveSession(session);
+        checkCancelled();
         // Authenticate the 0-byte final GCM tag before writing empty output.
-        await ChunkedCipherV2.readRangeFromOpenFile(
-          raf: raf,
+        await ChunkedCipherV2.readRangeFromRegularFile(
+          reader: reader,
           fileLength: fileLen,
           cachedContext: ctx,
           offset: 0,
@@ -1397,11 +1436,12 @@ final class TamalockBundleStore {
         const chunkBytes = 256 * 1024;
         while (offset < header.plaintextSize) {
           _requireActiveSession(session);
+          checkCancelled();
           final len = (header.plaintextSize - offset) < chunkBytes
               ? (header.plaintextSize - offset)
               : chunkBytes;
-          final slice = await ChunkedCipherV2.readRangeFromOpenFile(
-            raf: raf,
+          final slice = await ChunkedCipherV2.readRangeFromRegularFile(
+            reader: reader,
             fileLength: fileLen,
             cachedContext: ctx,
             offset: offset,
@@ -1417,6 +1457,7 @@ final class TamalockBundleStore {
           }
           try {
             _requireActiveSession(session);
+            checkCancelled();
             await writer.writeFrom(slice);
           } finally {
             PqCrypto.zeroize(slice);
@@ -1428,6 +1469,13 @@ final class TamalockBundleStore {
       await writer.close();
       writer = null;
       _requireActiveSession(session);
+      checkCancelled();
+      if (await FileSystemEntity.isLink(destFile.path)) {
+        throw const VaultCryptoException(
+          'corrupted_container',
+          'Refusing to overwrite symlinked destination path.',
+        );
+      }
       AtomicFileIo.setPrivatePermissions(tmpFile.path);
       await AtomicFileIo.replaceAtomically(tmpFile, destFile);
       committed = true;
@@ -1435,7 +1483,7 @@ final class TamalockBundleStore {
       ctx?.dispose();
       PqCrypto.zeroize(keyCopy);
       try {
-        await raf?.close();
+        await reader?.close();
       } catch (_) {}
       if (!committed) {
         try {

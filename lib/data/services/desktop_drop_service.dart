@@ -25,6 +25,12 @@ typedef ExternalDragFulfillHandler = Future<bool> Function({
   required String destinationPath,
 });
 
+typedef ExternalDragCommitHandler = void Function({
+  required String dragId,
+  required String itemId,
+  required String destinationPath,
+});
+
 typedef ExternalDragBeginHandler = String? Function({
   required String boxId,
   required List<String> itemIds,
@@ -54,7 +60,13 @@ class DesktopDropService {
 
   ExternalDragBeginHandler? _beginHandler;
   ExternalDragFulfillHandler? _fulfillHandler;
-  void Function(String dragId)? _cancelHandler;
+  ExternalDragCommitHandler? _commitHandler;
+  void Function(
+    String dragId, {
+    bool rollback,
+    String? itemId,
+    String? destinationPath,
+  })? _cancelHandler;
 
   ValueListenable<bool> get isDragging => _isDragging;
   ValueListenable<Offset?> get dragPosition => _dragPosition;
@@ -64,10 +76,17 @@ class DesktopDropService {
   void setExternalDragHandlers({
     ExternalDragBeginHandler? onBegin,
     ExternalDragFulfillHandler? onFulfill,
-    void Function(String dragId)? onCancel,
+    ExternalDragCommitHandler? onCommit,
+    void Function(
+      String dragId, {
+      bool rollback,
+      String? itemId,
+      String? destinationPath,
+    })? onCancel,
   }) {
     _beginHandler = onBegin;
     _fulfillHandler = onFulfill;
+    _commitHandler = onCommit;
     _cancelHandler = onCancel;
   }
 
@@ -126,10 +145,29 @@ class DesktopDropService {
           itemId: itemId,
           destinationPath: destinationPath,
         );
+      case 'commitExternalDragItem':
+        final dragId = args['dragId'] as String?;
+        final itemId = args['itemId'] as String?;
+        final destinationPath = args['destinationPath'] as String?;
+        if (dragId != null && itemId != null && destinationPath != null) {
+          _commitHandler?.call(
+            dragId: dragId,
+            itemId: itemId,
+            destinationPath: destinationPath,
+          );
+        }
       case 'cancelExternalDragSession':
         final dragId = args['dragId'] as String?;
+        final rollback = args['rollback'] as bool? ?? false;
+        final itemId = args['itemId'] as String?;
+        final destinationPath = args['destinationPath'] as String?;
         if (dragId != null) {
-          _cancelHandler?.call(dragId);
+          _cancelHandler?.call(
+            dragId,
+            rollback: rollback,
+            itemId: itemId,
+            destinationPath: destinationPath,
+          );
         }
     }
     return null;
@@ -195,6 +233,7 @@ class DesktopDropService {
   void dispose() {
     _beginHandler = null;
     _fulfillHandler = null;
+    _commitHandler = null;
     _cancelHandler = null;
     _channel.setMethodCallHandler(null);
     _isDragging.dispose();

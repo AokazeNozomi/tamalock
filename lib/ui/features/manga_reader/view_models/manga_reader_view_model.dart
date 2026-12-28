@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../data/repositories/preferences_repository.dart';
 import '../../../../data/repositories/vault_repository.dart';
 import '../../../../domain/models/vault_models.dart';
@@ -83,6 +84,7 @@ class VaultComicPageSource extends ComicPageSource {
 
   static const int _maxCachedPages = 14;
   final LinkedHashMap<int, Future<Uint8List?>> _cache = LinkedHashMap();
+  final Map<int, Uint8List> _resolvedPages = {};
   @override
   final ValueNotifier<Map<int, Size>> pageDimensionsListenable =
       ValueNotifier<Map<int, Size>>(const {});
@@ -102,6 +104,47 @@ class VaultComicPageSource extends ComicPageSource {
     );
   }
 
+  void _evictOldestIfNeeded() {
+    if (_cache.length < _maxCachedPages) return;
+    final evictedIndex = _cache.keys.first;
+    _cache.remove(evictedIndex);
+    final evictedBytes = _resolvedPages.remove(evictedIndex);
+    if (evictedBytes != null) {
+      PqCrypto.zeroize(evictedBytes);
+    }
+  }
+
+  Future<Uint8List?> _cachePageLoad(int pageIndex) {
+    _evictOldestIfNeeded();
+    late final Future<Uint8List?> tracked;
+    tracked = vaultRepository
+        .readComicPage(sessionId: sessionId, pageIndex: pageIndex)
+        .then<Uint8List?>((bytes) {
+          if (_closed || !identical(_cache[pageIndex], tracked)) {
+            if (bytes.isNotEmpty) PqCrypto.zeroize(bytes);
+            return null;
+          }
+          if (bytes.isEmpty) return null;
+          final previous = _resolvedPages[pageIndex];
+          if (previous != null && !identical(previous, bytes)) {
+            PqCrypto.zeroize(previous);
+          }
+          _resolvedPages[pageIndex] = bytes;
+          _recordSniffedDimensions(pageIndex, bytes);
+          return bytes;
+        })
+        .catchError((Object e, StackTrace st) {
+          if (identical(_cache[pageIndex], tracked)) {
+            _cache.remove(pageIndex);
+            final stale = _resolvedPages.remove(pageIndex);
+            if (stale != null) PqCrypto.zeroize(stale);
+          }
+          return Future<Uint8List?>.error(e, st);
+        });
+    _cache[pageIndex] = tracked;
+    return tracked;
+  }
+
   @override
   Future<Uint8List?> loadPageBytes(int pageIndex) {
     if (_closed) return Future<Uint8List?>.value(null);
@@ -111,22 +154,7 @@ class VaultComicPageSource extends ComicPageSource {
       return existing;
     }
 
-    final future = vaultRepository
-        .readComicPage(sessionId: sessionId, pageIndex: pageIndex)
-        .then<Uint8List?>((bytes) {
-          if (_closed || bytes.isEmpty) return null;
-          _recordSniffedDimensions(pageIndex, bytes);
-          return bytes;
-        })
-        .catchError((Object e, StackTrace st) {
-          _cache.remove(pageIndex);
-          return Future<Uint8List?>.error(e, st);
-        });
-
-    if (_cache.length >= _maxCachedPages) {
-      _cache.remove(_cache.keys.first);
-    }
-    _cache[pageIndex] = future;
+    final future = _cachePageLoad(pageIndex);
     _prefetchNeighbors(pageIndex);
     return future;
   }
@@ -136,22 +164,7 @@ class VaultComicPageSource extends ComicPageSource {
     for (final delta in const [1, 2, -1]) {
       final target = center + delta;
       if (target >= 0 && target < pages.length && !_cache.containsKey(target)) {
-        final f = vaultRepository
-            .readComicPage(sessionId: sessionId, pageIndex: target)
-            .then<Uint8List?>((b) {
-              if (_closed || b.isEmpty) return null;
-              _recordSniffedDimensions(target, b);
-              return b;
-            })
-            .catchError((Object _) {
-              _cache.remove(target);
-              return null;
-            });
-        if (_cache.length >= _maxCachedPages) {
-          _cache.remove(_cache.keys.first);
-        }
-        _cache[target] = f;
-        f.ignore();
+        _cachePageLoad(target).catchError((Object _) => null).ignore();
       }
     }
   }
@@ -187,6 +200,10 @@ class VaultComicPageSource extends ComicPageSource {
 
   void clearCache() {
     _closed = true;
+    for (final bytes in _resolvedPages.values) {
+      PqCrypto.zeroize(bytes);
+    }
+    _resolvedPages.clear();
     _cache.clear();
     _discoveredDimensions.clear();
     pageDimensionsListenable.dispose();

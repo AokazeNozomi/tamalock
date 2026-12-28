@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:media_kit/media_kit.dart';
 
+import '../core/crypto/pq_crypto.dart';
 import '../core/media/trickplay_pack.dart';
 import '../data/repositories/vault_repository.dart';
 import '../domain/models/vault_models.dart';
@@ -30,6 +31,9 @@ abstract final class TrickplaySpriteGenerator {
     if (durationSeconds <= 1.0 || isCancelled()) return null;
     final targetCount = frameCount.clamp(4, TrickplayPack.maxFrames);
     Player? player;
+    final frames = <Uint8List>[];
+    Uint8List? encoded;
+    var returnedPack = false;
     try {
       player = Player(
         configuration: const PlayerConfiguration(
@@ -44,7 +48,6 @@ abstract final class TrickplaySpriteGenerator {
       );
       if (isCancelled()) return null;
 
-      final frames = <Uint8List>[];
       for (var i = 0; i < targetCount; i++) {
         if (isCancelled() ||
             vaultRepository.findBox(boxId)?.isUnlocked != true) {
@@ -60,22 +63,44 @@ abstract final class TrickplaySpriteGenerator {
           format: 'image/jpeg',
           includeLibassSubtitles: false,
         );
-        if (shot != null && shot.isNotEmpty && shot.length <= _maxFrameBytes) {
-          frames.add(shot);
+        if (shot == null || shot.isEmpty) continue;
+        if (isCancelled() ||
+            vaultRepository.findBox(boxId)?.isUnlocked != true ||
+            shot.length > _maxFrameBytes) {
+          PqCrypto.zeroize(shot);
+          if (isCancelled() ||
+              vaultRepository.findBox(boxId)?.isUnlocked != true) {
+            return null;
+          }
+          continue;
         }
+        frames.add(shot);
       }
 
       if (frames.isEmpty || isCancelled()) return null;
-      final encoded = TrickplayPack.encode(frames);
+      encoded = TrickplayPack.encode(frames);
       await vaultRepository.saveTrickplay(
         boxId: boxId,
         itemId: item.id,
         trickplayBytes: encoded,
       );
-      return TrickplayPack.decode(encoded);
+      if (isCancelled() ||
+          vaultRepository.findBox(boxId)?.isUnlocked != true) {
+        return null;
+      }
+      final pack = TrickplayPack.decode(encoded);
+      returnedPack = true;
+      return pack;
     } catch (_) {
       return null;
     } finally {
+      for (final frame in frames) {
+        PqCrypto.zeroize(frame);
+      }
+      frames.clear();
+      if (!returnedPack && encoded != null) {
+        PqCrypto.zeroize(encoded);
+      }
       try {
         await player?.stop();
         await player?.dispose();

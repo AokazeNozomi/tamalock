@@ -416,6 +416,7 @@ class _FlakyReadMockVaultRepository extends MockVaultRepository {
   Future<Uint8List> readItemBytes({
     required String boxId,
     required String itemId,
+    int? maxPlaintextBytes,
   }) async {
     if (!_failedOnce) {
       _failedOnce = true;

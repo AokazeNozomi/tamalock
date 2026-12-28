@@ -617,7 +617,15 @@ final class TamalockCoreTests: XCTestCase {
         // 5f. Filename sanitization & safe child containment
         XCTAssertEqual(BundlePaths.sanitizeExportFilename("../../etc/passwd"), "_.._etc_passwd")
         XCTAssertEqual(BundlePaths.sanitizeExportFilename("..."), "item")
-        XCTAssertEqual(BundlePaths.sanitizeExportFilename("a\0b\nc.png"), "abc.png")
+        XCTAssertEqual(BundlePaths.sanitizeExportFilename(".."), "item")
+        XCTAssertEqual(BundlePaths.sanitizeExportFilename(".zshrc"), "zshrc")
+        XCTAssertEqual(BundlePaths.sanitizeExportFilename(".env"), "env")
+        XCTAssertEqual(BundlePaths.sanitizeExportFilename("foo:bar.png"), "foo_bar.png")
+        XCTAssertEqual(BundlePaths.sanitizeExportFilename("a\0b\nc\u{1F}d\u{7F}.png"), "abcd.png")
+        XCTAssertEqual(
+            BundlePaths.sanitizeExportFilename(String(repeating: "x", count: 240)).count,
+            200
+        )
         let child = try BundlePaths.safeChildURL(in: tempRoot, filename: "../escape.txt")
         XCTAssertEqual(
             child.deletingLastPathComponent().standardizedFileURL.path,

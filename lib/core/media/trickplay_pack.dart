@@ -12,7 +12,8 @@ import 'dart:typed_data';
 ///   of the pack buffer
 /// - concatenated encoded image frames (JPEG / PNG)
 final class TrickplayPack {
-  const TrickplayPack._({
+  const TrickplayPack._(
+    this._backingBuffer, {
     required this.frames,
   });
 
@@ -23,9 +24,21 @@ final class TrickplayPack {
   static const int maxPackBytes = 8 * 1024 * 1024; // 8 MiB
 
   final List<Uint8List> frames;
+  final Uint8List? _backingBuffer;
 
   int get frameCount => frames.length;
   bool get isEmpty => frames.isEmpty;
+
+  /// Zeroizes the underlying pack buffer and all frame slices in place.
+  void zeroize() {
+    final backing = _backingBuffer;
+    if (backing != null) {
+      backing.fillRange(0, backing.length, 0);
+    }
+    for (final frame in frames) {
+      frame.fillRange(0, frame.length, 0);
+    }
+  }
 
   /// Returns the frame bytes corresponding to normalized [progress] (`0.0..1.0`).
   Uint8List? frameBytesAt(double progress) {
@@ -128,6 +141,9 @@ final class TrickplayPack {
       decodedFrames.add(Uint8List.sublistView(bytes, offset, offset + length));
     }
 
-    return TrickplayPack._(frames: List<Uint8List>.unmodifiable(decodedFrames));
+    return TrickplayPack._(
+      bytes,
+      frames: List<Uint8List>.unmodifiable(decodedFrames),
+    );
   }
 }

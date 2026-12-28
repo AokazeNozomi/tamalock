@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../core/crypto/pq_crypto.dart';
 import '../../data/repositories/preferences_repository.dart';
 import '../../data/repositories/vault_repository.dart';
 import '../../data/services/apple_platform_bridge.dart';
@@ -273,6 +274,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
         ? saved.positionSeconds
         : 0.0;
 
+    _zeroizeArtwork();
     _state = _state.copyWith(
       isLoading: true,
       isPlaying: false,
@@ -292,17 +294,27 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     _positionSecondsNotifier.value = resumeSeconds;
     _safeNotify();
 
+    Uint8List? pendingThumb;
     try {
-      final thumb = entry.item.hasThumbnail
+      pendingThumb = entry.item.hasThumbnail
           ? await vaultRepository.loadThumbnail(entry.boxId, entry.item.id)
           : null;
-      if (_disposed || myGen != _loadGeneration) return;
+      if (_disposed || myGen != _loadGeneration) {
+        return;
+      }
 
       _loadClipsAndTracks(initialSelect: true);
       await _reloadMergedCues();
-      if (_disposed || myGen != _loadGeneration) return;
+      if (_disposed || myGen != _loadGeneration) {
+        return;
+      }
 
-      _state = _state.copyWith(artworkBytes: thumb);
+      final previousArtwork = _state.artworkBytes;
+      if (previousArtwork != null && !identical(previousArtwork, pendingThumb)) {
+        PqCrypto.zeroize(previousArtwork);
+      }
+      _state = _state.copyWith(artworkBytes: pendingThumb);
+      pendingThumb = null;
 
       final plaintextSize = await vaultRepository.readItemPlaintextSize(
         boxId: entry.boxId,
@@ -373,6 +385,10 @@ class VaultAudioPlaybackController extends ChangeNotifier {
         errorMessage: VaultErrorFormatter.format(e),
       );
       _safeNotify();
+    } finally {
+      if (pendingThumb != null) {
+        PqCrypto.zeroize(pendingThumb);
+      }
     }
   }
 
@@ -835,6 +851,13 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     stopAll();
   }
 
+  void _zeroizeArtwork() {
+    final artwork = _state.artworkBytes;
+    if (artwork != null) {
+      PqCrypto.zeroize(artwork);
+    }
+  }
+
   void stopAll() {
     _loadGeneration++;
     _teardownActiveStream();
@@ -842,6 +865,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     _sleepTimer = null;
     platformBridge?.setRemoteCommandHandler(null);
     platformBridge?.clearNowPlaying();
+    _zeroizeArtwork();
     _positionSecondsNotifier.value = 0.0;
     _state = const VaultAudioPlaybackState();
     _safeNotify();

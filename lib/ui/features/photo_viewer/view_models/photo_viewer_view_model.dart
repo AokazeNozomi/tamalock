@@ -2,6 +2,7 @@ import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
 
+import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../core/media/cross_platform_image_decoder.dart';
 import '../../../../data/repositories/vault_repository.dart';
 import '../../../../domain/models/vault_models.dart';
@@ -90,11 +91,20 @@ class PhotoViewerViewModel extends ChangeNotifier {
 
   static const int _maxCachedPhotos = 8;
   final LinkedHashMap<String, Future<Uint8List>> _cache = LinkedHashMap();
+  final Map<String, Uint8List> _resolvedBuffers = {};
   int _lastMetadataRevision = -1;
   bool _disposed = false;
   bool _boxLockedOut = false;
 
   bool get isBoxLockedOut => _boxLockedOut;
+
+  void _zeroizeAndClearCache() {
+    for (final buffer in _resolvedBuffers.values) {
+      PqCrypto.zeroize(buffer);
+    }
+    _resolvedBuffers.clear();
+    _cache.clear();
+  }
 
   Future<Uint8List> loadPhotoBytes(VaultItem item) {
     if (_boxLockedOut || _disposed) {
@@ -105,18 +115,39 @@ class PhotoViewerViewModel extends ChangeNotifier {
       _cache[item.id] = existing;
       return existing;
     }
+    late final Future<Uint8List> tracked;
     final future = vaultRepository
         .readItemBytes(boxId: boxId, itemId: item.id)
-        .then(CrossPlatformImageDecoder.normalizeForFlutter);
-    late final Future<Uint8List> tracked;
+        .then(CrossPlatformImageDecoder.normalizeForFlutter)
+        .then((bytes) {
+          if (_disposed || _boxLockedOut || !identical(_cache[item.id], tracked)) {
+            PqCrypto.zeroize(bytes);
+            throw StateError(
+              _disposed || _boxLockedOut
+                  ? 'Box is locked.'
+                  : 'Photo cache entry evicted.',
+            );
+          }
+          final prev = _resolvedBuffers[item.id];
+          if (prev != null && !identical(prev, bytes)) {
+            PqCrypto.zeroize(prev);
+          }
+          _resolvedBuffers[item.id] = bytes;
+          return bytes;
+        });
     tracked = future.catchError((Object e, StackTrace st) {
       if (identical(_cache[item.id], tracked)) {
         _cache.remove(item.id);
+        final stale = _resolvedBuffers.remove(item.id);
+        if (stale != null) PqCrypto.zeroize(stale);
       }
       Error.throwWithStackTrace(e, st);
     });
     if (_cache.length >= _maxCachedPhotos) {
-      _cache.remove(_cache.keys.first);
+      final evictedId = _cache.keys.first;
+      _cache.remove(evictedId);
+      final evictedBuf = _resolvedBuffers.remove(evictedId);
+      if (evictedBuf != null) PqCrypto.zeroize(evictedBuf);
     }
     _cache[item.id] = tracked;
     return tracked;
@@ -233,6 +264,8 @@ class PhotoViewerViewModel extends ChangeNotifier {
     await vaultRepository.deleteItem(boxId: boxId, itemId: item.id);
     if (_disposed) return false;
     _cache.remove(item.id);
+    final removedBuf = _resolvedBuffers.remove(item.id);
+    if (removedBuf != null) PqCrypto.zeroize(removedBuf);
     final remaining = List<VaultItem>.from(_state.photos)
       ..removeAt(_state.currentIndex);
     if (remaining.isEmpty) {
@@ -259,7 +292,7 @@ class PhotoViewerViewModel extends ChangeNotifier {
     final box = vaultRepository.findBox(boxId);
     if (box == null || !box.isUnlocked) {
       _boxLockedOut = true;
-      _cache.clear();
+      _zeroizeAndClearCache();
       _state = const PhotoViewerState(
         photos: [],
         currentIndex: 0,
@@ -291,7 +324,7 @@ class PhotoViewerViewModel extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     vaultRepository.removeListener(_onVaultChanged);
-    _cache.clear();
+    _zeroizeAndClearCache();
     super.dispose();
   }
 }

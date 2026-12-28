@@ -17,6 +17,8 @@ import '../models/vault_models.dart';
 class CrossBoxTransferUseCase {
   CrossBoxTransferUseCase({required this.vaultRepository});
 
+  static const int maxFolderDepth = 64;
+
   final VaultRepository vaultRepository;
   final ValueNotifier<ImportBatchProgress?> progress =
       ValueNotifier<ImportBatchProgress?>(null);
@@ -24,9 +26,23 @@ class CrossBoxTransferUseCase {
   bool _cancelRequested = false;
   String? _sourceBoxId;
   String? _destinationBoxId;
+  Directory? _activeStagingDir;
   int _generation = 0;
 
   bool get isRunning => progress.value != null;
+
+  void _deleteStagingDirBestEffort() {
+    final dir = _activeStagingDir;
+    _activeStagingDir = null;
+    if (dir == null) return;
+    try {
+      if (FileSystemEntity.isLinkSync(dir.path)) {
+        Link(dir.path).deleteSync();
+      } else if (dir.existsSync()) {
+        dir.deleteSync(recursive: true);
+      }
+    } catch (_) {}
+  }
 
   void cancel() {
     final current = progress.value;
@@ -46,12 +62,14 @@ class CrossBoxTransferUseCase {
     _generation++;
     _sourceBoxId = null;
     _destinationBoxId = null;
+    _deleteStagingDirBestEffort();
     progress.value = null;
   }
 
   void abortAll() {
     if (_sourceBoxId == null &&
         _destinationBoxId == null &&
+        _activeStagingDir == null &&
         progress.value == null) {
       return;
     }
@@ -59,6 +77,7 @@ class CrossBoxTransferUseCase {
     _generation++;
     _sourceBoxId = null;
     _destinationBoxId = null;
+    _deleteStagingDirBestEffort();
     progress.value = null;
   }
 
@@ -118,18 +137,32 @@ class CrossBoxTransferUseCase {
     Directory? stagingDir;
 
     try {
-      final roots = await _collectRootItems(sourceBoxId, itemIds.toSet());
-      if (roots.isEmpty || _generation != myGen) return 0;
+      final collected = await _collectRootItems(sourceBoxId, itemIds.toSet());
+      final roots = collected.roots;
+      if (_generation != myGen) return 0;
+      if (deleteSourceAfterCopy && collected.truncated) {
+        throw StateError(
+          'Cannot move items across boxes: folder hierarchy is cyclic, exceeds max depth, or contains unresolved items.',
+        );
+      }
+      if (roots.isEmpty) return 0;
 
       final plan = <({VaultItem item, String? destinationParentId})>[];
       final folderTargets = <String, String>{};
-      await _flattenTransferPlan(
+      final planTruncated = await _flattenTransferPlan(
         sourceBoxId: sourceBoxId,
         items: roots,
         destinationParentId: destinationFolderId,
         outPlan: plan,
+        visitedFolders: <String>{},
+        depth: 0,
       );
       if (_generation != myGen) return 0;
+      if (deleteSourceAfterCopy && planTruncated) {
+        throw StateError(
+          'Cannot move items across boxes: folder hierarchy is cyclic or exceeds max depth.',
+        );
+      }
 
       final total = plan.length;
       progress.value = ImportBatchProgress(
@@ -139,6 +172,7 @@ class CrossBoxTransferUseCase {
       );
 
       stagingDir = await Directory.systemTemp.createTemp('tamalock_transfer_');
+      _activeStagingDir = stagingDir;
       AtomicFileIo.setPrivatePermissions(stagingDir.path, isDirectory: true);
 
       var transferredCount = 0;
@@ -186,20 +220,29 @@ class CrossBoxTransferUseCase {
       }
 
       if (deleteSourceAfterCopy &&
+          !collected.truncated &&
+          !planTruncated &&
           !_cancelRequested &&
           _generation == myGen &&
           transferredCount == total) {
         await vaultRepository.deleteItems(
           boxId: sourceBoxId,
-          itemIds: itemIds,
+          itemIds: [for (final root in roots) root.id],
         );
       }
       return transferredCount;
     } finally {
       vaultRepository.removeListener(watchLock);
-      if (stagingDir != null && await stagingDir.exists()) {
+      if (stagingDir != null) {
+        if (identical(_activeStagingDir, stagingDir)) {
+          _activeStagingDir = null;
+        }
         try {
-          await stagingDir.delete(recursive: true);
+          if (FileSystemEntity.isLinkSync(stagingDir.path)) {
+            Link(stagingDir.path).deleteSync();
+          } else if (await stagingDir.exists()) {
+            await stagingDir.delete(recursive: true);
+          }
         } catch (_) {}
       }
       if (_generation == myGen) {
@@ -211,52 +254,80 @@ class CrossBoxTransferUseCase {
     }
   }
 
-  Future<List<VaultItem>> _collectRootItems(
+  Future<({List<VaultItem> roots, bool truncated})> _collectRootItems(
     String boxId,
     Set<String> targetIds,
   ) async {
     final found = <VaultItem>[];
-    final visited = <String>{};
+    final visitedItems = <String>{};
+    final visitedFolders = <String>{};
+    var truncated = false;
 
-    Future<void> walk(String? parentId) async {
+    Future<void> walk(String? parentId, int depth) async {
+      if (depth >= maxFolderDepth) {
+        truncated = true;
+        return;
+      }
       final children = await vaultRepository.listItems(
         boxId: boxId,
         parentFolderId: parentId,
       );
       for (final item in children) {
-        if (targetIds.contains(item.id) && visited.add(item.id)) {
+        if (targetIds.contains(item.id) && visitedItems.add(item.id)) {
           found.add(item);
         } else if (item.isFolder) {
-          await walk(item.id);
+          if (visitedFolders.add(item.id)) {
+            await walk(item.id, depth + 1);
+          } else {
+            truncated = true;
+          }
         }
       }
     }
 
-    await walk(null);
-    return found;
+    await walk(null, 0);
+    if (found.length != targetIds.length) {
+      truncated = true;
+    }
+    return (roots: found, truncated: truncated);
   }
 
-  Future<void> _flattenTransferPlan({
+  Future<bool> _flattenTransferPlan({
     required String sourceBoxId,
     required List<VaultItem> items,
     required String? destinationParentId,
     required List<({VaultItem item, String? destinationParentId})> outPlan,
+    required Set<String> visitedFolders,
+    required int depth,
   }) async {
+    if (depth >= maxFolderDepth) return true;
+    var truncated = false;
     for (final item in items) {
-      outPlan.add((item: item, destinationParentId: destinationParentId));
       if (item.isFolder) {
+        if (!visitedFolders.add(item.id)) {
+          truncated = true;
+          continue;
+        }
+        outPlan.add((item: item, destinationParentId: destinationParentId));
         final children = await vaultRepository.listItems(
           boxId: sourceBoxId,
           parentFolderId: item.id,
         );
-        await _flattenTransferPlan(
+        if (await _flattenTransferPlan(
           sourceBoxId: sourceBoxId,
           items: children,
           destinationParentId: null,
           outPlan: outPlan,
-        );
+          visitedFolders: visitedFolders,
+          depth: depth + 1,
+        )) {
+          truncated = true;
+        }
+      } else {
+        outPlan.add((item: item, destinationParentId: destinationParentId));
       }
     }
+    return truncated;
   }
 
   Future<bool> _copySingleItem({
@@ -272,11 +343,17 @@ class CrossBoxTransferUseCase {
     Uint8List? thumbnailBytes;
     Uint8List? trickplayBytes;
     try {
-      await vaultRepository.decryptItemToFile(
-        boxId: sourceBoxId,
-        itemId: sourceItem.id,
-        destFile: tempFile,
-      );
+      try {
+        await vaultRepository.decryptItemToFile(
+          boxId: sourceBoxId,
+          itemId: sourceItem.id,
+          destFile: tempFile,
+          isCancelled: () => !isActive(),
+        );
+      } catch (_) {
+        if (!isActive()) return false;
+        rethrow;
+      }
       if (!isActive()) return false;
 
       if (sourceItem.hasThumbnail) {

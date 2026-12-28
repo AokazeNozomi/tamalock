@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../core/crypto/pq_crypto.dart';
 import '../data/repositories/vault_repository.dart';
 import '../domain/models/vault_models.dart';
 
@@ -339,61 +340,76 @@ class EncryptedMediaLoopbackServer {
     VaultItem subtitleItem, {
     required void Function() onHeadersSent,
   }) async {
-    Uint8List bytes;
+    Uint8List bytes = Uint8List(0);
     try {
-      bytes = await vaultRepository.readSubtitleBytes(
-        boxId: boxId,
-        subId: subtitleItem.id,
-      );
-    } on PathNotFoundException {
-      bytes = Uint8List(0);
-    }
-    if (_closed) {
-      response.statusCode = HttpStatus.serviceUnavailable;
-      onHeadersSent();
-      await response.close();
-      return;
-    }
-    if (bytes.isEmpty) {
-      final itemSize = await vaultRepository.readItemPlaintextSize(
-        boxId: boxId,
-        itemId: subtitleItem.id,
-      );
-      if (itemSize > _maxSubtitleBytes) {
-        response.statusCode = HttpStatus.requestEntityTooLarge;
-        onHeadersSent();
-        await response.close();
-        return;
+      try {
+        bytes = await vaultRepository.readSubtitleBytes(
+          boxId: boxId,
+          subId: subtitleItem.id,
+        );
+      } on PathNotFoundException {
+        bytes = Uint8List(0);
       }
-      bytes = await vaultRepository.readItemBytes(
-        boxId: boxId,
-        itemId: subtitleItem.id,
-      );
       if (_closed) {
         response.statusCode = HttpStatus.serviceUnavailable;
         onHeadersSent();
         await response.close();
         return;
       }
-    }
-    if (bytes.length > _maxSubtitleBytes) {
-      response.statusCode = HttpStatus.requestEntityTooLarge;
+      if (bytes.isEmpty) {
+        final itemSize = await vaultRepository.readItemPlaintextSize(
+          boxId: boxId,
+          itemId: subtitleItem.id,
+        );
+        if (itemSize > _maxSubtitleBytes) {
+          response.statusCode = HttpStatus.requestEntityTooLarge;
+          onHeadersSent();
+          await response.close();
+          return;
+        }
+        try {
+          bytes = await vaultRepository.readItemBytes(
+            boxId: boxId,
+            itemId: subtitleItem.id,
+            maxPlaintextBytes: _maxSubtitleBytes,
+          );
+        } on VaultCryptoException catch (e) {
+          if (e.code == 'size_limit_exceeded') {
+            response.statusCode = HttpStatus.requestEntityTooLarge;
+            onHeadersSent();
+            await response.close();
+            return;
+          }
+          rethrow;
+        }
+        if (_closed) {
+          response.statusCode = HttpStatus.serviceUnavailable;
+          onHeadersSent();
+          await response.close();
+          return;
+        }
+      }
+      if (bytes.length > _maxSubtitleBytes) {
+        response.statusCode = HttpStatus.requestEntityTooLarge;
+        onHeadersSent();
+        await response.close();
+        return;
+      }
+      response.statusCode = HttpStatus.ok;
+      response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
+      response.headers.set(
+        HttpHeaders.contentTypeHeader,
+        _mimeTypeFor(subtitleItem.name, fallback: 'text/plain; charset=utf-8'),
+      );
+      response.contentLength = bytes.length;
       onHeadersSent();
+      if (request.method != 'HEAD') {
+        response.add(bytes);
+      }
       await response.close();
-      return;
+    } finally {
+      PqCrypto.zeroize(bytes);
     }
-    response.statusCode = HttpStatus.ok;
-    response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
-    response.headers.set(
-      HttpHeaders.contentTypeHeader,
-      _mimeTypeFor(subtitleItem.name, fallback: 'text/plain; charset=utf-8'),
-    );
-    response.contentLength = bytes.length;
-    onHeadersSent();
-    if (request.method != 'HEAD') {
-      response.add(bytes);
-    }
-    await response.close();
   }
 
   static String _generateToken() {

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../core/crypto/pq_crypto.dart';
 import '../../domain/models/vault_models.dart';
 import '../services/apple_platform_bridge.dart';
 import 'vault_repository.dart';
@@ -694,7 +695,17 @@ class MockVaultRepository extends VaultRepository {
   Future<Uint8List> readItemBytes({
     required String boxId,
     required String itemId,
-  }) async => Uint8List(0);
+    int? maxPlaintextBytes,
+  }) async {
+    final bytes = Uint8List(0);
+    if (maxPlaintextBytes != null && bytes.length > maxPlaintextBytes) {
+      throw const VaultCryptoException(
+        'size_limit_exceeded',
+        'Item exceeds size limit.',
+      );
+    }
+    return bytes;
+  }
 
   @override
   Future<Uint8List> readItemRange({

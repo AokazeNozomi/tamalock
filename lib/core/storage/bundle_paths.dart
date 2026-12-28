@@ -116,53 +116,66 @@ final class BundlePaths {
   /// Reads `manifest.tml` bytes after rejecting symlinks, missing files, and
   /// manifests exceeding [VaultManifestV2.maxManifestBytes] to prevent OOM DoS.
   static Future<Uint8List> readManifestBytesBounded(File mf) async {
-    if (await FileSystemEntity.isLink(mf.path)) {
-      throw const VaultCryptoException(
-        'corrupted_container',
-        'Refusing to read symlinked manifest.tml.',
+    try {
+      return await AtomicFileIo.readBoundedRegularFile(
+        mf,
+        maxBytes: VaultManifestV2.maxManifestBytes,
       );
+    } on BoundedFileReadException catch (e) {
+      switch (e.kind) {
+        case BoundedReadErrorKind.notFound:
+          throw const VaultCryptoException(
+            'corrupted_container',
+            'Missing manifest.tml.',
+          );
+        case BoundedReadErrorKind.notRegularFile:
+          throw const VaultCryptoException(
+            'corrupted_container',
+            'Refusing to read symlinked or non-regular manifest.tml.',
+          );
+        case BoundedReadErrorKind.tooLarge:
+          throw const VaultCryptoException(
+            'corrupted_container',
+            'Manifest exceeds maximum safe size.',
+          );
+      }
     }
-    if (!await mf.exists()) {
-      throw const VaultCryptoException(
-        'corrupted_container',
-        'Missing manifest.tml.',
-      );
-    }
-    final length = await mf.length();
-    if (length > VaultManifestV2.maxManifestBytes) {
-      throw const VaultCryptoException(
-        'corrupted_container',
-        'Manifest exceeds maximum safe size.',
-      );
-    }
-    final bytes = await mf.readAsBytes();
-    if (bytes.length > VaultManifestV2.maxManifestBytes) {
-      throw const VaultCryptoException(
-        'corrupted_container',
-        'Manifest exceeds maximum safe size.',
-      );
-    }
-    return bytes;
   }
 
-  /// Writes [bytes] atomically without deleting the previous target prior to
-  /// replacement (POSIX `rename(2)` / Win32 `MoveFileExW`).
+  /// Writes [bytes] atomically via an exclusive `0600` temp file without
+  /// deleting the previous target prior to replacement (POSIX `rename(2)` /
+  /// Win32 `MoveFileExW`).
   static Future<void> atomicWrite(File target, Uint8List bytes) async {
     await target.parent.create(recursive: true);
+    AtomicFileIo.setPrivatePermissions(target.parent.path, isDirectory: true);
     final tmp = File('${target.path}.tmp.${VaultUuid.generateV4()}');
+    ExclusivePrivateFileWriter? writer;
+    var committed = false;
     try {
-      await tmp.writeAsBytes(bytes, flush: true);
-      AtomicFileIo.setPrivatePermissions(tmp.path);
+      writer = await AtomicFileIo.openExclusivePrivateFile(tmp.path);
+      await writer.writeFrom(bytes);
+      await writer.flush();
+      await writer.close();
+      writer = null;
       await AtomicFileIo.replaceAtomically(tmp, target);
-    } catch (_) {
-      if (await tmp.exists()) await tmp.delete();
-      rethrow;
+      committed = true;
+    } finally {
+      if (!committed) {
+        try {
+          await writer?.close();
+        } catch (_) {}
+        if (await tmp.exists()) {
+          try {
+            await tmp.delete();
+          } catch (_) {}
+        }
+      }
     }
   }
 
   /// Copies an untrusted `.tamalock` bundle directory while rejecting all
-  /// symlinks and permitting only the canonical v2 layout (`manifest.tml` +
-  /// `items/`, `thumbs/`, `subs/`, `meta/`).
+  /// symlinks and non-regular files and permitting only the canonical v2 layout
+  /// (`manifest.tml` + `items/`, `thumbs/`, `subs/`, `meta/`).
   static Future<void> copyBundleWithoutSymlinks(
     Directory src,
     Directory dst,
@@ -180,6 +193,7 @@ final class BundlePaths {
     var committed = false;
     try {
       await staging.create(recursive: true);
+      AtomicFileIo.setPrivatePermissions(staging.path, isDirectory: true);
       final srcManifest = File('${src.path}/manifest.tml');
       final manifestBytes = await readManifestBytesBounded(srcManifest);
       await atomicWrite(
@@ -202,6 +216,7 @@ final class BundlePaths {
         }
         final dstSub = Directory('${staging.path}/$sub');
         await dstSub.create(recursive: true);
+        AtomicFileIo.setPrivatePermissions(dstSub.path, isDirectory: true);
         await for (final entity in srcSub.list(followLinks: false)) {
           if (entity is Link) {
             throw const VaultCryptoException(
@@ -209,9 +224,25 @@ final class BundlePaths {
               'Refusing to import symlink inside bundle.',
             );
           }
-          if (entity is! File) continue;
+          if (entity is Directory) continue;
+          if (entity is! File) {
+            throw const VaultCryptoException(
+              'corrupted_container',
+              'Refusing to import non-regular file inside bundle.',
+            );
+          }
           final name = entity.uri.pathSegments.where((s) => s.isNotEmpty).last;
-          await entity.copy('${dstSub.path}/$name');
+          try {
+            await AtomicFileIo.copyRegularFilePrivate(
+              entity,
+              File('${dstSub.path}/$name'),
+            );
+          } on BoundedFileReadException catch (e) {
+            throw VaultCryptoException(
+              'corrupted_container',
+              'Refusing to import symlinked, missing, or non-regular file: ${e.message}',
+            );
+          }
         }
       }
 
@@ -224,7 +255,18 @@ final class BundlePaths {
     }
   }
 
-  static Future<void> copyDirectoryRecursive(Directory src, Directory dst) async {
+  static Future<void> copyDirectoryRecursive(
+    Directory src,
+    Directory dst, {
+    int depth = 0,
+    int maxDepth = 64,
+  }) async {
+    if (depth > maxDepth) {
+      throw const VaultCryptoException(
+        'corrupted_container',
+        'Directory nesting exceeds maximum allowed depth.',
+      );
+    }
     if (await FileSystemEntity.isLink(src.path)) {
       throw const VaultCryptoException(
         'corrupted_container',
@@ -232,6 +274,7 @@ final class BundlePaths {
       );
     }
     await dst.create(recursive: true);
+    AtomicFileIo.setPrivatePermissions(dst.path, isDirectory: true);
     await for (final entity in src.list(followLinks: false)) {
       if (entity is Link) {
         throw const VaultCryptoException(
@@ -241,9 +284,29 @@ final class BundlePaths {
       }
       final name = entity.uri.pathSegments.where((s) => s.isNotEmpty).last;
       if (entity is Directory) {
-        await copyDirectoryRecursive(entity, Directory('${dst.path}/$name'));
+        await copyDirectoryRecursive(
+          entity,
+          Directory('${dst.path}/$name'),
+          depth: depth + 1,
+          maxDepth: maxDepth,
+        );
       } else if (entity is File) {
-        await entity.copy('${dst.path}/$name');
+        try {
+          await AtomicFileIo.copyRegularFilePrivate(
+            entity,
+            File('${dst.path}/$name'),
+          );
+        } on BoundedFileReadException catch (e) {
+          throw VaultCryptoException(
+            'corrupted_container',
+            'Refusing to copy symlinked, missing, or non-regular file: ${e.message}',
+          );
+        }
+      } else {
+        throw const VaultCryptoException(
+          'corrupted_container',
+          'Refusing to copy non-regular file.',
+        );
       }
     }
   }

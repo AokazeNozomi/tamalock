@@ -37,6 +37,7 @@ public struct BundlePaths: @unchecked Sendable {
         let stripped = raw
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "\\", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
             .replacingOccurrences(of: "\0", with: "")
             .unicodeScalars
             .filter { $0.value >= 0x20 && $0.value != 0x7F }

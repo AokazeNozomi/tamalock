@@ -1169,7 +1169,8 @@ void LinuxFilePortals::ShareStagedFiles(GtkWindow* parent,
 void LinuxFilePortals::PurgeTempStaging() {
   static constexpr const char* kPrefixes[] = {
       "tamalock_stage_", "tamalock_share_", "tamalock_export_",
-      "tamalock_bundle_", "tamalock_comic_",
+      "tamalock_bundle_", "tamalock_comic_", "tamalock_transfer_",
+      "tamalock_drag_",
   };
 
   const char* tmp_dir = g_get_tmp_dir();

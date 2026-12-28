@@ -320,9 +320,10 @@ std::wstring DeduplicateFileName(const std::wstring& sanitized,
   return sanitized;
 }
 
-bool IsValidShareCleanupDir(const std::wstring& cleanup_dir_path,
-                            std::wstring* out_canonical_dir) {
-  if (cleanup_dir_path.empty()) {
+bool IsValidTempCleanupDir(const std::wstring& cleanup_dir_path,
+                           const std::wstring& required_prefix,
+                           std::wstring* out_canonical_dir) {
+  if (cleanup_dir_path.empty() || required_prefix.empty()) {
     return false;
   }
   const DWORD raw_attrs = ::GetFileAttributesW(cleanup_dir_path.c_str());
@@ -342,8 +343,8 @@ bool IsValidShareCleanupDir(const std::wstring& cleanup_dir_path,
     return false;
   }
 
-  // Require strict containment directly inside %TEMP% with leaf prefix
-  // "tamalock_share_".
+  // Require strict containment directly inside %TEMP% with the expected leaf
+  // prefix.
   if (canon_dir.size() <= canon_temp.size() ||
       !IsSubpathOf(canon_dir, canon_temp)) {
     return false;
@@ -356,7 +357,7 @@ bool IsValidShareCleanupDir(const std::wstring& cleanup_dir_path,
   }
   const std::wstring leaf = canon_dir.substr(rel_start);
   if (leaf.empty() || leaf.find_first_of(L"\\/") != std::wstring::npos ||
-      !StartsWithInsensitive(leaf, L"tamalock_share_")) {
+      !StartsWithInsensitive(leaf, required_prefix)) {
     return false;
   }
 
@@ -364,6 +365,12 @@ bool IsValidShareCleanupDir(const std::wstring& cleanup_dir_path,
     *out_canonical_dir = std::move(canon_dir);
   }
   return true;
+}
+
+bool IsValidShareCleanupDir(const std::wstring& cleanup_dir_path,
+                            std::wstring* out_canonical_dir) {
+  return IsValidTempCleanupDir(cleanup_dir_path, L"tamalock_share_",
+                               out_canonical_dir);
 }
 
 class ScopedCleanupDir {
@@ -985,30 +992,37 @@ void WindowsFileDialogs::SweepStaleShareTempDirs() {
   if (temp_raw.empty()) {
     return;
   }
-  const std::wstring pattern = JoinPath(temp_raw, L"tamalock_share_*");
-  WIN32_FIND_DATAW find_data{};
-  HANDLE find_handle = ::FindFirstFileW(pattern.c_str(), &find_data);
-  if (find_handle == INVALID_HANDLE_VALUE) {
-    return;
+  static constexpr const wchar_t* kPrefixes[] = {
+      L"tamalock_share_",
+      L"tamalock_transfer_",
+      L"tamalock_drag_",
+  };
+  for (const wchar_t* prefix : kPrefixes) {
+    const std::wstring pattern = JoinPath(temp_raw, std::wstring(prefix) + L"*");
+    WIN32_FIND_DATAW find_data{};
+    HANDLE find_handle = ::FindFirstFileW(pattern.c_str(), &find_data);
+    if (find_handle == INVALID_HANDLE_VALUE) {
+      continue;
+    }
+
+    do {
+      const std::wstring name(find_data.cFileName);
+      if (name == L"." || name == L"..") {
+        continue;
+      }
+      if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+          (find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        continue;
+      }
+      const std::wstring candidate = JoinPath(temp_raw, name);
+      std::wstring validated;
+      if (IsValidTempCleanupDir(candidate, prefix, &validated)) {
+        DeleteDirectoryRecursiveImpl(validated, 0);
+      }
+    } while (::FindNextFileW(find_handle, &find_data) != FALSE);
+
+    ::FindClose(find_handle);
   }
-
-  do {
-    const std::wstring name(find_data.cFileName);
-    if (name == L"." || name == L"..") {
-      continue;
-    }
-    if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-        (find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-      continue;
-    }
-    const std::wstring candidate = JoinPath(temp_raw, name);
-    std::wstring validated;
-    if (IsValidShareCleanupDir(candidate, &validated)) {
-      DeleteDirectoryRecursiveImpl(validated, 0);
-    }
-  } while (::FindNextFileW(find_handle, &find_data) != FALSE);
-
-  ::FindClose(find_handle);
 }
 
 }  // namespace tamalock

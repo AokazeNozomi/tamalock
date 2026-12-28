@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../data/repositories/preferences_repository.dart';
 import '../../../../data/repositories/vault_repository.dart';
 import '../../../../data/services/desktop_drop_service.dart';
@@ -74,6 +75,8 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
       FolderDropRegionRegistry();
   final Map<String, GlobalKey> _mediaDragKeys = {};
   StreamSubscription<DesktopFileDropEvent>? _dropSub;
+  Timer? _iosDragSyncDebounce;
+  bool _iosDragRegionsActive = false;
   int? _columnOverride;
   String? _hoveredExternalFolderId;
 
@@ -157,6 +160,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
 
   @override
   void dispose() {
+    _iosDragSyncDebounce?.cancel();
     widget.desktopDropService?.dragPosition.removeListener(
       _onExternalDragPositionChanged,
     );
@@ -165,6 +169,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     _folderDropRegions.clear();
     _mediaDragKeys.clear();
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      _iosDragRegionsActive = false;
       unawaited(widget.desktopDropService?.setIosDragRegions(const []));
     }
     _scrollController.dispose();
@@ -406,17 +411,43 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
       exporter.cancelSession(dragId);
       return;
     }
-    final previewPng = await _vm.loadThumbnail(payload.itemIds.first);
-    final started = await dropService.startExternalDrag(
-      dragId: dragId,
-      boxId: payload.boxId,
-      items: itemsMeta,
-      origin: origin,
-      previewPng: previewPng,
-    );
-    if (!started) {
-      exporter.cancelSession(dragId);
+    Uint8List? previewPng;
+    try {
+      previewPng = await _vm.loadThumbnail(payload.itemIds.first);
+      if (!mounted ||
+          widget.vaultRepository.findBox(payload.boxId)?.isUnlocked != true) {
+        exporter.cancelSession(dragId);
+        return;
+      }
+      final started = await dropService.startExternalDrag(
+        dragId: dragId,
+        boxId: payload.boxId,
+        items: itemsMeta,
+        origin: origin,
+        previewPng: previewPng,
+      );
+      if (!started) {
+        exporter.cancelSession(dragId);
+      }
+    } finally {
+      if (previewPng != null) {
+        PqCrypto.zeroize(previewPng);
+      }
     }
+  }
+
+  void _scheduleIosDragRegionsSync({bool immediate = false}) {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+    _iosDragSyncDebounce?.cancel();
+    if (immediate) {
+      _syncIosDragRegions(_vm.visibleItems, _vm.state.selectedIds);
+      return;
+    }
+    _iosDragSyncDebounce = Timer(const Duration(milliseconds: 120), () {
+      if (mounted) {
+        _syncIosDragRegions(_vm.visibleItems, _vm.state.selectedIds);
+      }
+    });
   }
 
   void _syncIosDragRegions(List<VaultItem> items, Set<String> selectedIds) {
@@ -425,6 +456,28 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     if (dropService == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      final isCurrentRoute =
+          (ModalRoute.of(context)?.isCurrent ?? true) &&
+          TickerMode.valuesOf(context).enabled;
+      final isUnlocked =
+          widget.vaultRepository.findBox(widget.boxId)?.isUnlocked == true;
+      if (!isCurrentRoute || !isUnlocked) {
+        if (_iosDragRegionsActive) {
+          _iosDragRegionsActive = false;
+          unawaited(dropService.setIosDragRegions(const []));
+        }
+        return;
+      }
+
+      final mq = MediaQuery.of(context);
+      final topChromeH = AppTheme.topChromeSafeInset(context) + 68.0;
+      final bottomInset = mq.padding.bottom + widget.bottomChromeClearance;
+      final visibleHeight = (mq.size.height - topChromeH - bottomInset).clamp(
+        0.0,
+        mq.size.height,
+      );
+      final viewport = Rect.fromLTWH(0, topChromeH, mq.size.width, visibleHeight);
+
       final regions = <Map<String, dynamic>>[];
       for (final item in items) {
         final key = item.isFolder
@@ -433,7 +486,8 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
         final render = key?.currentContext?.findRenderObject();
         if (render is! RenderBox || !render.hasSize) continue;
         final origin = render.localToGlobal(Offset.zero);
-        final rect = origin & render.size;
+        final rect = (origin & render.size).intersect(viewport);
+        if (rect.isEmpty || rect.width <= 1 || rect.height <= 1) continue;
         regions.add({
           'itemId': item.id,
           'boxId': widget.boxId,
@@ -445,6 +499,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
           'height': rect.height,
         });
       }
+      _iosDragRegionsActive = regions.isNotEmpty;
       unawaited(dropService.setIosDragRegions(regions));
     });
   }
@@ -656,7 +711,17 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                           fadeTop: true,
                           fadeBottom: widget.bottomChromeClearance > 0,
                           topFadeHeight: topSafe + 72,
-                          child: MinimalistMasonryGrid(
+                          child: NotificationListener<ScrollNotification>(
+                            onNotification: (notification) {
+                              if (notification is ScrollEndNotification) {
+                                _scheduleIosDragRegionsSync(immediate: true);
+                              } else if (notification
+                                  is ScrollUpdateNotification) {
+                                _scheduleIosDragRegionsSync();
+                              }
+                              return false;
+                            },
+                            child: MinimalistMasonryGrid(
                             controller: _scrollController,
                             columns: effectiveColumns,
                             onColumnsChanged: (next) =>
@@ -765,6 +830,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                                 child: tile,
                               );
                             },
+                          ),
                           ),
                         ),
                       ),

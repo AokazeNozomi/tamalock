@@ -655,6 +655,7 @@ class AndroidPlatformBridge(
             AndroidSessionKeyHolder.lock(boxId)
             TamalockDocumentsProvider.notifyRootsChanged(activity)
         }
+        executeIo { cleanupStaleShareDirs() }
         result.success(null)
     }
 
@@ -1442,6 +1443,8 @@ class AndroidPlatformBridge(
                 val name = child.name
                 if (name.startsWith("tamalock_share") ||
                     name.startsWith("tamalock_bundle_") ||
+                    name.startsWith("tamalock_transfer_") ||
+                    name.startsWith("tamalock_drag_") ||
                     name == "tamalock_camera"
                 ) {
                     deleteRecursivelyNoFollow(child)

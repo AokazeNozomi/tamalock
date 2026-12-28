@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 
 import '../../core/crypto/pq_crypto.dart';
@@ -26,11 +26,13 @@ class LocalVaultRepository extends VaultRepository {
     required TamalockPlatformBridge platformBridge,
     this.storeOverride,
     this.initialSyncedFolderPath,
+    this.onBoxLocked,
   }) : _bridge = platformBridge;
 
   final TamalockPlatformBridge _bridge;
   final TamalockBundleStore? storeOverride;
   final String? initialSyncedFolderPath;
+  final VoidCallback? onBoxLocked;
 
   final Map<String, ({String boxId, EncryptedCbzReader reader})> _cbzSessions =
       {};
@@ -507,6 +509,7 @@ class LocalVaultRepository extends VaultRepository {
     final store = _requireStore;
     final name = findBox(boxId)?.name ?? 'Box';
     store.lockBox(boxId);
+    onBoxLocked?.call();
     // Synchronously flip box state and notify listeners immediately so loopback
     // servers, players, and viewers tear down without waiting for disk/iCloud I/O.
     _boxes = [
@@ -537,6 +540,7 @@ class LocalVaultRepository extends VaultRepository {
     final store = _requireStore;
     final descriptors = [for (final b in _boxes) (id: b.id, name: b.name)];
     store.lockAllBoxes();
+    onBoxLocked?.call();
     _boxes = [
       for (final b in _boxes)
         BoxSummary(
@@ -829,7 +833,11 @@ class LocalVaultRepository extends VaultRepository {
           );
     }
 
-    List<VaultFolderNode> buildChildren(String? parentId) {
+    const maxFolderTreeDepth = 64;
+    final activePath = <String>{};
+
+    List<VaultFolderNode> buildChildren(String? parentId, int depth) {
+      if (depth >= maxFolderTreeDepth) return const [];
       final rawChildren = childrenByParent[parentId];
       if (rawChildren == null || rawChildren.isEmpty) return const [];
       final parentOrder = sortMode == BrowserSortMode.manual
@@ -843,48 +851,53 @@ class LocalVaultRepository extends VaultRepository {
       );
       final nodes = <VaultFolderNode>[];
       for (final f in sortedChildren) {
-        final nestedChildren = buildChildren(f.id);
-        final folderOrder = sortMode == BrowserSortMode.manual
-            ? session.index.manualOrderForFolder(f.id)
-            : const <String>[];
-        final directItems = itemsByFolder[f.id] ?? const <VaultItem>[];
-        final sortedDirect = sortVaultItems(
-          directItems,
-          sortMode: sortMode,
-          manualOrder: folderOrder,
-          foldersFirst: false,
-        );
-        final previews = <String>[];
-        for (final item in sortedDirect) {
-          if (item.hasThumbnail) {
-            previews.add(item.id);
-            if (previews.length == 4) break;
-          }
-        }
-        if (previews.length < 4) {
-          for (final child in nestedChildren) {
-            for (final id in child.previewItemIds) {
-              previews.add(id);
+        if (!activePath.add(f.id)) continue;
+        try {
+          final nestedChildren = buildChildren(f.id, depth + 1);
+          final folderOrder = sortMode == BrowserSortMode.manual
+              ? session.index.manualOrderForFolder(f.id)
+              : const <String>[];
+          final directItems = itemsByFolder[f.id] ?? const <VaultItem>[];
+          final sortedDirect = sortVaultItems(
+            directItems,
+            sortMode: sortMode,
+            manualOrder: folderOrder,
+            foldersFirst: false,
+          );
+          final previews = <String>[];
+          for (final item in sortedDirect) {
+            if (item.hasThumbnail) {
+              previews.add(item.id);
               if (previews.length == 4) break;
             }
-            if (previews.length == 4) break;
           }
+          if (previews.length < 4) {
+            for (final child in nestedChildren) {
+              for (final id in child.previewItemIds) {
+                previews.add(id);
+                if (previews.length == 4) break;
+              }
+              if (previews.length == 4) break;
+            }
+          }
+          nodes.add(
+            VaultFolderNode(
+              id: f.id,
+              name: f.name,
+              parentFolderId: f.parentFolderId,
+              itemCount: directItems.length,
+              previewItemIds: List<String>.unmodifiable(previews),
+              children: nestedChildren,
+            ),
+          );
+        } finally {
+          activePath.remove(f.id);
         }
-        nodes.add(
-          VaultFolderNode(
-            id: f.id,
-            name: f.name,
-            parentFolderId: f.parentFolderId,
-            itemCount: directItems.length,
-            previewItemIds: List<String>.unmodifiable(previews),
-            children: nestedChildren,
-          ),
-        );
       }
       return nodes;
     }
 
-    return buildChildren(null);
+    return buildChildren(null, 0);
   }
 
   @override
@@ -957,24 +970,11 @@ class LocalVaultRepository extends VaultRepository {
     required List<String> itemIds,
     required String? targetFolderId,
   }) async {
-    final session = _requireStore.requireUnlocked(boxId);
-    final regularItemIds = <String>[];
-    for (final id in itemIds) {
-      if (session.index.folderById(id) != null) {
-        await _requireStore.renameOrMoveFolder(
-          boxId: boxId,
-          folderId: id,
-          newParentFolderId: targetFolderId,
-          updateParent: true,
-        );
-      } else if (session.index.itemById(id) != null) {
-        regularItemIds.add(id);
-      }
-    }
-    if (regularItemIds.isNotEmpty) {
+    _requireStore.requireUnlocked(boxId);
+    if (itemIds.isNotEmpty) {
       await _requireStore.moveItems(
         boxId: boxId,
-        itemIds: regularItemIds,
+        itemIds: itemIds,
         newParentFolderId: targetFolderId,
       );
     }
@@ -1013,7 +1013,12 @@ class LocalVaultRepository extends VaultRepository {
   Future<Uint8List> readItemBytes({
     required String boxId,
     required String itemId,
-  }) => _requireStore.readItemBytes(boxId: boxId, itemId: itemId);
+    int? maxPlaintextBytes,
+  }) => _requireStore.readItemBytes(
+    boxId: boxId,
+    itemId: itemId,
+    maxPlaintextBytes: maxPlaintextBytes,
+  );
 
   @override
   Future<Uint8List> readItemRange({
@@ -1051,10 +1056,12 @@ class LocalVaultRepository extends VaultRepository {
     required String boxId,
     required String itemId,
     required File destFile,
+    bool Function()? isCancelled,
   }) => _requireStore.decryptItemToFile(
     boxId: boxId,
     itemId: itemId,
     destFile: destFile,
+    isCancelled: isCancelled,
   );
 
   @override
@@ -1273,13 +1280,13 @@ class LocalVaultRepository extends VaultRepository {
   Future<List<StagedImportFile>> pickFilesForImport() => _bridge.pickFiles();
 
   Future<Uint8List> _readFilePrefix(File file, int maxBytes) async {
-    final raf = await file.open();
+    final reader = await AtomicFileIo.openRegularFileReadOnly(file);
     try {
-      final total = await raf.length();
+      final total = await reader.length();
       final toRead = total < maxBytes ? total : maxBytes;
-      return await raf.read(toRead);
+      return await reader.read(toRead);
     } finally {
-      await raf.close();
+      await reader.close();
     }
   }
 
@@ -1298,9 +1305,10 @@ class LocalVaultRepository extends VaultRepository {
       Map<String, dynamic> exif = const {};
 
       if (file.kind == VaultItemKind.audio && await source.exists()) {
+        Uint8List? headerBytes;
         try {
           // Bound metadata/artwork header read to 2 MiB instead of buffering whole audio files.
-          final headerBytes = await _readFilePrefix(source, 2 * 1024 * 1024);
+          headerBytes = await _readFilePrefix(source, 2 * 1024 * 1024);
           final meta = AudioMetadataExtractor.extract(headerBytes);
           thumb ??= meta.artworkBytes;
           exif = {
@@ -1309,16 +1317,21 @@ class LocalVaultRepository extends VaultRepository {
             if (meta.artist != null) 'artist': meta.artist,
             if (meta.album != null) 'album': meta.album,
           };
-        } catch (_) {}
+        } catch (_) {
+        } finally {
+          if (headerBytes != null) {
+            PqCrypto.zeroize(headerBytes);
+          }
+        }
       } else if (file.kind == VaultItemKind.comic &&
           thumb == null &&
           await source.exists()) {
         final lower = file.name.toLowerCase();
         if (lower.endsWith('.cbz') || lower.endsWith('.zip')) {
-          RandomAccessFile? raf;
+          RegularFileReader? readerHandle;
           try {
-            final opened = await source.open();
-            raf = opened;
+            final opened = await AtomicFileIo.openRegularFileReadOnly(source);
+            readerHandle = opened;
             final totalSize = await opened.length();
             final reader = await EncryptedCbzReader.open(
               totalSize: totalSize,
@@ -1343,13 +1356,15 @@ class LocalVaultRepository extends VaultRepository {
           } catch (_) {
             // Leave cover thumbnail absent if archive is malformed.
           } finally {
-            await raf?.close();
+            await readerHandle?.close();
           }
         } else if (lower.endsWith('.pdf')) {
           try {
-            final len = await source.length();
-            if (len > 0 && len <= 256 * 1024 * 1024) {
-              final pdfBytes = await source.readAsBytes();
+            final pdfBytes = await AtomicFileIo.readBoundedRegularFile(
+              source,
+              maxBytes: 256 * 1024 * 1024,
+            );
+            if (pdfBytes.isNotEmpty) {
               try {
                 final reader = await CrossPlatformPdfReader.openFromBytes(
                   pdfBytes,
@@ -1382,9 +1397,11 @@ class LocalVaultRepository extends VaultRepository {
                 lower.endsWith('.7z')) &&
             TamalockArchiveFfi.isAvailable) {
           try {
-            final len = await source.length();
-            if (len > 0 && len <= TamalockArchiveFfi.maxArchiveBytes) {
-              final archiveBytes = await source.readAsBytes();
+            final archiveBytes = await AtomicFileIo.readBoundedRegularFile(
+              source,
+              maxBytes: TamalockArchiveFfi.maxArchiveBytes,
+            );
+            if (archiveBytes.isNotEmpty) {
               try {
                 final pages = await Isolate.run(() {
                   try {
@@ -1457,22 +1474,6 @@ class LocalVaultRepository extends VaultRepository {
 
   static const int maxSubtitleBytes = 10 * 1024 * 1024; // 10 MiB
 
-  static String _sanitizeExportFilename(String raw, {String fallback = 'item'}) {
-    var name = raw
-        .replaceAll(RegExp(r'[/\\\x00-\x1F\x7F]'), '_')
-        .trim();
-    while (name.startsWith('.')) {
-      name = name.substring(1);
-    }
-    if (name.isEmpty || name == '.' || name == '..') {
-      name = fallback;
-    }
-    if (name.length > 200) {
-      name = name.substring(0, 200);
-    }
-    return name;
-  }
-
   @override
   Future<bool> shareItems({
     required String boxId,
@@ -1483,6 +1484,7 @@ class LocalVaultRepository extends VaultRepository {
     AtomicFileIo.setPrivatePermissions(shareDir.path, isDirectory: true);
     final paths = <String>[];
     final usedNames = <String>{};
+    final nextSuffixByStem = <String, int>{};
     try {
       for (var idx = 0; idx < itemIds.length; idx++) {
         if (session.isDisposed || !_requireStore.isUnlocked(boxId)) {
@@ -1491,19 +1493,13 @@ class LocalVaultRepository extends VaultRepository {
         final id = itemIds[idx];
         final rec = session.index.itemById(id);
         if (rec == null) continue;
-        final base = _sanitizeExportFilename(
+        final unique = AtomicFileIo.uniqueSanitizedExportFilename(
           rec.name,
+          usedNames,
           fallback: 'item_${idx + 1}',
+          maxUtf8Bytes: 180,
+          nextSuffixByStem: nextSuffixByStem,
         );
-        var unique = base;
-        var suffix = 2;
-        while (!usedNames.add(unique.toLowerCase())) {
-          final dot = base.lastIndexOf('.');
-          unique = dot > 0
-              ? '${base.substring(0, dot)} ($suffix)${base.substring(dot)}'
-              : '$base ($suffix)';
-          suffix++;
-        }
         final dest = File('${shareDir.path}/$unique');
         await _requireStore.decryptItemToFile(
           boxId: boxId,
@@ -1742,39 +1738,53 @@ class LocalVaultRepository extends VaultRepository {
     final picked = files.first;
     final source = File(picked.path);
     try {
-      final length = await source.length();
-      if (length > maxSubtitleBytes) {
-        throw const VaultCryptoException(
-          'invalid_argument',
-          'Subtitle file exceeds maximum allowed size (10 MiB).',
+      final Uint8List bytes;
+      try {
+        bytes = await AtomicFileIo.readBoundedRegularFile(
+          source,
+          maxBytes: maxSubtitleBytes,
+        );
+      } on BoundedFileReadException catch (e) {
+        if (e.kind == BoundedReadErrorKind.tooLarge) {
+          throw const VaultCryptoException(
+            'invalid_argument',
+            'Subtitle file exceeds maximum allowed size (10 MiB).',
+          );
+        }
+        throw VaultCryptoException(
+          'corrupted_container',
+          'Refusing to read missing, symlinked, or non-regular subtitle file: ${e.message}',
         );
       }
-      final bytes = await source.readAsBytes();
-      final dot = picked.name.lastIndexOf('.');
-      final ext = dot > 0 ? picked.name.substring(dot + 1).toLowerCase() : 'srt';
-      final itemRec = _requireStore.requireUnlocked(boxId).index.itemById(itemId);
-      final label = SubtitleParser.inferTrackLabel(
-        picked.name,
-        videoName: itemRec?.name,
-      );
-      final sub = await _requireStore.attachSubtitle(
-        boxId: boxId,
-        itemId: itemId,
-        subtitleBytes: bytes,
-        label: label,
-        languageCode: 'und',
-        format: ext,
-      );
-      _bumpMetadataRevision(boxId);
-      notifyListeners();
-      return VaultSubtitleTrack(
-        subId: sub.subId,
-        itemId: sub.itemId,
-        label: sub.label,
-        languageCode: sub.languageCode,
-        format: sub.format,
-        source: sub.source,
-      );
+      try {
+        final dot = picked.name.lastIndexOf('.');
+        final ext = dot > 0 ? picked.name.substring(dot + 1).toLowerCase() : 'srt';
+        final itemRec = _requireStore.requireUnlocked(boxId).index.itemById(itemId);
+        final label = SubtitleParser.inferTrackLabel(
+          picked.name,
+          videoName: itemRec?.name,
+        );
+        final sub = await _requireStore.attachSubtitle(
+          boxId: boxId,
+          itemId: itemId,
+          subtitleBytes: bytes,
+          label: label,
+          languageCode: 'und',
+          format: ext,
+        );
+        _bumpMetadataRevision(boxId);
+        notifyListeners();
+        return VaultSubtitleTrack(
+          subId: sub.subId,
+          itemId: sub.itemId,
+          label: sub.label,
+          languageCode: sub.languageCode,
+          format: sub.format,
+          source: sub.source,
+        );
+      } finally {
+        PqCrypto.zeroize(bytes);
+      }
     } finally {
       if (picked.deleteStagingFileAfterImport && await source.exists()) {
         try {
@@ -1881,49 +1891,58 @@ class LocalVaultRepository extends VaultRepository {
       final bytes = await _requireStore.readItemBytes(
         boxId: boxId,
         itemId: itemId,
+        maxPlaintextBytes: maxPdfBytes,
       );
-      if (!_requireStore.isUnlocked(boxId)) {
-        throw VaultCryptoException('box_locked', 'Box $boxId is locked.');
-      }
-      final isAppleHost = Platform.isIOS || Platform.isMacOS;
-      if (isAppleHost) {
-        final pdfMap = await _bridge.pdfOpenFromBytes(bytes);
-        if (pdfMap != null) {
-          final sid = pdfMap['sessionId'] as String;
+      var ownershipTransferred = false;
+      try {
+        if (!_requireStore.isUnlocked(boxId)) {
+          throw VaultCryptoException('box_locked', 'Box $boxId is locked.');
+        }
+        final isAppleHost = Platform.isIOS || Platform.isMacOS;
+        if (isAppleHost) {
+          final pdfMap = await _bridge.pdfOpenFromBytes(bytes);
+          if (pdfMap != null) {
+            final sid = pdfMap['sessionId'] as String;
+            if (!_requireStore.isUnlocked(boxId)) {
+              await _bridge.pdfClose(sid);
+              throw VaultCryptoException('box_locked', 'Box $boxId is locked.');
+            }
+            _pdfSessionBoxIds[sid] = boxId;
+            final rawPages = (pdfMap['pages'] as List<dynamic>?) ?? const [];
+            return ComicSessionManifest(
+              sessionId: sid,
+              title: rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ?? 'PDF',
+              format: 'PDF',
+              pageCount:
+                  (pdfMap['pageCount'] as num?)?.toInt() ?? rawPages.length,
+              pages: rawPages
+                  .cast<Map<dynamic, dynamic>>()
+                  .map(ComicPageEntry.fromMap)
+                  .toList(),
+            );
+          }
+        }
+        final pdfium = await CrossPlatformPdfReader.openFromBytes(bytes);
+        if (pdfium != null) {
           if (!_requireStore.isUnlocked(boxId)) {
-            await _bridge.pdfClose(sid);
+            await pdfium.close();
             throw VaultCryptoException('box_locked', 'Box $boxId is locked.');
           }
-          _pdfSessionBoxIds[sid] = boxId;
-          final rawPages = (pdfMap['pages'] as List<dynamic>?) ?? const [];
+          final sid = 'pdfium-${++_pdfiumSeq}';
+          _pdfiumSessions[sid] = (boxId: boxId, reader: pdfium);
+          ownershipTransferred = true;
           return ComicSessionManifest(
             sessionId: sid,
             title: rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ?? 'PDF',
             format: 'PDF',
-            pageCount:
-                (pdfMap['pageCount'] as num?)?.toInt() ?? rawPages.length,
-            pages: rawPages
-                .cast<Map<dynamic, dynamic>>()
-                .map(ComicPageEntry.fromMap)
-                .toList(),
+            pageCount: pdfium.pageCount,
+            pages: pdfium.pages,
           );
         }
-      }
-      final pdfium = await CrossPlatformPdfReader.openFromBytes(bytes);
-      if (pdfium != null) {
-        if (!_requireStore.isUnlocked(boxId)) {
-          await pdfium.close();
-          throw VaultCryptoException('box_locked', 'Box $boxId is locked.');
+      } finally {
+        if (!ownershipTransferred) {
+          PqCrypto.zeroize(bytes);
         }
-        final sid = 'pdfium-${++_pdfiumSeq}';
-        _pdfiumSessions[sid] = (boxId: boxId, reader: pdfium);
-        return ComicSessionManifest(
-          sessionId: sid,
-          title: rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ?? 'PDF',
-          format: 'PDF',
-          pageCount: pdfium.pageCount,
-          pages: pdfium.pages,
-        );
       }
     }
 
@@ -1943,6 +1962,7 @@ class LocalVaultRepository extends VaultRepository {
       final archiveBytes = await _requireStore.readItemBytes(
         boxId: boxId,
         itemId: itemId,
+        maxPlaintextBytes: TamalockArchiveFfi.maxArchiveBytes,
       );
       final List<InMemoryArchivePage>? pages;
       try {
@@ -2015,9 +2035,13 @@ class LocalVaultRepository extends VaultRepository {
       if (pageIndex < 0 || pageIndex >= ffiArc.pages.length) {
         throw RangeError.index(pageIndex, ffiArc.pages, 'pageIndex');
       }
-      return CrossPlatformImageDecoder.normalizeForFlutter(
-        ffiArc.pages[pageIndex].bytes,
+      final raw = ffiArc.pages[pageIndex].bytes;
+      final normalized = await CrossPlatformImageDecoder.normalizeForFlutter(
+        raw,
       );
+      return identical(normalized, raw)
+          ? Uint8List.fromList(normalized)
+          : normalized;
     }
     if (_pdfSessionBoxIds.containsKey(sessionId)) {
       final data = await _bridge.pdfRenderPage(

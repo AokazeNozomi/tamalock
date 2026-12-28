@@ -27,6 +27,10 @@ class ExtractedAudioMetadata {
 /// - **Deterministic 96-bar peak envelope** computed directly from audio payload
 ///   bytes (so Studio Audio Dock renders a distinct, smooth waveform per track).
 abstract final class AudioMetadataExtractor {
+  static const int maxTagFrameBytes = 8 * 1024;
+  static const int maxTagChars = 512;
+  static final RegExp _asciiControlChars = RegExp(r'[\x00-\x1F\x7F]');
+
   static ExtractedAudioMetadata extract(Uint8List bytes, {int barCount = 96}) {
     Uint8List? art;
     String? title;
@@ -159,15 +163,15 @@ abstract final class AudioMetadataExtractor {
 
       if (frameId == 'APIC' && art == null) {
         art = _parseId3Apic(Uint8List.sublistView(bytes, pos, pos + frameSize));
-      } else if (frameId == 'TIT2') {
+      } else if (frameId == 'TIT2' && frameSize <= maxTagFrameBytes) {
         title = _decodeId3Text(
           Uint8List.sublistView(bytes, pos, pos + frameSize),
         );
-      } else if (frameId == 'TPE1') {
+      } else if (frameId == 'TPE1' && frameSize <= maxTagFrameBytes) {
         artist = _decodeId3Text(
           Uint8List.sublistView(bytes, pos, pos + frameSize),
         );
-      } else if (frameId == 'TALB') {
+      } else if (frameId == 'TALB' && frameSize <= maxTagFrameBytes) {
         album = _decodeId3Text(
           Uint8List.sublistView(bytes, pos, pos + frameSize),
         );
@@ -221,8 +225,7 @@ abstract final class AudioMetadataExtractor {
     } else {
       raw = latin1.decode(body, allowInvalid: true);
     }
-    final cleaned = raw.replaceAll('\u0000', '').trim();
-    return cleaned.isEmpty ? null : cleaned;
+    return _cleanTag(raw);
   }
 
   static String _decodeUtf16(Uint8List bytes, {required bool defaultBigEndian}) {
@@ -298,6 +301,10 @@ abstract final class AudioMetadataExtractor {
       final len = bd.getUint32(p, Endian.little);
       p += 4;
       if (len <= 0 || len > block.length - p) break;
+      if (len > maxTagFrameBytes) {
+        p += len;
+        continue;
+      }
       final raw = utf8.decode(
         Uint8List.sublistView(block, p, p + len),
         allowMalformed: true,
@@ -306,8 +313,8 @@ abstract final class AudioMetadataExtractor {
       final eq = raw.indexOf('=');
       if (eq <= 0 || eq == raw.length - 1) continue;
       final key = raw.substring(0, eq).toUpperCase();
-      final value = raw.substring(eq + 1).trim();
-      if (value.isEmpty) continue;
+      final value = _cleanTag(raw.substring(eq + 1));
+      if (value == null) continue;
       if (key == 'TITLE') title ??= value;
       if (key == 'ARTIST') artist ??= value;
       if (key == 'ALBUM') album ??= value;
@@ -372,13 +379,19 @@ abstract final class AudioMetadataExtractor {
 
       if (type == 'covr' && out.artworkBytes == null) {
         out.artworkBytes = _readMp4DataAtom(bytes, bodyStart, bodyEnd);
-      } else if (type == '\u00A9nam' && out.title == null) {
+      } else if (type == '\u00A9nam' &&
+          out.title == null &&
+          bodyEnd - bodyStart <= maxTagFrameBytes) {
         final raw = _readMp4DataAtom(bytes, bodyStart, bodyEnd);
         if (raw != null) out.title = _cleanTag(utf8.decode(raw, allowMalformed: true));
-      } else if (type == '\u00A9ART' && out.artist == null) {
+      } else if (type == '\u00A9ART' &&
+          out.artist == null &&
+          bodyEnd - bodyStart <= maxTagFrameBytes) {
         final raw = _readMp4DataAtom(bytes, bodyStart, bodyEnd);
         if (raw != null) out.artist = _cleanTag(utf8.decode(raw, allowMalformed: true));
-      } else if (type == '\u00A9alb' && out.album == null) {
+      } else if (type == '\u00A9alb' &&
+          out.album == null &&
+          bodyEnd - bodyStart <= maxTagFrameBytes) {
         final raw = _readMp4DataAtom(bytes, bodyStart, bodyEnd);
         if (raw != null) out.album = _cleanTag(utf8.decode(raw, allowMalformed: true));
       } else if (type == 'moov' || type == 'udta' || type == 'ilst') {
@@ -406,8 +419,18 @@ abstract final class AudioMetadataExtractor {
   }
 
   static String? _cleanTag(String raw) {
-    final cleaned = raw.replaceAll('\u0000', '').trim();
-    return cleaned.isEmpty ? null : cleaned;
+    var cleaned = raw.replaceAll(_asciiControlChars, '').trim();
+    if (cleaned.isEmpty) return null;
+    if (cleaned.length > maxTagChars) {
+      var cut = maxTagChars;
+      final lastUnit = cleaned.codeUnitAt(cut - 1);
+      if (lastUnit >= 0xD800 && lastUnit <= 0xDBFF) {
+        cut--;
+      }
+      cleaned = cleaned.substring(0, cut).trimRight();
+      if (cleaned.isEmpty) return null;
+    }
+    return cleaned;
   }
 
   static ExtractedAudioMetadata _parseOggMetadata(Uint8List bytes) {

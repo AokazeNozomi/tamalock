@@ -1,4 +1,5 @@
 import 'package:flutter/painting.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../data/repositories/vault_repository.dart';
 import '../../data/services/vault_external_drag_exporter.dart';
@@ -29,11 +30,16 @@ class LockVaultUseCase {
   final void Function(String boxId)? onStopBoxAudio;
   final void Function()? onStopAllAudio;
 
-  static void _evictGlobalImageCache() {
+  static void evictGlobalRenderCaches() {
     try {
       final cache = PaintingBinding.instance.imageCache;
       cache.clear();
       cache.clearLiveImages();
+    } catch (_) {
+      // Pure Dart unit tests without a Flutter binding initialized.
+    }
+    try {
+      svg.cache.clear();
     } catch (_) {
       // Pure Dart unit tests without a Flutter binding initialized.
     }
@@ -44,7 +50,7 @@ class LockVaultUseCase {
     crossBoxTransfer?.abortForBox(boxId);
     externalDragExporter?.abortForBox(boxId);
     onStopBoxAudio?.call(boxId);
-    _evictGlobalImageCache();
+    evictGlobalRenderCaches();
     await vaultRepository.lockBox(boxId);
   }
 
@@ -53,7 +59,7 @@ class LockVaultUseCase {
     crossBoxTransfer?.abortAll();
     externalDragExporter?.abortAll();
     onStopAllAudio?.call();
-    _evictGlobalImageCache();
+    evictGlobalRenderCaches();
     await vaultRepository.lockAllBoxes();
   }
 }

@@ -5,6 +5,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
+import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/data/repositories/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/data/repositories/vault_repository.dart';
@@ -47,7 +48,16 @@ class _TrackingSubtitleFallbackRepo extends MockVaultRepository {
   Future<Uint8List> readItemBytes({
     required String boxId,
     required String itemId,
-  }) async => Uint8List.fromList(fallbackBytes);
+    int? maxPlaintextBytes,
+  }) async {
+    if (maxPlaintextBytes != null && fallbackBytes.length > maxPlaintextBytes) {
+      throw const VaultCryptoException(
+        'size_limit_exceeded',
+        'Item exceeds size limit.',
+      );
+    }
+    return Uint8List.fromList(fallbackBytes);
+  }
 
   @override
   Future<VaultItemRangeReader> openItemRangeReader({

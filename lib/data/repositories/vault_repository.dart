@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/crypto/pq_crypto.dart';
+import '../../core/storage/atomic_file_io.dart';
 import '../../domain/models/vault_models.dart';
 import '../services/apple_platform_bridge.dart';
 
@@ -152,6 +154,7 @@ abstract class VaultRepository extends ChangeNotifier {
   Future<Uint8List> readItemBytes({
     required String boxId,
     required String itemId,
+    int? maxPlaintextBytes,
   });
   Future<Uint8List> readItemRange({
     required String boxId,
@@ -179,10 +182,58 @@ abstract class VaultRepository extends ChangeNotifier {
     required String boxId,
     required String itemId,
     required File destFile,
+    bool Function()? isCancelled,
   }) async {
+    if (isCancelled?.call() == true) {
+      throw StateError('Decryption cancelled.');
+    }
+    if (await FileSystemEntity.isLink(destFile.path)) {
+      throw const VaultCryptoException(
+        'corrupted_container',
+        'Refusing to overwrite symlinked destination path.',
+      );
+    }
     final bytes = await readItemBytes(boxId: boxId, itemId: itemId);
-    await destFile.parent.create(recursive: true);
-    await destFile.writeAsBytes(bytes, flush: true);
+    final tmpFile = File('${destFile.path}.tmp.${PqCrypto.generateUuidV4()}');
+    ExclusivePrivateFileWriter? writer;
+    var committed = false;
+    try {
+      if (isCancelled?.call() == true) {
+        throw StateError('Decryption cancelled.');
+      }
+      await destFile.parent.create(recursive: true);
+      if (isCancelled?.call() == true) {
+        throw StateError('Decryption cancelled.');
+      }
+      writer = await AtomicFileIo.openExclusivePrivateFile(tmpFile.path);
+      await writer.writeFrom(bytes);
+      await writer.flush();
+      await writer.close();
+      writer = null;
+      if (isCancelled?.call() == true) {
+        throw StateError('Decryption cancelled.');
+      }
+      if (await FileSystemEntity.isLink(destFile.path)) {
+        throw const VaultCryptoException(
+          'corrupted_container',
+          'Refusing to overwrite symlinked destination path.',
+        );
+      }
+      await AtomicFileIo.replaceAtomically(tmpFile, destFile);
+      committed = true;
+    } finally {
+      PqCrypto.zeroize(bytes);
+      if (!committed) {
+        try {
+          await writer?.close();
+        } catch (_) {}
+        if (await tmpFile.exists()) {
+          try {
+            await tmpFile.delete();
+          } catch (_) {}
+        }
+      }
+    }
   }
   Future<Uint8List?> loadThumbnail(String boxId, String itemId);
   Future<Uint8List?> loadTrickplay(String boxId, String itemId) async => null;

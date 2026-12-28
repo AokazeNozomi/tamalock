@@ -6,6 +6,7 @@ import '../crypto/chunked_cipher_v2.dart';
 import '../crypto/pq_crypto.dart';
 import '../crypto/vault_uuid.dart';
 import '../vault/vault_index.dart';
+import 'atomic_file_io.dart';
 import 'bundle_paths.dart';
 
 /// Dedicated encrypted blob I/O repository handling `.tmi` chunked media blobs,
@@ -59,6 +60,7 @@ final class VaultBlobRepository {
     required Directory bundleDir,
     required Uint8List masterKey,
     required String itemId,
+    int? maxPlaintextBytes,
   }) async {
     final safeId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
     final file = paths.itemFile(bundleDir, safeId);
@@ -72,6 +74,7 @@ final class VaultBlobRepository {
       encryptedFile: file,
       masterKey: masterKey,
       expectedItemUuid: safeId,
+      maxPlaintextBytes: maxPlaintextBytes,
     );
   }
 
@@ -137,11 +140,18 @@ final class VaultBlobRepository {
     if (cached != null) return Uint8List.fromList(cached);
 
     final file = paths.thumbFile(bundleDir, safeId);
-    if (await FileSystemEntity.isLink(file.path) || !await file.exists()) {
-      return null;
-    }
     const maxThumbSealedBytes = 8 * 1024 * 1024 + 64;
-    if (await file.length() > maxThumbSealedBytes) {
+    final Uint8List sealed;
+    try {
+      sealed = await AtomicFileIo.readBoundedRegularFile(
+        file,
+        maxBytes: maxThumbSealedBytes,
+      );
+    } on BoundedFileReadException catch (e) {
+      if (e.kind == BoundedReadErrorKind.notFound ||
+          e.kind == BoundedReadErrorKind.notRegularFile) {
+        return null;
+      }
       throw const VaultCryptoException(
         'corrupted_container',
         'Thumbnail exceeds maximum safe size.',
@@ -151,7 +161,7 @@ final class VaultBlobRepository {
     final key = await PqCrypto.deriveThumbKey(masterKey, safeId);
     try {
       final plain = await PqCrypto.openBlob(
-        sealedBlob: await file.readAsBytes(),
+        sealedBlob: sealed,
         key: key,
         aad: Uint8List.fromList(utf8.encode('tamalock.v2.thumb:$safeId')),
       );
@@ -218,11 +228,18 @@ final class VaultBlobRepository {
     if (cached != null) return Uint8List.fromList(cached);
 
     final file = paths.trickplayFile(bundleDir, safeId);
-    if (await FileSystemEntity.isLink(file.path) || !await file.exists()) {
-      return null;
-    }
     const maxSealedBytes = maxTrickplayBytes + 64;
-    if (await file.length() > maxSealedBytes) {
+    final Uint8List sealed;
+    try {
+      sealed = await AtomicFileIo.readBoundedRegularFile(
+        file,
+        maxBytes: maxSealedBytes,
+      );
+    } on BoundedFileReadException catch (e) {
+      if (e.kind == BoundedReadErrorKind.notFound ||
+          e.kind == BoundedReadErrorKind.notRegularFile) {
+        return null;
+      }
       throw const VaultCryptoException(
         'corrupted_container',
         'Trickplay blob exceeds maximum safe size.',
@@ -232,7 +249,7 @@ final class VaultBlobRepository {
     final key = await PqCrypto.deriveTrickplayKey(masterKey, safeId);
     try {
       final plain = await PqCrypto.openBlob(
-        sealedBlob: await file.readAsBytes(),
+        sealedBlob: sealed,
         key: key,
         aad: Uint8List.fromList(utf8.encode('tamalock.v2.trickplay:$safeId')),
       );
@@ -279,17 +296,23 @@ final class VaultBlobRepository {
   }) async {
     final safeSub = VaultUuid.requireSafeId(subId, fieldName: 'subId');
     final file = paths.subFile(bundleDir, safeSub);
-    if (await FileSystemEntity.isLink(file.path)) {
-      throw const VaultCryptoException(
-        'corrupted_container',
-        'Refusing to read symlinked subtitle blob.',
-      );
-    }
-    if (!await file.exists()) {
-      return Uint8List(0);
-    }
     const maxSubSealedBytes = 10 * 1024 * 1024 + 64;
-    if (await file.length() > maxSubSealedBytes) {
+    final Uint8List sealed;
+    try {
+      sealed = await AtomicFileIo.readBoundedRegularFile(
+        file,
+        maxBytes: maxSubSealedBytes,
+      );
+    } on BoundedFileReadException catch (e) {
+      if (e.kind == BoundedReadErrorKind.notFound) {
+        return Uint8List(0);
+      }
+      if (e.kind == BoundedReadErrorKind.notRegularFile) {
+        throw const VaultCryptoException(
+          'corrupted_container',
+          'Refusing to read symlinked or non-regular subtitle blob.',
+        );
+      }
       throw const VaultCryptoException(
         'corrupted_container',
         'Subtitle track exceeds maximum allowed size (10 MiB).',
@@ -298,7 +321,7 @@ final class VaultBlobRepository {
     final key = await PqCrypto.deriveSubtitleKey(masterKey, safeSub);
     try {
       return await PqCrypto.openBlob(
-        sealedBlob: await file.readAsBytes(),
+        sealedBlob: sealed,
         key: key,
         aad: Uint8List.fromList(utf8.encode('tamalock.v2.sub:$safeSub')),
       );

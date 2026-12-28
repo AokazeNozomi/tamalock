@@ -35,6 +35,8 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
   private var pdfSessions: [String: PDFDocument] = [:]
   private var pdfLockEpoch: UInt64 = 0
   private let pdfLock = NSLock()
+  private let sessionStateLock = NSLock()
+  private var lastKnownActiveBoxIds: Set<String> = []
   private var remoteCommandsConfigured = false
 #if canImport(VisionKit)
   private var visionContainerImageView: NSImageView?
@@ -94,12 +96,16 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
   }
 
   private func handleOsSessionLocked() {
+    sessionStateLock.lock()
+    lastKnownActiveBoxIds.removeAll()
+    sessionStateLock.unlock()
     clearAllPdfSessions()
     comicSessions.closeAll()
     comicVault(createIfNeeded: false)?.lockAllBoxes()
     Self.purgeAllTempStaging()
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
+      (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
       self.handleClearNowPlaying()
       Task { @MainActor [weak self] in
         self?.dismissVisionOverlay()
@@ -110,15 +116,32 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
 
   private func reconcileRevokedNativeSessions() {
     let active = sessionStore.activeUnlockedBoxIds()
-    for boxId in comicSessions.activeBoxIds() where !active.contains(boxId.lowercased()) {
+    let activeLower = Set(active.map { $0.lowercased() })
+    sessionStateLock.lock()
+    let revoked = lastKnownActiveBoxIds.subtracting(activeLower)
+    lastKnownActiveBoxIds = activeLower
+    sessionStateLock.unlock()
+    for boxId in comicSessions.activeBoxIds() where !activeLower.contains(boxId.lowercased()) {
       comicSessions.closeSessions(forBoxId: boxId)
       comicVault(createIfNeeded: false)?.lockBox(boxId: boxId)
+    }
+    if !revoked.isEmpty {
+      clearAllPdfSessions()
+      DispatchQueue.main.async { [weak self] in
+        (self?.hostWindow as? MainFlutterWindow)?.cancelExternalDrags(
+          keepingActiveBoxIds: activeLower
+        )
+      }
     }
     if active.isEmpty {
       clearAllPdfSessions()
       comicSessions.closeAll()
       comicVault(createIfNeeded: false)?.lockAllBoxes()
-      DispatchQueue.main.async { self.handleClearNowPlaying() }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
+        self.handleClearNowPlaying()
+      }
       Task { @MainActor in self.dismissVisionOverlay() }
       Self.purgeAllTempStaging()
     }
@@ -181,6 +204,9 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         boxName: boxName,
         masterKeyData: typed.data
       )
+      sessionStateLock.lock()
+      lastKnownActiveBoxIds.insert(boxId.lowercased())
+      sessionStateLock.unlock()
       result(nil)
 
     case "listUnlockedSessionBoxIds":
@@ -192,10 +218,17 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         return
       }
       let boxName = (args["boxName"] as? String) ?? "Box"
+      sessionStateLock.lock()
+      lastKnownActiveBoxIds.remove(boxId.lowercased())
+      sessionStateLock.unlock()
       clearAllPdfSessions()
       comicSessions.closeSessions(forBoxId: boxId)
       comicVault(createIfNeeded: false)?.lockBox(boxId: boxId)
-      DispatchQueue.main.async { self.handleClearNowPlaying() }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
+        self.handleClearNowPlaying()
+      }
       Task { @MainActor in self.dismissVisionOverlay() }
       FileProviderDomainSync.shared.notifyBoxLocked(boxId: boxId, boxName: boxName)
       Self.purgeAllTempStaging()
@@ -207,10 +240,17 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         guard let id = entry["id"] as? String, let name = entry["name"] as? String else { return nil }
         return (id: id, name: name)
       }
+      sessionStateLock.lock()
+      lastKnownActiveBoxIds.removeAll()
+      sessionStateLock.unlock()
       clearAllPdfSessions()
       comicSessions.closeAll()
       comicVault(createIfNeeded: false)?.lockAllBoxes()
-      DispatchQueue.main.async { self.handleClearNowPlaying() }
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
+        self.handleClearNowPlaying()
+      }
       Task { @MainActor in self.dismissVisionOverlay() }
       FileProviderDomainSync.shared.notifyAllBoxesLocked(descriptors: descriptors)
       Self.purgeAllTempStaging()
@@ -962,6 +1002,8 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
       "tamalock_bundle_",
       "tamalock_comic_",
       "tamalock_share_stage",
+      "tamalock_transfer_",
+      "tamalock_drag_",
       "fp_fetch_",
     ]
     for item in items where prefixes.contains(where: { item.lastPathComponent.hasPrefix($0) }) {
