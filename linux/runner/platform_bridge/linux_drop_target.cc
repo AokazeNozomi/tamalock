@@ -288,15 +288,11 @@ struct LinuxDropTarget::GraceCleanupEntry {
   guint timer_id = 0;
 };
 
-namespace {
-
-struct FulfillCallbackData {
+struct LinuxDropTarget::FulfillCallbackData {
   LinuxDropTarget* owner = nullptr;
   std::shared_ptr<std::atomic<bool>> alive;
   std::shared_ptr<LinuxDropTarget::ActiveExternalDrag> drag;
 };
-
-}  // namespace
 
 LinuxDropTarget::LinuxDropTarget(FlBinaryMessenger* messenger,
                                  GtkWidget* target_widget)

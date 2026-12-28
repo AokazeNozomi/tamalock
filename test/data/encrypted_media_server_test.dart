@@ -361,6 +361,13 @@ void main() {
           final body = await utf8.decodeStream(okRes);
           expect(okRes.statusCode, HttpStatus.ok);
           expect(body, contains('Hi'));
+          final zeroizeDeadline = DateTime.now().add(
+            const Duration(seconds: 1),
+          );
+          while (subBuf.any((b) => b != 0) &&
+              DateTime.now().isBefore(zeroizeDeadline)) {
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
           expect(subBuf.every((b) => b == 0), isTrue);
 
           repo

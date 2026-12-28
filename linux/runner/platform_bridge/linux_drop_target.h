@@ -31,6 +31,7 @@ class LinuxDropTarget {
  private:
   struct ActiveExternalDrag;
   struct GraceCleanupEntry;
+  struct FulfillCallbackData;
 
   static void OnMethodCall(FlMethodChannel* channel,
                            FlMethodCall* method_call,
