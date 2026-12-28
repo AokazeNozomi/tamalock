@@ -57,21 +57,34 @@ class PlatformVaultEnvironment {
     final isWindows =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
 
-    final resolvedSyncedPath =
-        (configuredSyncedFolderPath != null &&
-            configuredSyncedFolderPath.isNotEmpty)
-        ? configuredSyncedFolderPath
-        : effectiveSyncedRootDir?.path;
+    final String? resolvedSyncedPath;
+    if (configuredSyncedFolderPath == '') {
+      resolvedSyncedPath = null;
+    } else if (configuredSyncedFolderPath != null) {
+      resolvedSyncedPath = configuredSyncedFolderPath;
+    } else {
+      resolvedSyncedPath = effectiveSyncedRootDir?.path;
+    }
 
-    final resolvedCloudKind =
-        cloudSyncKind ??
-        (isICloudAvailable
-            ? CloudSyncKind.icloud
-            : ((supportsSyncedFolderConfig ?? !isApple) &&
-                      resolvedSyncedPath != null &&
-                      resolvedSyncedPath.isNotEmpty
-                  ? CloudSyncKind.syncedFolder
-                  : CloudSyncKind.none));
+    final bool canUseSyncedFolder = supportsSyncedFolderConfig ?? !isApple;
+    final CloudSyncKind resolvedCloudKind;
+    if (cloudSyncKind == CloudSyncKind.none &&
+        !isICloudAvailable &&
+        canUseSyncedFolder &&
+        resolvedSyncedPath != null &&
+        resolvedSyncedPath.isNotEmpty) {
+      resolvedCloudKind = CloudSyncKind.syncedFolder;
+    } else if (cloudSyncKind != null) {
+      resolvedCloudKind = cloudSyncKind!;
+    } else if (isICloudAvailable) {
+      resolvedCloudKind = CloudSyncKind.icloud;
+    } else if (canUseSyncedFolder &&
+        resolvedSyncedPath != null &&
+        resolvedSyncedPath.isNotEmpty) {
+      resolvedCloudKind = CloudSyncKind.syncedFolder;
+    } else {
+      resolvedCloudKind = CloudSyncKind.none;
+    }
 
     return VaultCapabilities(
       biometryKind: biometryKind,

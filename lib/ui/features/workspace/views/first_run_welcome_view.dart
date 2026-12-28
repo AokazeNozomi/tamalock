@@ -29,6 +29,7 @@ class FirstRunWelcomeView extends StatelessWidget {
         ? const Color(0xFF409CFF)
         : const Color(0xFF007AFF);
     final pad = MediaQuery.paddingOf(context);
+    final topSafe = AppTheme.topChromeSafeInset(context);
     final fold = FoldPostureGeometry.of(context);
 
     final emblemBlock = GlassEmptyState(
@@ -95,7 +96,7 @@ class FirstRunWelcomeView extends StatelessWidget {
           HingeSplitDeckLayout(
             postureOverride: fold,
             primaryPane: Padding(
-              padding: EdgeInsets.fromLTRB(28, pad.top + 16, 28, 8),
+              padding: EdgeInsets.fromLTRB(28, topSafe + 16, 28, 8),
               child: Center(
                 child: SingleChildScrollView(
                   physics: const ClampingScrollPhysics(),
@@ -134,7 +135,7 @@ class FirstRunWelcomeView extends StatelessWidget {
             ),
           ),
         Positioned(
-          top: pad.top + 12,
+          top: topSafe + 12,
           right: 16,
           child: GlassIconButton(
             semanticLabel: 'Settings',

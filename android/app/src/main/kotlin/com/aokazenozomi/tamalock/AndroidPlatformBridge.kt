@@ -47,6 +47,8 @@ import java.util.UUID
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.max
@@ -176,6 +178,37 @@ class AndroidPlatformBridge(
         internal const val MAX_MANIFEST_BYTES = 2L * 1024L * 1024L // 2 MiB
         internal const val EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY =
             "com.android.externalstorage.documents"
+
+        private val shareCleanupExecutor: ScheduledExecutorService =
+            Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "tamalock-share-cleanup").apply { isDaemon = true }
+            }
+
+        internal fun validateAuthorizedBundleSource(roots: List<File>, sourcePath: String?): File? {
+            if (sourcePath.isNullOrBlank()) return null
+            val candidate = File(sourcePath)
+            if (isSymlink(candidate) || !candidate.isDirectory) return null
+            val canonicalCandidate = try {
+                candidate.canonicalFile
+            } catch (_: Exception) {
+                return null
+            }
+            if (!canonicalCandidate.name.lowercase(Locale.US).endsWith(".tamalock")) return null
+            val candidateParent = canonicalCandidate.parentFile?.toPath() ?: return null
+            val inAuthorizedRoot = roots.any { root ->
+                if (isSymlink(root) || !root.isDirectory) return@any false
+                val canonicalRoot = try {
+                    root.canonicalFile.toPath()
+                } catch (_: Exception) {
+                    return@any false
+                }
+                candidateParent == canonicalRoot
+            }
+            if (!inAuthorizedRoot) return null
+            val manifestFile = File(canonicalCandidate, "manifest.tml")
+            if (isSymlink(manifestFile) || !manifestFile.isFile) return null
+            return canonicalCandidate
+        }
 
         internal fun isSymlink(file: File): Boolean = try {
             Files.isSymbolicLink(file.toPath())
@@ -426,6 +459,7 @@ class AndroidPlatformBridge(
         MediaPlaybackService.remoteCommandListener = null
         ShareReceiverActivity.registerLiveDelivery(null)
         revokeAllExternalDrags()
+        mainHandler.removeCallbacksAndMessages(null)
         dragHostView?.setOnDragListener(null)
         dragHostView = null
         platformChannel?.setMethodCallHandler(null)
@@ -649,10 +683,13 @@ class AndroidPlatformBridge(
 
     private fun handleBiometricSeedDelete(call: MethodCall, result: SafeResult) {
         val account = call.argument<String>("account")
-        if (!account.isNullOrBlank()) {
-            BiometricKeyBridge.deleteSeed96(activity, account)
+        if (account.isNullOrBlank()) {
+            result.success(null)
+            return
         }
-        result.success(null)
+        BiometricKeyBridge.deleteSeed96Async(activity, account) {
+            result.success(null)
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -1562,14 +1599,22 @@ class AndroidPlatformBridge(
                 executeIo(onRejected = {
                     result.error("bundle_import_failed", "Platform bridge detached.", null)
                 }) {
-                    val destDir = File(activity.cacheDir, "tamalock_bundle_${UUID.randomUUID()}")
+                    val parentDir = File(activity.cacheDir, "tamalock_bundle_${UUID.randomUUID()}")
                     try {
                         val treeDoc = DocumentFile.fromTreeUri(activity, treeUri)
                             ?: throw IllegalStateException("Unable to read selected folder.")
+                        val rawName = treeDoc.name?.removeSuffix(".tamalock")?.takeIf { it.isNotBlank() } ?: "import"
+                        val safeBase = MediaMetadataHelper.sanitizeFileName(rawName, "import")
+                        val safeName = if (safeBase.lowercase(Locale.US).endsWith(".tamalock")) {
+                            safeBase
+                        } else {
+                            "$safeBase.tamalock"
+                        }
+                        val destDir = File(parentDir, safeName)
                         copyBundleFromDocumentTree(treeDoc, destDir)
                         result.success(destDir.absolutePath)
                     } catch (e: Exception) {
-                        deleteRecursivelyNoFollow(destDir)
+                        deleteRecursivelyNoFollow(parentDir)
                         result.error("bundle_import_failed", e.message ?: "Invalid .tamalock bundle.", null)
                     }
                 }
@@ -1585,14 +1630,12 @@ class AndroidPlatformBridge(
             result.error("invalid_argument", "sourcePath is required.", null)
             return
         }
-        val sourceDir = File(sourcePath)
-        val manifestFile = File(sourceDir, "manifest.tml")
-        if (isSymlink(sourceDir) ||
-            !sourceDir.isDirectory ||
-            isSymlink(manifestFile) ||
-            !manifestFile.isFile
-        ) {
-            result.error("invalid_argument", "sourcePath is not a valid .tamalock bundle.", null)
+        val sourceDir = validateAuthorizedBundleSource(
+            TamalockDocumentsProvider.searchRoots(activity),
+            sourcePath,
+        )
+        if (sourceDir == null) {
+            result.error("invalid_argument", "sourcePath is not an authorized .tamalock bundle.", null)
             return
         }
 
@@ -1678,37 +1721,32 @@ class AndroidPlatformBridge(
 
         executeIo(onRejected = { result.success(false) }) {
             val cacheDir = activity.cacheDir
-            val validatedCleanupDir = if (!cleanupDirPath.isNullOrBlank()) {
-                val validated = validateShareCleanupDir(cacheDir, cleanupDirPath)
-                if (validated == null) {
-                    result.error(
-                        "invalid_argument",
-                        "cleanupDirPath must be a non-symlink tamalock_share directory inside cacheDir.",
-                        null,
-                    )
-                    return@executeIo
-                }
-                validated
-            } else {
-                null
+            val validatedCleanupDir = validateShareCleanupDir(cacheDir, cleanupDirPath)
+            if (validatedCleanupDir == null) {
+                result.error(
+                    "invalid_argument",
+                    "cleanupDirPath must be a non-symlink tamalock_share directory inside cacheDir.",
+                    null,
+                )
+                return@executeIo
             }
 
             if (paths.isEmpty()) {
-                validatedCleanupDir?.let { deleteRecursivelyNoFollow(it) }
+                deleteRecursivelyNoFollow(validatedCleanupDir)
                 result.success(false)
                 return@executeIo
             }
 
-            val cleanupDirs = ArrayList<File>()
-            if (validatedCleanupDir != null) {
-                cleanupDirs.add(validatedCleanupDir)
-            }
+            val cleanupDirs = listOf(validatedCleanupDir)
+            val validatedCleanupPath = validatedCleanupDir.toPath()
             val uris = ArrayList<Uri>()
             val mimeTypes = HashSet<String>()
 
             try {
                 for (path in paths) {
                     val validatedFile = validateShareStagedFile(cacheDir, path) ?: continue
+                    val parentPath = validatedFile.parentFile?.toPath() ?: continue
+                    if (!parentPath.startsWith(validatedCleanupPath)) continue
                     uris.add(fileProviderUri(validatedFile))
                     mimeTypes.add(MediaMetadataHelper.inferMimeType(validatedFile.name, null))
                 }
@@ -1754,21 +1792,26 @@ class AndroidPlatformBridge(
         val chooser = Intent.createChooser(sendIntent, "Share")
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 
+        val dirsToClean = cleanupDirs.toList()
         mainHandler.post {
             launchers.launchShareChooser(
                 intent = chooser,
                 callback = {
                     // Delay cleanup slightly after chooser dismisses so receiving apps finish reading the URI.
-                    mainHandler.postDelayed({
-                        executeIo {
-                            cleanupDirs.forEach { dir -> deleteRecursivelyNoFollow(dir) }
-                        }
-                    }, 60_000L)
+                    // Schedule on a process-scoped daemon executor capturing only List<File> so
+                    // fold/rotation detach() cannot leak Activity or cancel pending cleanup.
+                    shareCleanupExecutor.schedule(
+                        {
+                            dirsToClean.forEach { dir -> deleteRecursivelyNoFollow(dir) }
+                        },
+                        60L,
+                        TimeUnit.SECONDS,
+                    )
                     result.success(true)
                 },
                 onLaunchError = { code, msg ->
                     executeIo {
-                        cleanupDirs.forEach { dir -> deleteRecursivelyNoFollow(dir) }
+                        dirsToClean.forEach { dir -> deleteRecursivelyNoFollow(dir) }
                     }
                     result.error(code, msg, null)
                 },

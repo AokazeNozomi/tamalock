@@ -266,6 +266,8 @@ final class VaultBlobRepository {
     }
   }
 
+  static const int maxSubtitleBytes = 10 * 1024 * 1024; // 10 MiB
+
   Future<void> writeSubtitle({
     required Directory bundleDir,
     required Uint8List masterKey,
@@ -274,6 +276,12 @@ final class VaultBlobRepository {
     void Function()? assertActive,
   }) async {
     assertActive?.call();
+    if (subtitleBytes.length > maxSubtitleBytes) {
+      throw const VaultCryptoException(
+        'invalid_argument',
+        'Subtitle track exceeds maximum allowed size (10 MiB).',
+      );
+    }
     final safeSub = VaultUuid.requireSafeId(subId, fieldName: 'subId');
     final key = await PqCrypto.deriveSubtitleKey(masterKey, safeSub);
     try {
@@ -296,7 +304,7 @@ final class VaultBlobRepository {
   }) async {
     final safeSub = VaultUuid.requireSafeId(subId, fieldName: 'subId');
     final file = paths.subFile(bundleDir, safeSub);
-    const maxSubSealedBytes = 10 * 1024 * 1024 + 64;
+    const maxSubSealedBytes = maxSubtitleBytes + 64;
     final Uint8List sealed;
     try {
       sealed = await AtomicFileIo.readBoundedRegularFile(

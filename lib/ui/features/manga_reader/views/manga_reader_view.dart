@@ -106,6 +106,7 @@ class _MangaReaderViewState extends State<MangaReaderView> {
 
   @override
   void dispose() {
+    setNativeMangaPageContextMenuSuspended(false);
     _vm.removeListener(_onVmChanged);
     _zoomController.dispose();
     _vision.dispose();
@@ -143,7 +144,10 @@ class _MangaReaderViewState extends State<MangaReaderView> {
     return VaultLockoutGuard(
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
-      onLocked: _vision.clearCache,
+      onLocked: () {
+        setNativeMangaPageContextMenuSuspended(false);
+        _vision.clearCache();
+      },
       child: ListenableBuilder(
         listenable: Listenable.merge([_vm, _vision]),
         builder: (ctx, _) {

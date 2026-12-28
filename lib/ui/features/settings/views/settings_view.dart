@@ -165,7 +165,7 @@ class _SinglePaneSettingsBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final topSafe = MediaQuery.paddingOf(context).top;
+    final topSafe = AppTheme.topChromeSafeInset(context);
     final topChromeH = topSafe + 68.0;
 
     return SafeArea(
@@ -262,9 +262,10 @@ class _FoldSplitSettingsBody extends StatelessWidget {
         ? const Color(0x28FFFFFF)
         : const Color(0x16000000);
     final pad = MediaQuery.paddingOf(context);
+    final topSafe = AppTheme.topChromeSafeInset(context);
 
     final categoriesPane = Padding(
-      padding: EdgeInsets.fromLTRB(20, pad.top + 12, 20, 14),
+      padding: EdgeInsets.fromLTRB(20, topSafe + 12, 20, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -335,7 +336,7 @@ class _FoldSplitSettingsBody extends StatelessWidget {
     final detailPane = SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         20,
-        fold.isBookHalfOpened ? pad.top + 16 : 16,
+        fold.isBookHalfOpened ? topSafe + 16 : 16,
         20,
         pad.bottom + 20,
       ),

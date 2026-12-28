@@ -147,6 +147,18 @@ abstract final class AudioMetadataExtractor {
     var pos = 10;
     final bd = ByteData.sublistView(bytes);
 
+    if ((bytes[5] & 0x40) != 0) {
+      if (pos + 4 > end) return const ExtractedAudioMetadata();
+      final extSize = version >= 4
+          ? _syncSafe32(bytes, pos)
+          : bd.getUint32(pos, Endian.big);
+      final extTotal = version >= 4 ? extSize : (4 + extSize);
+      if (extSize < 0 || extTotal < 4 || pos + extTotal > end) {
+        return const ExtractedAudioMetadata();
+      }
+      pos += extTotal;
+    }
+
     Uint8List? art;
     String? title;
     String? artist;
@@ -283,16 +295,23 @@ abstract final class AudioMetadataExtractor {
     );
   }
 
-  static ({String? title, String? artist, String? album})
-  _parseVorbisCommentBlock(Uint8List block) {
-    if (block.length < 8) return (title: null, artist: null, album: null);
+  static ExtractedAudioMetadata _parseVorbisCommentBlock(
+    Uint8List block, {
+    bool parsePicture = false,
+  }) {
+    if (block.length < 8) return const ExtractedAudioMetadata();
     final bd = ByteData.sublistView(block);
     var p = 0;
     final vendorLen = bd.getUint32(p, Endian.little);
+    if (vendorLen > block.length - (p + 4)) {
+      return const ExtractedAudioMetadata();
+    }
     p += 4 + vendorLen;
-    if (p + 4 > block.length) return (title: null, artist: null, album: null);
+    if (p + 4 > block.length) return const ExtractedAudioMetadata();
     final commentCount = bd.getUint32(p, Endian.little);
     p += 4;
+    const maxPictureCommentBytes = 2 * 1024 * 1024;
+    Uint8List? art;
     String? title;
     String? artist;
     String? album;
@@ -301,25 +320,63 @@ abstract final class AudioMetadataExtractor {
       final len = bd.getUint32(p, Endian.little);
       p += 4;
       if (len <= 0 || len > block.length - p) break;
+      final entryEnd = p + len;
       if (len > maxTagFrameBytes) {
-        p += len;
+        if (parsePicture &&
+            art == null &&
+            len <= maxPictureCommentBytes) {
+          const picPrefix = 'METADATA_BLOCK_PICTURE=';
+          if (len > picPrefix.length) {
+            var matched = true;
+            for (var j = 0; j < picPrefix.length; j++) {
+              final byte = block[p + j];
+              final upper = (byte >= 0x61 && byte <= 0x7A) ? byte - 32 : byte;
+              if (upper != picPrefix.codeUnitAt(j)) {
+                matched = false;
+                break;
+              }
+            }
+            if (matched) {
+              try {
+                final b64 = ascii.decode(
+                  Uint8List.sublistView(block, p + picPrefix.length, entryEnd),
+                );
+                final rawPic = base64Decode(b64);
+                art = _parseFlacPictureBlock(rawPic);
+              } catch (_) {}
+            }
+          }
+        }
+        p = entryEnd;
         continue;
       }
       final raw = utf8.decode(
-        Uint8List.sublistView(block, p, p + len),
+        Uint8List.sublistView(block, p, entryEnd),
         allowMalformed: true,
       );
-      p += len;
+      p = entryEnd;
       final eq = raw.indexOf('=');
       if (eq <= 0 || eq == raw.length - 1) continue;
       final key = raw.substring(0, eq).toUpperCase();
+      if (parsePicture && key == 'METADATA_BLOCK_PICTURE' && art == null) {
+        try {
+          final rawPic = base64Decode(raw.substring(eq + 1).trim());
+          art = _parseFlacPictureBlock(rawPic);
+        } catch (_) {}
+        continue;
+      }
       final value = _cleanTag(raw.substring(eq + 1));
       if (value == null) continue;
       if (key == 'TITLE') title ??= value;
       if (key == 'ARTIST') artist ??= value;
       if (key == 'ALBUM') album ??= value;
     }
-    return (title: title, artist: artist, album: album);
+    return ExtractedAudioMetadata(
+      artworkBytes: art,
+      title: title,
+      artist: artist,
+      album: album,
+    );
   }
 
   static Uint8List? _parseFlacPictureBlock(Uint8List block) {
@@ -434,72 +491,130 @@ abstract final class AudioMetadataExtractor {
   }
 
   static ExtractedAudioMetadata _parseOggMetadata(Uint8List bytes) {
-    // Search first 256 KiB for Vorbis comment `METADATA_BLOCK_PICTURE=<b64>`
-    // and `TITLE=` / `ARTIST=` / `ALBUM=` length-prefixed entries.
-    const maxAttempts = 8;
-    const maxCommentBytes = 2 * 1024 * 1024;
-    final scanLen = math.min(bytes.length, 256 * 1024);
-    final bd = ByteData.sublistView(bytes);
-    Uint8List? art;
-    final marker = ascii.encode('METADATA_BLOCK_PICTURE=');
-    var attempts = 0;
-    for (var i = 4; i + marker.length < scanLen; i++) {
-      var matched = true;
-      for (var j = 0; j < marker.length; j++) {
-        if (bytes[i + j] != marker[j]) {
-          matched = false;
-          break;
-        }
+    // Reassemble logical Ogg packets across "OggS" page boundaries before
+    // decoding Vorbis (`\x03vorbis`) or Opus (`OpusTags`) comment headers.
+    const maxPacketBytes = 2 * 1024 * 1024;
+    const maxPackets = 8;
+    const vorbisCommentSig = [0x03, 0x76, 0x6F, 0x72, 0x62, 0x69, 0x73];
+    const opusTagsSig = [0x4F, 0x70, 0x75, 0x73, 0x54, 0x61, 0x67, 0x73];
+
+    bool matchesSig(Uint8List packet, List<int> sig) {
+      if (packet.length < sig.length) return false;
+      for (var i = 0; i < sig.length; i++) {
+        if (packet[i] != sig[i]) return false;
       }
-      if (!matched) continue;
-      if (++attempts > maxAttempts) break;
-      final commentLen = bd.getUint32(i - 4, Endian.little);
-      if (commentLen <= marker.length || commentLen > maxCommentBytes) {
-        continue;
-      }
-      final b64Start = i + marker.length;
-      final b64End = math.min(bytes.length, i + commentLen);
-      if (b64End <= b64Start) continue;
-      try {
-        final b64 = ascii.decode(bytes.sublist(b64Start, b64End));
-        final raw = base64Decode(b64);
-        art ??= _parseFlacPictureBlock(raw);
-      } catch (_) {}
+      return true;
     }
 
-    String? findTextComment(String prefix) {
-      final needle = ascii.encode(prefix);
-      for (var i = 4; i + needle.length < scanLen; i++) {
-        var match = true;
-        for (var j = 0; j < needle.length; j++) {
-          final byte = bytes[i + j];
-          final upper = (byte >= 0x61 && byte <= 0x7A) ? byte - 32 : byte;
-          if (upper != needle[j]) {
-            match = false;
+    final bd = ByteData.sublistView(bytes);
+    final packetBuf = BytesBuilder(copy: false);
+    var packetBytes = 0;
+    var packetOversized = false;
+    var packetCount = 0;
+    var pos = 0;
+    int? targetSerial;
+
+    Uint8List? art;
+    String? title;
+    String? artist;
+    String? album;
+
+    while (pos + 27 <= bytes.length && packetCount < maxPackets) {
+      if (bytes[pos] != 0x4F ||
+          bytes[pos + 1] != 0x67 ||
+          bytes[pos + 2] != 0x67 ||
+          bytes[pos + 3] != 0x53) {
+        break;
+      }
+      final headerType = bytes[pos + 5];
+      final serial = bd.getUint32(pos + 14, Endian.little);
+      targetSerial ??= serial;
+      final numSegments = bytes[pos + 26];
+      final segTableStart = pos + 27;
+      final bodyStart = segTableStart + numSegments;
+      if (bodyStart > bytes.length) break;
+
+      var bodyLen = 0;
+      for (var s = 0; s < numSegments; s++) {
+        bodyLen += bytes[segTableStart + s];
+      }
+      if (bodyLen > bytes.length - bodyStart) break;
+
+      if (serial != targetSerial) {
+        pos = bodyStart + bodyLen;
+        continue;
+      }
+
+      final isContinued = (headerType & 0x01) != 0;
+      if (!isContinued && packetBytes > 0) {
+        // Previous packet was unexpectedly truncated at page boundary.
+        packetBuf.clear();
+        packetBytes = 0;
+        packetOversized = false;
+      }
+
+      var cursor = bodyStart;
+      for (var s = 0; s < numSegments; s++) {
+        final lace = bytes[segTableStart + s];
+        if (!packetOversized && lace > 0) {
+          if (packetBytes + lace > maxPacketBytes) {
+            packetOversized = true;
+            packetBuf.clear();
+          } else {
+            packetBuf.add(Uint8List.sublistView(bytes, cursor, cursor + lace));
+            packetBytes += lace;
+          }
+        }
+        cursor += lace;
+        if (lace < 255) {
+          if (!packetOversized && packetBytes > 0) {
+            final packet = packetBuf.takeBytes();
+            Uint8List? commentBody;
+            if (matchesSig(packet, vorbisCommentSig)) {
+              commentBody = Uint8List.sublistView(
+                packet,
+                vorbisCommentSig.length,
+              );
+            } else if (matchesSig(packet, opusTagsSig)) {
+              commentBody = Uint8List.sublistView(packet, opusTagsSig.length);
+            }
+            if (commentBody != null) {
+              final parsed = _parseVorbisCommentBlock(
+                commentBody,
+                parsePicture: true,
+              );
+              art ??= parsed.artworkBytes;
+              title ??= parsed.title;
+              artist ??= parsed.artist;
+              album ??= parsed.album;
+            }
+          } else {
+            packetBuf.clear();
+          }
+          packetBytes = 0;
+          packetOversized = false;
+          packetCount++;
+          if (packetCount >= maxPackets ||
+              (art != null &&
+                  title != null &&
+                  artist != null &&
+                  album != null)) {
             break;
           }
         }
-        if (!match) continue;
-        final len = bd.getUint32(i - 4, Endian.little);
-        if (len <= needle.length || len > 1024 || i + len > bytes.length) {
-          continue;
-        }
-        final value = _cleanTag(
-          utf8.decode(
-            Uint8List.sublistView(bytes, i + needle.length, i + len),
-            allowMalformed: true,
-          ),
-        );
-        if (value != null) return value;
       }
-      return null;
+
+      if (art != null && title != null && artist != null && album != null) {
+        break;
+      }
+      pos = bodyStart + bodyLen;
     }
 
     return ExtractedAudioMetadata(
       artworkBytes: art,
-      title: findTextComment('TITLE='),
-      artist: findTextComment('ARTIST='),
-      album: findTextComment('ALBUM='),
+      title: title,
+      artist: artist,
+      album: album,
     );
   }
 

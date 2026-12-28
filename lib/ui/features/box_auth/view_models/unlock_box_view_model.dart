@@ -72,10 +72,15 @@ class UnlockBoxViewModel extends ChangeNotifier {
       );
       if (_disposed) return unlocked;
       if (_state.enableBiometricOnUnlock && canEnrollBiometricOnUnlock) {
-        unlocked = await vaultRepository.setBiometricEnabled(
-          boxId: box.id,
-          enabled: true,
-        );
+        try {
+          unlocked = await vaultRepository.setBiometricEnabled(
+            boxId: box.id,
+            enabled: true,
+          );
+        } catch (_) {
+          // Box is already unlocked; do not trap the unlock sheet if biometric
+          // enrollment fails or is cancelled.
+        }
       }
       return unlocked;
     } catch (e) {

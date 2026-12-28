@@ -347,20 +347,25 @@ Uint8List encodeRgbaToPng({
   int compressionLevel = ZLibOption.defaultLevel,
 }) {
   final rawScanlines = Uint8List(height * (1 + width * 4));
-  final rowBytes = width * 4;
-  for (var y = 0; y < height; y++) {
-    final dstOff = y * (1 + rowBytes);
-    rawScanlines[dstOff] = 0; // filter type None
-    rawScanlines.setRange(
-      dstOff + 1,
-      dstOff + 1 + rowBytes,
-      rgba,
-      y * rowBytes,
+  final Uint8List idatData;
+  try {
+    final rowBytes = width * 4;
+    for (var y = 0; y < height; y++) {
+      final dstOff = y * (1 + rowBytes);
+      rawScanlines[dstOff] = 0; // filter type None
+      rawScanlines.setRange(
+        dstOff + 1,
+        dstOff + 1 + rowBytes,
+        rgba,
+        y * rowBytes,
+      );
+    }
+    idatData = Uint8List.fromList(
+      ZLibEncoder(level: compressionLevel).convert(rawScanlines),
     );
+  } finally {
+    rawScanlines.fillRange(0, rawScanlines.length, 0);
   }
-  final idatData = Uint8List.fromList(
-    ZLibEncoder(level: compressionLevel).convert(rawScanlines),
-  );
 
   final ihdr = Uint8List(13);
   final ihdrBd = ByteData.sublistView(ihdr);

@@ -259,9 +259,32 @@ class CrossBoxTransferUseCase {
     Set<String> targetIds,
   ) async {
     final found = <VaultItem>[];
-    final visitedItems = <String>{};
+    final coveredIds = <String>{};
     final visitedFolders = <String>{};
     var truncated = false;
+
+    Future<void> markDescendantsCovered(String folderId, int depth) async {
+      if (depth >= maxFolderDepth) {
+        truncated = true;
+        return;
+      }
+      final children = await vaultRepository.listItems(
+        boxId: boxId,
+        parentFolderId: folderId,
+      );
+      for (final child in children) {
+        if (targetIds.contains(child.id)) {
+          coveredIds.add(child.id);
+        }
+        if (child.isFolder) {
+          if (visitedFolders.add(child.id)) {
+            await markDescendantsCovered(child.id, depth + 1);
+          } else {
+            truncated = true;
+          }
+        }
+      }
+    }
 
     Future<void> walk(String? parentId, int depth) async {
       if (depth >= maxFolderDepth) {
@@ -273,8 +296,15 @@ class CrossBoxTransferUseCase {
         parentFolderId: parentId,
       );
       for (final item in children) {
-        if (targetIds.contains(item.id) && visitedItems.add(item.id)) {
+        if (targetIds.contains(item.id) && coveredIds.add(item.id)) {
           found.add(item);
+          if (item.isFolder) {
+            if (visitedFolders.add(item.id)) {
+              await markDescendantsCovered(item.id, depth + 1);
+            } else {
+              truncated = true;
+            }
+          }
         } else if (item.isFolder) {
           if (visitedFolders.add(item.id)) {
             await walk(item.id, depth + 1);
@@ -286,7 +316,7 @@ class CrossBoxTransferUseCase {
     }
 
     await walk(null, 0);
-    if (found.length != targetIds.length) {
+    if (coveredIds.length != targetIds.length) {
       truncated = true;
     }
     return (roots: found, truncated: truncated);

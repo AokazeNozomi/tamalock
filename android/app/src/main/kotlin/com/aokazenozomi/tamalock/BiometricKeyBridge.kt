@@ -134,24 +134,26 @@ object BiometricKeyBridge {
                                 onError("biometric_auth_failed", "Missing authenticated cipher object.")
                                 return
                             }
-                            val seed = ByteArray(SEED_LENGTH)
-                            try {
-                                secureRandom.nextBytes(seed)
-                                authedCipher.updateAAD(aadForV2(stagingAlias))
-                                val iv = authedCipher.iv
-                                val ciphertext = authedCipher.doFinal(seed)
-                                writeWrappedSeedAtomically(
-                                    seedFile,
-                                    encodeWrappedSeedV2(stagingAlias, iv, ciphertext),
-                                )
-                                if (previousAlias != null && previousAlias != stagingAlias) {
-                                    keystoreExecutor.execute { deleteKeyStoreEntry(previousAlias) }
+                            keystoreExecutor.execute {
+                                val seed = ByteArray(SEED_LENGTH)
+                                try {
+                                    secureRandom.nextBytes(seed)
+                                    authedCipher.updateAAD(aadForV2(stagingAlias))
+                                    val iv = authedCipher.iv
+                                    val ciphertext = authedCipher.doFinal(seed)
+                                    writeWrappedSeedAtomically(
+                                        seedFile,
+                                        encodeWrappedSeedV2(stagingAlias, iv, ciphertext),
+                                    )
+                                    if (previousAlias != null && previousAlias != stagingAlias) {
+                                        deleteKeyStoreEntry(previousAlias)
+                                    }
+                                    onSuccess(seed)
+                                } catch (e: Exception) {
+                                    Arrays.fill(seed, 0.toByte())
+                                    deleteKeyStoreEntry(stagingAlias)
+                                    onError("biometric_auth_failed", e.message ?: "Failed to wrap PQ seed.")
                                 }
-                                onSuccess(seed)
-                            } catch (e: Exception) {
-                                Arrays.fill(seed, 0.toByte())
-                                keystoreExecutor.execute { deleteKeyStoreEntry(stagingAlias) }
-                                onError("biometric_auth_failed", e.message ?: "Failed to wrap PQ seed.")
                             }
                         }
 
@@ -259,19 +261,21 @@ object BiometricKeyBridge {
                                 onError("biometric_auth_failed", "Missing authenticated cipher object.")
                                 return
                             }
-                            try {
-                                if (parsed.version >= FORMAT_VERSION_V2) {
-                                    authedCipher.updateAAD(aadForV2(parsed.alias))
+                            keystoreExecutor.execute {
+                                try {
+                                    if (parsed.version >= FORMAT_VERSION_V2) {
+                                        authedCipher.updateAAD(aadForV2(parsed.alias))
+                                    }
+                                    val seed = authedCipher.doFinal(parsed.ciphertext)
+                                    if (seed.size != SEED_LENGTH) {
+                                        Arrays.fill(seed, 0.toByte())
+                                        onError("biometric_key_missing", "Unwrapped PQ seed has unexpected length.")
+                                        return@execute
+                                    }
+                                    onSuccess(seed)
+                                } catch (e: Exception) {
+                                    onError("biometric_auth_failed", e.message ?: "Failed to unwrap PQ seed.")
                                 }
-                                val seed = authedCipher.doFinal(parsed.ciphertext)
-                                if (seed.size != SEED_LENGTH) {
-                                    Arrays.fill(seed, 0.toByte())
-                                    onError("biometric_key_missing", "Unwrapped PQ seed has unexpected length.")
-                                    return
-                                }
-                                onSuccess(seed)
-                            } catch (e: Exception) {
-                                onError("biometric_auth_failed", e.message ?: "Failed to unwrap PQ seed.")
                             }
                         }
 
@@ -289,6 +293,21 @@ object BiometricKeyBridge {
                         onError("biometric_auth_failed", e.message ?: "Unable to present biometric prompt.")
                     }
                 }
+            }
+        }
+    }
+
+    fun deleteSeed96Async(
+        context: Context,
+        account: String,
+        onComplete: () -> Unit,
+    ) {
+        val appContext = context.applicationContext
+        keystoreExecutor.execute {
+            try {
+                deleteSeed96(appContext, account)
+            } finally {
+                onComplete()
             }
         }
     }

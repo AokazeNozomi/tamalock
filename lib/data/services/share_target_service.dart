@@ -95,7 +95,9 @@ class ShareTargetService {
 
   void dispose() {
     _bufferedBatches.clear();
-    _channel.setMethodCallHandler(null);
+    if (_bindChannel) {
+      _channel.setMethodCallHandler(null);
+    }
     _incomingFiles.close();
   }
 }

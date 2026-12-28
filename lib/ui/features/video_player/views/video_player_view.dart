@@ -28,6 +28,10 @@ class VideoPlayerView extends StatefulWidget {
     this.postureOverride,
     this.enableNativePlayback = true,
     this.onBeforeNativePlayback,
+    this.enableLockoutGuard = true,
+    this.onNavigatePrevious,
+    this.onNavigateNext,
+    this.onItemDeleted,
   });
 
   final VaultRepository vaultRepository;
@@ -37,6 +41,10 @@ class VideoPlayerView extends StatefulWidget {
   final FoldPostureGeometry? postureOverride;
   final bool enableNativePlayback;
   final VoidCallback? onBeforeNativePlayback;
+  final bool enableLockoutGuard;
+  final VoidCallback? onNavigatePrevious;
+  final VoidCallback? onNavigateNext;
+  final VoidCallback? onItemDeleted;
 
   @override
   State<VideoPlayerView> createState() => _VideoPlayerViewState();
@@ -47,6 +55,7 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
   late VaultItem _activeItem;
   Timer? _hudAutoHideTimer;
   Timer? _seekFeedbackTimer;
+  DateTime? _lastHoverRevealAt;
   int _seekFeedbackDeltaSeconds = 0;
 
   @override
@@ -103,8 +112,20 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
   }
 
   void _revealHud() {
+    _lastHoverRevealAt = DateTime.now();
     _vm.setHudVisible(true);
     _scheduleHudAutoHide();
+  }
+
+  void _onHoverReveal() {
+    final now = DateTime.now();
+    final last = _lastHoverRevealAt;
+    if (_vm.state.showHud &&
+        last != null &&
+        now.difference(last) <= const Duration(milliseconds: 500)) {
+      return;
+    }
+    _revealHud();
   }
 
   void _toggleHudWithAutoHide() {
@@ -134,6 +155,14 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
   }
 
   void _switchToSibling(int delta) {
+    if (delta < 0 && widget.onNavigatePrevious != null) {
+      widget.onNavigatePrevious!();
+      return;
+    }
+    if (delta > 0 && widget.onNavigateNext != null) {
+      widget.onNavigateNext!();
+      return;
+    }
     final queue = widget.siblingVideos;
     if (queue.length < 2) return;
     final currentIndex = queue.indexWhere((v) => v.id == _activeItem.id);
@@ -152,18 +181,22 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
   }
 
   bool get _hasPreviousVideo {
+    if (widget.onNavigatePrevious != null) return true;
     final idx = widget.siblingVideos.indexWhere((v) => v.id == _activeItem.id);
     return idx > 0;
   }
 
   bool get _hasNextVideo {
+    if (widget.onNavigateNext != null) return true;
     final idx = widget.siblingVideos.indexWhere((v) => v.id == _activeItem.id);
     return idx >= 0 && idx < widget.siblingVideos.length - 1;
   }
 
   Future<void> _confirmDelete() async {
-    final ok = await showGlassAlertConfirmation(
+    final ok = await showBoxAlertConfirmation(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'Delete Video?',
       message: '"${_activeItem.name}" will be permanently removed from this box.',
       confirmLabel: 'Delete',
@@ -171,7 +204,12 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
     );
     if (ok != true || !mounted) return;
     await _vm.deleteCurrent();
-    if (mounted) Navigator.of(context).maybePop();
+    if (!mounted) return;
+    if (widget.onItemDeleted != null) {
+      widget.onItemDeleted!();
+    } else {
+      Navigator.of(context).maybePop();
+    }
   }
 
   void _showUnavailableTranscriptionNotice() {
@@ -200,6 +238,7 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
     return VaultLockoutGuard(
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
+      enabled: widget.enableLockoutGuard,
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.space): _vm.togglePlay,
@@ -228,7 +267,7 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
         child: Focus(
           autofocus: true,
           child: MouseRegion(
-            onHover: (_) => _revealHud(),
+            onHover: (_) => _onHoverReveal(),
             child: Scaffold(
               backgroundColor: Colors.black,
               body: ListenableBuilder(

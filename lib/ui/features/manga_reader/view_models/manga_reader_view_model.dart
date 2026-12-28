@@ -349,6 +349,7 @@ class MangaReaderViewModel extends ChangeNotifier {
       );
       _safeNotify();
     } catch (e) {
+      if (_disposed || _boxLockedOut) return;
       _state = _state.copyWith(
         isLoading: false,
         errorMessage: VaultErrorFormatter.format(e),
@@ -456,6 +457,7 @@ class MangaReaderViewModel extends ChangeNotifier {
   }
 
   Future<void> toggleBookmark(int pageIndex) async {
+    if (_disposed || _boxLockedOut) return;
     final existing = vaultRepository
         .pageBookmarksForItem(boxId, item.id)
         .where((b) => b.pageIndex == pageIndex)
@@ -476,12 +478,13 @@ class MangaReaderViewModel extends ChangeNotifier {
         chapterLabel: chapter?.title,
       );
     }
-    if (_disposed) return;
+    if (_disposed || _boxLockedOut) return;
     _syncBookmarksAndSpreads();
     _safeNotify();
   }
 
   Future<void> toggleWideSpread(int pageIndex) async {
+    if (_disposed || _boxLockedOut) return;
     final next = !_state.wideSpreadPages.contains(pageIndex);
     await vaultRepository.setWideSpreadOverride(
       boxId: boxId,
@@ -489,7 +492,7 @@ class MangaReaderViewModel extends ChangeNotifier {
       pageIndex: pageIndex,
       isWideSpread: next,
     );
-    if (_disposed) return;
+    if (_disposed || _boxLockedOut) return;
     _syncBookmarksAndSpreads();
     _safeNotify();
   }
@@ -504,14 +507,21 @@ class MangaReaderViewModel extends ChangeNotifier {
 
   Future<bool> exportPage(int pageIndex) async {
     final src = _source;
-    if (src == null) return false;
+    if (src == null || _disposed || _boxLockedOut) return false;
     final bytes = await src.loadPageBytes(pageIndex);
-    if (bytes == null || bytes.isEmpty) return false;
+    if (_disposed || _boxLockedOut || bytes == null || bytes.isEmpty) {
+      return false;
+    }
     final safeTitle = _state.title.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-    return vaultRepository.exportDecryptedBytes(
-      name: '${safeTitle}_page_${pageIndex + 1}.jpg',
-      bytes: bytes,
-    );
+    final copy = Uint8List.fromList(bytes);
+    try {
+      return await vaultRepository.exportDecryptedBytes(
+        name: '${safeTitle}_page_${pageIndex + 1}.jpg',
+        bytes: copy,
+      );
+    } finally {
+      PqCrypto.zeroize(copy);
+    }
   }
 
   ComicChapter? _chapterForPage(int pageIndex) {

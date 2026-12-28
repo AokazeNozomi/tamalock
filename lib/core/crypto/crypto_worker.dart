@@ -41,6 +41,7 @@ final class CryptoWorker {
   Future<SendPort?>? _starting;
   Timer? _idleTimer;
   bool _spawnFailed = false;
+  int _disposeGeneration = 0;
   int _nextRequestId = 1;
   final Map<int, Completer<Object?>> _pending = {};
 
@@ -206,6 +207,7 @@ final class CryptoWorker {
   /// open ports. Safe to call multiple times; subsequent operations will
   /// lazily respawn the worker.
   Future<void> dispose() async {
+    _disposeGeneration++;
     _idleTimer?.cancel();
     _idleTimer = null;
     final sendPort = _workerSendPort;
@@ -262,6 +264,7 @@ final class CryptoWorker {
   }
 
   Future<SendPort?> _spawnWorker() async {
+    final spawnGen = _disposeGeneration;
     // Bind ReceivePort and idle timers to Zone.root so individual flutter_test
     // zones never capture long-lived ports or timers across tests.
     return Zone.root.run(() async {
@@ -285,13 +288,17 @@ final class CryptoWorker {
         final sendPort = await handshake.future;
         if (sendPort == null) {
           _cleanupDeadWorker(responsePort);
-          _spawnFailed = true;
+          if (_disposeGeneration == spawnGen) {
+            _spawnFailed = true;
+          }
           return null;
         }
         return sendPort;
       } catch (_) {
         _cleanupDeadWorker(responsePort);
-        _spawnFailed = true;
+        if (_disposeGeneration == spawnGen) {
+          _spawnFailed = true;
+        }
         return null;
       }
     });

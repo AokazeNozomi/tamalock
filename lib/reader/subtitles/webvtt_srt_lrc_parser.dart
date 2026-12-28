@@ -66,7 +66,7 @@ List<SubtitleCue> parseLrcSubtitles(String text) {
 /// Parses `.srt` SubRip subtitle text into styled [SubtitleCue]s.
 List<SubtitleCue> parseSrtSubtitles(String text) {
   final normalized = normalizeSubtitleText(text);
-  final blocks = normalized.split(RegExp(r'\n{2,}'));
+  final blocks = normalized.split(RegExp(r'\n[ \t]*\n+'));
   final cues = <SubtitleCue>[];
   const baseStyle = SubtitleStyle(
     name: 'SRT',
@@ -114,7 +114,7 @@ List<SubtitleCue> parseSrtSubtitles(String text) {
 /// Parses `.vtt` WebVTT subtitle text into styled [SubtitleCue]s.
 List<SubtitleCue> parseWebVttSubtitles(String text) {
   final normalized = normalizeSubtitleText(text);
-  final blocks = normalized.split(RegExp(r'\n{2,}'));
+  final blocks = normalized.split(RegExp(r'\n[ \t]*\n+'));
   final cues = <SubtitleCue>[];
   const baseStyle = SubtitleStyle(
     name: 'WebVTT',

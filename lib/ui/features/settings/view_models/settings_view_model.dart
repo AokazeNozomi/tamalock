@@ -23,19 +23,44 @@ class SettingsViewModel extends ChangeNotifier {
   SettingsViewModel({
     required this.preferencesRepository,
     required this.vaultRepository,
-  }) {
+  }) : _lastCapabilities = vaultRepository.capabilities {
     preferencesRepository.addListener(notifyListeners);
-    vaultRepository.addListener(notifyListeners);
+    vaultRepository.addListener(_onVaultChanged);
   }
 
   final PreferencesRepository preferencesRepository;
   final VaultRepository vaultRepository;
 
+  VaultCapabilities _lastCapabilities;
   SettingsCategory _selectedCategory = SettingsCategory.general;
+  bool _disposed = false;
 
   SettingsCategory get selectedCategory => _selectedCategory;
   AppPreferences get preferences => preferencesRepository.preferences;
   VaultCapabilities get capabilities => vaultRepository.capabilities;
+
+  static bool _capabilitiesEqual(VaultCapabilities a, VaultCapabilities b) =>
+      a.biometryKind == b.biometryKind &&
+      a.isICloudAvailable == b.isICloudAvailable &&
+      a.cloudSyncKind == b.cloudSyncKind &&
+      a.syncedFolderPath == b.syncedFolderPath &&
+      a.supportsSyncedFolderConfig == b.supportsSyncedFolderConfig &&
+      a.supportsPhotoLibrary == b.supportsPhotoLibrary &&
+      a.supportsCamera == b.supportsCamera &&
+      a.supportsDeletePhotoOriginals == b.supportsDeletePhotoOriginals &&
+      a.supportsFoldPostures == b.supportsFoldPostures &&
+      a.supportsScreenCaptureBlock == b.supportsScreenCaptureBlock &&
+      a.supportsVisionOverlay == b.supportsVisionOverlay &&
+      a.supportsNativePageLift == b.supportsNativePageLift;
+
+  void _onVaultChanged() {
+    if (_disposed) return;
+    final current = vaultRepository.capabilities;
+    if (!_capabilitiesEqual(_lastCapabilities, current)) {
+      _lastCapabilities = current;
+      notifyListeners();
+    }
+  }
 
   void selectCategory(SettingsCategory category) {
     if (_selectedCategory == category) return;
@@ -65,21 +90,30 @@ class SettingsViewModel extends ChangeNotifier {
       preferencesRepository.setShowMediaInfoOnLockScreen(enabled);
 
   Future<void> pickSyncedFolder() async {
-    final picked = await vaultRepository.pickAndConfigureSyncedFolder();
-    if (picked != null && picked.isNotEmpty) {
-      await preferencesRepository.setSyncedFolderPath(picked);
+    try {
+      final picked = await vaultRepository.pickAndConfigureSyncedFolder();
+      if (picked != null && picked.isNotEmpty) {
+        await preferencesRepository.setSyncedFolderPath(picked);
+      }
+    } catch (_) {
+      // Ignore cancelled or failed folder picker operations gracefully.
     }
   }
 
   Future<void> clearSyncedFolder() async {
-    await vaultRepository.setSyncedFolderPath(null);
-    await preferencesRepository.setSyncedFolderPath(null);
+    try {
+      await vaultRepository.setSyncedFolderPath(null);
+      await preferencesRepository.setSyncedFolderPath(null);
+    } catch (_) {
+      // Ignore transient errors while clearing synced folder preference.
+    }
   }
 
   @override
   void dispose() {
+    _disposed = true;
     preferencesRepository.removeListener(notifyListeners);
-    vaultRepository.removeListener(notifyListeners);
+    vaultRepository.removeListener(_onVaultChanged);
     super.dispose();
   }
 }

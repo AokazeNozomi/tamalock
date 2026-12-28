@@ -5,11 +5,13 @@
 #include <cstring>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
 #include "platform_bridge/linux_drop_target.h"
+#include "platform_bridge/linux_file_portals.h"
 #include "platform_bridge/linux_mpris_bridge.h"
 #include "platform_bridge/linux_platform_bridge.h"
 #include "platform_bridge/linux_privacy_guard.h"
@@ -64,6 +66,9 @@ static void my_application_activate(GApplication* application) {
     gtk_window_present(self->window);
     return;
   }
+
+  std::thread([]() { tamalock::LinuxFilePortals::PurgeTempStaging(true); })
+      .detach();
 
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
@@ -122,15 +127,16 @@ static void my_application_activate(GApplication* application) {
   });
 
   self->privacy_guard = new tamalock::LinuxPrivacyGuard([self]() {
-    // Synchronously clear MPRIS2 metadata and revoke outgoing drags BEFORE
-    // notifying Dart so lock screens cannot display sensitive titles and temp
-    // drag staging cannot linger.
+    // Synchronously clear MPRIS2 metadata, revoke outgoing drags, and purge
+    // ephemeral staging BEFORE notifying Dart so lock screens cannot display
+    // sensitive titles and temp staging cannot linger.
     if (self->drop_target != nullptr) {
       self->drop_target->CancelAllActiveExternalDrags();
     }
     if (self->mpris_bridge != nullptr) {
       self->mpris_bridge->ClearNowPlaying();
     }
+    tamalock::LinuxFilePortals::PurgeTempStaging(true);
     if (self->platform_bridge != nullptr) {
       self->platform_bridge->EmitOsSessionLocked();
     }

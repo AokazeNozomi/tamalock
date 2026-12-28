@@ -116,16 +116,20 @@ final class CrossPlatformPdfReader {
   }
 
   static Uint8List _bgraToPng(int width, int height, Uint8List bgra) {
-    for (var i = 0; i + 3 < bgra.length; i += 4) {
-      final b = bgra[i];
-      bgra[i] = bgra[i + 2]; // R
-      bgra[i + 2] = b; // B
+    try {
+      for (var i = 0; i + 3 < bgra.length; i += 4) {
+        final b = bgra[i];
+        bgra[i] = bgra[i + 2]; // R
+        bgra[i + 2] = b; // B
+      }
+      return encodeRgbaToPng(
+        width: width,
+        height: height,
+        rgba: bgra,
+        compressionLevel: 1,
+      );
+    } finally {
+      bgra.fillRange(0, bgra.length, 0);
     }
-    return encodeRgbaToPng(
-      width: width,
-      height: height,
-      rgba: bgra,
-      compressionLevel: 1,
-    );
   }
 }

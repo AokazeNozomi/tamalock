@@ -427,8 +427,19 @@ void LinuxPlatformBridge::HandlePlatformMethodCall(FlMethodCall* method_call) {
                    "Missing exportBundle args.");
       return;
     }
+    std::vector<std::string> authorized_roots;
+    const std::string local_boxes = secret_store_->GetLocalBoxesPath();
+    if (!local_boxes.empty()) {
+      authorized_roots.push_back(local_boxes);
+    }
+    g_autoptr(FlValue) prefs = secret_store_->GetPrefs();
+    const std::string synced_folder =
+        LookupStringArg(prefs, "pref.syncedFolderPath");
+    if (!synced_folder.empty()) {
+      authorized_roots.push_back(synced_folder);
+    }
     file_portals_->ExportBundle(window_, source_path, suggested_name,
-                                method_call);
+                                std::move(authorized_roots), method_call);
     return;
   }
   if (std::strcmp(method, "shareDecryptedFiles") == 0) {
@@ -506,6 +517,12 @@ void LinuxPlatformBridge::HandlePlatformMethodCall(FlMethodCall* method_call) {
     return;
   }
 
+  if (std::strcmp(method, "openComicSession") == 0 ||
+      std::strcmp(method, "readComicPage") == 0) {
+    fl_method_call_respond_not_implemented(method_call, nullptr);
+    return;
+  }
+
   // Clean no-ops / unsupported Apple-only bridges.
   if (std::strcmp(method, "syncDomains") == 0 ||
       std::strcmp(method, "syncSessionUnlock") == 0 ||
@@ -515,8 +532,6 @@ void LinuxPlatformBridge::HandlePlatformMethodCall(FlMethodCall* method_call) {
       std::strcmp(method, "pdfOpenFromBytes") == 0 ||
       std::strcmp(method, "pdfRenderPage") == 0 ||
       std::strcmp(method, "pdfClose") == 0 ||
-      std::strcmp(method, "openComicSession") == 0 ||
-      std::strcmp(method, "readComicPage") == 0 ||
       std::strcmp(method, "closeComicSession") == 0) {
     RespondSuccess(method_call, nullptr);
     return;

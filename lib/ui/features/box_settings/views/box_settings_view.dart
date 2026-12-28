@@ -152,10 +152,11 @@ class _BoxSettingsViewState extends State<BoxSettingsView> {
 
               if (fold.isHalfOpened) {
                 final pad = MediaQuery.paddingOf(context);
+                final topSafe = AppTheme.topChromeSafeInset(context);
                 return HingeSplitDeckLayout(
                   postureOverride: fold,
                   primaryPane: Padding(
-                    padding: EdgeInsets.fromLTRB(20, pad.top + 12, 20, 14),
+                    padding: EdgeInsets.fromLTRB(20, topSafe + 12, 20, 14),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -170,7 +171,7 @@ class _BoxSettingsViewState extends State<BoxSettingsView> {
                   secondaryDeck: SingleChildScrollView(
                     padding: EdgeInsets.fromLTRB(
                       20,
-                      fold.isBookHalfOpened ? pad.top + 16 : 16,
+                      fold.isBookHalfOpened ? topSafe + 16 : 16,
                       20,
                       pad.bottom + 20,
                     ),
@@ -179,7 +180,7 @@ class _BoxSettingsViewState extends State<BoxSettingsView> {
                 );
               }
 
-              final topSafe = MediaQuery.paddingOf(context).top;
+              final topSafe = AppTheme.topChromeSafeInset(context);
               final topChromeH = topSafe + 68.0;
               return SafeArea(
                 top: false,

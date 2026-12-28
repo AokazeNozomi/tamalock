@@ -1715,7 +1715,7 @@ void main() {
 
     test('Windows read-only regular-file FFI constants enforce reparse-point refusal', () {
       expect(AtomicFileIo.win32ReadDesiredAccess, 0x80000000);
-      expect(AtomicFileIo.win32ReadShareMode, 0x00000001);
+      expect(AtomicFileIo.win32ReadShareMode, 0x00000005);
       expect(AtomicFileIo.win32ReadCreateDisposition, 3);
       expect(AtomicFileIo.win32ReadCreateFlags, 0x00200000);
       expect(AtomicFileIo.win32FileTypeDisk, 0x0001);

@@ -1295,4 +1295,102 @@ class AndroidBridgeUnitTest {
         }
         return out.toByteArray()
     }
+
+    // -------------------------------------------------------------------------
+    // Pass 1 bugfix regression: validateAuthorizedBundleSource
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun platformBridge_validateAuthorizedBundleSourceEnforcesRootsDirectChildAndNoSymlinks() {
+        val sandbox = Files.createTempDirectory("lb_auth_bundle_").toFile()
+        val rootA = File(sandbox, "rootA").apply { mkdirs() }
+        val outsideRoot = File(sandbox, "outside").apply { mkdirs() }
+        try {
+            // 1. Accepts direct *.tamalock child directory with regular manifest.tml
+            val validBundle = File(rootA, "vault1.tamalock").apply { mkdirs() }
+            File(validBundle, "manifest.tml").writeText("manifest")
+            assertEquals(
+                validBundle.canonicalFile,
+                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                    listOf(rootA),
+                    validBundle.absolutePath,
+                ),
+            )
+
+            // 2. Rejects directory outside authorized roots
+            val outsideBundle = File(outsideRoot, "evil.tamalock").apply { mkdirs() }
+            File(outsideBundle, "manifest.tml").writeText("manifest")
+            assertNull(
+                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                    listOf(rootA),
+                    outsideBundle.absolutePath,
+                ),
+            )
+
+            // 3. Rejects nested subdirectory (root/nested/foo.tamalock)
+            val nestedBundle = File(rootA, "nested/foo.tamalock").apply { mkdirs() }
+            File(nestedBundle, "manifest.tml").writeText("manifest")
+            assertNull(
+                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                    listOf(rootA),
+                    nestedBundle.absolutePath,
+                ),
+            )
+
+            // 4. Rejects symlinked bundle dir
+            val symlinkBundle = File(rootA, "symdir.tamalock")
+            Files.createSymbolicLink(symlinkBundle.toPath(), outsideBundle.toPath())
+            assertNull(
+                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                    listOf(rootA),
+                    symlinkBundle.absolutePath,
+                ),
+            )
+
+            // 5. Rejects symlinked manifest.tml
+            val symManifestBundle = File(rootA, "symmanifest.tamalock").apply { mkdirs() }
+            val realManifest = File(outsideRoot, "real_manifest.tml").apply { writeText("m") }
+            val symManifest = File(symManifestBundle, "manifest.tml")
+            Files.createSymbolicLink(symManifest.toPath(), realManifest.toPath())
+            assertNull(
+                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                    listOf(rootA),
+                    symManifestBundle.absolutePath,
+                ),
+            )
+
+            // 6. Rejects missing manifest.tml
+            val noManifestBundle = File(rootA, "empty.tamalock").apply { mkdirs() }
+            assertNull(
+                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                    listOf(rootA),
+                    noManifestBundle.absolutePath,
+                ),
+            )
+
+            // 7. Rejects non-.tamalock directory (even with manifest.tml)
+            val wrongExtBundle = File(rootA, "notavault.dir").apply { mkdirs() }
+            File(wrongExtBundle, "manifest.tml").writeText("manifest")
+            assertNull(
+                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                    listOf(rootA),
+                    wrongExtBundle.absolutePath,
+                ),
+            )
+
+            // 8. Rejects blank/null path and symlinked root
+            assertNull(AndroidPlatformBridge.validateAuthorizedBundleSource(listOf(rootA), null))
+            assertNull(AndroidPlatformBridge.validateAuthorizedBundleSource(listOf(rootA), "   "))
+            val symlinkRoot = File(sandbox, "symRoot")
+            Files.createSymbolicLink(symlinkRoot.toPath(), rootA.toPath())
+            assertNull(
+                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                    listOf(symlinkRoot),
+                    validBundle.absolutePath,
+                ),
+            )
+        } finally {
+            AndroidPlatformBridge.deleteRecursivelyNoFollow(sandbox)
+        }
+    }
 }

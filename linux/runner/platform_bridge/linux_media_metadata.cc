@@ -17,6 +17,7 @@ namespace {
 
 constexpr int64_t kMaxFullDecodePixels = 40000000;  // 40 MP OOM guard
 constexpr int64_t kMaxImageFileBytes = 256LL * 1024LL * 1024LL;
+constexpr size_t kMaxCollectedFiles = 512;
 
 std::string ToLowerAscii(std::string value) {
   std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
@@ -93,7 +94,7 @@ std::string FallbackMimeForExt(const std::string& ext) {
 void CollectRegularFilesRecursive(const std::string& dir_path,
                                   int depth,
                                   std::vector<std::string>* out) {
-  if (depth > 32) return;
+  if (depth > 32 || out->size() >= kMaxCollectedFiles) return;
   DIR* dir = opendir(dir_path.c_str());
   if (!dir) return;
 
@@ -112,6 +113,7 @@ void CollectRegularFilesRecursive(const std::string& dir_path,
 
   std::sort(entries.begin(), entries.end());
   for (const std::string& name : entries) {
+    if (out->size() >= kMaxCollectedFiles) break;
     std::string child = dir_path;
     if (!child.empty() && child.back() != '/') child.push_back('/');
     child += name;
@@ -312,6 +314,7 @@ std::vector<StagedFileInfo> StagePathsForImport(
     const std::vector<std::string>& input_paths) {
   std::vector<std::string> regular_files;
   for (const std::string& raw : input_paths) {
+    if (regular_files.size() >= kMaxCollectedFiles) break;
     if (raw.empty()) continue;
     struct stat st {};
     if (lstat(raw.c_str(), &st) != 0) continue;

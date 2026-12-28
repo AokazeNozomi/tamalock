@@ -17,6 +17,7 @@ import '../../../../domain/use_cases/batch_import_use_case.dart';
 import '../../../../domain/use_cases/cross_box_transfer_use_case.dart';
 import '../../../../domain/use_cases/move_and_organize_items_use_case.dart';
 import '../../../../theme/app_theme.dart';
+import '../../../core/vault_lockout_guard.dart';
 import '../view_models/box_browser_view_model.dart';
 import 'browser_drag_targets.dart';
 import 'browser_item_cards.dart';
@@ -77,6 +78,8 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   StreamSubscription<DesktopFileDropEvent>? _dropSub;
   Timer? _iosDragSyncDebounce;
   bool _iosDragRegionsActive = false;
+  List<String>? _lastSyncedItemIds;
+  Set<String>? _lastSyncedSelectedIds;
   int? _columnOverride;
   String? _hoveredExternalFolderId;
 
@@ -141,6 +144,9 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.boxId != widget.boxId) {
       _folderDropRegions.clear();
+      _mediaDragKeys.clear();
+      _lastSyncedItemIds = null;
+      _lastSyncedSelectedIds = null;
       _hoveredExternalFolderId = null;
       _vm.dispose();
       _vm = _createViewModel();
@@ -181,25 +187,29 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     await GlassDialog.show<void>(
       context: context,
       title: item.name,
-      content: Padding(
-        padding: const EdgeInsets.only(top: 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _InfoLine(label: 'Type', value: item.kind.name.toUpperCase()),
-            if (!item.isFolder)
-              _InfoLine(label: 'Size', value: item.formattedSize),
-            if (item.width != null && item.height != null)
-              _InfoLine(
-                label: 'Dimensions',
-                value: '${item.width} × ${item.height}',
-              ),
-            if (item.formattedDuration != null)
-              _InfoLine(label: 'Duration', value: item.formattedDuration!),
-            if (item.extension.isNotEmpty)
-              _InfoLine(label: 'Format', value: item.extension),
-          ],
+      content: BoxDialogLockoutGuard(
+        vaultRepository: widget.vaultRepository,
+        boxId: widget.boxId,
+        child: Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _InfoLine(label: 'Type', value: item.kind.name.toUpperCase()),
+              if (!item.isFolder)
+                _InfoLine(label: 'Size', value: item.formattedSize),
+              if (item.width != null && item.height != null)
+                _InfoLine(
+                  label: 'Dimensions',
+                  value: '${item.width} × ${item.height}',
+                ),
+              if (item.formattedDuration != null)
+                _InfoLine(label: 'Duration', value: item.formattedDuration!),
+              if (item.extension.isNotEmpty)
+                _InfoLine(label: 'Format', value: item.extension),
+            ],
+          ),
         ),
       ),
       actions: [
@@ -213,8 +223,10 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   }
 
   Future<void> _promptRenameItem(VaultItem item) async {
-    final nextName = await showGlassTextPromptDialog(
+    final nextName = await showBoxTextPromptDialog(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'Rename',
       placeholder: item.name,
       initialValue: item.name,
@@ -226,8 +238,10 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   }
 
   Future<void> _promptRenameCollection(VaultCollection collection) async {
-    final nextName = await showGlassTextPromptDialog(
+    final nextName = await showBoxTextPromptDialog(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'Rename Collection',
       placeholder: collection.name,
       initialValue: collection.name,
@@ -239,8 +253,10 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   }
 
   Future<void> _confirmDeleteCollection(VaultCollection collection) async {
-    final ok = await showGlassAlertConfirmation(
+    final ok = await showBoxAlertConfirmation(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'Delete "${collection.name}"?',
       message: 'Items remain in the box.',
       confirmLabel: 'Delete',
@@ -310,8 +326,10 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
           icon: GlassIcon.trash(size: 16, color: AppTheme.destructive),
           isDestructive: true,
           onPressed: () async {
-            final ok = await showGlassAlertConfirmation(
+            final ok = await showBoxAlertConfirmation(
               context: context,
+              vaultRepository: widget.vaultRepository,
+              boxId: widget.boxId,
               title: 'Delete "${item.name}"?',
               message: item.isFolder
                   ? 'This folder and all nested contents will be permanently removed.'
@@ -327,8 +345,10 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   }
 
   Future<void> _promptCreateFolder() async {
-    final name = await showGlassTextPromptDialog(
+    final name = await showBoxTextPromptDialog(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'New Folder',
       placeholder: 'Folder Name',
       confirmLabel: 'Create',
@@ -339,8 +359,10 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   }
 
   Future<void> _promptCreateCollection() async {
-    final name = await showGlassTextPromptDialog(
+    final name = await showBoxTextPromptDialog(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'New Collection',
       placeholder: 'Collection Name',
       confirmLabel: 'Create',
@@ -372,13 +394,21 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     }
     final transfer = widget.crossBoxTransferUseCase;
     if (transfer == null) return;
-    await transfer.copyItems(
-      sourceBoxId: payload.boxId,
-      destinationBoxId: widget.boxId,
-      itemIds: payload.itemIds,
-      destinationFolderId: targetFolderId,
-    );
-    if (mounted) await _vm.load(showSpinner: false);
+    try {
+      await transfer.copyItems(
+        sourceBoxId: payload.boxId,
+        destinationBoxId: widget.boxId,
+        itemIds: payload.itemIds,
+        destinationFolderId: targetFolderId,
+      );
+      if (mounted) await _vm.load(showSpinner: false);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(VaultErrorFormatter.format(e))),
+        );
+      }
+    }
   }
 
   Future<void> _handleExternalDragStart(
@@ -516,8 +546,10 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   Future<void> _confirmDeleteSelected() async {
     final count = _vm.state.selectedIds.length;
     if (count == 0) return;
-    final ok = await showGlassAlertConfirmation(
+    final ok = await showBoxAlertConfirmation(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'Delete $count ${count == 1 ? 'Item' : 'Items'}?',
       message:
           'Selected items and nested folder contents will be permanently removed.',
@@ -586,7 +618,13 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
             if (!item.isFolder) item.id,
         };
         _mediaDragKeys.removeWhere((id, _) => !activeMediaIds.contains(id));
-        _syncIosDragRegions(items, s.selectedIds);
+        final itemIds = [for (final item in items) item.id];
+        if (!listEquals(itemIds, _lastSyncedItemIds) ||
+            !setEquals(s.selectedIds, _lastSyncedSelectedIds)) {
+          _lastSyncedItemIds = itemIds;
+          _lastSyncedSelectedIds = Set<String>.from(s.selectedIds);
+          _syncIosDragRegions(items, s.selectedIds);
+        }
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -765,8 +803,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                                   ? s.selectedIds.toList(growable: false)
                                   : <String>[item.id];
                               final includesFolders = dragIds.any(
-                                (id) =>
-                                    items.any((it) => it.id == id && it.isFolder),
+                                activeFolderIds.contains,
                               );
                               final payload = VaultDragPayload(
                                 boxId: widget.boxId,

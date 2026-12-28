@@ -408,7 +408,8 @@ class _FluidCollectionsControl extends StatelessWidget {
         }
 
         final overflow = collections.skip(visible.length).toList();
-        if (visible.isNotEmpty) {
+        final maxInlineWidth = availW - (overflow.isNotEmpty ? 56.0 : 0.0);
+        if (visible.isNotEmpty && maxInlineWidth >= 180.0) {
           // Promote an active overflow collection into the last visible slot so
           // the segmented pill never falsely highlights 'All'.
           if (activeCollectionId != null &&
@@ -433,7 +434,7 @@ class _FluidCollectionsControl extends StatelessWidget {
 
           final segmentWidth = (segments.length * 88.0).clamp(
             180.0,
-            availW - (overflow.isNotEmpty ? 56.0 : 0.0),
+            maxInlineWidth,
           );
 
           final activeCollection = activeCollectionId == null

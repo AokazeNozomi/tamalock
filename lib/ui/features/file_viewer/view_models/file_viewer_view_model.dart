@@ -515,9 +515,30 @@ class FileViewerViewModel extends ChangeNotifier {
       itemId: _state.item.id,
       name: trimmed,
     );
+    if (_disposed || _boxLockedOut) return;
     final updated = _state.item.copyWith(name: trimmed);
     final nextMode = detectMode(updated);
-    if (nextMode != _state.mode && _state.textContent != null) {
+    if (nextMode != _state.mode) {
+      final needsReload =
+          _state.textContent == null ||
+          _state.mode == FileViewerMode.csv ||
+          nextMode == FileViewerMode.csv ||
+          _state.mode == FileViewerMode.json ||
+          nextMode == FileViewerMode.json ||
+          nextMode == FileViewerMode.binaryFallback;
+      if (needsReload) {
+        _wipeBuffers();
+        _state = _state.copyWith(
+          item: updated,
+          mode: nextMode,
+          isLoading: true,
+          showRaw: false,
+          clearError: true,
+        );
+        _safeNotify();
+        await _load();
+        return;
+      }
       final prepared = await _computePreparedDocument(
         nextMode,
         _state.textContent!,
@@ -533,6 +554,7 @@ class FileViewerViewModel extends ChangeNotifier {
       _state = _state.copyWith(
         item: updated,
         mode: nextMode,
+        showRaw: false,
         renderedHtml: prepared.renderedHtml,
         clearRenderedHtml: prepared.renderedHtml == null,
         sanitizedSvgBytes: prepared.sanitizedSvgBytes,

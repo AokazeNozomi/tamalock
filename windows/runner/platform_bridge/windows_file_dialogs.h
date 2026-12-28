@@ -42,26 +42,32 @@ class WindowsFileDialogs {
   // Opens a folder picker for selecting an existing .tamalock bundle directory.
   static std::optional<std::wstring> PickBundle(HWND owner_hwnd);
 
-  // UI-thread STA dialog phase: validates |source_path| and prompts for a
+  // UI-thread STA dialog phase: validates |source_path| is a non-reparse
+  // direct *.tamalock child of |authorized_roots| and prompts for a
   // destination directory for exporting a .tamalock bundle.
   static std::optional<std::wstring> PickExportBundleDestination(
       HWND owner_hwnd,
-      const std::wstring& source_path);
+      const std::wstring& source_path,
+      const std::vector<std::wstring>& authorized_roots);
 
-  // Worker-thread file I/O phase: atomically copies the .tamalock bundle at
-  // |source_path| into <dest_root>\<suggested_name>.tamalock via a sibling
-  // staging directory. Aborts and cleans up staging if |alive| becomes false.
+  // Worker-thread file I/O phase: atomically copies the allowlisted contents
+  // of the validated .tamalock bundle at |source_path| into
+  // <dest_root>\<suggested_name>.tamalock via a sibling staging directory.
+  // Aborts and cleans up staging if |alive| becomes false.
   static bool ExportBundleToDestination(
       const std::wstring& source_path,
       const std::wstring& dest_root,
       const std::wstring& suggested_name,
+      const std::vector<std::wstring>& authorized_roots,
       const std::atomic<bool>* alive = nullptr);
 
-  // Prompts for a destination directory and atomically copies the .tamalock
-  // bundle directory at |source_path| to <dest>\<suggested_name>.tamalock.
+  // Prompts for a destination directory and atomically copies the validated
+  // .tamalock bundle directory at |source_path| to
+  // <dest>\<suggested_name>.tamalock.
   static bool ExportBundle(HWND owner_hwnd,
                            const std::wstring& source_path,
-                           const std::wstring& suggested_name);
+                           const std::wstring& suggested_name,
+                           const std::vector<std::wstring>& authorized_roots);
 
   // UI-thread STA dialog phase for saving in-memory decrypted files.
   static std::optional<ShareDestination> PickShareDestinationForMemoryFiles(
@@ -81,9 +87,13 @@ class WindowsFileDialogs {
                                   const std::vector<MemoryFileToSave>& files);
 
   // UI-thread STA dialog phase for saving pre-decrypted staged files on disk.
+  // Validates |cleanup_dir_path| as a non-reparse %TEMP%\tamalock_share_*
+  // directory and every entry in |paths| as a non-reparse regular file inside
+  // it before presenting the dialog.
   static std::optional<ShareDestination> PickShareDestinationForPaths(
       HWND owner_hwnd,
-      const std::vector<std::wstring>& paths);
+      const std::vector<std::wstring>& paths,
+      const std::wstring& cleanup_dir_path);
 
   // Worker-thread file I/O phase for copying pre-decrypted staged files to
   // |destination|. ALWAYS recursively deletes |cleanup_dir_path| if it is a

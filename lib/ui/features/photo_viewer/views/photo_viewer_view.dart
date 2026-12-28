@@ -41,6 +41,7 @@ class PhotoViewerView extends StatefulWidget {
     this.onNavigatePrevious,
     this.onNavigateNext,
     this.onItemDeleted,
+    this.enableLockoutGuard = true,
   });
 
   final VaultRepository vaultRepository;
@@ -56,6 +57,7 @@ class PhotoViewerView extends StatefulWidget {
   final VoidCallback? onNavigatePrevious;
   final VoidCallback? onNavigateNext;
   final VoidCallback? onItemDeleted;
+  final bool enableLockoutGuard;
 
   @override
   State<PhotoViewerView> createState() => _PhotoViewerViewState();
@@ -94,12 +96,21 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
     previewCapabilities: widget.previewVisionCapabilities,
   );
 
+  static bool _samePhotoIds(List<VaultItem> a, List<VaultItem> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id) return false;
+    }
+    return true;
+  }
+
   @override
   void didUpdateWidget(covariant PhotoViewerView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.boxId != widget.boxId ||
         oldWidget.vaultRepository != widget.vaultRepository ||
-        oldWidget.photos != widget.photos) {
+        !_samePhotoIds(oldWidget.photos, widget.photos)) {
       _stopSlideshow();
       _vm.removeListener(_onVmChanged);
       _vm.dispose();
@@ -110,6 +121,8 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
       _isCurrentPhotoZoomed = false;
       _vision.clearCache();
       _probeCurrentPhoto();
+    } else if (!identical(oldWidget.photos, widget.photos)) {
+      _vm.syncPhotoMetadata(widget.photos);
     }
   }
 
@@ -173,8 +186,10 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
     final item = _vm.state.currentPhoto;
     if (item == null) return;
     _stopSlideshow();
-    final ok = await showGlassAlertConfirmation(
+    final ok = await showBoxAlertConfirmation(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'Delete Photo?',
       message: '"${item.name}" will be permanently removed from this box.',
       confirmLabel: 'Delete',
@@ -193,8 +208,10 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
   Future<void> _promptRename() async {
     final item = _vm.state.currentPhoto;
     if (item == null) return;
-    final next = await showGlassTextPromptDialog(
+    final next = await showBoxTextPromptDialog(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'Rename Photo',
       placeholder: item.name,
       initialValue: item.name,
@@ -206,19 +223,54 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
   }
 
   Future<void> _promptMoveToFolder() async {
-    final tree = await widget.vaultRepository.listFolderTree(widget.boxId);
+    var currentTree = await widget.vaultRepository.listFolderTree(widget.boxId);
     if (!mounted) return;
     await GlassDialog.show<void>(
       context: context,
       title: 'Move Photo',
-      content: BrowserNestedFolderPicker(
-        headerTitle: 'Destination',
-        folderTree: tree,
-        onSelectFolder: (folderId) {
-          Navigator.of(context).pop();
-          _vm.moveCurrentToFolder(folderId);
-        },
-        onCreateFolder: () => Navigator.of(context).pop(),
+      content: BoxDialogLockoutGuard(
+        vaultRepository: widget.vaultRepository,
+        boxId: widget.boxId,
+        child: StatefulBuilder(
+          builder: (ctx, setDialogState) => BrowserNestedFolderPicker(
+            headerTitle: 'Destination',
+            folderTree: currentTree,
+            onSelectFolder: (folderId) {
+              Navigator.of(ctx).pop();
+              _vm.moveCurrentToFolder(folderId);
+            },
+            onCreateFolder: () async {
+              final name = await showBoxTextPromptDialog(
+                context: ctx,
+                vaultRepository: widget.vaultRepository,
+                boxId: widget.boxId,
+                title: 'New Folder',
+                placeholder: 'Folder Name',
+                confirmLabel: 'Create',
+              );
+              if (name == null ||
+                  name.trim().isEmpty ||
+                  !ctx.mounted ||
+                  widget.vaultRepository.findBox(widget.boxId)?.isUnlocked !=
+                      true) {
+                return;
+              }
+              await widget.vaultRepository.createFolder(
+                boxId: widget.boxId,
+                name: name.trim(),
+              );
+              final refreshed = await widget.vaultRepository.listFolderTree(
+                widget.boxId,
+              );
+              if (!ctx.mounted ||
+                  widget.vaultRepository.findBox(widget.boxId)?.isUnlocked !=
+                      true) {
+                return;
+              }
+              setDialogState(() => currentTree = refreshed);
+            },
+          ),
+        ),
       ),
       actions: [
         GlassDialogAction(
@@ -235,25 +287,56 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
     await GlassDialog.show<void>(
       context: context,
       title: 'Collections',
-      content: StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final collections = widget.vaultRepository.collectionsForBox(
-            widget.boxId,
-          );
-          final selectedIds = widget.vaultRepository.collectionIdsForItem(
-            widget.boxId,
-            item.id,
-          );
-          return BrowserCollectionsMultiSelectPopover(
-            collections: collections,
-            selectedIds: selectedIds,
-            onToggle: (collectionId) async {
-              await _vm.toggleCollectionForCurrent(collectionId);
-              if (ctx.mounted) setDialogState(() {});
-            },
-            onCreateCollection: () => Navigator.of(ctx).pop(),
-          );
-        },
+      content: BoxDialogLockoutGuard(
+        vaultRepository: widget.vaultRepository,
+        boxId: widget.boxId,
+        child: StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final collections = widget.vaultRepository.collectionsForBox(
+              widget.boxId,
+            );
+            final selectedIds = widget.vaultRepository.collectionIdsForItem(
+              widget.boxId,
+              item.id,
+            );
+            return BrowserCollectionsMultiSelectPopover(
+              collections: collections,
+              selectedIds: selectedIds,
+              onToggle: (collectionId) async {
+                await _vm.toggleCollectionForCurrent(collectionId);
+                if (ctx.mounted) setDialogState(() {});
+              },
+              onCreateCollection: () async {
+                final name = await showBoxTextPromptDialog(
+                  context: ctx,
+                  vaultRepository: widget.vaultRepository,
+                  boxId: widget.boxId,
+                  title: 'New Collection',
+                  placeholder: 'Collection Name',
+                  confirmLabel: 'Create',
+                );
+                if (name == null ||
+                    name.trim().isEmpty ||
+                    !ctx.mounted ||
+                    widget.vaultRepository.findBox(widget.boxId)?.isUnlocked !=
+                        true) {
+                  return;
+                }
+                final created = await widget.vaultRepository.createCollection(
+                  boxId: widget.boxId,
+                  name: name.trim(),
+                );
+                if (!ctx.mounted ||
+                    widget.vaultRepository.findBox(widget.boxId)?.isUnlocked !=
+                        true) {
+                  return;
+                }
+                await _vm.toggleCollectionForCurrent(created.id);
+                if (ctx.mounted) setDialogState(() {});
+              },
+            );
+          },
+        ),
       ),
       actions: [
         GlassDialogAction(
@@ -349,6 +432,7 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
     return VaultLockoutGuard(
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
+      enabled: widget.enableLockoutGuard,
       onLocked: () {
         _stopSlideshow();
         _vision.clearCache();

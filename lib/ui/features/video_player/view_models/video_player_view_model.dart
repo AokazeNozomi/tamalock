@@ -389,6 +389,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
       _startProgressPersistenceTimer();
       _safeNotify();
     } catch (e) {
+      if (_disposed || _boxLockedOut) return;
       _state = _state.copyWith(
         isInitializing: false,
         errorMessage: VaultErrorFormatter.format(e),
@@ -594,11 +595,12 @@ class VideoPlayerViewModel extends ChangeNotifier {
         boxId: boxId,
         subId: subId,
       );
-      final track = vaultRepository
-          .subtitleTracksForItem(boxId, item.id)
-          .where((t) => t.subId == subId)
-          .firstOrNull;
-      if (bytes.isNotEmpty) {
+      try {
+        if (_disposed || _boxLockedOut || bytes.isEmpty) return;
+        final track = vaultRepository
+            .subtitleTracksForItem(boxId, item.id)
+            .where((t) => t.subId == subId)
+            .firstOrNull;
         await player.setSubtitleTrack(
           SubtitleTrack.data(
             utf8.decode(bytes, allowMalformed: true),
@@ -606,6 +608,8 @@ class VideoPlayerViewModel extends ChangeNotifier {
             language: track?.languageCode,
           ),
         );
+      } finally {
+        PqCrypto.zeroize(bytes);
       }
     }
   }
@@ -835,6 +839,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
       vaultRepository.deleteItem(boxId: boxId, itemId: item.id);
 
   Future<void> selectPrimaryTrack(String? trackId) async {
+    if (_disposed || _boxLockedOut) return;
     if (trackId == null) {
       _state = _state.copyWith(
         clearPrimaryTrack: true,
@@ -847,35 +852,40 @@ class VideoPlayerViewModel extends ChangeNotifier {
       );
     }
     await _applyDualSubtitlesToMpv();
+    if (_disposed || _boxLockedOut) return;
     await _reloadTranscriptCues();
   }
 
   Future<void> toggleSecondaryTrack(String? trackId) async {
+    if (_disposed || _boxLockedOut) return;
     if (trackId == null || trackId == _state.primaryTrackId) {
       _state = _state.copyWith(clearSecondaryTrack: true);
     } else {
       _state = _state.copyWith(secondaryTrackId: trackId);
     }
     await _applyDualSubtitlesToMpv();
+    if (_disposed || _boxLockedOut) return;
     await _reloadTranscriptCues();
   }
 
   Future<void> importSubtitle() async {
+    if (_disposed || _boxLockedOut) return;
     final track = await vaultRepository.importSubtitleForItem(
       boxId: boxId,
       itemId: item.id,
     );
-    if (track == null || _disposed) return;
+    if (track == null || _disposed || _boxLockedOut) return;
     _refreshClipsAndTracks();
     await selectPrimaryTrack('vault:${track.subId}');
   }
 
   Future<void> markPointClip({String? label}) async {
+    if (_disposed || _boxLockedOut) return;
     final createdId = await _clipHelper.markPointClip(
       positionSeconds: _state.positionSeconds,
       label: label,
     );
-    if (_disposed) return;
+    if (_disposed || _boxLockedOut) return;
     _refreshClipsAndTracks();
     _state = _state.copyWith(
       selectedClipId: createdId,
@@ -885,6 +895,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> toggleMarkRangeClip() async {
+    if (_disposed || _boxLockedOut) return;
     final pending = _state.pendingMarkStartSeconds;
     if (pending == null) {
       _state = _state.copyWith(pendingMarkStartSeconds: _state.positionSeconds);
@@ -896,7 +907,7 @@ class VideoPlayerViewModel extends ChangeNotifier {
       endSeconds: _state.positionSeconds,
       existingClipCount: _state.clips.length,
     );
-    if (_disposed) return;
+    if (_disposed || _boxLockedOut) return;
     _refreshClipsAndTracks();
     _state = _state.copyWith(
       selectedClipId: createdId,
@@ -906,15 +917,16 @@ class VideoPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> selectClip(MediaClipBookmark clip) async {
+    if (_disposed || _boxLockedOut) return;
     _state = _state.copyWith(selectedClipId: clip.id);
     _safeNotify();
     await seekToSeconds(clip.startSeconds);
   }
 
   Future<void> toggleLoopClip(MediaClipBookmark clip) async {
-    if (!clip.isRange) return;
+    if (_disposed || _boxLockedOut || !clip.isRange) return;
     final nextLoop = await _clipHelper.toggleLoopClip(clip);
-    if (_disposed) return;
+    if (_disposed || _boxLockedOut) return;
     _refreshClipsAndTracks();
     _state = _state.copyWith(selectedClipId: clip.id);
     _safeNotify();
@@ -922,8 +934,9 @@ class VideoPlayerViewModel extends ChangeNotifier {
   }
 
   Future<void> deleteClip(MediaClipBookmark clip) async {
+    if (_disposed || _boxLockedOut) return;
     await _clipHelper.deleteClip(clip);
-    if (_disposed) return;
+    if (_disposed || _boxLockedOut) return;
     _refreshClipsAndTracks();
     _safeNotify();
   }

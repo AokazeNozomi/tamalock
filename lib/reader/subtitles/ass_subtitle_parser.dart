@@ -272,9 +272,13 @@ _ParsedAssLine _parseAssDialogueSpans(
       }
       flush();
       final tagBlock = rawText.substring(i + 1, close);
-      for (final rawTag in tagBlock.split('\\')) {
-        final tag = rawTag.trim();
-        if (tag.isNotEmpty) state.applyTag(tag);
+      final firstSlash = tagBlock.indexOf(r'\');
+      if (firstSlash >= 0) {
+        final tagsPart = tagBlock.substring(firstSlash + 1);
+        for (final rawTag in tagsPart.split(r'\')) {
+          final tag = rawTag.trim();
+          if (tag.isNotEmpty) state.applyTag(tag);
+        }
       }
       i = close + 1;
       continue;

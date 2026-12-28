@@ -203,14 +203,23 @@ bool WriteAllBytesToPath(const std::string& dest_path,
   return close(fd) == 0;
 }
 
-bool CopyFdToFd(int in_fd, int out_fd) {
+bool CopyFdToFdBounded(int in_fd,
+                       int out_fd,
+                       bool has_max_bytes,
+                       uint64_t max_bytes) {
   uint8_t buf[65536];
+  uint64_t total = 0;
   bool ok = true;
   for (;;) {
     const ssize_t r = read(in_fd, buf, sizeof(buf));
     if (r == 0) break;
     if (r < 0) {
       if (errno == EINTR) continue;
+      ok = false;
+      break;
+    }
+    total += static_cast<uint64_t>(r);
+    if (has_max_bytes && total > max_bytes) {
       ok = false;
       break;
     }
@@ -235,6 +244,10 @@ bool CopyFdToFd(int in_fd, int out_fd) {
     fsync(out_fd);
   }
   return ok;
+}
+
+bool CopyFdToFd(int in_fd, int out_fd) {
+  return CopyFdToFdBounded(in_fd, out_fd, /*has_max_bytes=*/false, 0ULL);
 }
 
 bool CopyRegularFileNoFollow(const std::string& src_path,
@@ -266,14 +279,69 @@ bool CopyRegularFileNoFollow(const std::string& src_path,
   return true;
 }
 
-bool CopyRegularFileAtNoFollow(int src_dir_fd,
-                               const char* name,
-                               int dst_dir_fd) {
+constexpr uint64_t kMaxManifestBytes = 2ULL * 1024ULL * 1024ULL;
+
+std::string ValidateAuthorizedBundleSource(
+    const std::string& raw_source,
+    const std::vector<std::string>& authorized_roots) {
+  if (raw_source.empty() || authorized_roots.empty()) {
+    return "";
+  }
+  struct stat src_st {};
+  if (lstat(raw_source.c_str(), &src_st) != 0 || S_ISLNK(src_st.st_mode) ||
+      !S_ISDIR(src_st.st_mode)) {
+    return "";
+  }
+  const std::string canon_src = CanonicalPath(raw_source);
+  if (canon_src.empty()) {
+    return "";
+  }
+  if (!EndsWithTamalockCaseInsensitive(BasenameOf(canon_src))) {
+    return "";
+  }
+  const std::string canon_parent = ParentDirOf(canon_src);
+  if (canon_parent.empty()) {
+    return "";
+  }
+  bool authorized = false;
+  for (const std::string& root : authorized_roots) {
+    if (root.empty()) continue;
+    struct stat root_st {};
+    if (lstat(root.c_str(), &root_st) != 0 || S_ISLNK(root_st.st_mode) ||
+        !S_ISDIR(root_st.st_mode)) {
+      continue;
+    }
+    const std::string canon_root = CanonicalPath(root);
+    if (!canon_root.empty() && canon_parent == canon_root) {
+      authorized = true;
+      break;
+    }
+  }
+  if (!authorized) {
+    return "";
+  }
+  const std::string manifest_path =
+      (canon_src == "/" ? "/" : (canon_src + "/")) + "manifest.tml";
+  struct stat man_st {};
+  if (lstat(manifest_path.c_str(), &man_st) != 0 || S_ISLNK(man_st.st_mode) ||
+      !S_ISREG(man_st.st_mode) || man_st.st_size < 0 ||
+      static_cast<uint64_t>(man_st.st_size) > kMaxManifestBytes) {
+    return "";
+  }
+  return canon_src;
+}
+
+bool CopyRegularFileAtBoundedNoFollow(int src_dir_fd,
+                                      const char* name,
+                                      int dst_dir_fd,
+                                      bool has_max_bytes,
+                                      uint64_t max_bytes) {
   const int in_fd = openat(src_dir_fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
   if (in_fd < 0) return false;
 
   struct stat st {};
-  if (fstat(in_fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+  if (fstat(in_fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 ||
+      (has_max_bytes && static_cast<uint64_t>(st.st_size) > max_bytes)) {
     close(in_fd);
     return false;
   }
@@ -286,7 +354,8 @@ bool CopyRegularFileAtNoFollow(int src_dir_fd,
     return false;
   }
 
-  const bool copy_ok = CopyFdToFd(in_fd, out_fd);
+  const bool copy_ok =
+      CopyFdToFdBounded(in_fd, out_fd, has_max_bytes, max_bytes);
   const bool close_ok = (close(out_fd) == 0);
   close(in_fd);
   if (!copy_ok || !close_ok) {
@@ -296,87 +365,11 @@ bool CopyRegularFileAtNoFollow(int src_dir_fd,
   return true;
 }
 
-// TOCTOU-free recursive directory copy anchored to directory file descriptors.
-// Consumes `src_dir_fd` (closed via closedir or close on error).
-bool CopyDirectoryAtRejectSymlinks(int src_dir_fd, int dst_dir_fd, int depth) {
-  if (src_dir_fd < 0 || dst_dir_fd < 0) {
-    if (src_dir_fd >= 0) close(src_dir_fd);
-    return false;
-  }
-  if (depth > 32) {
-    close(src_dir_fd);
-    return false;
-  }
-
-  DIR* dir = fdopendir(src_dir_fd);
-  if (dir == nullptr) {
-    close(src_dir_fd);
-    return false;
-  }
-
-  const int dfd = dirfd(dir);
-  bool ok = true;
-  while (struct dirent* ent = readdir(dir)) {
-    if (std::strcmp(ent->d_name, ".") == 0 ||
-        std::strcmp(ent->d_name, "..") == 0) {
-      continue;
-    }
-
-    struct stat child_st {};
-    if (fstatat(dfd, ent->d_name, &child_st, AT_SYMLINK_NOFOLLOW) != 0) {
-      ok = false;
-      break;
-    }
-    if (S_ISLNK(child_st.st_mode)) {
-      // Security invariant: reject any symlink inside a .tamalock bundle.
-      ok = false;
-      break;
-    }
-    if (S_ISDIR(child_st.st_mode)) {
-      const int child_src_fd = openat(
-          dfd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-      if (child_src_fd < 0) {
-        ok = false;
-        break;
-      }
-      if (mkdirat(dst_dir_fd, ent->d_name, 0700) != 0) {
-        close(child_src_fd);
-        ok = false;
-        break;
-      }
-      const int child_dst_fd = openat(
-          dst_dir_fd, ent->d_name,
-          O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-      if (child_dst_fd < 0) {
-        close(child_src_fd);
-        ok = false;
-        break;
-      }
-      const bool sub_ok =
-          CopyDirectoryAtRejectSymlinks(child_src_fd, child_dst_fd, depth + 1);
-      close(child_dst_fd);
-      if (!sub_ok) {
-        ok = false;
-        break;
-      }
-    } else if (S_ISREG(child_st.st_mode)) {
-      if (!CopyRegularFileAtNoFollow(dfd, ent->d_name, dst_dir_fd)) {
-        ok = false;
-        break;
-      }
-    } else {
-      // Reject special files (FIFOs, sockets, devices) inside a bundle.
-      ok = false;
-      break;
-    }
-  }
-
-  closedir(dir);  // Closes src_dir_fd.
-  return ok;
-}
-
-bool CopyDirectoryRejectSymlinksRecursive(const std::string& src_dir,
-                                          const std::string& dst_dir) {
+// TOCTOU-free allowlisted bundle copy anchored to directory file descriptors:
+// strictly copies manifest.tml (<= 2 MiB) plus regular non-symlink files inside
+// {items, thumbs, subs, meta}.
+bool CopyBundleAllowlisted(const std::string& src_dir,
+                           const std::string& dst_dir) {
   const int src_fd =
       open(src_dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
   if (src_fd < 0) return false;
@@ -388,8 +381,77 @@ bool CopyDirectoryRejectSymlinksRecursive(const std::string& src_dir,
     return false;
   }
 
-  const bool ok = CopyDirectoryAtRejectSymlinks(src_fd, dst_fd, 0);
+  bool ok = CopyRegularFileAtBoundedNoFollow(
+      src_fd, "manifest.tml", dst_fd, /*has_max_bytes=*/true,
+      kMaxManifestBytes);
+
+  static constexpr const char* kAllowedSubdirs[] = {"items", "thumbs", "subs",
+                                                    "meta"};
+  for (const char* sub_name : kAllowedSubdirs) {
+    if (!ok) break;
+    struct stat sub_st {};
+    if (fstatat(src_fd, sub_name, &sub_st, AT_SYMLINK_NOFOLLOW) != 0) {
+      if (errno == ENOENT) {
+        continue;
+      }
+      ok = false;
+      break;
+    }
+    if (S_ISLNK(sub_st.st_mode) || !S_ISDIR(sub_st.st_mode)) {
+      ok = false;
+      break;
+    }
+    const int sub_src_fd = openat(
+        src_fd, sub_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (sub_src_fd < 0) {
+      ok = false;
+      break;
+    }
+    if (mkdirat(dst_fd, sub_name, 0700) != 0) {
+      close(sub_src_fd);
+      ok = false;
+      break;
+    }
+    const int sub_dst_fd = openat(
+        dst_fd, sub_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (sub_dst_fd < 0) {
+      close(sub_src_fd);
+      ok = false;
+      break;
+    }
+    DIR* dir = fdopendir(sub_src_fd);
+    if (dir == nullptr) {
+      close(sub_src_fd);
+      close(sub_dst_fd);
+      ok = false;
+      break;
+    }
+    const int dfd = dirfd(dir);
+    while (struct dirent* ent = readdir(dir)) {
+      if (std::strcmp(ent->d_name, ".") == 0 ||
+          std::strcmp(ent->d_name, "..") == 0) {
+        continue;
+      }
+      struct stat child_st {};
+      if (fstatat(dfd, ent->d_name, &child_st, AT_SYMLINK_NOFOLLOW) != 0) {
+        ok = false;
+        break;
+      }
+      if (S_ISLNK(child_st.st_mode) || !S_ISREG(child_st.st_mode)) {
+        continue;
+      }
+      if (!CopyRegularFileAtBoundedNoFollow(dfd, ent->d_name, sub_dst_fd,
+                                            /*has_max_bytes=*/false, 0ULL)) {
+        ok = false;
+        break;
+      }
+    }
+    closedir(dir);  // Closes sub_src_fd.
+    close(sub_dst_fd);
+  }
+
   close(dst_fd);
+  close(src_fd);
   return ok;
 }
 
@@ -593,6 +655,7 @@ struct ExportBundleDialogCtx {
   FlMethodCall* method_call = nullptr;
   std::string source_path;
   std::string suggested_name;
+  std::vector<std::string> authorized_roots;
 };
 
 void OnExportBundleResponse(GtkNativeDialog* native,
@@ -635,23 +698,26 @@ void OnExportBundleResponse(GtkNativeDialog* native,
   std::shared_ptr<PortalRuntimeState> state = std::move(ctx->state);
   std::string src = std::move(ctx->source_path);
   std::string suggested = std::move(ctx->suggested_name);
+  std::vector<std::string> authorized_roots = std::move(ctx->authorized_roots);
 
   std::thread([call, state = std::move(state), src = std::move(src),
                suggested = std::move(suggested),
+               authorized_roots = std::move(authorized_roots),
                dest_folder = std::move(dest_folder)]() {
     bool ok = false;
+    const std::string canon_src =
+        ValidateAuthorizedBundleSource(src, authorized_roots);
     struct stat src_st {};
-    if (lstat(src.c_str(), &src_st) == 0 && !S_ISLNK(src_st.st_mode) &&
-        S_ISDIR(src_st.st_mode)) {
+    if (!canon_src.empty() && lstat(canon_src.c_str(), &src_st) == 0 &&
+        !S_ISLNK(src_st.st_mode) && S_ISDIR(src_st.st_mode)) {
       std::string safe_name = SanitizeExportFilename(suggested, "Tamalock");
       if (!EndsWithTamalockCaseInsensitive(safe_name)) {
         safe_name += ".tamalock";
       }
 
-      const std::string canon_src = CanonicalPath(src);
       const std::string canon_dest_parent = CanonicalPath(dest_folder);
 
-      if (!canon_src.empty() && !canon_dest_parent.empty()) {
+      if (!canon_dest_parent.empty()) {
         const std::string dest_prefix =
             (canon_dest_parent == "/") ? "/" : (canon_dest_parent + "/");
         const std::string target_dir = dest_prefix + safe_name;
@@ -681,7 +747,7 @@ void OnExportBundleResponse(GtkNativeDialog* native,
           std::string staging_dir;
           if (CreateUniqueSiblingStagingDir(canon_dest_parent, safe_name,
                                             &staging_dir)) {
-            if (CopyDirectoryRejectSymlinksRecursive(canon_src, staging_dir)) {
+            if (CopyBundleAllowlisted(canon_src, staging_dir)) {
               if (rename(staging_dir.c_str(), target_dir.c_str()) == 0) {
                 ok = true;
               } else if (errno == ENOTEMPTY || errno == EEXIST) {
@@ -1021,7 +1087,14 @@ void LinuxFilePortals::PickBundle(GtkWindow* parent,
 void LinuxFilePortals::ExportBundle(GtkWindow* parent,
                                     std::string source_path,
                                     std::string suggested_name,
+                                    std::vector<std::string> authorized_roots,
                                     FlMethodCall* method_call) {
+  if (ValidateAuthorizedBundleSource(source_path, authorized_roots).empty()) {
+    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
+    RespondSuccess(method_call, f);
+    return;
+  }
+
   GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
       "Export Tamalock Bundle", parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
       "Export", "Cancel");
@@ -1032,7 +1105,8 @@ void LinuxFilePortals::ExportBundle(GtkWindow* parent,
       dialog,
       FL_METHOD_CALL(g_object_ref(method_call)),
       std::move(source_path),
-      std::move(suggested_name)};
+      std::move(suggested_name),
+      std::move(authorized_roots)};
   const gulong handler_id = g_signal_connect(
       dialog, "response", G_CALLBACK(OnExportBundleResponse), ctx);
   TrackDialog(dialog, handler_id, [ctx]() {

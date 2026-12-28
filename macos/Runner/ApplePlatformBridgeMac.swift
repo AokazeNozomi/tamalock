@@ -64,9 +64,11 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     activeInstance = instance
     instanceLock.unlock()
     instance.darwinNotifier.startObserving { [weak instance, weak channel] in
-      instance?.reconcileRevokedNativeSessions()
-      DispatchQueue.main.async {
-        channel?.invokeMethod("vaultStateChanged", arguments: nil)
+      instance?.workQueue.async {
+        instance?.reconcileRevokedNativeSessions()
+        DispatchQueue.main.async {
+          channel?.invokeMethod("vaultStateChanged", arguments: nil)
+        }
       }
     }
     registrar.addMethodCallDelegate(instance, channel: channel)
@@ -156,7 +158,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
 
     switch call.method {
     case "getEnvironment":
-      result(buildEnvironment())
+      runAsync(result) { self.buildEnvironment() }
 
     case "biometricSeedCreate":
       runAsync(result) {
@@ -199,18 +201,22 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         result(flutterError(TamalockError.invalidArgument("Missing syncSessionUnlock args.")))
         return
       }
-      FileProviderDomainSync.shared.notifyBoxUnlocked(
-        boxId: boxId,
-        boxName: boxName,
-        masterKeyData: typed.data
-      )
-      sessionStateLock.lock()
-      lastKnownActiveBoxIds.insert(boxId.lowercased())
-      sessionStateLock.unlock()
-      result(nil)
+      runAsync(result) {
+        FileProviderDomainSync.shared.notifyBoxUnlocked(
+          boxId: boxId,
+          boxName: boxName,
+          masterKeyData: typed.data
+        )
+        self.sessionStateLock.lock()
+        self.lastKnownActiveBoxIds.insert(boxId.lowercased())
+        self.sessionStateLock.unlock()
+        return nil
+      }
 
     case "listUnlockedSessionBoxIds":
-      result(Array(sessionStore.activeUnlockedBoxIds()))
+      runAsync(result) {
+        Array(self.sessionStore.activeUnlockedBoxIds())
+      }
 
     case "syncSessionLock":
       guard let boxId = args["boxId"] as? String else {
@@ -218,21 +224,28 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         return
       }
       let boxName = (args["boxName"] as? String) ?? "Box"
-      sessionStateLock.lock()
-      lastKnownActiveBoxIds.remove(boxId.lowercased())
-      sessionStateLock.unlock()
-      clearAllPdfSessions()
-      comicSessions.closeSessions(forBoxId: boxId)
-      comicVault(createIfNeeded: false)?.lockBox(boxId: boxId)
-      DispatchQueue.main.async { [weak self] in
-        guard let self else { return }
-        (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
-        self.handleClearNowPlaying()
+      runAsync(result) {
+        let lowerBoxId = boxId.lowercased()
+        self.sessionStateLock.lock()
+        self.lastKnownActiveBoxIds.remove(lowerBoxId)
+        self.sessionStateLock.unlock()
+        self.clearAllPdfSessions()
+        self.comicSessions.closeSessions(forBoxId: boxId)
+        self.comicVault(createIfNeeded: false)?.lockBox(boxId: boxId)
+        FileProviderDomainSync.shared.notifyBoxLocked(boxId: boxId, boxName: boxName)
+        var activeIds = Set(self.sessionStore.activeUnlockedBoxIds().map { $0.lowercased() })
+        activeIds.remove(lowerBoxId)
+        DispatchQueue.main.async { [weak self] in
+          guard let self else { return }
+          (self.hostWindow as? MainFlutterWindow)?.cancelExternalDrags(
+            keepingActiveBoxIds: activeIds
+          )
+          self.handleClearNowPlaying()
+        }
+        Task { @MainActor in self.dismissVisionOverlay() }
+        Self.purgeAllTempStaging()
+        return nil
       }
-      Task { @MainActor in self.dismissVisionOverlay() }
-      FileProviderDomainSync.shared.notifyBoxLocked(boxId: boxId, boxName: boxName)
-      Self.purgeAllTempStaging()
-      result(nil)
 
     case "syncSessionLockAll":
       let raw = args["boxes"] as? [[String: Any]] ?? []
@@ -240,24 +253,28 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         guard let id = entry["id"] as? String, let name = entry["name"] as? String else { return nil }
         return (id: id, name: name)
       }
-      sessionStateLock.lock()
-      lastKnownActiveBoxIds.removeAll()
-      sessionStateLock.unlock()
-      clearAllPdfSessions()
-      comicSessions.closeAll()
-      comicVault(createIfNeeded: false)?.lockAllBoxes()
-      DispatchQueue.main.async { [weak self] in
-        guard let self else { return }
-        (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
-        self.handleClearNowPlaying()
+      runAsync(result) {
+        self.sessionStateLock.lock()
+        self.lastKnownActiveBoxIds.removeAll()
+        self.sessionStateLock.unlock()
+        self.clearAllPdfSessions()
+        self.comicSessions.closeAll()
+        self.comicVault(createIfNeeded: false)?.lockAllBoxes()
+        DispatchQueue.main.async { [weak self] in
+          guard let self else { return }
+          (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
+          self.handleClearNowPlaying()
+        }
+        Task { @MainActor in self.dismissVisionOverlay() }
+        FileProviderDomainSync.shared.notifyAllBoxesLocked(descriptors: descriptors)
+        Self.purgeAllTempStaging()
+        return nil
       }
-      Task { @MainActor in self.dismissVisionOverlay() }
-      FileProviderDomainSync.shared.notifyAllBoxesLocked(descriptors: descriptors)
-      Self.purgeAllTempStaging()
-      result(nil)
 
     case "getBoxLabels":
-      result(sessionStore.loadAllBoxLabels())
+      runAsync(result) {
+        self.sessionStore.loadAllBoxLabels()
+      }
 
     case "setBoxLabel":
       guard let boxId = args["boxId"] as? String,
@@ -267,14 +284,18 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         result(flutterError(TamalockError.invalidArgument("Missing box label args.")))
         return
       }
-      sessionStore.storeBoxLabel(name, forBoxId: boxId)
-      result(nil)
+      runAsync(result) {
+        self.sessionStore.storeBoxLabel(name, forBoxId: boxId)
+        return nil
+      }
 
     case "deleteBoxLabel":
-      if let boxId = args["boxId"] as? String, !boxId.isEmpty {
-        sessionStore.removeBoxLabel(forBoxId: boxId)
+      runAsync(result) {
+        if let boxId = args["boxId"] as? String, !boxId.isEmpty {
+          self.sessionStore.removeBoxLabel(forBoxId: boxId)
+        }
+        return nil
       }
-      result(nil)
 
     case "getPrefs":
       result(readPreferences())
@@ -449,7 +470,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
             let top = ((args["y"] ?? args["top"]) as? NSNumber)?.doubleValue,
             let width = (args["width"] as? NSNumber)?.doubleValue,
             let height = (args["height"] as? NSNumber)?.doubleValue else {
-        result(flutterError(TamalockError.invalidArgument("Missing visionPresentOverlay args.")))
+        result("error")
         return
       }
       let rect = CGRect(x: left, y: top, width: width, height: height)
@@ -530,6 +551,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     let d = sharedDefaults
     let keys = [
       "pref.themeMode",
+      "pref.glassOpticalProfile",
       "pref.autoLockOnBackground",
       "pref.lockOnFold",
       "pref.deleteOriginalsByDefault",
@@ -548,6 +570,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
 
   private static let allowedPrefKeys: Set<String> = [
     "pref.themeMode",
+    "pref.glassOpticalProfile",
     "pref.autoLockOnBackground",
     "pref.lockOnFold",
     "pref.deleteOriginalsByDefault",
@@ -835,80 +858,84 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     result: @escaping FlutterResult
   ) {
     let sourceURL = URL(fileURLWithPath: sourcePath)
-    guard isAuthorizedBundleSource(sourceURL) else {
-      result(false)
-      return
-    }
-    let clean = BundlePaths.sanitizeExportFilename(suggestedName, fallback: "vault")
-    let panel = NSSavePanel()
-    panel.nameFieldStringValue = clean.lowercased().hasSuffix(".tamalock") ? clean : "\(clean).tamalock"
-    panel.canCreateDirectories = true
-    let finish: (NSApplication.ModalResponse) -> Void = { response in
-      guard response == .OK, let dest = panel.url else {
-        result(false)
+    workQueue.async {
+      guard self.isAuthorizedBundleSource(sourceURL) else {
+        DispatchQueue.main.async { result(false) }
         return
       }
-      self.workQueue.async {
-        do {
-          guard self.isAuthorizedBundleSource(sourceURL), !BundlePaths.isSymbolicLink(dest) else {
-            DispatchQueue.main.async { result(false) }
+      DispatchQueue.main.async {
+        let clean = BundlePaths.sanitizeExportFilename(suggestedName, fallback: "vault")
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = clean.lowercased().hasSuffix(".tamalock") ? clean : "\(clean).tamalock"
+        panel.canCreateDirectories = true
+        let finish: (NSApplication.ModalResponse) -> Void = { response in
+          guard response == .OK, let dest = panel.url else {
+            result(false)
             return
           }
-          let srcStd = sourceURL.standardizedFileURL.resolvingSymlinksInPath().path
-          let dstParentStd = dest.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
-          let dstEffective = (dstParentStd as NSString).appendingPathComponent(dest.lastPathComponent)
-          let dstStd = dest.standardizedFileURL.resolvingSymlinksInPath().path
-          guard dstEffective != srcStd,
-                !dstEffective.hasPrefix(srcStd + "/"),
-                dstStd != srcStd,
-                !dstStd.hasPrefix(srcStd + "/") else {
-            DispatchQueue.main.async { result(false) }
-            return
-          }
+          self.workQueue.async {
+            do {
+              guard self.isAuthorizedBundleSource(sourceURL), !BundlePaths.isSymbolicLink(dest) else {
+                DispatchQueue.main.async { result(false) }
+                return
+              }
+              let srcStd = sourceURL.standardizedFileURL.resolvingSymlinksInPath().path
+              let dstParentStd = dest.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
+              let dstEffective = (dstParentStd as NSString).appendingPathComponent(dest.lastPathComponent)
+              let dstStd = dest.standardizedFileURL.resolvingSymlinksInPath().path
+              guard dstEffective != srcStd,
+                    !dstEffective.hasPrefix(srcStd + "/"),
+                    dstStd != srcStd,
+                    !dstStd.hasPrefix(srcStd + "/") else {
+                DispatchQueue.main.async { result(false) }
+                return
+              }
 
-          let fm = FileManager.default
-          let stagingParent: URL
-          if let replacementDir = try? fm.url(
-            for: .itemReplacementDirectory,
-            in: .userDomainMask,
-            appropriateFor: dest,
-            create: true
-          ) {
-            stagingParent = replacementDir
-          } else {
-            let tmp = fm.temporaryDirectory
-              .appendingPathComponent("tamalock_export_\(UUID().uuidString)", isDirectory: true)
-            try fm.createDirectory(
-              at: tmp,
-              withIntermediateDirectories: true,
-              attributes: [.posixPermissions: 0o700]
-            )
-            stagingParent = tmp
-          }
-          defer { try? fm.removeItem(at: stagingParent) }
+              let fm = FileManager.default
+              let stagingParent: URL
+              if let replacementDir = try? fm.url(
+                for: .itemReplacementDirectory,
+                in: .userDomainMask,
+                appropriateFor: dest,
+                create: true
+              ) {
+                stagingParent = replacementDir
+              } else {
+                let tmp = fm.temporaryDirectory
+                  .appendingPathComponent("tamalock_export_\(UUID().uuidString)", isDirectory: true)
+                try fm.createDirectory(
+                  at: tmp,
+                  withIntermediateDirectories: true,
+                  attributes: [.posixPermissions: 0o700]
+                )
+                stagingParent = tmp
+              }
+              defer { try? fm.removeItem(at: stagingParent) }
 
-          let stagedBundle = stagingParent.appendingPathComponent("export.tamalock", isDirectory: true)
-          try BundlePaths.copyBundleWithoutSymlinks(
-            from: sourceURL,
-            to: stagedBundle,
-            excludeFromBackup: false
-          )
+              let stagedBundle = stagingParent.appendingPathComponent("export.tamalock", isDirectory: true)
+              try BundlePaths.copyBundleWithoutSymlinks(
+                from: sourceURL,
+                to: stagedBundle,
+                excludeFromBackup: false
+              )
 
-          if fm.fileExists(atPath: dest.path) {
-            _ = try fm.replaceItemAt(dest, withItemAt: stagedBundle)
-          } else {
-            try fm.moveItem(at: stagedBundle, to: dest)
+              if fm.fileExists(atPath: dest.path) {
+                _ = try fm.replaceItemAt(dest, withItemAt: stagedBundle)
+              } else {
+                try fm.moveItem(at: stagedBundle, to: dest)
+              }
+              DispatchQueue.main.async { result(true) }
+            } catch {
+              DispatchQueue.main.async { result(false) }
+            }
           }
-          DispatchQueue.main.async { result(true) }
-        } catch {
-          DispatchQueue.main.async { result(false) }
+        }
+        if let win = self.hostWindow ?? NSApp.keyWindow {
+          panel.beginSheetModal(for: win, completionHandler: finish)
+        } else {
+          finish(panel.runModal())
         }
       }
-    }
-    if let win = hostWindow ?? NSApp.keyWindow {
-      panel.beginSheetModal(for: win, completionHandler: finish)
-    } else {
-      finish(panel.runModal())
     }
   }
 
@@ -932,11 +959,15 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
           result(false)
           return
         }
-        do {
-          try typed.data.write(to: dest, options: .atomic)
-          result(true)
-        } catch {
-          result(false)
+        self.workQueue.async {
+          let ok: Bool
+          do {
+            try typed.data.write(to: dest, options: .atomic)
+            ok = true
+          } catch {
+            ok = false
+          }
+          DispatchQueue.main.async { result(ok) }
         }
       }
       if let win = hostWindow ?? NSApp.keyWindow {
@@ -957,30 +988,32 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         result(false)
         return
       }
-      var allOk = true
-      var usedNames = Set<String>()
-      for (index, f) in files.enumerated() {
-        guard let name = f["name"] as? String,
-              let typed = f["bytes"] as? FlutterStandardTypedData
-        else { continue }
-        let base = BundlePaths.sanitizeExportFilename(name, fallback: "item_\(index + 1)")
-        var unique = base
-        var suffix = 2
-        while usedNames.contains(unique.lowercased()) {
-          let ext = (base as NSString).pathExtension
-          let stem = (base as NSString).deletingPathExtension
-          unique = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
-          suffix += 1
+      self.workQueue.async {
+        var allOk = true
+        var usedNames = Set<String>()
+        for (index, f) in files.enumerated() {
+          guard let name = f["name"] as? String,
+                let typed = f["bytes"] as? FlutterStandardTypedData
+          else { continue }
+          let base = BundlePaths.sanitizeExportFilename(name, fallback: "item_\(index + 1)")
+          var unique = base
+          var suffix = 2
+          while usedNames.contains(unique.lowercased()) {
+            let ext = (base as NSString).pathExtension
+            let stem = (base as NSString).deletingPathExtension
+            unique = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
+            suffix += 1
+          }
+          usedNames.insert(unique.lowercased())
+          do {
+            let dest = try BundlePaths.safeChildURL(in: folder, filename: unique)
+            try typed.data.write(to: dest, options: .atomic)
+          } catch {
+            allOk = false
+          }
         }
-        usedNames.insert(unique.lowercased())
-        do {
-          let dest = try BundlePaths.safeChildURL(in: folder, filename: unique)
-          try typed.data.write(to: dest, options: .atomic)
-        } catch {
-          allOk = false
-        }
+        DispatchQueue.main.async { result(allOk) }
       }
-      result(allOk)
     }
     if let win = hostWindow ?? NSApp.keyWindow {
       panel.beginSheetModal(for: win, completionHandler: finish)
@@ -1058,18 +1091,25 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
       panel.nameFieldStringValue = BundlePaths.sanitizeExportFilename(src.lastPathComponent)
       panel.canCreateDirectories = true
       let finish: (NSApplication.ModalResponse) -> Void = { response in
-        defer { finishCleanup() }
         guard response == .OK, let dest = panel.url else {
-          result(false)
+          self.workQueue.async {
+            finishCleanup()
+            DispatchQueue.main.async { result(false) }
+          }
           return
         }
-        do {
-          let fm = FileManager.default
-          if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-          try fm.copyItem(at: src, to: dest)
-          result(true)
-        } catch {
-          result(false)
+        self.workQueue.async {
+          defer { finishCleanup() }
+          let ok: Bool
+          do {
+            let fm = FileManager.default
+            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+            try fm.copyItem(at: src, to: dest)
+            ok = true
+          } catch {
+            ok = false
+          }
+          DispatchQueue.main.async { result(ok) }
         }
       }
       if let win = hostWindow ?? NSApp.keyWindow {
@@ -1086,34 +1126,39 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     panel.canCreateDirectories = true
     panel.prompt = "Export Here"
     let finish: (NSApplication.ModalResponse) -> Void = { response in
-      defer { finishCleanup() }
       guard response == .OK, let folder = panel.url else {
-        result(false)
+        self.workQueue.async {
+          finishCleanup()
+          DispatchQueue.main.async { result(false) }
+        }
         return
       }
-      let fm = FileManager.default
-      var allOk = true
-      var usedNames = Set<String>()
-      for (index, src) in safeURLs.enumerated() {
-        let base = BundlePaths.sanitizeExportFilename(src.lastPathComponent, fallback: "item_\(index + 1)")
-        var unique = base
-        var suffix = 2
-        while usedNames.contains(unique.lowercased()) {
-          let ext = (base as NSString).pathExtension
-          let stem = (base as NSString).deletingPathExtension
-          unique = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
-          suffix += 1
+      self.workQueue.async {
+        defer { finishCleanup() }
+        let fm = FileManager.default
+        var allOk = true
+        var usedNames = Set<String>()
+        for (index, src) in safeURLs.enumerated() {
+          let base = BundlePaths.sanitizeExportFilename(src.lastPathComponent, fallback: "item_\(index + 1)")
+          var unique = base
+          var suffix = 2
+          while usedNames.contains(unique.lowercased()) {
+            let ext = (base as NSString).pathExtension
+            let stem = (base as NSString).deletingPathExtension
+            unique = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
+            suffix += 1
+          }
+          usedNames.insert(unique.lowercased())
+          do {
+            let dest = try BundlePaths.safeChildURL(in: folder, filename: unique)
+            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+            try fm.copyItem(at: src, to: dest)
+          } catch {
+            allOk = false
+          }
         }
-        usedNames.insert(unique.lowercased())
-        do {
-          let dest = try BundlePaths.safeChildURL(in: folder, filename: unique)
-          if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-          try fm.copyItem(at: src, to: dest)
-        } catch {
-          allOk = false
-        }
+        DispatchQueue.main.async { result(allOk) }
       }
-      result(allOk)
     }
     if let win = hostWindow ?? NSApp.keyWindow {
       panel.beginSheetModal(for: win, completionHandler: finish)
@@ -1127,8 +1172,11 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
   static func stageUrlsForImport(_ urls: [URL]) -> [[String: Any]] {
     let fm = FileManager.default
     var fileUrls: [URL] = []
+    let maxFiles = 512
+    let maxDepth = 32
 
     for url in urls {
+      if fileUrls.count >= maxFiles { break }
       let topVals = try? url.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey, .isRegularFileKey])
       guard topVals?.isSymbolicLink != true else { continue }
       if topVals?.isDirectory == true && url.pathExtension.lowercased() != "tamalock" {
@@ -1138,6 +1186,11 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
           options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) {
           for case let child as URL in enumerator {
+            if enumerator.level > maxDepth {
+              enumerator.skipDescendants()
+              continue
+            }
+            if fileUrls.count >= maxFiles { break }
             if let values = try? child.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
                values.isSymbolicLink != true,
                values.isRegularFile == true

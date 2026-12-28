@@ -1,5 +1,6 @@
 import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart' as pkg_ffi;
@@ -176,6 +177,9 @@ typedef _PosixReadDart =
 
 typedef _PosixLseekNative =
     ffi.Int64 Function(ffi.Int32 fd, ffi.Int64 offset, ffi.Int32 whence);
+typedef _PosixLseek32Native =
+    ffi.Int32 Function(ffi.Int32 fd, ffi.Int32 offset, ffi.Int32 whence);
+typedef _PosixLseek32Dart = int Function(int fd, int offset, int whence);
 typedef _PosixLseekDart = int Function(int fd, int offset, int whence);
 
 typedef _PosixErrnoNative = ffi.Pointer<ffi.Int32> Function();
@@ -645,8 +649,8 @@ abstract final class AtomicFileIo {
   /// Win32 `CreateFileW` read access (`GENERIC_READ`).
   static const int win32ReadDesiredAccess = 0x80000000;
 
-  /// Win32 `CreateFileW` read share mode (`FILE_SHARE_READ`).
-  static const int win32ReadShareMode = 0x00000001;
+  /// Win32 `CreateFileW` read share mode (`FILE_SHARE_READ | FILE_SHARE_DELETE`).
+  static const int win32ReadShareMode = 0x00000005;
 
   /// Win32 `CreateFileW` read creation disposition (`OPEN_EXISTING`).
   static const int win32ReadCreateDisposition = 3;
@@ -956,9 +960,14 @@ abstract final class AtomicFileIo {
         );
       } catch (_) {
         if (preferredLseek != 'lseek') {
-          _posixLseek = libc.lookupFunction<_PosixLseekNative, _PosixLseekDart>(
-            'lseek',
-          );
+          final lseek32 = libc
+              .lookupFunction<_PosixLseek32Native, _PosixLseek32Dart>('lseek');
+          _posixLseek = (fd, offset, whence) {
+            if (offset < -0x80000000 || offset > 0x7FFFFFFF) {
+              return -1;
+            }
+            return lseek32(fd, offset, whence);
+          };
         } else {
           rethrow;
         }
@@ -1576,9 +1585,20 @@ abstract final class AtomicFileIo {
   }
 
   /// Reads a regular non-symlink file from a single verified
-  /// [RegularFileReader] handle, enforcing [maxBytes] both before reading and
-  /// per chunk so at most `maxBytes + 1` bytes can ever be read or buffered.
+  /// [RegularFileReader] handle in a background isolate, enforcing [maxBytes]
+  /// both before reading and per chunk so at most `maxBytes + 1` bytes can ever
+  /// be read or buffered.
   static Future<Uint8List> readBoundedRegularFile(
+    File file, {
+    required int maxBytes,
+  }) {
+    final path = file.path;
+    return Isolate.run(
+      () => _readBoundedRegularFileImpl(File(path), maxBytes: maxBytes),
+    );
+  }
+
+  static Future<Uint8List> _readBoundedRegularFileImpl(
     File file, {
     required int maxBytes,
   }) async {
@@ -1628,10 +1648,21 @@ abstract final class AtomicFileIo {
     }
   }
 
-  /// Streams [source] to [destination] using a single verified
-  /// `O_NOFOLLOW | O_NONBLOCK` read handle and an exclusive `0600` writer,
-  /// zeroizing each chunk buffer before releasing it.
+  /// Streams [source] to [destination] in a background isolate using a single
+  /// verified `O_NOFOLLOW | O_NONBLOCK` read handle and an exclusive `0600`
+  /// writer, zeroizing each chunk buffer before releasing it.
   static Future<void> copyRegularFilePrivate(
+    File source,
+    File destination,
+  ) {
+    final srcPath = source.path;
+    final dstPath = destination.path;
+    return Isolate.run(
+      () => _copyRegularFilePrivateImpl(File(srcPath), File(dstPath)),
+    );
+  }
+
+  static Future<void> _copyRegularFilePrivateImpl(
     File source,
     File destination,
   ) async {

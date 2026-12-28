@@ -222,6 +222,8 @@ class VaultAudioPlaybackController extends ChangeNotifier {
   Timer? _progressPersistTimer;
   Timer? _sleepTimer;
   int _loadGeneration = 0;
+  int _lastBoxMetadataRevision = -1;
+  bool _verifyingActiveTrack = false;
   bool _disposed = false;
   bool _loopSeekInFlight = false;
   DateTime? _lastLoopSeekAt;
@@ -250,6 +252,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
       queue: List<AudioQueueEntry>.unmodifiable(entries),
       currentIndex: clampedIndex,
     );
+    _lastBoxMetadataRevision = vaultRepository.metadataRevision(boxId);
     await _loadCurrentTrack(autoPlay: autoPlay);
   }
 
@@ -452,7 +455,14 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     await _persistProgressNow(completed: true);
     if (_state.repeatMode == AudioRepeatMode.one) {
       await seekToSeconds(0.0);
-      await togglePlay();
+      if (_player != null) {
+        await _player!.play();
+      } else {
+        _state = _state.copyWith(isPlaying: true);
+        _startSimulatedTicker();
+        _syncNowPlaying();
+        _safeNotify();
+      }
       return;
     }
     if (_state.hasNext || _state.shuffleEnabled) {
@@ -624,7 +634,11 @@ class VaultAudioPlaybackController extends ChangeNotifier {
         _sleepTimer?.cancel();
         _sleepTimer = null;
         _state = _state.copyWith(clearSleepTimer: true);
-        pauseForVideoPlayback();
+        if (_state.isPlaying) {
+          pauseForVideoPlayback();
+        } else {
+          _safeNotify();
+        }
       } else {
         _state = _state.copyWith(sleepTimerRemainingSeconds: left);
         _safeNotify();
@@ -657,15 +671,20 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     await _player?.setVolume(next ? 0.0 : 100.0);
   }
 
+  Future<void> setPlaybackRate(double rate) async {
+    final clamped = rate.clamp(0.5, 2.0).toDouble();
+    _state = _state.copyWith(playbackRate: clamped);
+    _safeNotify();
+    await _player?.setRate(clamped);
+    _syncNowPlaying();
+  }
+
   Future<void> cyclePlaybackRate() async {
     final idx = speedPresets.indexWhere(
       (r) => (r - _state.playbackRate).abs() < 0.05,
     );
     final next = speedPresets[(idx + 1) % speedPresets.length];
-    _state = _state.copyWith(playbackRate: next);
-    _safeNotify();
-    await _player?.setRate(next);
-    _syncNowPlaying();
+    await setPlaybackRate(next);
   }
 
   void _loadClipsAndTracks({bool initialSelect = false}) {
@@ -707,20 +726,26 @@ class VaultAudioPlaybackController extends ChangeNotifier {
   }
 
   Future<void> _reloadMergedCues() async {
+    final entry = _state.currentEntry;
     final helper = _clipHelperForCurrent();
     final pId = _state.primaryTrackId;
-    if (helper == null || pId == null) {
+    if (entry == null || helper == null || pId == null) {
       _state = _state.copyWith(cues: const []);
       _safeNotify();
       return;
     }
+    final myGen = _loadGeneration;
     final merged = await helper.mergeDualVaultTracks(
       primarySubId: pId,
       secondarySubId: _state.secondaryTrackId,
       idPrefix: 'cue',
       fallbackFilename: 'track.lrc',
     );
-    if (_disposed) return;
+    if (_disposed ||
+        myGen != _loadGeneration ||
+        vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      return;
+    }
     _state = _state.copyWith(cues: merged);
     _safeNotify();
   }
@@ -751,24 +776,43 @@ class VaultAudioPlaybackController extends ChangeNotifier {
 
   Future<void> importSubtitle() async {
     final entry = _state.currentEntry;
-    if (entry == null) return;
+    if (entry == null ||
+        vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      return;
+    }
+    final myGen = _loadGeneration;
     final track = await vaultRepository.importSubtitleForItem(
       boxId: entry.boxId,
       itemId: entry.item.id,
     );
-    if (track == null || _disposed) return;
+    if (track == null ||
+        _disposed ||
+        myGen != _loadGeneration ||
+        vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      return;
+    }
     _loadClipsAndTracks();
     await selectPrimaryTrack(track.subId);
   }
 
   Future<void> markPointClip({String? label}) async {
+    final entry = _state.currentEntry;
     final helper = _clipHelperForCurrent();
-    if (helper == null) return;
+    if (entry == null ||
+        helper == null ||
+        vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      return;
+    }
+    final myGen = _loadGeneration;
     final createdId = await helper.markPointClip(
       positionSeconds: _state.positionSeconds,
       label: label,
     );
-    if (_disposed) return;
+    if (_disposed ||
+        myGen != _loadGeneration ||
+        vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      return;
+    }
     _loadClipsAndTracks();
     _state = _state.copyWith(
       selectedClipId: createdId,
@@ -778,20 +822,30 @@ class VaultAudioPlaybackController extends ChangeNotifier {
   }
 
   Future<void> toggleMarkRangeClip() async {
+    final entry = _state.currentEntry;
     final helper = _clipHelperForCurrent();
-    if (helper == null) return;
+    if (entry == null ||
+        helper == null ||
+        vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      return;
+    }
     final pending = _state.pendingMarkStartSeconds;
     if (pending == null) {
       _state = _state.copyWith(pendingMarkStartSeconds: _state.positionSeconds);
       _safeNotify();
       return;
     }
+    final myGen = _loadGeneration;
     final createdId = await helper.createRangeClip(
       startSeconds: pending,
       endSeconds: _state.positionSeconds,
       existingClipCount: _state.clips.length,
     );
-    if (_disposed) return;
+    if (_disposed ||
+        myGen != _loadGeneration ||
+        vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      return;
+    }
     _loadClipsAndTracks();
     _state = _state.copyWith(
       selectedClipId: createdId,
@@ -807,10 +861,21 @@ class VaultAudioPlaybackController extends ChangeNotifier {
   }
 
   Future<void> toggleLoopClip(MediaClipBookmark clip) async {
+    final entry = _state.currentEntry;
     final helper = _clipHelperForCurrent();
-    if (helper == null || !clip.isRange) return;
+    if (entry == null ||
+        helper == null ||
+        !clip.isRange ||
+        vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      return;
+    }
+    final myGen = _loadGeneration;
     final nextLoop = await helper.toggleLoopClip(clip);
-    if (_disposed) return;
+    if (_disposed ||
+        myGen != _loadGeneration ||
+        vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      return;
+    }
     _loadClipsAndTracks();
     _state = _state.copyWith(selectedClipId: clip.id);
     _safeNotify();
@@ -818,10 +883,20 @@ class VaultAudioPlaybackController extends ChangeNotifier {
   }
 
   Future<void> deleteClip(MediaClipBookmark clip) async {
+    final entry = _state.currentEntry;
     final helper = _clipHelperForCurrent();
-    if (helper == null) return;
+    if (entry == null ||
+        helper == null ||
+        vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      return;
+    }
+    final myGen = _loadGeneration;
     await helper.deleteClip(clip);
-    if (_disposed) return;
+    if (_disposed ||
+        myGen != _loadGeneration ||
+        vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      return;
+    }
     _loadClipsAndTracks();
     _safeNotify();
   }
@@ -911,6 +986,76 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     if (entry == null) return;
     if (vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
       stopAll();
+      return;
+    }
+    final rev = vaultRepository.metadataRevision(entry.boxId);
+    if (rev != _lastBoxMetadataRevision) {
+      _lastBoxMetadataRevision = rev;
+      unawaited(_verifyActiveTrackExists(entry, _loadGeneration));
+    }
+  }
+
+  Future<void> _verifyActiveTrackExists(
+    AudioQueueEntry entry,
+    int myGen,
+  ) async {
+    if (_verifyingActiveTrack) return;
+    _verifyingActiveTrack = true;
+    try {
+      final folderItems = await vaultRepository.listItems(
+        boxId: entry.boxId,
+        parentFolderId: entry.item.parentFolderId,
+      );
+      if (_disposed ||
+          myGen != _loadGeneration ||
+          vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+        return;
+      }
+      if (folderItems.any((i) => i.id == entry.item.id)) return;
+
+      // Item may have been moved to another folder rather than deleted.
+      final hits = await vaultRepository.searchBox(
+        boxId: entry.boxId,
+        query: entry.item.name,
+      );
+      if (_disposed ||
+          myGen != _loadGeneration ||
+          vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+        return;
+      }
+      if (hits.any((h) => h.item.id == entry.item.id)) return;
+
+      try {
+        final size = await vaultRepository.readItemPlaintextSize(
+          boxId: entry.boxId,
+          itemId: entry.item.id,
+        );
+        if (size > 0) return;
+      } catch (_) {
+        // Missing in backing vault store -> proceed to stop/advance.
+      }
+      if (_disposed ||
+          myGen != _loadGeneration ||
+          vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+        return;
+      }
+      final removedIdx = _state.currentIndex;
+      if (_state.queue.length <= 1) {
+        stopAll();
+        return;
+      }
+      final remaining = List<AudioQueueEntry>.from(_state.queue)
+        ..removeAt(removedIdx);
+      final nextIdx = removedIdx >= remaining.length ? 0 : removedIdx;
+      _state = _state.copyWith(
+        queue: List<AudioQueueEntry>.unmodifiable(remaining),
+        currentIndex: nextIdx,
+      );
+      await _loadCurrentTrack(autoPlay: _state.isPlaying);
+    } catch (_) {
+      // Transient list/search error should not spuriously kill active audio.
+    } finally {
+      _verifyingActiveTrack = false;
     }
   }
 

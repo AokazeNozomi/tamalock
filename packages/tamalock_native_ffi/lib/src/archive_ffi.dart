@@ -265,30 +265,36 @@ final class TamalockArchiveFfi {
           final builder = BytesBuilder(copy: false);
           var entryBytes = 0;
           var entryOversized = false;
-          while (true) {
-            final n = _readData(archive, chunkPtr.cast(), 65536);
-            if (n < 0) {
-              throw StateError('libarchive read error ($n) for $rawPath.');
-            }
-            if (n == 0) break;
-            entryBytes += n;
-            totalDecompressed += n;
-            if (totalDecompressed > maxArchiveBytes) {
-              throw StateError(
-                'Archive uncompressed content exceeded safety limit ($maxArchiveBytes bytes).',
-              );
-            }
-            if (entryBytes > maxPageBytes) {
-              if (!entryOversized) {
-                entryOversized = true;
-                final partial = builder.takeBytes();
-                partial.fillRange(0, partial.length, 0);
+          try {
+            while (true) {
+              final n = _readData(archive, chunkPtr.cast(), 65536);
+              if (n < 0) {
+                throw StateError('libarchive read error ($n) for $rawPath.');
               }
-              // Keep draining within the archive budget so _nextHeader never
-              // triggers an unbounded internal skip.
-              continue;
+              if (n == 0) break;
+              entryBytes += n;
+              totalDecompressed += n;
+              if (totalDecompressed > maxArchiveBytes) {
+                throw StateError(
+                  'Archive uncompressed content exceeded safety limit ($maxArchiveBytes bytes).',
+                );
+              }
+              if (entryBytes > maxPageBytes) {
+                if (!entryOversized) {
+                  entryOversized = true;
+                  final partial = builder.takeBytes();
+                  partial.fillRange(0, partial.length, 0);
+                }
+                // Keep draining within the archive budget so _nextHeader never
+                // triggers an unbounded internal skip.
+                continue;
+              }
+              builder.add(Uint8List.fromList(chunkPtr.asTypedList(n)));
             }
-            builder.add(Uint8List.fromList(chunkPtr.asTypedList(n)));
+          } catch (_) {
+            final partial = builder.takeBytes();
+            partial.fillRange(0, partial.length, 0);
+            rethrow;
           }
           if (!entryOversized && entryBytes > 0) {
             validImageCount++;
@@ -374,17 +380,49 @@ final class TamalockArchiveFfi {
   static final RegExp _numToken = RegExp(r'(\d+|\D+)');
 
   static int _naturalCompare(String a, String b) {
-    final ta = _numToken.allMatches(a.toLowerCase()).map((m) => m.group(0)!).toList();
-    final tb = _numToken.allMatches(b.toLowerCase()).map((m) => m.group(0)!).toList();
+    final ta = _numToken
+        .allMatches(a.toLowerCase())
+        .map((m) => m.group(0)!)
+        .toList();
+    final tb = _numToken
+        .allMatches(b.toLowerCase())
+        .map((m) => m.group(0)!)
+        .toList();
     final len = ta.length < tb.length ? ta.length : tb.length;
     for (var i = 0; i < len; i++) {
-      final na = int.tryParse(ta[i]);
-      final nb = int.tryParse(tb[i]);
-      final cmp = (na != null && nb != null)
-          ? na.compareTo(nb)
-          : ta[i].compareTo(tb[i]);
+      final sa = ta[i];
+      final sb = tb[i];
+      final isNumA = _isAsciiDigit(sa.codeUnitAt(0));
+      final isNumB = _isAsciiDigit(sb.codeUnitAt(0));
+      final int cmp;
+      if (isNumA && isNumB) {
+        cmp = _compareDigitRuns(sa, sb);
+      } else {
+        cmp = sa.compareTo(sb);
+      }
       if (cmp != 0) return cmp;
     }
     return ta.length.compareTo(tb.length);
+  }
+
+  static bool _isAsciiDigit(int codeUnit) => codeUnit >= 0x30 && codeUnit <= 0x39;
+
+  static int _compareDigitRuns(String a, String b) {
+    var ia = 0;
+    while (ia < a.length && a.codeUnitAt(ia) == 0x30) {
+      ia++;
+    }
+    var ib = 0;
+    while (ib < b.length && b.codeUnitAt(ib) == 0x30) {
+      ib++;
+    }
+    final aLen = a.length - ia;
+    final bLen = b.length - ib;
+    if (aLen != bLen) return aLen.compareTo(bLen);
+    for (var i = 0; i < aLen; i++) {
+      final diff = a.codeUnitAt(ia + i) - b.codeUnitAt(ib + i);
+      if (diff != 0) return diff;
+    }
+    return a.length.compareTo(b.length);
   }
 }

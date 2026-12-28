@@ -140,6 +140,21 @@ std::wstring ResolveAppDataRoot() {
   return std::wstring();
 }
 
+std::optional<std::wstring> DetectICloudDriveDir() {
+  const std::wstring user_profile =
+      GetKnownFolderOrEnv(FOLDERID_Profile, L"USERPROFILE");
+  if (user_profile.empty()) {
+    return std::nullopt;
+  }
+  const std::wstring icloud_candidate =
+      JoinPath(JoinPath(user_profile, L"iCloudDrive"),
+               L"iCloud~com~aokazenozomi~tamalock");
+  if (DirectoryExists(icloud_candidate)) {
+    return icloud_candidate;
+  }
+  return std::nullopt;
+}
+
 std::string ToLowerAscii(const std::string& input) {
   std::string out = input;
   for (char& ch : out) {
@@ -927,16 +942,8 @@ flutter::EncodableMap WindowsPlatformBridge::BuildEnvironment(
     EnsureDirectoryExists(local_boxes_dir_);
   }
 
-  std::optional<std::wstring> detected_synced_dir;
-  const std::wstring user_profile =
-      GetKnownFolderOrEnv(FOLDERID_Profile, L"USERPROFILE");
-  if (!user_profile.empty()) {
-    const std::wstring icloud_candidate = JoinPath(
-        JoinPath(user_profile, L"iCloudDrive"), L"iCloud~com~aokazenozomi~tamalock");
-    if (DirectoryExists(icloud_candidate)) {
-      detected_synced_dir = icloud_candidate;
-    }
-  }
+  const std::optional<std::wstring> detected_synced_dir =
+      DetectICloudDriveDir();
 
   flutter::EncodableMap env;
   env[flutter::EncodableValue("biometryKind")] = flutter::EncodableValue(
@@ -1401,10 +1408,26 @@ void WindowsPlatformBridge::HandleMethodCall(
     }
     std::wstring wsource = Utf16FromUtf8(*source_path);
     std::wstring wsuggested = Utf16FromUtf8(suggested_name.value_or("Tamalock"));
+    std::vector<std::wstring> authorized_roots;
+    if (!local_boxes_dir_.empty()) {
+      authorized_roots.push_back(local_boxes_dir_);
+    }
+    if (const auto icloud_dir = DetectICloudDriveDir();
+        icloud_dir.has_value()) {
+      authorized_roots.push_back(*icloud_dir);
+    }
+    flutter::EncodableMap prefs;
+    if (LoadPrefs(&prefs) == LoadStatus::kOk) {
+      if (const auto synced = GetStringArg(&prefs, "pref.syncedFolderPath");
+          synced.has_value() && !synced->empty()) {
+        authorized_roots.push_back(Utf16FromUtf8(*synced));
+      }
+    }
     const auto alive = alive_;
     const HWND hwnd = owner_hwnd_;
     const std::optional<std::wstring> dest_root =
-        WindowsFileDialogs::PickExportBundleDestination(hwnd, wsource);
+        WindowsFileDialogs::PickExportBundleDestination(hwnd, wsource,
+                                                        authorized_roots);
     if (!alive || !alive->load(std::memory_order_acquire)) {
       return;
     }
@@ -1418,10 +1441,12 @@ void WindowsPlatformBridge::HandleMethodCall(
     std::wstring wdest = *dest_root;
     std::thread([work_state = std::move(state), request_id,
                  work_source = std::move(wsource), work_dest = std::move(wdest),
-                 work_suggested = std::move(wsuggested)]() mutable {
+                 work_suggested = std::move(wsuggested),
+                 work_roots = std::move(authorized_roots)]() mutable {
       ScopedComMtaInit com;
       const bool ok = WindowsFileDialogs::ExportBundleToDestination(
-          work_source, work_dest, work_suggested, &work_state->alive);
+          work_source, work_dest, work_suggested, work_roots,
+          &work_state->alive);
       work_state->PostResult(request_id, flutter::EncodableValue(ok));
     }).detach();
     return;
@@ -1530,7 +1555,8 @@ void WindowsPlatformBridge::HandleMethodCall(
     const auto alive = alive_;
     const HWND hwnd = owner_hwnd_;
     const std::optional<ShareDestination> destination =
-        WindowsFileDialogs::PickShareDestinationForPaths(hwnd, paths);
+        WindowsFileDialogs::PickShareDestinationForPaths(hwnd, paths,
+                                                         cleanup_dir);
     if (!alive || !alive->load(std::memory_order_acquire)) {
       WindowsFileDialogs::CleanupShareTempDir(cleanup_dir);
       return;

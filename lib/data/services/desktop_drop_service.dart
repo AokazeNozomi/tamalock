@@ -44,13 +44,15 @@ class DesktopDropService {
     bool bindChannel = true,
   }) : _channel =
            channel ??
-           const MethodChannel('com.aokazenozomi.tamalock/desktop_drop') {
+           const MethodChannel('com.aokazenozomi.tamalock/desktop_drop'),
+       _bindChannel = bindChannel {
     if (bindChannel) {
       _channel.setMethodCallHandler(_handleMethodCall);
     }
   }
 
   final MethodChannel _channel;
+  final bool _bindChannel;
   final ValueNotifier<bool> _isDragging = ValueNotifier<bool>(false);
   final ValueNotifier<Offset?> _dragPosition = ValueNotifier<Offset?>(null);
   final StreamController<List<StagedImportFile>> _droppedFiles =
@@ -235,7 +237,9 @@ class DesktopDropService {
     _fulfillHandler = null;
     _commitHandler = null;
     _cancelHandler = null;
-    _channel.setMethodCallHandler(null);
+    if (_bindChannel) {
+      _channel.setMethodCallHandler(null);
+    }
     _isDragging.dispose();
     _dragPosition.dispose();
     _droppedFiles.close();

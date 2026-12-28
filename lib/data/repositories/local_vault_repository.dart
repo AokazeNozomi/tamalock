@@ -45,6 +45,7 @@ class LocalVaultRepository extends VaultRepository {
   final Map<String, String> _cachedBoxLabels = {};
   final Map<String, StreamSubscription<FileSystemEvent>> _metaWatchers = {};
   final Map<String, Timer> _metaSyncDebouncers = {};
+  final Map<String, int> _metaWatcherGenerations = {};
   final Map<String, int> _metadataRevisions = {};
   final Map<String, Map<String, ({int modifiedMs, int size})>>
   _metaFileSnapshots = {};
@@ -352,12 +353,14 @@ class LocalVaultRepository extends VaultRepository {
 
   void _startMetaWatcher(UnlockedBoxSession session) {
     _stopMetaWatcher(session.boxId);
+    final generation = _metaWatcherGenerations[session.boxId] ?? 0;
     final store = _store;
     final metaDir = store?.paths.metaDir(session.bundleDir);
     if (store == null || metaDir == null) return;
     unawaited(
       _readMetaSnapshot(session).then((snap) {
-        if (_store?.isUnlocked(session.boxId) == true) {
+        if (_store?.isUnlocked(session.boxId) == true &&
+            (_metaWatcherGenerations[session.boxId] ?? 0) == generation) {
           _metaFileSnapshots[session.boxId.toLowerCase()] = snap;
         }
       }),
@@ -365,9 +368,24 @@ class LocalVaultRepository extends VaultRepository {
     if (!FileSystemEntity.isWatchSupported) {
       return;
     }
+    unawaited(_attachMetaWatcher(store, session, metaDir, generation));
+  }
+
+  Future<void> _attachMetaWatcher(
+    TamalockBundleStore store,
+    UnlockedBoxSession session,
+    Directory metaDir,
+    int generation,
+  ) async {
     final ownLogSuffix = '${store.deviceId}.tmm';
     try {
-      if (!metaDir.existsSync()) return;
+      if (!await metaDir.exists()) return;
+      if (session.isDisposed ||
+          !identical(_store, store) ||
+          !store.isUnlocked(session.boxId) ||
+          (_metaWatcherGenerations[session.boxId] ?? 0) != generation) {
+        return;
+      }
       _metaWatchers[session.boxId] = metaDir.watch().listen(
         (event) {
           final normalized = event.path.replaceAll('\\', '/');
@@ -413,6 +431,8 @@ class LocalVaultRepository extends VaultRepository {
   }
 
   void _stopMetaWatcher(String boxId) {
+    _metaWatcherGenerations[boxId] =
+        (_metaWatcherGenerations[boxId] ?? 0) + 1;
     _metaSyncDebouncers.remove(boxId)?.cancel();
     unawaited(_metaWatchers.remove(boxId)?.cancel());
     _metaFileSnapshots.remove(boxId.toLowerCase());
@@ -420,6 +440,12 @@ class LocalVaultRepository extends VaultRepository {
   }
 
   void _stopAllMetaWatchers() {
+    for (final key in _metaWatcherGenerations.keys.toList(growable: false)) {
+      _metaWatcherGenerations[key] = (_metaWatcherGenerations[key] ?? 0) + 1;
+    }
+    for (final key in _metaWatchers.keys) {
+      _metaWatcherGenerations[key] = (_metaWatcherGenerations[key] ?? 0) + 1;
+    }
     for (final t in _metaSyncDebouncers.values) {
       t.cancel();
     }
@@ -515,16 +541,7 @@ class LocalVaultRepository extends VaultRepository {
     _boxes = [
       for (final b in _boxes)
         if (b.id == boxId)
-          BoxSummary(
-            id: b.id,
-            name: b.name,
-            unlockPolicy: b.unlockPolicy,
-            storageMode: b.storageMode,
-            isUnlocked: false,
-            itemCount: 0,
-            createdAt: b.createdAt,
-            updatedAt: b.updatedAt,
-          )
+          b.copyWith(isUnlocked: false, clearItemCount: true)
         else
           b,
     ];
@@ -543,16 +560,7 @@ class LocalVaultRepository extends VaultRepository {
     onBoxLocked?.call();
     _boxes = [
       for (final b in _boxes)
-        BoxSummary(
-          id: b.id,
-          name: b.name,
-          unlockPolicy: b.unlockPolicy,
-          storageMode: b.storageMode,
-          isUnlocked: false,
-          itemCount: 0,
-          createdAt: b.createdAt,
-          updatedAt: b.updatedAt,
-        ),
+        b.copyWith(isUnlocked: false, clearItemCount: true),
     ];
     notifyListeners();
     _stopAllMetaWatchers();
@@ -736,6 +744,7 @@ class LocalVaultRepository extends VaultRepository {
   @override
   Future<void> deleteBox(String boxId) async {
     final name = findBox(boxId)?.name ?? 'Box';
+    _stopMetaWatcher(boxId);
     await _closeReaderSessionsForBox(boxId);
     await _requireStore.deleteBox(boxId);
     _cachedBoxLabels.remove(boxId.toLowerCase());
@@ -1298,8 +1307,10 @@ class LocalVaultRepository extends VaultRepository {
     bool deferRefresh = false,
   }) async {
     final source = File(file.path);
+    Uint8List? ownedThumb;
     try {
       Uint8List? thumb = file.thumbnailBytes;
+      var thumbNormalized = false;
       int? width = file.width;
       int? height = file.height;
       Map<String, dynamic> exif = const {};
@@ -1310,7 +1321,10 @@ class LocalVaultRepository extends VaultRepository {
           // Bound metadata/artwork header read to 2 MiB instead of buffering whole audio files.
           headerBytes = await _readFilePrefix(source, 2 * 1024 * 1024);
           final meta = AudioMetadataExtractor.extract(headerBytes);
-          thumb ??= meta.artworkBytes;
+          if (thumb == null && meta.artworkBytes != null) {
+            thumb = meta.artworkBytes;
+            ownedThumb = meta.artworkBytes;
+          }
           exif = {
             'waveform': meta.waveformBars,
             if (meta.title != null) 'title': meta.title,
@@ -1342,14 +1356,23 @@ class LocalVaultRepository extends VaultRepository {
             );
             if (reader.pages.isNotEmpty) {
               final coverBytes = await reader.readPageBytes(0);
-              if (coverBytes.isNotEmpty) {
-                final dims = EncryptedCbzReader.sniffDimensions(coverBytes);
-                width ??= dims?.width;
-                height ??= dims?.height;
-                // Cap raw fallback cover thumbnail size (2 MiB) so huge unresized
-                // manga scans do not bloat encrypted thumbnail blobs or RAM cache.
-                if (coverBytes.length <= 2 * 1024 * 1024) {
-                  thumb = coverBytes;
+              var keepCover = false;
+              try {
+                if (coverBytes.isNotEmpty) {
+                  final dims = EncryptedCbzReader.sniffDimensions(coverBytes);
+                  width ??= dims?.width;
+                  height ??= dims?.height;
+                  // Cap raw fallback cover thumbnail size (2 MiB) so huge unresized
+                  // manga scans do not bloat encrypted thumbnail blobs or RAM cache.
+                  if (coverBytes.length <= 2 * 1024 * 1024) {
+                    thumb = coverBytes;
+                    ownedThumb = coverBytes;
+                    keepCover = true;
+                  }
+                }
+              } finally {
+                if (!keepCover) {
+                  PqCrypto.zeroize(coverBytes);
                 }
               }
             }
@@ -1375,10 +1398,12 @@ class LocalVaultRepository extends VaultRepository {
                       final page = reader.pages.first;
                       width ??= page.width?.round();
                       height ??= page.height?.round();
-                      thumb = await reader.renderPagePng(
+                      final rendered = await reader.renderPagePng(
                         0,
                         maxPixelDimension: 480,
                       );
+                      thumb = rendered;
+                      ownedThumb = rendered;
                     }
                   } finally {
                     await reader.close();
@@ -1417,11 +1442,22 @@ class LocalVaultRepository extends VaultRepository {
                   try {
                     final coverBytes = await CrossPlatformImageDecoder
                         .normalizeForFlutter(pages.first.bytes);
-                    final dims = EncryptedCbzReader.sniffDimensions(coverBytes);
-                    width ??= dims?.width;
-                    height ??= dims?.height;
-                    if (coverBytes.length <= 2 * 1024 * 1024) {
-                      thumb = Uint8List.fromList(coverBytes);
+                    try {
+                      final dims = EncryptedCbzReader.sniffDimensions(
+                        coverBytes,
+                      );
+                      width ??= dims?.width;
+                      height ??= dims?.height;
+                      if (coverBytes.length <= 2 * 1024 * 1024) {
+                        final copy = Uint8List.fromList(coverBytes);
+                        thumb = copy;
+                        ownedThumb = copy;
+                        thumbNormalized = true;
+                      }
+                    } finally {
+                      if (!identical(coverBytes, pages.first.bytes)) {
+                        PqCrypto.zeroize(coverBytes);
+                      }
                     }
                   } finally {
                     _zeroizeArchivePages(pages);
@@ -1436,8 +1472,18 @@ class LocalVaultRepository extends VaultRepository {
           }
         }
       }
-      if (thumb != null) {
-        thumb = await CrossPlatformImageDecoder.normalizeForFlutter(thumb);
+      if (thumb != null && !thumbNormalized) {
+        final prev = thumb;
+        final normalized = await CrossPlatformImageDecoder.normalizeForFlutter(
+          prev,
+        );
+        if (!identical(normalized, prev)) {
+          if (identical(ownedThumb, prev)) {
+            PqCrypto.zeroize(prev);
+          }
+          ownedThumb = normalized;
+        }
+        thumb = normalized;
       }
 
       final record = await _requireStore.importFile(
@@ -1460,6 +1506,9 @@ class LocalVaultRepository extends VaultRepository {
       }
       return _itemFromRecord(record, session.index);
     } finally {
+      if (ownedThumb != null) {
+        PqCrypto.zeroize(ownedThumb);
+      }
       if (file.deleteStagingFileAfterImport && await source.exists()) {
         try {
           await source.delete();
@@ -2222,6 +2271,27 @@ class LocalVaultRepository extends VaultRepository {
   @override
   void dispose() {
     _stopAllMetaWatchers();
+    _cbzSessions.clear();
+    final ffiEntries = _ffiArchiveSessions.values.toList(growable: false);
+    _ffiArchiveSessions.clear();
+    for (final entry in ffiEntries) {
+      _zeroizeArchivePages(entry.pages);
+    }
+    final pdfiumEntries = _pdfiumSessions.values.toList(growable: false);
+    _pdfiumSessions.clear();
+    for (final entry in pdfiumEntries) {
+      unawaited(entry.reader.close());
+    }
+    final pdfIds = _pdfSessionBoxIds.keys.toList(growable: false);
+    _pdfSessionBoxIds.clear();
+    for (final sid in pdfIds) {
+      unawaited(_bridge.pdfClose(sid));
+    }
+    final nativeIds = _nativeComicSessionBoxIds.keys.toList(growable: false);
+    _nativeComicSessionBoxIds.clear();
+    for (final sid in nativeIds) {
+      unawaited(_bridge.closeComicSession(sid));
+    }
     if (storeOverride == null) {
       _bridge.setVaultStateChangedHandler(null);
     }

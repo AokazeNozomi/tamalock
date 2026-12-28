@@ -55,7 +55,7 @@ class WorkspaceView extends StatefulWidget {
 }
 
 class _WorkspaceViewState extends State<WorkspaceView> {
-  late final WorkspaceViewModel _vm;
+  late WorkspaceViewModel _vm;
   final ValueNotifier<int> _searchTrigger = ValueNotifier<int>(0);
   StreamSubscription<List<StagedImportFile>>? _shareTargetSub;
   final Queue<List<StagedImportFile>> _pendingShareBatches =
@@ -80,6 +80,22 @@ class _WorkspaceViewState extends State<WorkspaceView> {
   @override
   void didUpdateWidget(covariant WorkspaceView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.dependencies.vaultRepository !=
+            widget.dependencies.vaultRepository ||
+        oldWidget.dependencies.lockVaultUseCase !=
+            widget.dependencies.lockVaultUseCase) {
+      _vm.dispose();
+      _vm = WorkspaceViewModel(
+        vaultRepository: widget.dependencies.vaultRepository,
+        lockVaultUseCase: widget.dependencies.lockVaultUseCase,
+      );
+    }
+    if (oldWidget.dependencies.shareTargetService !=
+        widget.dependencies.shareTargetService) {
+      _shareTargetSub?.cancel();
+      _shareTargetSub = widget.dependencies.shareTargetService.incomingFiles
+          .listen(_handleIncomingSharedFiles);
+    }
     if (oldWidget.dependencies.platformBridge !=
         widget.dependencies.platformBridge) {
       oldWidget.dependencies.platformBridge?.setUnlockBoxRequestedHandler(null);
@@ -320,25 +336,34 @@ class _WorkspaceViewState extends State<WorkspaceView> {
   ) async {
     if (!targetBox.isUnlocked || payload.boxId == targetBox.id) return;
     final transfer = widget.dependencies.crossBoxTransferUseCase;
-    if (moveInsteadOfCopy) {
-      final confirmed = await showGlassAlertConfirmation(
-        context: context,
-        title: 'Move to "${targetBox.name}"?',
-        message: 'Items will be re-encrypted in "${targetBox.name}" and removed from the source box.',
-        confirmLabel: 'Move',
-      );
-      if (confirmed != true || !mounted) return;
-      await transfer.moveItems(
-        sourceBoxId: payload.boxId,
-        destinationBoxId: targetBox.id,
-        itemIds: payload.itemIds,
-      );
-    } else {
-      await transfer.copyItems(
-        sourceBoxId: payload.boxId,
-        destinationBoxId: targetBox.id,
-        itemIds: payload.itemIds,
-      );
+    try {
+      if (moveInsteadOfCopy) {
+        final confirmed = await showGlassAlertConfirmation(
+          context: context,
+          title: 'Move to "${targetBox.name}"?',
+          message:
+              'Items will be re-encrypted in "${targetBox.name}" and removed from the source box.',
+          confirmLabel: 'Move',
+        );
+        if (confirmed != true || !mounted) return;
+        await transfer.moveItems(
+          sourceBoxId: payload.boxId,
+          destinationBoxId: targetBox.id,
+          itemIds: payload.itemIds,
+        );
+      } else {
+        await transfer.copyItems(
+          sourceBoxId: payload.boxId,
+          destinationBoxId: targetBox.id,
+          itemIds: payload.itemIds,
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(VaultErrorFormatter.format(e))),
+        );
+      }
     }
   }
 
@@ -415,11 +440,13 @@ class _WorkspaceViewState extends State<WorkspaceView> {
         final audioSiblings = siblings.where((i) => i.isAudio).toList();
         final queue = audioSiblings.isEmpty ? [item] : audioSiblings;
         final idx = queue.indexWhere((i) => i.id == item.id);
-        await audioController.playQueue(
-          boxId: box.id,
-          items: queue,
-          initialIndex: idx < 0 ? 0 : idx,
-          autoPlay: true,
+        unawaited(
+          audioController.playQueue(
+            boxId: box.id,
+            items: queue,
+            initialIndex: idx < 0 ? 0 : idx,
+            autoPlay: true,
+          ),
         );
         if (!mounted) return;
         await Navigator.of(context).push<void>(
@@ -563,6 +590,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
                           onOpenBoxSettings: _openBoxSettings,
                           onLockBox: (b) => _vm.lockBox(b.id),
                           onDropItemsToBox: _handleDropItemsToBox,
+                          onOpenAudioPlayer: _reopenActiveAudioPlayer,
                           onOpenItem: (item, siblings) =>
                               _openItem(box, item, siblings),
                         );
@@ -799,6 +827,7 @@ class _BookPoseWorkspaceLayout extends StatelessWidget {
     required this.onOpenBoxSettings,
     required this.onLockBox,
     required this.onDropItemsToBox,
+    required this.onOpenAudioPlayer,
     required this.onOpenItem,
   });
 
@@ -816,46 +845,75 @@ class _BookPoseWorkspaceLayout extends StatelessWidget {
   final ValueChanged<BoxSummary> onOpenBoxSettings;
   final ValueChanged<BoxSummary> onLockBox;
   final void Function(VaultDragPayload, BoxSummary, bool) onDropItemsToBox;
+  final VoidCallback onOpenAudioPlayer;
   final void Function(VaultItem item, List<VaultItem> siblings) onOpenItem;
 
   @override
   Widget build(BuildContext context) {
     final pad = MediaQuery.paddingOf(context);
-    return HingeSplitDeckLayout(
-      postureOverride: fold,
-      primaryPane: Padding(
-        padding: EdgeInsets.fromLTRB(12, pad.top + 12, 12, pad.bottom + 12),
-        child: LayoutBuilder(
-          builder: (_, box) => VaultSidebar(
-            width: box.maxWidth,
-            boxes: state.boxes,
-            selectedBoxId: activeBox.id,
-            settingsSelected: state.destination == WorkspaceDestination.settings,
-            unlockedCount: state.unlockedCount,
-            onToggleSidebar: onToggleSidebar,
-            onOpenSettings: onOpenSettings,
-            onCreateBox: onCreateBox,
-            onOpenExisting: onOpenExisting,
-            onLockAll: onLockAll,
-            onSelectBox: onSelectBox,
-            onOpenBoxSettings: onOpenBoxSettings,
-            onLockBox: onLockBox,
-            onDropItemsToBox: onDropItemsToBox,
+    return ListenableBuilder(
+      listenable: dependencies.audioPlaybackController,
+      builder: (_, _) {
+        final audioState = dependencies.audioPlaybackController.state;
+        return HingeSplitDeckLayout(
+          postureOverride: fold,
+          primaryPane: Padding(
+            padding: EdgeInsets.fromLTRB(12, pad.top + 12, 12, pad.bottom + 12),
+            child: LayoutBuilder(
+              builder: (_, box) => VaultSidebar(
+                width: box.maxWidth,
+                boxes: state.boxes,
+                selectedBoxId: activeBox.id,
+                settingsSelected:
+                    state.destination == WorkspaceDestination.settings,
+                unlockedCount: state.unlockedCount,
+                onToggleSidebar: onToggleSidebar,
+                onOpenSettings: onOpenSettings,
+                onCreateBox: onCreateBox,
+                onOpenExisting: onOpenExisting,
+                onLockAll: onLockAll,
+                onSelectBox: onSelectBox,
+                onOpenBoxSettings: onOpenBoxSettings,
+                onLockBox: onLockBox,
+                onDropItemsToBox: onDropItemsToBox,
+              ),
+            ),
           ),
-        ),
-      ),
-      secondaryDeck: _DetailContentPane(
-        state: state,
-        activeBox: activeBox,
-        dependencies: dependencies,
-        searchTrigger: searchTrigger,
-        showSidebarButton: false,
-        onShowSidebar: null,
-        onOpenBoxSettings: () => onOpenBoxSettings(activeBox),
-        onLockBox: () => onLockBox(activeBox),
-        onSelectUnlocked: onSelectBox,
-        onOpenItem: onOpenItem,
-      ),
+          secondaryDeck: Stack(
+            fit: StackFit.expand,
+            children: [
+              _DetailContentPane(
+                state: state,
+                activeBox: activeBox,
+                dependencies: dependencies,
+                searchTrigger: searchTrigger,
+                showSidebarButton: false,
+                onShowSidebar: null,
+                bottomChromeClearance: audioState.hasActiveTrack ? 86.0 : 0.0,
+                onOpenBoxSettings: () => onOpenBoxSettings(activeBox),
+                onLockBox: () => onLockBox(activeBox),
+                onSelectUnlocked: onSelectBox,
+                onOpenItem: onOpenItem,
+              ),
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: pad.bottom + 14,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: _WorkspaceAudioMiniPlayer(
+                      controller: dependencies.audioPlaybackController,
+                      state: audioState,
+                      onOpen: onOpenAudioPlayer,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

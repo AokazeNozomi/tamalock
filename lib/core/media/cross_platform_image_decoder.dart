@@ -23,9 +23,18 @@ abstract final class CrossPlatformImageDecoder {
     if (!TamalockHeifFfi.isAvailable) return rawBytes;
     final copy = Uint8List.fromList(rawBytes);
     final png = await Isolate.run<Uint8List?>(() {
-      final heif = TamalockHeifFfi.tryLoad();
-      final decoded = heif?.decodeToRgba(copy);
-      return decoded?.encodePng();
+      try {
+        final heif = TamalockHeifFfi.tryLoad();
+        final decoded = heif?.decodeToRgba(copy);
+        if (decoded == null) return null;
+        try {
+          return decoded.encodePng();
+        } finally {
+          decoded.rgbaBytes.fillRange(0, decoded.rgbaBytes.length, 0);
+        }
+      } finally {
+        copy.fillRange(0, copy.length, 0);
+      }
     });
     return png ?? rawBytes;
   }

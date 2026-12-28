@@ -245,10 +245,10 @@ class VaultExternalDragExporter {
             vaultRepository.findBox(session.boxId)?.isUnlocked == true;
         if (!valid) {
           for (final filePath in writtenFiles) {
-            _deleteEntityNoFollow(filePath);
+            await _deleteEntityNoFollowAsync(filePath);
           }
           for (final dirPath in createdDirs.reversed) {
-            _deleteEntityNoFollow(dirPath);
+            await _deleteEntityNoFollowAsync(dirPath);
           }
           return false;
         }
@@ -434,6 +434,30 @@ class VaultExternalDragExporter {
     try {
       if (await FileSystemEntity.isLink(file.path) || await file.exists()) {
         await file.delete();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _deleteEntityNoFollowAsync(
+    String path, {
+    int depth = 0,
+  }) async {
+    if (depth > maxFolderDepth) return;
+    try {
+      if (await FileSystemEntity.isLink(path)) {
+        await Link(path).delete();
+        return;
+      }
+      final type = await FileSystemEntity.type(path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) return;
+      if (type == FileSystemEntityType.directory) {
+        final dir = Directory(path);
+        await for (final entry in dir.list(followLinks: false)) {
+          await _deleteEntityNoFollowAsync(entry.path, depth: depth + 1);
+        }
+        await dir.delete();
+      } else {
+        await File(path).delete();
       }
     } catch (_) {}
   }

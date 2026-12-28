@@ -51,11 +51,14 @@ class LinuxFilePortals {
   // .tamalock bundle directory.
   void PickBundle(GtkWindow* parent, FlMethodCall* method_call);
 
-  // Opens a folder picker and atomically copies a .tamalock bundle (rejecting
-  // symlinks and self-overwrite/self-nesting) to <dest>/<suggestedName>.tamalock.
+  // Opens a folder picker and atomically copies the allowlisted contents of a
+  // validated .tamalock bundle (direct *.tamalock child of |authorized_roots|,
+  // rejecting symlinks and self-overwrite/self-nesting) to
+  // <dest>/<suggestedName>.tamalock.
   void ExportBundle(GtkWindow* parent,
                     std::string source_path,
                     std::string suggested_name,
+                    std::vector<std::string> authorized_roots,
                     FlMethodCall* method_call);
 
   // Presents a SAVE (single file) or SELECT_FOLDER (multiple files) portal

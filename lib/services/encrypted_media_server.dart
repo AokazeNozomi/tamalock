@@ -21,6 +21,7 @@ import '../domain/models/vault_models.dart';
 class EncryptedMediaLoopbackServer {
   EncryptedMediaLoopbackServer._(
     this._server,
+    this._rangeReader,
     this._token, {
     required this.vaultRepository,
     required this.boxId,
@@ -35,6 +36,7 @@ class EncryptedMediaLoopbackServer {
   final VaultItem videoItem;
   final int plaintextSize;
   final HttpServer _server;
+  final VaultItemRangeReader _rangeReader;
   final String _token;
 
   final Map<String, VaultItem> _registeredSubtitles = {};
@@ -62,18 +64,43 @@ class EncryptedMediaLoopbackServer {
       throw StateError('Box locked while starting media loopback server.');
     }
     final token = _generateToken();
-    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    server.idleTimeout = const Duration(seconds: 30);
-    final instance = EncryptedMediaLoopbackServer._(
-      server,
-      token,
-      vaultRepository: vaultRepository,
-      boxId: boxId,
-      videoItem: videoItem,
-      plaintextSize: size > 0 ? size : videoItem.sizeBytes,
-    );
-    server.listen(instance._handleRequest);
-    return instance;
+    HttpServer? server;
+    VaultItemRangeReader? reader;
+    EncryptedMediaLoopbackServer? instance;
+    try {
+      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.idleTimeout = const Duration(seconds: 30);
+      reader = await vaultRepository.openItemRangeReader(
+        boxId: boxId,
+        itemId: videoItem.id,
+      );
+      instance = EncryptedMediaLoopbackServer._(
+        server,
+        reader,
+        token,
+        vaultRepository: vaultRepository,
+        boxId: boxId,
+        videoItem: videoItem,
+        plaintextSize: size > 0 ? size : videoItem.sizeBytes,
+      );
+      if (vaultRepository.findBox(boxId)?.isUnlocked != true) {
+        throw StateError('Box locked while starting media loopback server.');
+      }
+      server.listen(instance._handleRequest);
+      return instance;
+    } catch (_) {
+      if (instance != null) {
+        await instance.close();
+      } else {
+        try {
+          await reader?.close();
+        } catch (_) {}
+        try {
+          await server?.close(force: true);
+        } catch (_) {}
+      }
+      rethrow;
+    }
   }
 
   void _onVaultChanged() {
@@ -110,6 +137,9 @@ class EncryptedMediaLoopbackServer {
     _closed = true;
     vaultRepository.removeListener(_onVaultChanged);
     _registeredSubtitles.clear();
+    try {
+      await _rangeReader.close();
+    } catch (_) {}
     await _server.close(force: true);
   }
 
@@ -304,29 +334,21 @@ class EncryptedMediaLoopbackServer {
       onError: (_) => clientDisconnected = true,
     );
 
-    final reader = await vaultRepository.openItemRangeReader(
-      boxId: boxId,
-      itemId: videoItem.id,
-    );
-    try {
-      var cursor = start;
-      var remaining = end - start + 1;
-      while (remaining > 0 && !_closed && !clientDisconnected) {
-        final batch = min(remaining, _streamChunkSize);
-        final chunk = await reader.readRange(offset: cursor, length: batch);
-        try {
-          if (_closed || clientDisconnected || chunk.isEmpty) break;
-          onHeadersSent();
-          response.add(chunk);
-          await response.flush();
-          cursor += chunk.length;
-          remaining -= chunk.length;
-        } finally {
-          chunk.fillRange(0, chunk.length, 0);
-        }
+    var cursor = start;
+    var remaining = end - start + 1;
+    while (remaining > 0 && !_closed && !clientDisconnected) {
+      final batch = min(remaining, _streamChunkSize);
+      final chunk = await _rangeReader.readRange(offset: cursor, length: batch);
+      try {
+        if (_closed || clientDisconnected || chunk.isEmpty) break;
+        onHeadersSent();
+        response.add(chunk);
+        await response.flush();
+        cursor += chunk.length;
+        remaining -= chunk.length;
+      } finally {
+        chunk.fillRange(0, chunk.length, 0);
       }
-    } finally {
-      await reader.close();
     }
     onHeadersSent();
     try {
@@ -342,12 +364,14 @@ class EncryptedMediaLoopbackServer {
   }) async {
     Uint8List bytes = Uint8List(0);
     try {
+      var foundInSubs = true;
       try {
         bytes = await vaultRepository.readSubtitleBytes(
           boxId: boxId,
           subId: subtitleItem.id,
         );
       } on PathNotFoundException {
+        foundInSubs = false;
         bytes = Uint8List(0);
       }
       if (_closed) {
@@ -356,31 +380,40 @@ class EncryptedMediaLoopbackServer {
         await response.close();
         return;
       }
-      if (bytes.isEmpty) {
-        final itemSize = await vaultRepository.readItemPlaintextSize(
-          boxId: boxId,
-          itemId: subtitleItem.id,
-        );
-        if (itemSize > _maxSubtitleBytes) {
-          response.statusCode = HttpStatus.requestEntityTooLarge;
-          onHeadersSent();
-          await response.close();
-          return;
-        }
+      if (!foundInSubs || bytes.isEmpty) {
+        var itemSize = -1;
         try {
-          bytes = await vaultRepository.readItemBytes(
+          itemSize = await vaultRepository.readItemPlaintextSize(
             boxId: boxId,
             itemId: subtitleItem.id,
-            maxPlaintextBytes: _maxSubtitleBytes,
           );
-        } on VaultCryptoException catch (e) {
-          if (e.code == 'size_limit_exceeded') {
+        } on PathNotFoundException {
+          if (!foundInSubs) rethrow;
+          // Valid 0-byte attached `.tms` subtitle has no corresponding `.tmi` item.
+          itemSize = -1;
+        }
+        if (itemSize >= 0) {
+          if (itemSize > _maxSubtitleBytes) {
             response.statusCode = HttpStatus.requestEntityTooLarge;
             onHeadersSent();
             await response.close();
             return;
           }
-          rethrow;
+          try {
+            bytes = await vaultRepository.readItemBytes(
+              boxId: boxId,
+              itemId: subtitleItem.id,
+              maxPlaintextBytes: _maxSubtitleBytes,
+            );
+          } on VaultCryptoException catch (e) {
+            if (e.code == 'size_limit_exceeded') {
+              response.statusCode = HttpStatus.requestEntityTooLarge;
+              onHeadersSent();
+              await response.close();
+              return;
+            }
+            rethrow;
+          }
         }
         if (_closed) {
           response.statusCode = HttpStatus.serviceUnavailable;

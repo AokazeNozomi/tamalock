@@ -54,6 +54,30 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
     _attachController(initial: true);
   }
 
+  void _schedulePlayQueue({
+    required VaultAudioPlaybackController controller,
+    required String boxId,
+    required List<VaultItem> queue,
+    required int initialIndex,
+    required bool autoPlay,
+  }) {
+    final targetItemId = widget.item.id;
+    Future.microtask(() {
+      if (!mounted ||
+          !identical(_controller, controller) ||
+          widget.boxId != boxId ||
+          widget.item.id != targetItemId) {
+        return;
+      }
+      controller.playQueue(
+        boxId: boxId,
+        items: queue,
+        initialIndex: initialIndex,
+        autoPlay: autoPlay,
+      );
+    });
+  }
+
   void _attachController({required bool initial}) {
     if (widget.audioController != null) {
       _controller = widget.audioController!;
@@ -66,9 +90,10 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
       if (!alreadyLoaded) {
         final queue = _resolvedQueue();
         final idx = queue.indexWhere((i) => i.id == widget.item.id);
-        _controller.playQueue(
+        _schedulePlayQueue(
+          controller: _controller,
           boxId: widget.boxId,
-          items: queue,
+          queue: queue,
           initialIndex: idx < 0 ? 0 : idx,
           autoPlay: true,
         );
@@ -85,9 +110,10 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
     _ownsController = true;
     final queue = _resolvedQueue();
     final idx = queue.indexWhere((i) => i.id == widget.item.id);
-    _controller.playQueue(
+    _schedulePlayQueue(
+      controller: _controller,
       boxId: widget.boxId,
-      items: queue,
+      queue: queue,
       initialIndex: idx < 0 ? 0 : idx,
       autoPlay: false,
     );
@@ -122,9 +148,10 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
           current.item.id != widget.item.id) {
         final queue = _resolvedQueue();
         final idx = queue.indexWhere((i) => i.id == widget.item.id);
-        _controller.playQueue(
+        _schedulePlayQueue(
+          controller: _controller,
           boxId: widget.boxId,
-          items: queue,
+          queue: queue,
           initialIndex: idx < 0 ? 0 : idx,
           autoPlay: true,
         );
@@ -664,11 +691,7 @@ class _AudioActionPlatter extends StatelessWidget {
       muted: state.muted,
       playbackRate: state.playbackRate,
       playbackRatePresets: VaultAudioPlaybackController.speedPresets,
-      onPlaybackRateChanged: (rate) async {
-        while ((controller.state.playbackRate - rate).abs() > 0.05) {
-          await controller.cyclePlaybackRate();
-        }
-      },
+      onPlaybackRateChanged: controller.setPlaybackRate,
       overflowActions: [
         MediaOverflowAction(
           label: state.sleepTimerRemainingSeconds == null

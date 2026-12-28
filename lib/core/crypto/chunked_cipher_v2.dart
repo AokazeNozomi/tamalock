@@ -495,10 +495,16 @@ abstract final class ChunkedCipherV2 {
     required int length,
     ChunkedHeaderV2? cachedHeader,
     String? expectedItemUuid,
+    Future<Uint8List> Function(Future<Uint8List> Function() action)?
+    serializeRead,
   }) => _readRangeWithReader(
-    readAt: (position, count) async {
-      await reader.setPosition(position);
-      return reader.read(count);
+    readAt: (position, count) {
+      Future<Uint8List> doRead() async {
+        await reader.setPosition(position);
+        return reader.read(count);
+      }
+
+      return serializeRead != null ? serializeRead(doRead) : doRead();
     },
     fileLength: fileLength,
     masterKey: masterKey,
@@ -642,42 +648,49 @@ abstract final class ChunkedCipherV2 {
       }
 
       final result = Uint8List(bytesToReturn);
-      var outCursor = 0;
-      for (
-        var batchFirst = firstChunk;
-        batchFirst <= lastChunk;
-        batchFirst += chunksPerBatch
-      ) {
-        final batchLast = math.min(lastChunk, batchFirst + chunksPerBatch - 1);
-        final batchPlainStart = batchFirst * cs;
-        final batchPlainEnd = math.min(
-          (batchLast + 1) * cs,
-          header.plaintextSize,
-        );
-        final sliceStart = batchFirst == firstChunk ? offset - batchPlainStart : 0;
-        final sliceEnd = batchLast == lastChunk
-            ? clampedEnd - batchPlainStart
-            : batchPlainEnd - batchPlainStart;
-        final sliceLen = sliceEnd - sliceStart;
-        final batchPlain = await _readAndDecryptChunkRange(
-          readAt: readAt,
-          header: header,
-          ctx: ctx,
-          firstChunk: batchFirst,
-          lastChunk: batchLast,
-          encryptedStride: encryptedStride,
-          totalChunks: totalChunks,
-          sliceOffsetInFirstChunk: sliceStart,
-          outputLength: sliceLen,
-        );
-        try {
-          result.setRange(outCursor, outCursor + batchPlain.length, batchPlain);
-          outCursor += batchPlain.length;
-        } finally {
-          PqCrypto.zeroize(batchPlain);
+      try {
+        var outCursor = 0;
+        for (
+          var batchFirst = firstChunk;
+          batchFirst <= lastChunk;
+          batchFirst += chunksPerBatch
+        ) {
+          final batchLast = math.min(lastChunk, batchFirst + chunksPerBatch - 1);
+          final batchPlainStart = batchFirst * cs;
+          final batchPlainEnd = math.min(
+            (batchLast + 1) * cs,
+            header.plaintextSize,
+          );
+          final sliceStart = batchFirst == firstChunk
+              ? offset - batchPlainStart
+              : 0;
+          final sliceEnd = batchLast == lastChunk
+              ? clampedEnd - batchPlainStart
+              : batchPlainEnd - batchPlainStart;
+          final sliceLen = sliceEnd - sliceStart;
+          final batchPlain = await _readAndDecryptChunkRange(
+            readAt: readAt,
+            header: header,
+            ctx: ctx,
+            firstChunk: batchFirst,
+            lastChunk: batchLast,
+            encryptedStride: encryptedStride,
+            totalChunks: totalChunks,
+            sliceOffsetInFirstChunk: sliceStart,
+            outputLength: sliceLen,
+          );
+          try {
+            result.setRange(outCursor, outCursor + batchPlain.length, batchPlain);
+            outCursor += batchPlain.length;
+          } finally {
+            PqCrypto.zeroize(batchPlain);
+          }
         }
+        return result;
+      } catch (_) {
+        PqCrypto.zeroize(result);
+        rethrow;
       }
-      return result;
     } finally {
       if (ownsContext) ctx.dispose();
     }

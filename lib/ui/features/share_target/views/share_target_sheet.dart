@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
@@ -207,18 +209,32 @@ class _SaveToTamalockContentState extends State<_SaveToTamalockContent> {
       placeholder: 'Folder Name',
       confirmLabel: 'Create',
     );
-    if (name == null || name.trim().isEmpty) return;
-    final created = await widget.vaultRepository.createFolder(
-      boxId: box.id,
-      name: name.trim(),
-      parentFolderId: _selectedFolderId,
-    );
-    await _loadFolderTree();
-    if (!mounted) return;
-    setState(() {
-      _selectedFolderId = created.id;
-      _selectedFolderLabel = created.name;
-    });
+    if (!mounted ||
+        name == null ||
+        name.trim().isEmpty ||
+        widget.vaultRepository.findBox(box.id)?.isUnlocked != true) {
+      return;
+    }
+    try {
+      final created = await widget.vaultRepository.createFolder(
+        boxId: box.id,
+        name: name.trim(),
+        parentFolderId: _selectedFolderId,
+      );
+      if (!mounted) return;
+      await _loadFolderTree();
+      if (!mounted ||
+          widget.vaultRepository.findBox(box.id)?.isUnlocked != true) {
+        return;
+      }
+      setState(() {
+        _selectedFolderId = created.id;
+        _selectedFolderLabel = created.name;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = VaultErrorFormatter.format(e));
+    }
   }
 
   Future<void> _saveItems() async {
@@ -229,6 +245,8 @@ class _SaveToTamalockContentState extends State<_SaveToTamalockContent> {
       _savedCount = 0;
       _error = null;
     });
+    var importedAny = false;
+    var allSucceeded = false;
     try {
       for (var i = 0; i < widget.files.length; i++) {
         await widget.vaultRepository.importStagedFile(
@@ -237,9 +255,11 @@ class _SaveToTamalockContentState extends State<_SaveToTamalockContent> {
           parentFolderId: _selectedFolderId,
           deferRefresh: i < widget.files.length - 1,
         );
+        importedAny = true;
         if (!mounted) return;
         setState(() => _savedCount = i + 1);
       }
+      allSucceeded = true;
       if (mounted) widget.onCompleted();
     } catch (e) {
       if (!mounted) return;
@@ -247,6 +267,10 @@ class _SaveToTamalockContentState extends State<_SaveToTamalockContent> {
         _isSaving = false;
         _error = VaultErrorFormatter.format(e);
       });
+    } finally {
+      if (importedAny && !allSucceeded) {
+        unawaited(widget.vaultRepository.refreshBoxes().catchError((_) {}));
+      }
     }
   }
 

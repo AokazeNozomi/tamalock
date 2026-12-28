@@ -127,7 +127,9 @@ class BoxBrowserViewModel extends ChangeNotifier {
   int _lastMetadataRevision = -1;
   bool _reloadingMetadata = false;
   bool _pendingMetadataReload = false;
+  Future<void>? _activeMetadataReload;
 
+  int _loadGeneration = 0;
   int _searchGeneration = 0;
   String? _lastSelectedItemId;
 
@@ -169,7 +171,6 @@ class BoxBrowserViewModel extends ChangeNotifier {
 
     final colId = _state.activeCollectionId;
     final kindFilter = _state.typeFilter;
-    final q = trimmedQuery.toLowerCase();
 
     final sourceList = isSearching ? _state.searchResults : _state.items;
     final filtered = sourceList.where((item) {
@@ -178,11 +179,6 @@ class BoxBrowserViewModel extends ChangeNotifier {
         if (!cols.contains(colId)) return false;
       }
       if (kindFilter != null && item.kind != kindFilter) return false;
-      if (isSearching &&
-          _state.searchResults.isEmpty &&
-          !item.name.toLowerCase().contains(q)) {
-        return false;
-      }
       return true;
     }).toList();
 
@@ -223,6 +219,8 @@ class BoxBrowserViewModel extends ChangeNotifier {
 
   Future<void> load({bool showSpinner = true}) async {
     if (_disposed) return;
+    final generation = ++_loadGeneration;
+    final expectedFolderId = _state.currentFolderId;
     if (showSpinner) {
       _state = _state.copyWith(isLoading: true, clearError: true);
       _safeNotify();
@@ -231,14 +229,24 @@ class BoxBrowserViewModel extends ChangeNotifier {
       final revAtStart = vaultRepository.metadataRevision(boxId);
       final items = await vaultRepository.listItems(
         boxId: boxId,
-        parentFolderId: _state.currentFolderId,
+        parentFolderId: expectedFolderId,
       );
-      if (_disposed || box?.isUnlocked != true) return;
+      if (_disposed ||
+          box?.isUnlocked != true ||
+          generation != _loadGeneration ||
+          _state.currentFolderId != expectedFolderId) {
+        return;
+      }
       final tree = await vaultRepository.listFolderTree(
         boxId,
         sortMode: _state.sortMode,
       );
-      if (_disposed || box?.isUnlocked != true) return;
+      if (_disposed ||
+          box?.isUnlocked != true ||
+          generation != _loadGeneration ||
+          _state.currentFolderId != expectedFolderId) {
+        return;
+      }
       final cols = vaultRepository.collectionsForBox(boxId);
       final validIds = items.map((i) => i.id).toSet();
       final prunedSelection = _state.selectedIds.intersection(validIds);
@@ -260,6 +268,11 @@ class BoxBrowserViewModel extends ChangeNotifier {
         unawaited(_runBoxSearch(_state.searchQuery));
       }
     } catch (e) {
+      if (_disposed ||
+          box?.isUnlocked != true ||
+          generation != _loadGeneration) {
+        return;
+      }
       _state = _state.copyWith(
         isLoading: false,
         errorMessage: VaultErrorFormatter.format(e),
@@ -518,10 +531,7 @@ class BoxBrowserViewModel extends ChangeNotifier {
       itemId: itemId,
       name: trimmed,
     );
-    await load(showSpinner: false);
-    if (_state.searchQuery.trim().isNotEmpty) {
-      await _runBoxSearch(_state.searchQuery);
-    }
+    await _awaitReloadAfterMutation();
   }
 
   Future<void> renameCollection(String collectionId, String newName) async {
@@ -532,7 +542,7 @@ class BoxBrowserViewModel extends ChangeNotifier {
       collectionId: collectionId,
       name: trimmed,
     );
-    await load(showSpinner: false);
+    await _awaitReloadAfterMutation();
   }
 
   Future<void> deleteCollection(String collectionId) async {
@@ -540,10 +550,11 @@ class BoxBrowserViewModel extends ChangeNotifier {
       boxId: boxId,
       collectionId: collectionId,
     );
+    if (_disposed || box?.isUnlocked != true) return;
     if (_state.activeCollectionId == collectionId) {
       _state = _state.copyWith(clearActiveCollection: true);
     }
-    await load(showSpinner: false);
+    await _awaitReloadAfterMutation();
   }
 
   Future<String?> moveItemsToFolder(
@@ -557,10 +568,11 @@ class BoxBrowserViewModel extends ChangeNotifier {
         itemIds: itemIds,
         targetFolderId: targetFolderId,
       );
+      if (_disposed || box?.isUnlocked != true) return null;
       final remaining = Set<String>.from(_state.selectedIds)
         ..removeAll(itemIds);
       _state = _state.copyWith(selectedIds: remaining);
-      await load(showSpinner: false);
+      await _awaitReloadAfterMutation();
       return null;
     } catch (e) {
       return VaultErrorFormatter.format(e);
@@ -578,7 +590,7 @@ class BoxBrowserViewModel extends ChangeNotifier {
       collectionId: collectionId,
       member: true,
     );
-    await load(showSpinner: false);
+    await _awaitReloadAfterMutation();
   }
 
   Future<void> createFolder(String name, {String? parentFolderId}) async {
@@ -589,14 +601,14 @@ class BoxBrowserViewModel extends ChangeNotifier {
       name: trimmed,
       parentFolderId: parentFolderId ?? _state.currentFolderId,
     );
-    await load();
+    await _awaitReloadAfterMutation();
   }
 
   Future<void> createCollection(String name) async {
     final trimmed = name.trim();
     if (trimmed.isEmpty) return;
     await vaultRepository.createCollection(boxId: boxId, name: trimmed);
-    await load();
+    await _awaitReloadAfterMutation();
   }
 
   Future<String?> moveSelectedToFolder(String? targetFolderId) async {
@@ -607,8 +619,9 @@ class BoxBrowserViewModel extends ChangeNotifier {
         itemIds: _state.selectedIds.toList(),
         targetFolderId: targetFolderId,
       );
+      if (_disposed || box?.isUnlocked != true) return null;
       _state = _state.copyWith(selectedIds: const {});
-      await load();
+      await _awaitReloadAfterMutation();
       return null;
     } catch (e) {
       return VaultErrorFormatter.format(e);
@@ -625,7 +638,7 @@ class BoxBrowserViewModel extends ChangeNotifier {
       collectionId: collectionId,
       member: shouldAdd,
     );
-    await load();
+    await _awaitReloadAfterMutation();
   }
 
   Future<void> deleteSelected() async {
@@ -634,7 +647,7 @@ class BoxBrowserViewModel extends ChangeNotifier {
     _state = _state.copyWith(selectedIds: const {});
     _safeNotify();
     await vaultRepository.deleteItems(boxId: boxId, itemIds: ids);
-    await load();
+    await _awaitReloadAfterMutation();
   }
 
   Future<bool> shareSelected() async {
@@ -658,7 +671,7 @@ class BoxBrowserViewModel extends ChangeNotifier {
       parentFolderId: _state.currentFolderId,
       deletePhotoOriginals: deleteOriginals,
     );
-    await load();
+    await _awaitReloadAfterMutation();
     return res;
   }
 
@@ -685,7 +698,7 @@ class BoxBrowserViewModel extends ChangeNotifier {
       files: staged,
       parentFolderId: parentFolderId,
     );
-    await load();
+    await _awaitReloadAfterMutation();
     return res;
   }
 
@@ -694,7 +707,7 @@ class BoxBrowserViewModel extends ChangeNotifier {
 
   Future<void> deleteItem(String itemId) async {
     await vaultRepository.deleteItems(boxId: boxId, itemIds: [itemId]);
-    await load();
+    await _awaitReloadAfterMutation();
   }
 
   Future<Uint8List?> loadThumbnail(String itemId) =>
@@ -721,19 +734,38 @@ class BoxBrowserViewModel extends ChangeNotifier {
     }
   }
 
-  Future<void> _scheduleMetadataReload() async {
+  Future<void> _scheduleMetadataReload() {
     if (_reloadingMetadata) {
       _pendingMetadataReload = true;
-      return;
+      return _activeMetadataReload ?? Future<void>.value();
     }
     _reloadingMetadata = true;
-    try {
-      do {
-        _pendingMetadataReload = false;
-        await load(showSpinner: false);
-      } while (_pendingMetadataReload && !_disposed && box?.isUnlocked == true);
-    } finally {
-      _reloadingMetadata = false;
+    final future = () async {
+      try {
+        do {
+          _pendingMetadataReload = false;
+          await load(showSpinner: false);
+        } while (_pendingMetadataReload &&
+            !_disposed &&
+            box?.isUnlocked == true);
+      } finally {
+        _reloadingMetadata = false;
+        _activeMetadataReload = null;
+      }
+    }();
+    _activeMetadataReload = future;
+    return future;
+  }
+
+  Future<void> _awaitReloadAfterMutation() async {
+    if (_disposed || box?.isUnlocked != true) return;
+    final active = _activeMetadataReload;
+    if (active != null) {
+      await active;
+      return;
+    }
+    if (vaultRepository.metadataRevision(boxId) != _lastMetadataRevision) {
+      await load(showSpinner: false);
     }
   }
 

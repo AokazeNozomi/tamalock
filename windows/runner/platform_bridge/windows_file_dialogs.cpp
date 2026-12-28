@@ -192,6 +192,78 @@ std::wstring BaseName(const std::wstring& path) {
   return trimmed.substr(sep + 1);
 }
 
+std::wstring ParentDirPath(const std::wstring& path) {
+  const std::wstring trimmed = StripTrailingSlashes(path);
+  const size_t sep = trimmed.find_last_of(L"\\/");
+  if (sep == std::wstring::npos) {
+    return std::wstring();
+  }
+  if (sep == 2 && std::iswalpha(trimmed[0]) != 0 && trimmed[1] == L':') {
+    return trimmed.substr(0, 3);
+  }
+  return trimmed.substr(0, sep);
+}
+
+bool EqualsPathInsensitive(const std::wstring& raw_a,
+                           const std::wstring& raw_b) {
+  const std::wstring a = StripTrailingSlashes(raw_a);
+  const std::wstring b = StripTrailingSlashes(raw_b);
+  if (a.size() != b.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < a.size(); ++i) {
+    wchar_t ca = static_cast<wchar_t>(std::towlower(a[i]));
+    wchar_t cb = static_cast<wchar_t>(std::towlower(b[i]));
+    if (ca == L'/') ca = L'\\';
+    if (cb == L'/') cb = L'\\';
+    if (ca != cb) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool CanonicalizeExistingRegularFile(const std::wstring& file_path,
+                                     std::wstring* out_canonical) {
+  if (file_path.empty() || out_canonical == nullptr) {
+    return false;
+  }
+  out_canonical->clear();
+
+  HANDLE handle = ::CreateFileW(
+      file_path.c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (::GetFileInformationByHandle(handle, &info) == FALSE ||
+      (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+      (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    ::CloseHandle(handle);
+    return false;
+  }
+
+  const DWORD needed =
+      ::GetFinalPathNameByHandleW(handle, nullptr, 0, FILE_NAME_NORMALIZED);
+  if (needed == 0) {
+    ::CloseHandle(handle);
+    return false;
+  }
+  std::wstring buf(static_cast<size_t>(needed), L'\0');
+  const DWORD written = ::GetFinalPathNameByHandleW(
+      handle, buf.data(), needed, FILE_NAME_NORMALIZED);
+  ::CloseHandle(handle);
+  if (written == 0 || written >= needed) {
+    return false;
+  }
+  buf.resize(static_cast<size_t>(written));
+  *out_canonical = StripTrailingSlashes(StripExtendedPrefix(std::move(buf)));
+  return !out_canonical->empty();
+}
+
 bool StartsWithInsensitive(const std::wstring& value,
                            const std::wstring& prefix) {
   if (value.size() < prefix.size()) {
@@ -374,6 +446,137 @@ bool IsValidShareCleanupDir(const std::wstring& cleanup_dir_path,
                                out_canonical_dir);
 }
 
+bool ValidateAllStagedFilesInCleanupDir(
+    const std::vector<std::wstring>& paths,
+    const std::wstring& cleanup_dir_path,
+    std::vector<std::wstring>* out_validated_files,
+    std::wstring* out_validated_cleanup_dir) {
+  if (out_validated_files != nullptr) {
+    out_validated_files->clear();
+  }
+  if (out_validated_cleanup_dir != nullptr) {
+    out_validated_cleanup_dir->clear();
+  }
+  std::wstring canon_cleanup;
+  if (!IsValidShareCleanupDir(cleanup_dir_path, &canon_cleanup) ||
+      paths.empty()) {
+    return false;
+  }
+
+  std::vector<std::wstring> validated;
+  validated.reserve(paths.size());
+  for (const auto& path : paths) {
+    if (path.empty()) {
+      return false;
+    }
+    const DWORD raw_attrs = ::GetFileAttributesW(path.c_str());
+    if (raw_attrs == INVALID_FILE_ATTRIBUTES ||
+        (raw_attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+        (raw_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+      return false;
+    }
+    std::wstring canon_file;
+    if (!CanonicalizeExistingRegularFile(path, &canon_file)) {
+      return false;
+    }
+    if (canon_file.size() <= canon_cleanup.size() ||
+        !IsSubpathOf(canon_file, canon_cleanup)) {
+      return false;
+    }
+    // Reject any reparse point along the raw ancestor chain up to cleanup dir.
+    std::wstring cur = ParentDirPath(path);
+    while (!cur.empty()) {
+      const DWORD dir_attrs = ::GetFileAttributesW(cur.c_str());
+      if (dir_attrs == INVALID_FILE_ATTRIBUTES ||
+          (dir_attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+          (dir_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+        return false;
+      }
+      std::wstring canon_cur;
+      if (!CanonicalizeExistingDir(cur, /*reject_reparse_point=*/true,
+                                   &canon_cur)) {
+        return false;
+      }
+      if (EqualsPathInsensitive(canon_cur, canon_cleanup)) {
+        break;
+      }
+      const std::wstring next_parent = ParentDirPath(cur);
+      if (next_parent.empty() || EqualsPathInsensitive(next_parent, cur)) {
+        return false;
+      }
+      cur = next_parent;
+    }
+    validated.push_back(std::move(canon_file));
+  }
+
+  if (out_validated_files != nullptr) {
+    *out_validated_files = std::move(validated);
+  }
+  if (out_validated_cleanup_dir != nullptr) {
+    *out_validated_cleanup_dir = std::move(canon_cleanup);
+  }
+  return true;
+}
+
+constexpr uint64_t kMaxManifestBytes = 2ULL * 1024ULL * 1024ULL;
+
+bool ValidateAuthorizedBundleSource(
+    const std::wstring& source_path,
+    const std::vector<std::wstring>& authorized_roots,
+    std::wstring* out_canonical_source) {
+  if (source_path.empty() || authorized_roots.empty()) {
+    return false;
+  }
+  const DWORD src_attrs = ::GetFileAttributesW(source_path.c_str());
+  if (src_attrs == INVALID_FILE_ATTRIBUTES ||
+      (src_attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
+      (src_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    return false;
+  }
+  std::wstring canon_source;
+  if (!CanonicalizeExistingDir(source_path, /*reject_reparse_point=*/true,
+                               &canon_source)) {
+    return false;
+  }
+  const std::wstring leaf = BaseName(canon_source);
+  if (!EndsWithInsensitive(leaf, L".tamalock")) {
+    return false;
+  }
+  const std::wstring canon_parent = ParentDirPath(canon_source);
+  if (canon_parent.empty()) {
+    return false;
+  }
+  bool authorized = false;
+  for (const auto& root : authorized_roots) {
+    if (root.empty()) {
+      continue;
+    }
+    std::wstring canon_root;
+    if (!CanonicalizeExistingDir(root, /*reject_reparse_point=*/true,
+                                 &canon_root)) {
+      continue;
+    }
+    if (EqualsPathInsensitive(canon_parent, canon_root)) {
+      authorized = true;
+      break;
+    }
+  }
+  if (!authorized) {
+    return false;
+  }
+  const std::wstring manifest_path = JoinPath(canon_source, L"manifest.tml");
+  const DWORD manifest_attrs = ::GetFileAttributesW(manifest_path.c_str());
+  if (manifest_attrs == INVALID_FILE_ATTRIBUTES ||
+      (manifest_attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+      (manifest_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    return false;
+  }
+  if (out_canonical_source != nullptr) {
+    *out_canonical_source = std::move(canon_source);
+  }
+  return true;
+}
+
 class ScopedCleanupDir {
  public:
   explicit ScopedCleanupDir(std::wstring path) : path_(std::move(path)) {}
@@ -425,62 +628,175 @@ bool WriteBytesToFile(const std::wstring& file_path,
   return ok;
 }
 
-bool CopyDirectoryRecursiveImpl(const std::wstring& src_dir,
-                                const std::wstring& dst_dir,
-                                int depth,
-                                const std::atomic<bool>* alive) {
-  if (depth > 32 ||
-      (alive != nullptr && !alive->load(std::memory_order_acquire))) {
+bool CopyRegularFileBoundedNoReparse(const std::wstring& src_path,
+                                     const std::wstring& dst_path,
+                                     bool has_max_bytes,
+                                     uint64_t max_bytes,
+                                     const std::atomic<bool>* alive) {
+  if (alive != nullptr && !alive->load(std::memory_order_acquire)) {
     return false;
   }
-  const DWORD src_attrs = ::GetFileAttributesW(src_dir.c_str());
-  if (src_attrs == INVALID_FILE_ATTRIBUTES ||
-      (src_attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-      (src_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+  HANDLE in_handle = ::CreateFileW(
+      src_path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+      FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+  if (in_handle == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  BY_HANDLE_FILE_INFORMATION info{};
+  if (::GetFileInformationByHandle(in_handle, &info) == FALSE ||
+      (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0 ||
+      (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    ::CloseHandle(in_handle);
+    return false;
+  }
+  LARGE_INTEGER file_size{};
+  if (::GetFileSizeEx(in_handle, &file_size) == FALSE ||
+      file_size.QuadPart < 0 ||
+      (has_max_bytes &&
+       static_cast<uint64_t>(file_size.QuadPart) > max_bytes)) {
+    ::CloseHandle(in_handle);
     return false;
   }
 
+  HANDLE out_handle = ::CreateFileW(
+      dst_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (out_handle == INVALID_HANDLE_VALUE) {
+    ::CloseHandle(in_handle);
+    return false;
+  }
+
+  std::vector<uint8_t> buf(65536U);
+  uint64_t total = 0;
+  bool ok = true;
+  for (;;) {
+    if (alive != nullptr && !alive->load(std::memory_order_acquire)) {
+      ok = false;
+      break;
+    }
+    DWORD read_bytes = 0;
+    if (::ReadFile(in_handle, buf.data(), static_cast<DWORD>(buf.size()),
+                   &read_bytes, nullptr) == FALSE) {
+      ok = false;
+      break;
+    }
+    if (read_bytes == 0) {
+      break;
+    }
+    total += static_cast<uint64_t>(read_bytes);
+    if (has_max_bytes && total > max_bytes) {
+      ok = false;
+      break;
+    }
+    DWORD offset = 0;
+    while (offset < read_bytes) {
+      DWORD written = 0;
+      if (::WriteFile(out_handle, buf.data() + offset, read_bytes - offset,
+                      &written, nullptr) == FALSE ||
+          written == 0) {
+        ok = false;
+        break;
+      }
+      offset += written;
+    }
+    if (!ok) {
+      break;
+    }
+  }
+  if (ok) {
+    ::FlushFileBuffers(out_handle);
+  }
+  ::SecureZeroMemory(buf.data(), buf.size());
+  ::CloseHandle(out_handle);
+  ::CloseHandle(in_handle);
+  if (!ok) {
+    ::DeleteFileW(dst_path.c_str());
+  }
+  return ok;
+}
+
+bool CopyBundleAllowlistedImpl(const std::wstring& src_dir,
+                               const std::wstring& dst_dir,
+                               const std::atomic<bool>* alive) {
+  if (alive != nullptr && !alive->load(std::memory_order_acquire)) {
+    return false;
+  }
   const int mk = ::SHCreateDirectoryExW(nullptr, dst_dir.c_str(), nullptr);
   if (mk != ERROR_SUCCESS && mk != ERROR_ALREADY_EXISTS &&
       mk != ERROR_FILE_EXISTS) {
     return false;
   }
 
-  const std::wstring pattern = JoinPath(src_dir, L"*");
-  WIN32_FIND_DATAW find_data{};
-  HANDLE find_handle = ::FindFirstFileW(pattern.c_str(), &find_data);
-  if (find_handle == INVALID_HANDLE_VALUE) {
+  // Strictly copy manifest.tml (regular non-reparse, <= 2 MiB).
+  if (!CopyRegularFileBoundedNoReparse(
+          JoinPath(src_dir, L"manifest.tml"),
+          JoinPath(dst_dir, L"manifest.tml"),
+          /*has_max_bytes=*/true, kMaxManifestBytes, alive)) {
     return false;
   }
 
-  bool all_ok = true;
-  do {
+  static constexpr const wchar_t* kAllowedSubdirs[] = {L"items", L"thumbs",
+                                                       L"subs", L"meta"};
+  for (const wchar_t* sub_name : kAllowedSubdirs) {
     if (alive != nullptr && !alive->load(std::memory_order_acquire)) {
-      all_ok = false;
-      break;
+      return false;
     }
-    const std::wstring entry_name(find_data.cFileName);
-    if (entry_name == L"." || entry_name == L"..") {
+    const std::wstring src_sub = JoinPath(src_dir, sub_name);
+    const DWORD sub_attrs = ::GetFileAttributesW(src_sub.c_str());
+    if (sub_attrs == INVALID_FILE_ATTRIBUTES) {
       continue;
     }
-    if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-      continue;
+    if ((sub_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+        (sub_attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+      return false;
     }
-    const std::wstring src_entry = JoinPath(src_dir, entry_name);
-    const std::wstring dst_entry = JoinPath(dst_dir, entry_name);
-    if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-      if (!CopyDirectoryRecursiveImpl(src_entry, dst_entry, depth + 1, alive)) {
-        all_ok = false;
-      }
-    } else {
-      if (::CopyFileW(src_entry.c_str(), dst_entry.c_str(), FALSE) == FALSE) {
-        all_ok = false;
-      }
+    std::wstring canon_sub;
+    if (!CanonicalizeExistingDir(src_sub, /*reject_reparse_point=*/true,
+                                 &canon_sub)) {
+      return false;
     }
-  } while (::FindNextFileW(find_handle, &find_data) != FALSE);
-
-  ::FindClose(find_handle);
-  return all_ok;
+    const std::wstring dst_sub = JoinPath(dst_dir, sub_name);
+    if (::CreateDirectoryW(dst_sub.c_str(), nullptr) == FALSE &&
+        ::GetLastError() != ERROR_ALREADY_EXISTS) {
+      return false;
+    }
+    const std::wstring pattern = JoinPath(canon_sub, L"*");
+    WIN32_FIND_DATAW find_data{};
+    HANDLE find_handle = ::FindFirstFileW(pattern.c_str(), &find_data);
+    if (find_handle == INVALID_HANDLE_VALUE) {
+      if (::GetLastError() == ERROR_FILE_NOT_FOUND) {
+        continue;
+      }
+      return false;
+    }
+    bool sub_ok = true;
+    do {
+      if (alive != nullptr && !alive->load(std::memory_order_acquire)) {
+        sub_ok = false;
+        break;
+      }
+      const std::wstring entry_name(find_data.cFileName);
+      if (entry_name == L"." || entry_name == L"..") {
+        continue;
+      }
+      if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+          (find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        continue;
+      }
+      if (!CopyRegularFileBoundedNoReparse(JoinPath(canon_sub, entry_name),
+                                           JoinPath(dst_sub, entry_name),
+                                           /*has_max_bytes=*/false, 0ULL,
+                                           alive)) {
+        sub_ok = false;
+        break;
+      }
+    } while (::FindNextFileW(find_handle, &find_data) != FALSE);
+    ::FindClose(find_handle);
+    if (!sub_ok) {
+      return false;
+    }
+  }
+  return true;
 }
 
 std::optional<std::wstring> PickFolderWithTitle(HWND owner_hwnd,
@@ -690,14 +1006,11 @@ std::optional<std::wstring> WindowsFileDialogs::PickBundle(HWND owner_hwnd) {
 
 std::optional<std::wstring> WindowsFileDialogs::PickExportBundleDestination(
     HWND owner_hwnd,
-    const std::wstring& source_path) {
-  if (source_path.empty()) {
-    return std::nullopt;
-  }
-  const DWORD src_attrs = ::GetFileAttributesW(source_path.c_str());
-  if (src_attrs == INVALID_FILE_ATTRIBUTES ||
-      (src_attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-      (src_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+    const std::wstring& source_path,
+    const std::vector<std::wstring>& authorized_roots) {
+  std::wstring canon_source;
+  if (!ValidateAuthorizedBundleSource(source_path, authorized_roots,
+                                      &canon_source)) {
     return std::nullopt;
   }
   return PickFolderWithTitle(owner_hwnd, L"Export Tamalock Bundle");
@@ -707,15 +1020,15 @@ bool WindowsFileDialogs::ExportBundleToDestination(
     const std::wstring& source_path,
     const std::wstring& dest_root,
     const std::wstring& suggested_name,
+    const std::vector<std::wstring>& authorized_roots,
     const std::atomic<bool>* alive) {
-  if (source_path.empty() || dest_root.empty() ||
+  if (dest_root.empty() ||
       (alive != nullptr && !alive->load(std::memory_order_acquire))) {
     return false;
   }
-  const DWORD src_attrs = ::GetFileAttributesW(source_path.c_str());
-  if (src_attrs == INVALID_FILE_ATTRIBUTES ||
-      (src_attrs & FILE_ATTRIBUTE_DIRECTORY) == 0 ||
-      (src_attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+  std::wstring canon_source;
+  if (!ValidateAuthorizedBundleSource(source_path, authorized_roots,
+                                      &canon_source)) {
     return false;
   }
 
@@ -725,19 +1038,15 @@ bool WindowsFileDialogs::ExportBundleToDestination(
     bundle_name.append(L".tamalock");
   }
 
-  const std::wstring norm_source = NormalizeFullPath(source_path);
   const std::wstring norm_dest_root = NormalizeFullPath(dest_root);
   const std::wstring dest_bundle = JoinPath(norm_dest_root, bundle_name);
 
   // Reject exporting onto source_path itself or anywhere inside source_path.
-  if (IsSubpathOf(dest_bundle, norm_source)) {
+  if (IsSubpathOf(dest_bundle, canon_source)) {
     return false;
   }
-  std::wstring canon_source;
   std::wstring canon_dest_root;
-  if (CanonicalizeExistingDir(source_path, /*reject_reparse_point=*/true,
-                              &canon_source) &&
-      CanonicalizeExistingDir(dest_root, /*reject_reparse_point=*/false,
+  if (CanonicalizeExistingDir(dest_root, /*reject_reparse_point=*/false,
                               &canon_dest_root)) {
     const std::wstring canon_dest_bundle =
         JoinPath(canon_dest_root, bundle_name);
@@ -775,7 +1084,7 @@ bool WindowsFileDialogs::ExportBundleToDestination(
     return false;
   }
 
-  if (!CopyDirectoryRecursiveImpl(norm_source, staging_dir, 0, alive)) {
+  if (!CopyBundleAllowlistedImpl(canon_source, staging_dir, alive)) {
     DeleteDirectoryRecursiveImpl(staging_dir, 0);
     return false;
   }
@@ -817,16 +1126,18 @@ bool WindowsFileDialogs::ExportBundleToDestination(
   return true;
 }
 
-bool WindowsFileDialogs::ExportBundle(HWND owner_hwnd,
-                                      const std::wstring& source_path,
-                                      const std::wstring& suggested_name) {
+bool WindowsFileDialogs::ExportBundle(
+    HWND owner_hwnd,
+    const std::wstring& source_path,
+    const std::wstring& suggested_name,
+    const std::vector<std::wstring>& authorized_roots) {
   const std::optional<std::wstring> dest_root =
-      PickExportBundleDestination(owner_hwnd, source_path);
+      PickExportBundleDestination(owner_hwnd, source_path, authorized_roots);
   if (!dest_root.has_value() || dest_root->empty()) {
     return false;
   }
   return ExportBundleToDestination(source_path, *dest_root, suggested_name,
-                                   nullptr);
+                                   authorized_roots, nullptr);
 }
 
 std::optional<ShareDestination>
@@ -900,13 +1211,17 @@ bool WindowsFileDialogs::ShareDecryptedFiles(
 
 std::optional<ShareDestination> WindowsFileDialogs::PickShareDestinationForPaths(
     HWND owner_hwnd,
-    const std::vector<std::wstring>& paths) {
-  if (paths.empty()) {
+    const std::vector<std::wstring>& paths,
+    const std::wstring& cleanup_dir_path) {
+  std::vector<std::wstring> validated_files;
+  if (!ValidateAllStagedFilesInCleanupDir(paths, cleanup_dir_path,
+                                          &validated_files, nullptr) ||
+      validated_files.empty()) {
     return std::nullopt;
   }
-  if (paths.size() == 1) {
+  if (validated_files.size() == 1) {
     const std::optional<std::wstring> save_path =
-        PickSaveFilePath(owner_hwnd, BaseName(paths[0]));
+        PickSaveFilePath(owner_hwnd, BaseName(validated_files[0]));
     if (!save_path.has_value() || save_path->empty()) {
       return std::nullopt;
     }
@@ -936,18 +1251,24 @@ bool WindowsFileDialogs::CopyStagedFilesToDestination(
   // directory on every exit path (success, cancel, abort, or failure).
   ScopedCleanupDir cleanup_guard(cleanup_dir_path);
 
-  if (paths.empty() || destination.path.empty() ||
+  if (destination.path.empty() ||
       (alive != nullptr && !alive->load(std::memory_order_acquire))) {
     return false;
   }
+  std::vector<std::wstring> validated_files;
+  if (!ValidateAllStagedFilesInCleanupDir(paths, cleanup_dir_path,
+                                          &validated_files, nullptr) ||
+      validated_files.empty()) {
+    return false;
+  }
   if (destination.is_single_file) {
-    return ::CopyFileW(paths[0].c_str(), destination.path.c_str(), FALSE) !=
-           FALSE;
+    return ::CopyFileW(validated_files[0].c_str(), destination.path.c_str(),
+                       FALSE) != FALSE;
   }
 
   std::set<std::wstring> used_names;
   bool any_saved = false;
-  for (const auto& src : paths) {
+  for (const auto& src : validated_files) {
     if (alive != nullptr && !alive->load(std::memory_order_acquire)) {
       return false;
     }
@@ -966,7 +1287,7 @@ bool WindowsFileDialogs::ShareStagedFiles(
     const std::vector<std::wstring>& paths,
     const std::wstring& cleanup_dir_path) {
   const std::optional<ShareDestination> destination =
-      PickShareDestinationForPaths(owner_hwnd, paths);
+      PickShareDestinationForPaths(owner_hwnd, paths, cleanup_dir_path);
   if (!destination.has_value()) {
     CleanupShareTempDir(cleanup_dir_path);
     return false;

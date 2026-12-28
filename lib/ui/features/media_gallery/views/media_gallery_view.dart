@@ -69,19 +69,24 @@ class _MediaGalleryViewState extends State<MediaGalleryView> {
   }
 
   void _handleItemDeleted(String itemId) {
+    var becameEmpty = false;
     setState(() {
       final removedIdx = _items.indexWhere((i) => i.id == itemId);
       if (removedIdx >= 0) {
         _items.removeAt(removedIdx);
         if (_activeVideoItemId == itemId) _activeVideoItemId = null;
         if (_items.isEmpty) {
-          Navigator.of(context).pop(true);
+          becameEmpty = true;
           return;
         }
         _currentIndex = _currentIndex.clamp(0, _items.length - 1);
         _isActivePhotoZoomed = false;
       }
     });
+    if (becameEmpty) {
+      if (mounted) Navigator.of(context).pop(true);
+      return;
+    }
     if (_items.isNotEmpty && _pageController.hasClients) {
       _pageController.jumpToPage(_currentIndex);
     }
@@ -127,6 +132,7 @@ class _MediaGalleryViewState extends State<MediaGalleryView> {
                 photos: [item],
                 initialIndex: 0,
                 platformBridge: widget.platformBridge,
+                enableLockoutGuard: false,
                 galleryIndexOverride: index,
                 galleryTotalOverride: _items.length,
                 onNavigatePrevious: () => _stepGalleryPage(-1),
@@ -152,7 +158,25 @@ class _MediaGalleryViewState extends State<MediaGalleryView> {
                 boxId: widget.boxId,
                 item: item,
                 siblingVideos: videoSiblings,
+                enableLockoutGuard: false,
                 onBeforeNativePlayback: widget.onBeforeVideoPlayback,
+                onNavigatePrevious: index > 0
+                    ? () {
+                        if (_activeVideoItemId != null) {
+                          setState(() => _activeVideoItemId = null);
+                        }
+                        _stepGalleryPage(-1);
+                      }
+                    : null,
+                onNavigateNext: index < _items.length - 1
+                    ? () {
+                        if (_activeVideoItemId != null) {
+                          setState(() => _activeVideoItemId = null);
+                        }
+                        _stepGalleryPage(1);
+                      }
+                    : null,
+                onItemDeleted: () => _handleItemDeleted(item.id),
               );
             }
 
@@ -172,7 +196,7 @@ class _MediaGalleryViewState extends State<MediaGalleryView> {
   }
 }
 
-class _VideoPosterSlide extends StatelessWidget {
+class _VideoPosterSlide extends StatefulWidget {
   const _VideoPosterSlide({
     required this.vaultRepository,
     required this.boxId,
@@ -192,14 +216,41 @@ class _VideoPosterSlide extends StatelessWidget {
   final VoidCallback onPlay;
 
   @override
+  State<_VideoPosterSlide> createState() => _VideoPosterSlideState();
+}
+
+class _VideoPosterSlideState extends State<_VideoPosterSlide> {
+  late Future<Uint8List?> _thumbnailFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _thumbnailFuture = _loadThumbnail();
+  }
+
+  @override
+  void didUpdateWidget(covariant _VideoPosterSlide oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.vaultRepository != widget.vaultRepository ||
+        oldWidget.boxId != widget.boxId ||
+        oldWidget.item.id != widget.item.id ||
+        oldWidget.item.hasThumbnail != widget.item.hasThumbnail) {
+      _thumbnailFuture = _loadThumbnail();
+    }
+  }
+
+  Future<Uint8List?> _loadThumbnail() {
+    if (!widget.item.hasThumbnail) return Future<Uint8List?>.value(null);
+    return widget.vaultRepository.loadThumbnail(widget.boxId, widget.item.id);
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Stack(
       fit: StackFit.expand,
       children: [
         FutureBuilder<Uint8List?>(
-          future: item.hasThumbnail
-              ? vaultRepository.loadThumbnail(boxId, item.id)
-              : Future<Uint8List?>.value(null),
+          future: _thumbnailFuture,
           builder: (_, snapshot) {
             final bytes = snapshot.data;
             if (bytes != null && bytes.isNotEmpty) {
@@ -223,18 +274,18 @@ class _VideoPosterSlide extends StatelessWidget {
             useBackdropGroup: true,
             child: GlassIconButton(
               size: 68,
-              semanticLabel: 'Play ${item.displayTitle}',
+              semanticLabel: 'Play ${widget.item.displayTitle}',
               icon: const Icon(
                 Icons.play_arrow_rounded,
                 size: 38,
                 color: Colors.white,
               ),
-              onPressed: onPlay,
+              onPressed: widget.onPlay,
             ),
           ),
         ),
         Positioned(
-          top: topSafe + 10,
+          top: widget.topSafe + 10,
           left: 16,
           right: 16,
           child: GlassLayer(
@@ -245,12 +296,12 @@ class _VideoPosterSlide extends StatelessWidget {
                 GlassIconButton(
                   semanticLabel: 'Back',
                   icon: GlassIcon.chevronLeft(size: 18, color: Colors.white),
-                  onPressed: onBack,
+                  onPressed: widget.onBack,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    item.displayTitle,
+                    widget.item.displayTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -261,7 +312,7 @@ class _VideoPosterSlide extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  counterLabel,
+                  widget.counterLabel,
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,

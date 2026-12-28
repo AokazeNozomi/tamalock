@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:liquid_glass_media/liquid_glass_media.dart';
 
+import '../../core/crypto/pq_crypto.dart';
 import '../../data/repositories/vault_repository.dart';
 import '../../reader/subtitle_parser.dart';
 
@@ -101,14 +102,18 @@ class MediaClipAndTranscriptHelper {
       boxId: boxId,
       subId: subId,
     );
-    if (bytes.isEmpty) return const [];
-    final text = utf8.decode(bytes, allowMalformed: true);
-    return SubtitleParser.parse(
-      text,
-      filename: track != null
-          ? '${track.label}.${track.format}'
-          : fallbackFilename,
-    );
+    try {
+      if (bytes.isEmpty) return const [];
+      final text = utf8.decode(bytes, allowMalformed: true);
+      return SubtitleParser.parse(
+        text,
+        filename: track != null
+            ? '${track.label}.${track.format}'
+            : fallbackFilename,
+      );
+    } finally {
+      PqCrypto.zeroize(bytes);
+    }
   }
 
   Future<List<MediaTranscriptCue>> mergeDualVaultTracks({

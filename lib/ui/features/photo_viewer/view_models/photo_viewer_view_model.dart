@@ -197,25 +197,61 @@ class PhotoViewerViewModel extends ChangeNotifier {
     _safeNotify();
   }
 
+  /// Updates photo metadata (e.g., external CRDT renames or EXIF updates)
+  /// without resetting [currentIndex], decoded image cache, or zoom state.
+  void syncPhotoMetadata(List<VaultItem> updatedPhotos) {
+    if (_disposed || _boxLockedOut) return;
+    if (updatedPhotos.length != _state.photos.length) return;
+    var changed = false;
+    for (var i = 0; i < updatedPhotos.length; i++) {
+      final prev = _state.photos[i];
+      final next = updatedPhotos[i];
+      if (prev.id != next.id) return;
+      if (prev.name != next.name ||
+          prev.parentFolderId != next.parentFolderId ||
+          prev.sizeBytes != next.sizeBytes ||
+          prev.width != next.width ||
+          prev.height != next.height ||
+          prev.mimeType != next.mimeType ||
+          prev.hasThumbnail != next.hasThumbnail ||
+          !mapEquals(prev.exif, next.exif)) {
+        changed = true;
+      }
+    }
+    final current = _state.currentPhoto;
+    final nextNames = current != null
+        ? collectionNamesFor(updatedPhotos[_state.currentIndex])
+        : const <String>[];
+    final namesChanged = !listEquals(nextNames, _state.currentCollectionNames);
+    if (!changed && !namesChanged) return;
+    _state = _state.copyWith(
+      photos: List<VaultItem>.unmodifiable(updatedPhotos),
+      currentCollectionNames: nextNames,
+    );
+    _safeNotify();
+  }
+
   Future<void> renameCurrent(String newName) async {
     final item = _state.currentPhoto;
     final trimmed = newName.trim();
-    if (item == null || trimmed.isEmpty || _disposed) return;
+    if (item == null || trimmed.isEmpty || _disposed || _boxLockedOut) return;
     final updated = await vaultRepository.renameItem(
       boxId: boxId,
       itemId: item.id,
       name: trimmed,
     );
-    if (_disposed) return;
+    if (_disposed || _boxLockedOut) return;
+    final idx = _state.photos.indexWhere((p) => p.id == item.id);
+    if (idx < 0) return;
     final nextPhotos = List<VaultItem>.from(_state.photos);
-    nextPhotos[_state.currentIndex] = updated;
+    nextPhotos[idx] = updated;
     _state = _state.copyWith(photos: List.unmodifiable(nextPhotos));
     _safeNotify();
   }
 
   Future<void> moveCurrentToFolder(String? targetFolderId) async {
     final item = _state.currentPhoto;
-    if (item == null || _disposed) return;
+    if (item == null || _disposed || _boxLockedOut) return;
     await vaultRepository.moveItems(
       boxId: boxId,
       itemIds: [item.id],
@@ -225,7 +261,7 @@ class PhotoViewerViewModel extends ChangeNotifier {
 
   Future<void> toggleCollectionForCurrent(String collectionId) async {
     final item = _state.currentPhoto;
-    if (item == null || _disposed) return;
+    if (item == null || _disposed || _boxLockedOut) return;
     final existing = vaultRepository.collectionIdsForItem(boxId, item.id);
     await vaultRepository.setItemsInCollection(
       boxId: boxId,
@@ -233,7 +269,7 @@ class PhotoViewerViewModel extends ChangeNotifier {
       collectionId: collectionId,
       member: !existing.contains(collectionId),
     );
-    if (_disposed) return;
+    if (_disposed || _boxLockedOut) return;
     _state = _state.copyWith(currentCollectionNames: collectionNamesFor(item));
     _safeNotify();
   }
@@ -260,14 +296,16 @@ class PhotoViewerViewModel extends ChangeNotifier {
 
   Future<bool> deleteCurrent() async {
     final item = _state.currentPhoto;
-    if (item == null || _disposed) return false;
+    if (item == null || _disposed || _boxLockedOut) return false;
     await vaultRepository.deleteItem(boxId: boxId, itemId: item.id);
-    if (_disposed) return false;
+    if (_disposed || _boxLockedOut) return false;
     _cache.remove(item.id);
     final removedBuf = _resolvedBuffers.remove(item.id);
     if (removedBuf != null) PqCrypto.zeroize(removedBuf);
-    final remaining = List<VaultItem>.from(_state.photos)
-      ..removeAt(_state.currentIndex);
+    final remaining = List<VaultItem>.from(_state.photos);
+    final idx = remaining.indexWhere((p) => p.id == item.id);
+    if (idx < 0) return remaining.isEmpty;
+    remaining.removeAt(idx);
     if (remaining.isEmpty) {
       _state = _state.copyWith(
         photos: const [],

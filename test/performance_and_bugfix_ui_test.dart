@@ -411,7 +411,7 @@ void main() {
           );
           final client = HttpClient();
           try {
-            // 1. Range GET on video opens and closes ONE VaultItemRangeReader.
+            // 1. Multiple Range GETs reuse ONE persistent VaultItemRangeReader.
             final videoReq = await client.getUrl(server.videoUri);
             videoReq.headers.set(HttpHeaders.rangeHeader, 'bytes=0-15');
             final videoResp = await videoReq.close();
@@ -421,8 +421,17 @@ void main() {
             );
             expect(videoResp.statusCode, HttpStatus.partialContent);
             expect(videoBody, payload.sublist(0, 16));
+            final videoReq2 = await client.getUrl(server.videoUri);
+            videoReq2.headers.set(HttpHeaders.rangeHeader, 'bytes=16-31');
+            final videoResp2 = await videoReq2.close();
+            final videoBody2 = await videoResp2.fold<List<int>>(
+              [],
+              (acc, chunk) => acc..addAll(chunk),
+            );
+            expect(videoResp2.statusCode, HttpStatus.partialContent);
+            expect(videoBody2, payload.sublist(16, 32));
             expect(repo.rangeReaderOpenedCount, 1);
-            expect(repo.rangeReaderClosedCount, 1);
+            expect(repo.rangeReaderClosedCount, 0);
 
             // 2. Subtitle GET catches PathNotFoundException and falls back cleanly.
             final subReq = await client.getUrl(server.subtitleUri(subItem));
@@ -437,6 +446,7 @@ void main() {
             client.close(force: true);
             await server.close();
           }
+          expect(repo.rangeReaderClosedCount, 1);
         } finally {
           HttpOverrides.global = prevOverrides;
         }

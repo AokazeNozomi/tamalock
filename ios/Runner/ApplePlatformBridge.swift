@@ -79,9 +79,11 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
         activeInstance = instance
         instanceLock.unlock()
         instance.darwinNotifier.startObserving { [weak instance, weak channel] in
-            instance?.reconcileRevokedNativeSessions()
-            DispatchQueue.main.async {
-                channel?.invokeMethod("vaultStateChanged", arguments: nil)
+            instance?.workQueue.async {
+                instance?.reconcileRevokedNativeSessions()
+                DispatchQueue.main.async {
+                    channel?.invokeMethod("vaultStateChanged", arguments: nil)
+                }
             }
         }
         registrar.addMethodCallDelegate(instance, channel: channel)
@@ -215,18 +217,22 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                 result(flutterError(TamalockError.invalidArgument("Missing unlock sync args.")))
                 return
             }
-            FileProviderDomainSync.shared.notifyBoxUnlocked(
-                boxId: boxId,
-                boxName: boxName,
-                masterKeyData: keyData
-            )
-            dragLock.lock()
-            lastKnownActiveBoxIds.insert(boxId.lowercased())
-            dragLock.unlock()
-            result(nil)
+            runAsync(result) {
+                FileProviderDomainSync.shared.notifyBoxUnlocked(
+                    boxId: boxId,
+                    boxName: boxName,
+                    masterKeyData: keyData
+                )
+                self.dragLock.lock()
+                self.lastKnownActiveBoxIds.insert(boxId.lowercased())
+                self.dragLock.unlock()
+                return nil
+            }
 
         case "listUnlockedSessionBoxIds":
-            result(Array(sessionStore.activeUnlockedBoxIds()))
+            runAsync(result) {
+                Array(self.sessionStore.activeUnlockedBoxIds())
+            }
 
         case "syncSessionLock":
             guard let boxId = args["boxId"] as? String else {
@@ -234,21 +240,23 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                 return
             }
             let boxName = (args["boxName"] as? String) ?? "Box"
-            dragLock.lock()
-            lastKnownActiveBoxIds.remove(boxId.lowercased())
-            dragLock.unlock()
-            bumpDragLockEpochAndPurge()
-            clearAllPdfSessions()
-            comicSessions.closeSessions(forBoxId: boxId)
-            comicVault(createIfNeeded: false)?.lockBox(boxId: boxId)
-            DispatchQueue.main.async { [weak self] in
-                self?.clearIosDragRegionsOnMain(boxId: boxId)
-                self?.handleClearNowPlaying()
+            runAsync(result) {
+                self.dragLock.lock()
+                self.lastKnownActiveBoxIds.remove(boxId.lowercased())
+                self.dragLock.unlock()
+                self.bumpDragLockEpochAndPurge()
+                self.clearAllPdfSessions()
+                self.comicSessions.closeSessions(forBoxId: boxId)
+                self.comicVault(createIfNeeded: false)?.lockBox(boxId: boxId)
+                DispatchQueue.main.async { [weak self] in
+                    self?.clearIosDragRegionsOnMain(boxId: boxId)
+                    self?.handleClearNowPlaying()
+                }
+                Task { @MainActor in self.dismissVisionOverlay() }
+                FileProviderDomainSync.shared.notifyBoxLocked(boxId: boxId, boxName: boxName)
+                Self.purgeAllTempStaging()
+                return nil
             }
-            Task { @MainActor in self.dismissVisionOverlay() }
-            FileProviderDomainSync.shared.notifyBoxLocked(boxId: boxId, boxName: boxName)
-            Self.purgeAllTempStaging()
-            result(nil)
 
         case "syncSessionLockAll":
             let raw = (args["boxes"] as? [[String: Any]]) ?? []
@@ -258,24 +266,28 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                 }
                 return (id: id, name: name)
             }
-            dragLock.lock()
-            lastKnownActiveBoxIds.removeAll()
-            dragLock.unlock()
-            bumpDragLockEpochAndPurge()
-            clearAllPdfSessions()
-            comicSessions.closeAll()
-            comicVault(createIfNeeded: false)?.lockAllBoxes()
-            DispatchQueue.main.async { [weak self] in
-                self?.clearIosDragRegionsOnMain()
-                self?.handleClearNowPlaying()
+            runAsync(result) {
+                self.dragLock.lock()
+                self.lastKnownActiveBoxIds.removeAll()
+                self.dragLock.unlock()
+                self.bumpDragLockEpochAndPurge()
+                self.clearAllPdfSessions()
+                self.comicSessions.closeAll()
+                self.comicVault(createIfNeeded: false)?.lockAllBoxes()
+                DispatchQueue.main.async { [weak self] in
+                    self?.clearIosDragRegionsOnMain()
+                    self?.handleClearNowPlaying()
+                }
+                Task { @MainActor in self.dismissVisionOverlay() }
+                FileProviderDomainSync.shared.notifyAllBoxesLocked(descriptors: descriptors)
+                Self.purgeAllTempStaging()
+                return nil
             }
-            Task { @MainActor in self.dismissVisionOverlay() }
-            FileProviderDomainSync.shared.notifyAllBoxesLocked(descriptors: descriptors)
-            Self.purgeAllTempStaging()
-            result(nil)
 
         case "getBoxLabels":
-            result(SharedSessionKeyStore().loadAllBoxLabels())
+            runAsync(result) {
+                self.sessionStore.loadAllBoxLabels()
+            }
 
         case "setBoxLabel":
             guard let boxId = args["boxId"] as? String,
@@ -283,16 +295,20 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                 result(flutterError(TamalockError.invalidArgument("Missing box label args.")))
                 return
             }
-            SharedSessionKeyStore().storeBoxLabel(name, forBoxId: boxId)
-            result(nil)
+            runAsync(result) {
+                self.sessionStore.storeBoxLabel(name, forBoxId: boxId)
+                return nil
+            }
 
         case "deleteBoxLabel":
             guard let boxId = args["boxId"] as? String else {
                 result(flutterError(TamalockError.invalidArgument("Missing boxId.")))
                 return
             }
-            SharedSessionKeyStore().removeBoxLabel(forBoxId: boxId)
-            result(nil)
+            runAsync(result) {
+                self.sessionStore.removeBoxLabel(forBoxId: boxId)
+                return nil
+            }
 
         case "getPrefs":
             result(readSharedPrefs())
@@ -547,6 +563,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
         let defaults = sharedDefaults()
         let keys = [
             "pref.themeMode",
+            "pref.glassOpticalProfile",
             "pref.autoLockOnBackground",
             "pref.lockOnFold",
             "pref.deleteOriginalsByDefault",
@@ -565,6 +582,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
 
     private static let allowedPrefKeys: Set<String> = [
         "pref.themeMode",
+        "pref.glassOpticalProfile",
         "pref.autoLockOnBackground",
         "pref.lockOnFold",
         "pref.deleteOriginalsByDefault",
@@ -817,6 +835,10 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
     private func handlePickPhotos(deleteOriginals: Bool, result: @escaping FlutterResult) {
         let present: () -> Void = {
             DispatchQueue.main.async {
+                guard self.activePhotoDelegate == nil else {
+                    result(FlutterError(code: "picker_busy", message: "A photo picker is already active.", details: nil))
+                    return
+                }
                 guard let presenter = Self.topViewController() else {
                     result(self.flutterError(TamalockError.storageError("No active view controller.")))
                     return
@@ -843,7 +865,13 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
         }
 
         if deleteOriginals {
-            PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in present() }
+            DispatchQueue.main.async {
+                guard self.activePhotoDelegate == nil else {
+                    result(FlutterError(code: "picker_busy", message: "A photo picker is already active.", details: nil))
+                    return
+                }
+                PHPhotoLibrary.requestAuthorization(for: .readWrite) { _ in present() }
+            }
         } else {
             present()
         }
@@ -851,6 +879,10 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
 
     private func handleCaptureFromCamera(result: @escaping FlutterResult) {
         DispatchQueue.main.async {
+            guard self.activeCameraDelegate == nil else {
+                result(FlutterError(code: "picker_busy", message: "Camera picker is already active.", details: nil))
+                return
+            }
             guard UIImagePickerController.isSourceTypeAvailable(.camera),
                   let presenter = Self.topViewController() else {
                 result([])
@@ -1041,6 +1073,10 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
 
     private func handlePickFiles(allowMultiple: Bool, result: @escaping FlutterResult) {
         DispatchQueue.main.async {
+            guard self.activeDocDelegate == nil else {
+                result(FlutterError(code: "picker_busy", message: "A document picker is already active.", details: nil))
+                return
+            }
             guard let presenter = Self.topViewController() else {
                 result(self.flutterError(TamalockError.storageError("No active view controller.")))
                 return
@@ -1114,6 +1150,10 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
 
     private func handlePickBundle(result: @escaping FlutterResult) {
         DispatchQueue.main.async {
+            guard self.activeDocDelegate == nil else {
+                result(FlutterError(code: "picker_busy", message: "A document picker is already active.", details: nil))
+                return
+            }
             guard let presenter = Self.topViewController() else {
                 result(self.flutterError(TamalockError.storageError("No active view controller.")))
                 return
@@ -1224,6 +1264,11 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                     excludeFromBackup: false
                 )
                 DispatchQueue.main.async {
+                    guard self.activeDocDelegate == nil else {
+                        try? FileManager.default.removeItem(at: tempDir)
+                        result(FlutterError(code: "picker_busy", message: "A document picker is already active.", details: nil))
+                        return
+                    }
                     guard let presenter = Self.topViewController() else {
                         try? FileManager.default.removeItem(at: tempDir)
                         result(self.flutterError(TamalockError.storageError("No active view controller.")))

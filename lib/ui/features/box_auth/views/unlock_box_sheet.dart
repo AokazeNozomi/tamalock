@@ -73,7 +73,7 @@ class LockedBoxGateView extends StatelessWidget {
     final labelPrimary = isDark
         ? AppTheme.labelPrimary
         : const Color(0xFF1C1C1E);
-    final topPad = MediaQuery.paddingOf(context).top;
+    final topPad = AppTheme.topChromeSafeInset(context);
 
     return Stack(
       fit: StackFit.expand,

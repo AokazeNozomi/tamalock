@@ -142,18 +142,19 @@ final class TamalockItemRangeReader {
     _ensureOpenAndActive();
     final Uint8List bytes;
     try {
-      bytes = await _serializeRaf(() async {
-        _ensureOpenAndActive();
-        return ChunkedCipherV2.readRangeFromRegularFile(
-          reader: _reader,
-          fileLength: _fileLength,
-          cachedContext: _context,
-          offset: offset,
-          length: length,
-          cachedHeader: _header,
-          expectedItemUuid: _header.itemUuid,
-        );
-      });
+      bytes = await ChunkedCipherV2.readRangeFromRegularFile(
+        reader: _reader,
+        fileLength: _fileLength,
+        cachedContext: _context,
+        offset: offset,
+        length: length,
+        cachedHeader: _header,
+        expectedItemUuid: _header.itemUuid,
+        serializeRead: (doRead) => _serializeRaf(() {
+          _ensureOpenAndActive();
+          return doRead();
+        }),
+      );
     } on VaultCryptoException catch (e) {
       if (e.code == 'context_disposed') {
         _ensureOpenAndActive();
@@ -753,21 +754,24 @@ final class TamalockBundleStore {
     required String boxId,
     required String name,
     String? parentFolderId,
-  }) async {
-    final session = requireUnlocked(boxId);
-    final folderId = VaultUuid.generateV4();
-    final ts = session.clock.tick();
-    await _commitOps(session, [
-      UpsertFolderOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: ts,
-        targetId: folderId,
-        name: name,
-        parentFolderId: parentFolderId,
-        createdAtMs: ts.wallMs,
-      ),
-    ]);
-    return session.index.folderById(folderId)!;
+  }) {
+    return _commitLocked(boxId, (session) {
+      final folderId = VaultUuid.generateV4();
+      final ts = session.clock.tick();
+      return (
+        [
+          UpsertFolderOp(
+            opId: VaultUuid.generateV4(),
+            timestamp: ts,
+            targetId: folderId,
+            name: name,
+            parentFolderId: parentFolderId,
+            createdAtMs: ts.wallMs,
+          ),
+        ],
+        () => session.index.folderById(folderId)!,
+      );
+    });
   }
 
   Future<VaultFolderRecord> renameOrMoveFolder({
@@ -1609,14 +1613,14 @@ final class TamalockBundleStore {
   }) async {
     final session = requireUnlocked(boxId);
     _requireActiveSession(session);
-    final bundleDir = session.bundleDir;
+    final capturedBundleDir = session.bundleDir;
     final subId = VaultUuid.generateV4();
     final keyCopy = Uint8List.fromList(session.masterKey);
     var committed = false;
     try {
       try {
         await blobs.writeSubtitle(
-          bundleDir: bundleDir,
+          bundleDir: capturedBundleDir,
           masterKey: keyCopy,
           subId: subId,
           subtitleBytes: subtitleBytes,
@@ -1626,26 +1630,33 @@ final class TamalockBundleStore {
         PqCrypto.zeroize(keyCopy);
       }
       _requireActiveSession(session);
-      await _commitOps(session, [
-        AttachSubtitleTrackOp(
-          opId: VaultUuid.generateV4(),
-          timestamp: session.clock.tick(),
-          targetId: subId,
-          itemId: itemId,
-          label: label,
-          languageCode: languageCode,
-          format: format,
-          source: source,
+      final record = await _commitLocked(
+        session.boxId,
+        (active) => (
+          [
+            AttachSubtitleTrackOp(
+              opId: VaultUuid.generateV4(),
+              timestamp: active.clock.tick(),
+              targetId: subId,
+              itemId: itemId,
+              label: label,
+              languageCode: languageCode,
+              format: format,
+              source: source,
+            ),
+          ],
+          () => active.index
+              .subtitlesForItem(itemId)
+              .firstWhere((s) => s.subId == subId),
         ),
-      ]);
+        expectedSession: session,
+        expectedBundleDir: capturedBundleDir,
+      );
       committed = true;
-      _requireActiveSession(session);
-      return session.index
-          .subtitlesForItem(itemId)
-          .firstWhere((s) => s.subId == subId);
+      return record;
     } catch (_) {
       if (!committed) {
-        await _safeDeleteSubtitleBlob(bundleDir, subId);
+        await _safeDeleteSubtitleBlob(capturedBundleDir, subId);
       }
       rethrow;
     }
@@ -1678,48 +1689,55 @@ final class TamalockBundleStore {
     required String boxId,
     String? collectionId,
     required String name,
-  }) async {
-    final session = requireUnlocked(boxId);
-    final id = collectionId ?? VaultUuid.generateV4();
-    await _commitOps(session, [
-      UpsertCollectionOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: session.clock.tick(),
-        targetId: id,
-        name: name,
-      ),
-    ]);
-    return session.index.allCollections.firstWhere((c) => c.id == id);
+  }) {
+    return _commitLocked(boxId, (session) {
+      final id = collectionId ?? VaultUuid.generateV4();
+      return (
+        [
+          UpsertCollectionOp(
+            opId: VaultUuid.generateV4(),
+            timestamp: session.clock.tick(),
+            targetId: id,
+            name: name,
+          ),
+        ],
+        () => session.index.allCollections.firstWhere((c) => c.id == id),
+      );
+    });
   }
 
   Future<void> deleteCollection({
     required String boxId,
     required String collectionId,
-  }) async {
-    final session = requireUnlocked(boxId);
-    await _commitOps(session, [
-      DeleteCollectionOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: session.clock.tick(),
-        targetId: collectionId,
-      ),
-    ]);
+  }) {
+    return _commitLocked(boxId, (session) => (
+      [
+        DeleteCollectionOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: session.clock.tick(),
+          targetId: collectionId,
+        ),
+      ],
+      () {},
+    ));
   }
 
   Future<void> setItemCollections({
     required String boxId,
     required String itemId,
     required Set<String> collectionIds,
-  }) async {
-    final session = requireUnlocked(boxId);
-    await _commitOps(session, [
-      SetItemCollectionsOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: session.clock.tick(),
-        targetId: itemId,
-        collectionIds: collectionIds,
-      ),
-    ]);
+  }) {
+    return _commitLocked(boxId, (session) => (
+      [
+        SetItemCollectionsOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: session.clock.tick(),
+          targetId: itemId,
+          collectionIds: collectionIds,
+        ),
+      ],
+      () {},
+    ));
   }
 
   Future<void> upsertReadingProgress({
@@ -1730,20 +1748,22 @@ final class TamalockBundleStore {
     String readingDirection = 'rtl',
     String layoutMode = 'auto',
     bool offsetFirstPage = true,
-  }) async {
-    final session = requireUnlocked(boxId);
-    await _commitOps(session, [
-      UpsertReadingProgressOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: session.clock.tick(),
-        targetId: itemId,
-        pageIndex: pageIndex,
-        totalPages: totalPages,
-        readingDirection: readingDirection,
-        layoutMode: layoutMode,
-        offsetFirstPage: offsetFirstPage,
-      ),
-    ]);
+  }) {
+    return _commitLocked(boxId, (session) => (
+      [
+        UpsertReadingProgressOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: session.clock.tick(),
+          targetId: itemId,
+          pageIndex: pageIndex,
+          totalPages: totalPages,
+          readingDirection: readingDirection,
+          layoutMode: layoutMode,
+          offsetFirstPage: offsetFirstPage,
+        ),
+      ],
+      () {},
+    ));
   }
 
   Future<void> upsertMediaProgress({
@@ -1756,23 +1776,27 @@ final class TamalockBundleStore {
     String? primarySubtitleId,
     String? secondarySubtitleId,
     int? lastOpenedAtMilliseconds,
-  }) async {
-    final session = requireUnlocked(boxId);
-    final ts = session.clock.tick();
-    await _commitOps(session, [
-      UpsertMediaProgressOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: ts,
-        targetId: itemId,
-        positionMilliseconds: positionMilliseconds,
-        durationMilliseconds: durationMilliseconds,
-        playbackRate: playbackRate,
-        audioTrackId: audioTrackId,
-        primarySubtitleId: primarySubtitleId,
-        secondarySubtitleId: secondarySubtitleId,
-        lastOpenedAtMilliseconds: lastOpenedAtMilliseconds ?? ts.wallMs,
-      ),
-    ]);
+  }) {
+    return _commitLocked(boxId, (session) {
+      final ts = session.clock.tick();
+      return (
+        [
+          UpsertMediaProgressOp(
+            opId: VaultUuid.generateV4(),
+            timestamp: ts,
+            targetId: itemId,
+            positionMilliseconds: positionMilliseconds,
+            durationMilliseconds: durationMilliseconds,
+            playbackRate: playbackRate,
+            audioTrackId: audioTrackId,
+            primarySubtitleId: primarySubtitleId,
+            secondarySubtitleId: secondarySubtitleId,
+            lastOpenedAtMilliseconds: lastOpenedAtMilliseconds ?? ts.wallMs,
+          ),
+        ],
+        () {},
+      );
+    });
   }
 
   Future<PageBookmarkRecord> upsertPageBookmark({
@@ -1782,23 +1806,26 @@ final class TamalockBundleStore {
     required int pageIndex,
     String? chapterLabel,
     String? note,
-  }) async {
-    final session = requireUnlocked(boxId);
-    final id = bookmarkId ?? VaultUuid.generateV4();
-    await _commitOps(session, [
-      UpsertPageBookmarkOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: session.clock.tick(),
-        targetId: id,
-        itemId: itemId,
-        pageIndex: pageIndex,
-        chapterLabel: chapterLabel,
-        note: note,
-      ),
-    ]);
-    return session.index
-        .pageBookmarksForItem(itemId)
-        .firstWhere((b) => b.id == id);
+  }) {
+    return _commitLocked(boxId, (session) {
+      final id = bookmarkId ?? VaultUuid.generateV4();
+      return (
+        [
+          UpsertPageBookmarkOp(
+            opId: VaultUuid.generateV4(),
+            timestamp: session.clock.tick(),
+            targetId: id,
+            itemId: itemId,
+            pageIndex: pageIndex,
+            chapterLabel: chapterLabel,
+            note: note,
+          ),
+        ],
+        () => session.index
+            .pageBookmarksForItem(itemId)
+            .firstWhere((b) => b.id == id),
+      );
+    });
   }
 
   Future<void> deletePageBookmark({
@@ -1806,18 +1833,20 @@ final class TamalockBundleStore {
     required String bookmarkId,
     required String itemId,
     required int pageIndex,
-  }) async {
-    final session = requireUnlocked(boxId);
-    await _commitOps(session, [
-      UpsertPageBookmarkOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: session.clock.tick(),
-        targetId: bookmarkId,
-        itemId: itemId,
-        pageIndex: pageIndex,
-        deleted: true,
-      ),
-    ]);
+  }) {
+    return _commitLocked(boxId, (session) => (
+      [
+        UpsertPageBookmarkOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: session.clock.tick(),
+          targetId: bookmarkId,
+          itemId: itemId,
+          pageIndex: pageIndex,
+          deleted: true,
+        ),
+      ],
+      () {},
+    ));
   }
 
   Future<void> setWideSpreadOverride({
@@ -1825,39 +1854,43 @@ final class TamalockBundleStore {
     required String itemId,
     required int pageIndex,
     required bool isWideSpread,
-  }) async {
-    final session = requireUnlocked(boxId);
-    await _commitOps(session, [
-      SetWideSpreadOverrideOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: session.clock.tick(),
-        targetId: itemId,
-        pageIndex: pageIndex,
-        isWideSpread: isWideSpread,
-      ),
-    ]);
+  }) {
+    return _commitLocked(boxId, (session) => (
+      [
+        SetWideSpreadOverrideOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: session.clock.tick(),
+          targetId: itemId,
+          pageIndex: pageIndex,
+          isWideSpread: isWideSpread,
+        ),
+      ],
+      () {},
+    ));
   }
 
   Future<void> setManualOrder({
     required String boxId,
     required String? parentFolderId,
     required List<String> orderedIds,
-  }) async {
-    final session = requireUnlocked(boxId);
+  }) {
     final targetId = parentFolderId?.toLowerCase() ?? '__root__';
     final seen = <String>{};
     final deduped = <String>[
       for (final id in orderedIds)
         if (seen.add(id)) id,
     ];
-    await _commitOps(session, [
-      SetManualOrderOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: session.clock.tick(),
-        targetId: targetId,
-        orderedIds: deduped,
-      ),
-    ]);
+    return _commitLocked(boxId, (session) => (
+      [
+        SetManualOrderOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: session.clock.tick(),
+          targetId: targetId,
+          orderedIds: deduped,
+        ),
+      ],
+      () {},
+    ));
   }
 
   Future<ClipBookmarkRecord> upsertClipBookmark({
@@ -1868,43 +1901,48 @@ final class TamalockBundleStore {
     int? endMs,
     required String label,
     bool isLooping = false,
-  }) async {
-    final session = requireUnlocked(boxId);
-    final id = clipId ?? VaultUuid.generateV4();
-    await _commitOps(session, [
-      UpsertClipBookmarkOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: session.clock.tick(),
-        targetId: id,
-        itemId: itemId,
-        startMs: startMs,
-        endMs: endMs,
-        label: label,
-        isLooping: isLooping,
-      ),
-    ]);
-    return session.index
-        .clipBookmarksForItem(itemId)
-        .firstWhere((c) => c.id == id);
+  }) {
+    return _commitLocked(boxId, (session) {
+      final id = clipId ?? VaultUuid.generateV4();
+      return (
+        [
+          UpsertClipBookmarkOp(
+            opId: VaultUuid.generateV4(),
+            timestamp: session.clock.tick(),
+            targetId: id,
+            itemId: itemId,
+            startMs: startMs,
+            endMs: endMs,
+            label: label,
+            isLooping: isLooping,
+          ),
+        ],
+        () => session.index
+            .clipBookmarksForItem(itemId)
+            .firstWhere((c) => c.id == id),
+      );
+    });
   }
 
   Future<void> deleteClipBookmark({
     required String boxId,
     required String clipId,
     required String itemId,
-  }) async {
-    final session = requireUnlocked(boxId);
-    await _commitOps(session, [
-      UpsertClipBookmarkOp(
-        opId: VaultUuid.generateV4(),
-        timestamp: session.clock.tick(),
-        targetId: clipId,
-        itemId: itemId,
-        startMs: 0,
-        label: '',
-        deleted: true,
-      ),
-    ]);
+  }) {
+    return _commitLocked(boxId, (session) => (
+      [
+        UpsertClipBookmarkOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: session.clock.tick(),
+          targetId: clipId,
+          itemId: itemId,
+          startMs: 0,
+          label: '',
+          deleted: true,
+        ),
+      ],
+      () {},
+    ));
   }
 
   Future<void> deleteItem({
@@ -2068,28 +2106,37 @@ final class TamalockBundleStore {
         }
         _requireActiveSession(session);
       }
-      final ts = session.clock.tick();
-      await _commitOps(session, [
-        UpsertItemOp(
-          opId: VaultUuid.generateV4(),
-          timestamp: ts,
-          targetId: itemId,
-          itemKind: kind,
-          name: name,
-          mimeType: mimeType,
-          sizeBytes: sizeBytes,
-          createdAtMs: ts.wallMs,
-          parentFolderId: parentFolderId,
-          width: width,
-          height: height,
-          durationSeconds: durationSeconds,
-          hasThumbnail: hasThumb,
-          exif: exif,
-        ),
-      ]);
+      final record = await _commitLocked(
+        session.boxId,
+        (active) {
+          final ts = active.clock.tick();
+          return (
+            [
+              UpsertItemOp(
+                opId: VaultUuid.generateV4(),
+                timestamp: ts,
+                targetId: itemId,
+                itemKind: kind,
+                name: name,
+                mimeType: mimeType,
+                sizeBytes: sizeBytes,
+                createdAtMs: ts.wallMs,
+                parentFolderId: parentFolderId,
+                width: width,
+                height: height,
+                durationSeconds: durationSeconds,
+                hasThumbnail: hasThumb,
+                exif: exif,
+              ),
+            ],
+            () => active.index.itemById(itemId)!,
+          );
+        },
+        expectedSession: session,
+        expectedBundleDir: bundleDir,
+      );
       committed = true;
-      _requireActiveSession(session);
-      return session.index.itemById(itemId)!;
+      return record;
     } catch (_) {
       if (!committed) {
         await _safeDeleteItemBlobs(bundleDir, session.thumbCache, itemId);
@@ -2098,10 +2145,33 @@ final class TamalockBundleStore {
     }
   }
 
-  Future<void> _commitOps(
-    UnlockedBoxSession session,
-    List<VaultMetaOp> ops,
-  ) => _withBoxLock(session.boxId, () => _commitOpsUnlocked(session, ops));
+  Future<T> _commitLocked<T>(
+    String boxId,
+    (List<VaultMetaOp>, T Function()) Function(UnlockedBoxSession session)
+    build, {
+    UnlockedBoxSession? expectedSession,
+    Directory? expectedBundleDir,
+  }) {
+    final safeId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
+    return _withBoxLock(safeId, () async {
+      final session = requireUnlocked(safeId);
+      _requireActiveSession(session);
+      if (expectedSession != null && !identical(session, expectedSession)) {
+        _requireActiveSession(expectedSession);
+      }
+      if (expectedBundleDir != null &&
+          session.bundleDir.path != expectedBundleDir.path) {
+        throw VaultCryptoException(
+          'storage_location_changed',
+          'Box ${session.boxId} storage location changed during operation.',
+        );
+      }
+      final (ops, resolveResult) = build(session);
+      await _commitOpsUnlocked(session, ops);
+      _requireActiveSession(session);
+      return resolveResult();
+    });
+  }
 
   Future<void> _commitOpsUnlocked(
     UnlockedBoxSession session,

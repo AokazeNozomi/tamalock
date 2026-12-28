@@ -63,13 +63,17 @@ ParsedHtmlLine parseHtmlRichSpans(
   );
 
   // Linear O(N) scanner for `<tag>` spans (avoids O(N^2) backtracking on
-  // unclosed `<` floods).
+  // unclosed `<` floods) while emitting unrecognized `<...>` literally.
   var cursor = 0;
+  var cachedClose = -1;
   while (cursor < text.length) {
     final open = text.indexOf('<', cursor);
     if (open < 0) break;
-    final close = text.indexOf('>', open + 1);
-    if (close < 0) break;
+    if (cachedClose <= open) {
+      cachedClose = text.indexOf('>', open + 1);
+      if (cachedClose < 0) break;
+    }
+    final close = cachedClose;
     if (open > cursor) {
       final chunk = _decodeEntities(text.substring(cursor, open));
       if (chunk.isNotEmpty) {
@@ -78,6 +82,46 @@ ParsedHtmlLine parseHtmlRichSpans(
     }
     final inner = text.substring(open + 1, close).trim();
     final lower = inner.toLowerCase();
+    final isHtmlTag =
+        lower == 'i' ||
+        lower == '/i' ||
+        lower == 'b' ||
+        lower == '/b' ||
+        lower == 'u' ||
+        lower == '/u' ||
+        lower == '/font' ||
+        lower == 'font' ||
+        (lower.startsWith('font') &&
+            lower.length > 4 &&
+            RegExp(r'\s').hasMatch(lower[4]));
+    final isVttCueTag =
+        lower == '/v' ||
+        lower == '/c' ||
+        lower == '/lang' ||
+        lower == 'ruby' ||
+        lower == '/ruby' ||
+        lower == 'rt' ||
+        lower == '/rt' ||
+        lower == 'c' ||
+        lower.startsWith('c.') ||
+        lower == 'v' ||
+        (lower.startsWith('v') &&
+            lower.length > 1 &&
+            (lower[1] == '.' || RegExp(r'\s').hasMatch(lower[1]))) ||
+        (lower.startsWith('lang') &&
+            lower.length > 4 &&
+            RegExp(r'\s').hasMatch(lower[4]));
+    if (!isHtmlTag && !isVttCueTag) {
+      final nextOpen = text.indexOf('<', open + 1);
+      final literalEnd =
+          (nextOpen >= 0 && nextOpen < close) ? nextOpen : close + 1;
+      final chunk = _decodeEntities(text.substring(open, literalEnd));
+      if (chunk.isNotEmpty) {
+        spans.add(SubtitleSpan(text: chunk, style: activeStyle()));
+      }
+      cursor = literalEnd;
+      continue;
+    }
     if (lower == 'i') {
       italicDepth++;
     } else if (lower == '/i') {
@@ -186,7 +230,7 @@ Duration? parseSubtitleTimestamp(String token) {
 
 String _decodeEntities(String raw) => raw
     .replaceAll('&nbsp;', ' ')
-    .replaceAll('&amp;', '&')
     .replaceAll('&lt;', '<')
     .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"');
+    .replaceAll('&quot;', '"')
+    .replaceAll('&amp;', '&');
