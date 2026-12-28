@@ -5,9 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../../../../core/crypto/pq_crypto.dart';
-import '../../../../data/repositories/vault_repository.dart';
+import '../../../../core/documents/offline_document_sanitizer.dart';
 import '../../../../domain/models/vault_models.dart';
-import '../offline_document_sanitizer.dart';
+import '../../../../domain/repositories/vault_repository.dart';
 
 typedef _PreparedDocument = ({String? renderedHtml, Uint8List? sanitizedSvgBytes});
 
@@ -71,7 +71,6 @@ class FileViewerState {
     this.wordWrap = true,
     this.svgBackdrop = SvgBackdropStyle.checkerboard,
     this.textContent,
-    this.rawBytes,
     this.renderedHtml,
     this.sanitizedSvgBytes,
     this.csvRows = const [],
@@ -90,7 +89,6 @@ class FileViewerState {
   final bool wordWrap;
   final SvgBackdropStyle svgBackdrop;
   final String? textContent;
-  final Uint8List? rawBytes;
   final String? renderedHtml;
   final Uint8List? sanitizedSvgBytes;
   final List<List<String>> csvRows;
@@ -115,8 +113,6 @@ class FileViewerState {
     SvgBackdropStyle? svgBackdrop,
     String? textContent,
     bool clearText = false,
-    Uint8List? rawBytes,
-    bool clearBytes = false,
     String? renderedHtml,
     bool clearRenderedHtml = false,
     Uint8List? sanitizedSvgBytes,
@@ -138,7 +134,6 @@ class FileViewerState {
       wordWrap: wordWrap ?? this.wordWrap,
       svgBackdrop: svgBackdrop ?? this.svgBackdrop,
       textContent: clearText ? null : (textContent ?? this.textContent),
-      rawBytes: clearBytes ? null : (rawBytes ?? this.rawBytes),
       renderedHtml: clearRenderedHtml
           ? null
           : (renderedHtml ?? this.renderedHtml),
@@ -252,83 +247,74 @@ class FileViewerViewModel extends ChangeNotifier {
         itemId: item.id,
         maxPlaintextBytes: maxPreviewBytes,
       );
-      Uint8List? owned;
+      String? decoded;
       try {
         if (_disposed || _boxLockedOut) return;
         if (bytes.isEmpty && size == 0) {
           _state = _state.copyWith(
             isLoading: false,
             textContent: '',
-            rawBytes: Uint8List(0),
             clearRenderedHtml: true,
             clearSanitizedSvgBytes: true,
           );
           _safeNotify();
           return;
         }
-        // Copy into an owned mutable Uint8List and immediately zeroize bytes.
-        owned = Uint8List.fromList(bytes);
+        // Copy into an owned mutable buffer, immediately zeroize the source,
+        // and zeroize the owned copy right after UTF-8 decode.
+        final owned = Uint8List.fromList(bytes);
+        try {
+          decoded = _decodeUtf8Safely(owned);
+        } finally {
+          PqCrypto.zeroize(owned);
+        }
       } finally {
         PqCrypto.zeroize(bytes);
       }
 
-      try {
-        final decoded = _decodeUtf8Safely(owned);
-        if (decoded == null && _state.mode != FileViewerMode.svg) {
-          PqCrypto.zeroize(owned);
-          owned = null;
-          _state = _state.copyWith(
-            isLoading: false,
-            mode: FileViewerMode.binaryFallback,
-          );
-          _safeNotify();
-          return;
-        }
-
-        var text = decoded ?? '';
-        var csvRows = const <List<String>>[];
-
-        if (_state.mode == FileViewerMode.json && text.trim().isNotEmpty) {
-          try {
-            final parsed = jsonDecode(text);
-            text = const JsonEncoder.withIndent('  ').convert(parsed);
-          } catch (_) {
-            // Display raw text if JSON is malformed.
-          }
-        } else if (_state.mode == FileViewerMode.csv) {
-          final delimiter = item.extension.toLowerCase() == 'tsv' ? '\t' : ',';
-          csvRows = parseDelimitedTable(text, delimiter: delimiter);
-        }
-
-        final prepared = await _computePreparedDocument(_state.mode, text);
-        if (_disposed || _boxLockedOut) {
-          if (prepared.sanitizedSvgBytes != null) {
-            PqCrypto.zeroize(prepared.sanitizedSvgBytes!);
-          }
-          PqCrypto.zeroize(owned);
-          owned = null;
-          return;
-        }
-
+      if (decoded == null && _state.mode != FileViewerMode.svg) {
         _state = _state.copyWith(
           isLoading: false,
-          textContent: text,
-          rawBytes: owned,
-          renderedHtml: prepared.renderedHtml,
-          clearRenderedHtml: prepared.renderedHtml == null,
-          sanitizedSvgBytes: prepared.sanitizedSvgBytes,
-          clearSanitizedSvgBytes: prepared.sanitizedSvgBytes == null,
-          csvRows: csvRows,
-          clearError: true,
+          mode: FileViewerMode.binaryFallback,
         );
-        owned = null;
         _safeNotify();
-      } catch (_) {
-        if (owned != null) {
-          PqCrypto.zeroize(owned);
-        }
-        rethrow;
+        return;
       }
+
+      var text = decoded ?? '';
+      var csvRows = const <List<String>>[];
+
+      if (_state.mode == FileViewerMode.json && text.trim().isNotEmpty) {
+        try {
+          final parsed = jsonDecode(text);
+          text = const JsonEncoder.withIndent('  ').convert(parsed);
+        } catch (_) {
+          // Display raw text if JSON is malformed.
+        }
+      } else if (_state.mode == FileViewerMode.csv) {
+        final delimiter = item.extension.toLowerCase() == 'tsv' ? '\t' : ',';
+        csvRows = parseDelimitedTable(text, delimiter: delimiter);
+      }
+
+      final prepared = await _computePreparedDocument(_state.mode, text);
+      if (_disposed || _boxLockedOut) {
+        if (prepared.sanitizedSvgBytes != null) {
+          PqCrypto.zeroize(prepared.sanitizedSvgBytes!);
+        }
+        return;
+      }
+
+      _state = _state.copyWith(
+        isLoading: false,
+        textContent: text,
+        renderedHtml: prepared.renderedHtml,
+        clearRenderedHtml: prepared.renderedHtml == null,
+        sanitizedSvgBytes: prepared.sanitizedSvgBytes,
+        clearSanitizedSvgBytes: prepared.sanitizedSvgBytes == null,
+        csvRows: csvRows,
+        clearError: true,
+      );
+      _safeNotify();
     } on VaultCryptoException catch (e) {
       if (_disposed || _boxLockedOut) return;
       if (e.code == 'size_limit_exceeded') {
@@ -572,16 +558,11 @@ class FileViewerViewModel extends ChangeNotifier {
   }
 
   void _wipeBuffers() {
-    final bytes = _state.rawBytes;
-    if (bytes != null) {
-      PqCrypto.zeroize(bytes);
-    }
     final svgBytes = _state.sanitizedSvgBytes;
     if (svgBytes != null) {
       PqCrypto.zeroize(svgBytes);
     }
     _state = _state.copyWith(
-      clearBytes: true,
       clearText: true,
       clearRenderedHtml: true,
       clearSanitizedSvgBytes: true,

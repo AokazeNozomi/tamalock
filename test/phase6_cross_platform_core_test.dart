@@ -9,10 +9,9 @@ import 'package:tamalock/core/crypto/vault_manifest.dart';
 import 'package:tamalock/core/storage/atomic_file_io.dart';
 import 'package:tamalock/core/storage/bundle_paths.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
 import 'package:tamalock/domain/models/app_preferences.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
@@ -23,6 +22,8 @@ import 'package:tamalock/ui/core/tamalock_shell.dart';
 import 'package:tamalock/ui/features/settings/views/settings_view.dart';
 import 'package:tamalock/ui/features/share_target/views/share_target_sheet.dart';
 import 'package:material_ui/material_ui.dart';
+import 'fakes/in_memory_preferences_service.dart';
+import 'fakes/test_app_dependencies.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -204,7 +205,7 @@ void main() {
           supportsScreenCaptureBlock: true,
         ),
       );
-      final deps = AppDependencies.mock(vaultRepository: vaultRepo);
+      final deps = createMockAppDependencies(vaultRepository: vaultRepo);
       addTearDown(deps.dispose);
 
       await tester.pumpWidget(
@@ -246,7 +247,7 @@ void main() {
       'SaveToTamalockSheet renders unified 2-step unlock & folder save flow',
       (tester) async {
         final vaultRepo = MockVaultRepository(seeded: true);
-        final deps = AppDependencies.mock(vaultRepository: vaultRepo);
+        final deps = createMockAppDependencies(vaultRepository: vaultRepo);
         addTearDown(deps.dispose);
 
         await tester.pumpWidget(
@@ -539,7 +540,7 @@ void main() {
       'M-5: SaveToTamalockSheet clears decrypted folder state when selected box locks',
       (tester) async {
         final vaultRepo = MockVaultRepository(seeded: true);
-        final deps = AppDependencies.mock(vaultRepository: vaultRepo);
+        final deps = createMockAppDependencies(vaultRepository: vaultRepo);
         addTearDown(deps.dispose);
 
         await tester.pumpWidget(

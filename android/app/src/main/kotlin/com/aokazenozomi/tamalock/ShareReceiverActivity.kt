@@ -95,7 +95,8 @@ class ShareReceiverActivity : Activity() {
             }
         }
 
-        fun drainPendingSharedFiles(): List<Map<String, Any?>> = synchronized(queueLock) {
+        // Retained as internal test hook for AndroidBridgeUnitTest.kt.
+        internal fun drainPendingSharedFiles(): List<Map<String, Any?>> = synchronized(queueLock) {
             if (pendingSharedFiles.isEmpty()) return emptyList()
             val copy = ArrayList(pendingSharedFiles)
             pendingSharedFiles.clear()

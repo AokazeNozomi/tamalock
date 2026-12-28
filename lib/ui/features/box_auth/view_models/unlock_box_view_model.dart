@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart';
 
-import '../../../../data/repositories/vault_repository.dart';
+import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../domain/models/vault_models.dart';
 
 @immutable

@@ -11,17 +11,10 @@ class AppTheme {
   // Core monochrome surfaces
   static const Color canvasPure = Color(0xFF000000);
   static const Color canvas = Color(0xFF000000);
-  static const Color sidebar = Color(0xFF1C1C1E);
   static const Color surface = Color(0xFF1C1C1E);
   static const Color surfaceElevated = Color(0xFF2C2C2E);
-  static const Color selectionFill = Color(0xFF2C2C2E);
 
   // Liquid Glass chrome tokens (consistent on iOS 17, 18, and 26)
-  static const Color glassFill = Color(0xBF2C2C2E);
-  static const Color glassElevated = Color(0xCC3A3A3C);
-  static const Color glassSidebar = Color(0xC81C1C1E);
-  static const Color glassSpecularTop = Color(0x32FFFFFF);
-  static const Color glassSpecularElevated = Color(0x48FFFFFF);
   static const Color hairline = Color(0x22FFFFFF);
 
   // Typography hierarchy
@@ -31,8 +24,6 @@ class AppTheme {
 
   // Functional semantics (restrained)
   static const Color accentBlue = Color(0xFF0A84FF);
-  static const Color statusUnlocked = Color(0xFF30D158);
-  static const Color statusLocked = Color(0xFFD99B26);
   static const Color destructive = Color(0xFFFF453A);
 
   /// Localized human-readable label for on-device storage (deduplicated across sheets).

@@ -7,14 +7,12 @@ import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
 import 'package:tamalock/domain/use_cases/move_and_organize_items_use_case.dart';
 import 'package:tamalock/theme/app_theme.dart';
-import 'package:tamalock/ui/core/app_dependencies.dart';
 import 'package:tamalock/ui/features/box_browser/views/box_browser_view.dart';
 import 'package:tamalock/ui/features/box_browser/views/browser_drag_targets.dart';
 import 'package:tamalock/ui/features/file_viewer/views/file_viewer_view.dart';
@@ -22,6 +20,8 @@ import 'package:tamalock/ui/features/media_gallery/views/media_gallery_view.dart
 import 'package:tamalock/ui/features/photo_viewer/views/photo_viewer_view.dart';
 import 'package:tamalock/ui/features/video_player/views/video_player_view.dart';
 import 'package:tamalock/ui/features/workspace/views/workspace_view.dart';
+import 'fakes/in_memory_preferences_service.dart';
+import 'fakes/test_app_dependencies.dart';
 
 class _InMemoryFileMockRepo extends MockVaultRepository {
   _InMemoryFileMockRepo() : super(seeded: true);
@@ -201,7 +201,7 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      final deps = AppDependencies.mock(seeded: true);
+      final deps = createMockAppDependencies(seeded: true);
       await deps.initialize();
       addTearDown(deps.dispose);
 

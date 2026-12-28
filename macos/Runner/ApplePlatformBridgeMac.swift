@@ -1,8 +1,8 @@
 import AppKit
 import FlutterMacOS
+import TamalockAppleBridge
 import TamalockCore
 import MediaPlayer
-import PDFKit
 import UniformTypeIdentifiers
 #if canImport(Vision)
 import Vision
@@ -19,7 +19,6 @@ import VisionKit
 final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
   private static let channelName = "com.aokazenozomi.tamalock/platform"
   private static let appGroupId = VaultManager.appGroupIdentifier
-  private static let deviceIdKey = "com.aokazenozomi.tamalock.deviceId.v2"
   private static let instanceLock = NSLock()
   private static weak var activeInstance: ApplePlatformBridgeMac?
 
@@ -28,13 +27,13 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
   private let biometricStore = KeychainBiometricKeyStore()
   private let sessionStore = SharedSessionKeyStore()
   private let darwinNotifier = VaultDarwinNotifier()
-  private let comicSessions = ComicSessionRegistry()
-  private let comicVaultLock = NSLock()
-  private var _comicVault: VaultManager?
+  private lazy var comicCoordinator = ComicSessionCoordinator(
+    biometricStore: biometricStore,
+    sessionStore: sessionStore
+  )
+  private let preferencesStore = AppGroupPreferencesStore(suiteName: appGroupId)
+  private let pdfStore = PdfSessionStore()
   private let workQueue = DispatchQueue(label: "com.aokazenozomi.tamalock.platform.mac", qos: .userInitiated)
-  private var pdfSessions: [String: PDFDocument] = [:]
-  private var pdfLockEpoch: UInt64 = 0
-  private let pdfLock = NSLock()
   private let sessionStateLock = NSLock()
   private var lastKnownActiveBoxIds: Set<String> = []
   private var remoteCommandsConfigured = false
@@ -88,22 +87,12 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
   }
 
-  private func comicVault(createIfNeeded: Bool) -> VaultManager? {
-    comicVaultLock.lock()
-    defer { comicVaultLock.unlock() }
-    if _comicVault == nil, createIfNeeded {
-      _comicVault = try? VaultManager(biometricStore: biometricStore)
-    }
-    return _comicVault
-  }
-
   private func handleOsSessionLocked() {
     sessionStateLock.lock()
     lastKnownActiveBoxIds.removeAll()
     sessionStateLock.unlock()
-    clearAllPdfSessions()
-    comicSessions.closeAll()
-    comicVault(createIfNeeded: false)?.lockAllBoxes()
+    pdfStore.clearAll()
+    comicCoordinator.closeAndLockAll()
     Self.purgeAllTempStaging()
     DispatchQueue.main.async { [weak self] in
       guard let self else { return }
@@ -123,12 +112,9 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     let revoked = lastKnownActiveBoxIds.subtracting(activeLower)
     lastKnownActiveBoxIds = activeLower
     sessionStateLock.unlock()
-    for boxId in comicSessions.activeBoxIds() where !activeLower.contains(boxId.lowercased()) {
-      comicSessions.closeSessions(forBoxId: boxId)
-      comicVault(createIfNeeded: false)?.lockBox(boxId: boxId)
-    }
+    comicCoordinator.reconcileRevoked(activeBoxIdsLowercased: activeLower)
     if !revoked.isEmpty {
-      clearAllPdfSessions()
+      pdfStore.clearAll()
       DispatchQueue.main.async { [weak self] in
         (self?.hostWindow as? MainFlutterWindow)?.cancelExternalDrags(
           keepingActiveBoxIds: activeLower
@@ -136,9 +122,8 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
       }
     }
     if active.isEmpty {
-      clearAllPdfSessions()
-      comicSessions.closeAll()
-      comicVault(createIfNeeded: false)?.lockAllBoxes()
+      pdfStore.clearAll()
+      comicCoordinator.closeAndLockAll()
       DispatchQueue.main.async { [weak self] in
         guard let self else { return }
         (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
@@ -149,16 +134,12 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
   }
 
-  private var sharedDefaults: UserDefaults {
-    UserDefaults(suiteName: Self.appGroupId) ?? .standard
-  }
-
   func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
 
     switch call.method {
     case "getEnvironment":
-      runAsync(result) { self.buildEnvironment() }
+      runAsync(result) { try self.buildEnvironment() }
 
     case "biometricSeedCreate":
       runAsync(result) {
@@ -197,7 +178,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     case "syncSessionUnlock":
       guard let boxId = args["boxId"] as? String,
             let boxName = args["boxName"] as? String,
-            let typed = (args["masterKeyBytes"] ?? args["masterKey"]) as? FlutterStandardTypedData else {
+            let typed = args["masterKeyBytes"] as? FlutterStandardTypedData else {
         result(flutterError(TamalockError.invalidArgument("Missing syncSessionUnlock args.")))
         return
       }
@@ -229,9 +210,8 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         self.sessionStateLock.lock()
         self.lastKnownActiveBoxIds.remove(lowerBoxId)
         self.sessionStateLock.unlock()
-        self.clearAllPdfSessions()
-        self.comicSessions.closeSessions(forBoxId: boxId)
-        self.comicVault(createIfNeeded: false)?.lockBox(boxId: boxId)
+        self.pdfStore.clearAll()
+        self.comicCoordinator.closeAndLock(boxId: boxId)
         FileProviderDomainSync.shared.notifyBoxLocked(boxId: boxId, boxName: boxName)
         var activeIds = Set(self.sessionStore.activeUnlockedBoxIds().map { $0.lowercased() })
         activeIds.remove(lowerBoxId)
@@ -257,9 +237,8 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         self.sessionStateLock.lock()
         self.lastKnownActiveBoxIds.removeAll()
         self.sessionStateLock.unlock()
-        self.clearAllPdfSessions()
-        self.comicSessions.closeAll()
-        self.comicVault(createIfNeeded: false)?.lockAllBoxes()
+        self.pdfStore.clearAll()
+        self.comicCoordinator.closeAndLockAll()
         DispatchQueue.main.async { [weak self] in
           guard let self else { return }
           (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
@@ -298,14 +277,14 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
       }
 
     case "getPrefs":
-      result(readPreferences())
+      result(preferencesStore.readAll())
 
     case "setPref":
       guard let key = args["key"] as? String else {
         result(flutterError(TamalockError.invalidArgument("Missing pref key.")))
         return
       }
-      writePreference(key: key, value: args["value"])
+      preferencesStore.write(key: key, value: args["value"])
       result(nil)
 
     case "pickPhotos":
@@ -372,7 +351,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         guard let typed = args["bytes"] as? FlutterStandardTypedData else {
           throw TamalockError.invalidArgument("Missing PDF bytes.")
         }
-        return try self.openPdfInMemory(data: typed.data)
+        return try self.pdfStore.open(data: typed.data)
       }
 
     case "pdfRenderPage":
@@ -382,32 +361,23 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
           throw TamalockError.invalidArgument("Missing PDF render args.")
         }
         let maxDim = (args["maxPixelDimension"] as? NSNumber)?.intValue ?? 2048
-        let data = try self.renderPdfPage(sessionId: sessionId, pageIndex: pageIndex, maxDim: maxDim)
+        let data = try self.pdfStore.renderPage(sessionId: sessionId, pageIndex: pageIndex, maxDim: maxDim)
         return FlutterStandardTypedData(bytes: data)
       }
 
     case "pdfClose":
       if let sessionId = args["sessionId"] as? String {
-        pdfLock.lock()
-        pdfSessions.removeValue(forKey: sessionId)
-        pdfLock.unlock()
+        pdfStore.close(sessionId: sessionId)
       }
       result(nil)
 
     case "openComicSession":
       runAsync(result) {
         guard let boxId = args["boxId"] as? String,
-              let itemId = args["itemId"] as? String,
-              let vault = self.comicVault(createIfNeeded: true) else {
+              let itemId = args["itemId"] as? String else {
           throw TamalockError.invalidArgument("Missing boxId or itemId.")
         }
-        guard let key = self.sessionStore.loadMasterKey(forBoxId: boxId) else {
-          throw TamalockError.boxLocked(boxId)
-        }
-        try vault.ensureUnlockedSession(boxId: boxId, masterKey: key)
-        let manifest = try self.comicSessions.openSession(vault: vault, boxId: boxId, itemId: itemId)
-        let data = try JSONEncoder().encode(manifest)
-        return try JSONSerialization.jsonObject(with: data)
+        return try self.comicCoordinator.openSession(boxId: boxId, itemId: itemId)
       }
 
     case "readComicPage":
@@ -416,20 +386,14 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
               let pageIndex = (args["pageIndex"] as? NSNumber)?.intValue else {
           throw TamalockError.invalidArgument("Missing sessionId or pageIndex.")
         }
-        if let sessionBoxId = self.comicSessions.boxId(forSessionId: sessionId),
-           self.sessionStore.loadMasterKey(forBoxId: sessionBoxId) == nil {
-          self.comicSessions.closeSessions(forBoxId: sessionBoxId)
-          self.comicVault(createIfNeeded: false)?.lockBox(boxId: sessionBoxId)
-          throw TamalockError.boxLocked(sessionBoxId)
-        }
         return FlutterStandardTypedData(
-          bytes: try self.comicSessions.pageData(sessionId: sessionId, pageIndex: pageIndex)
+          bytes: try self.comicCoordinator.readPage(sessionId: sessionId, pageIndex: pageIndex)
         )
       }
 
     case "closeComicSession":
       if let sessionId = args["sessionId"] as? String {
-        comicSessions.closeSession(sessionId)
+        comicCoordinator.closeSession(sessionId)
       }
       result(nil)
 
@@ -454,7 +418,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
       }
 
     case "visionDetectCapabilities":
-      guard let typed = (args["bytes"] ?? args["imageBytes"]) as? FlutterStandardTypedData else {
+      guard let typed = args["bytes"] as? FlutterStandardTypedData else {
         result(["hasSubject": false, "hasText": false])
         return
       }
@@ -464,10 +428,10 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
       }
 
     case "visionPresentOverlay":
-      guard let typed = (args["bytes"] ?? args["imageBytes"]) as? FlutterStandardTypedData,
+      guard let typed = args["bytes"] as? FlutterStandardTypedData,
             let mode = args["mode"] as? String,
-            let left = ((args["x"] ?? args["left"]) as? NSNumber)?.doubleValue,
-            let top = ((args["y"] ?? args["top"]) as? NSNumber)?.doubleValue,
+            let left = (args["x"] as? NSNumber)?.doubleValue,
+            let top = (args["y"] as? NSNumber)?.doubleValue,
             let width = (args["width"] as? NSNumber)?.doubleValue,
             let height = (args["height"] as? NSNumber)?.doubleValue else {
         result("error")
@@ -484,7 +448,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         result(nil)
       }
 
-    case "showDictionaryLookup", "presentDictionary":
+    case "showDictionaryLookup":
       let term = ((args["term"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       Task { @MainActor in
         result(self.presentNativeDictionary(term: term))
@@ -495,197 +459,14 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
   }
 
-  // MARK: - Environment & Shared Preferences (Parity with TamalockCore & iOS)
+  // MARK: - Environment (Parity with TamalockCore & iOS)
 
-  private func buildEnvironment() -> [String: Any] {
-    let fm = FileManager.default
-    let localBoxes: URL
-    if let groupURL = fm.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupId) {
-      localBoxes = groupURL.appendingPathComponent("TamalockVault/Boxes", isDirectory: true)
-    } else {
-      let appSupport =
-        fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        ?? URL(fileURLWithPath: NSTemporaryDirectory())
-      localBoxes = appSupport.appendingPathComponent("TamalockVault/Boxes", isDirectory: true)
-    }
-    try? fm.createDirectory(
-      at: localBoxes,
-      withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700]
+  private func buildEnvironment() throws -> [String: Any] {
+    try AppleVaultEnvironmentResolver.resolveEnvironment(
+      biometricStore: biometricStore,
+      appGroupId: Self.appGroupId,
+      allowTempFallback: true
     )
-    var mutableLocal = localBoxes
-    var localRv = URLResourceValues()
-    localRv.isExcludedFromBackup = true
-    try? mutableLocal.setResourceValues(localRv)
-
-    var icloudBoxesPath: String?
-    if let ubiq = fm.url(forUbiquityContainerIdentifier: nil) {
-      let icloudBoxes = ubiq.appendingPathComponent("Documents/TamalockVault/Boxes", isDirectory: true)
-      try? fm.createDirectory(at: icloudBoxes, withIntermediateDirectories: true)
-      icloudBoxesPath = icloudBoxes.path
-    }
-
-    let defs = sharedDefaults
-    let deviceId: String
-    if let existing = defs.string(forKey: Self.deviceIdKey), !existing.isEmpty {
-      deviceId = existing
-    } else {
-      let created = UUID().uuidString.lowercased()
-      defs.set(created, forKey: Self.deviceIdKey)
-      deviceId = created
-    }
-
-    var env: [String: Any] = [
-      "biometryKind": biometricStore.availableBiometry().rawValue,
-      "isICloudAvailable": icloudBoxesPath != nil,
-      "localBoxesPath": localBoxes.path,
-      "deviceId": deviceId,
-    ]
-    if let icloudBoxesPath {
-      env["icloudBoxesPath"] = icloudBoxesPath
-    }
-    return env
-  }
-
-  private func readPreferences() -> [String: Any] {
-    let d = sharedDefaults
-    let keys = [
-      "pref.themeMode",
-      "pref.glassOpticalProfile",
-      "pref.autoLockOnBackground",
-      "pref.lockOnFold",
-      "pref.deleteOriginalsByDefault",
-      "pref.mangaPagesGridColumns",
-      "pref.showMediaInfoOnLockScreen",
-      "pref.readerDefaultsJson",
-    ]
-    var out: [String: Any] = [:]
-    for key in keys {
-      if let value = d.object(forKey: key) {
-        out[key] = value
-      }
-    }
-    return out
-  }
-
-  private static let allowedPrefKeys: Set<String> = [
-    "pref.themeMode",
-    "pref.glassOpticalProfile",
-    "pref.autoLockOnBackground",
-    "pref.lockOnFold",
-    "pref.deleteOriginalsByDefault",
-    "pref.mangaPagesGridColumns",
-    "pref.showMediaInfoOnLockScreen",
-    "pref.readerDefaultsJson",
-  ]
-
-  private func writePreference(key: String, value: Any?) {
-    guard Self.allowedPrefKeys.contains(key) else { return }
-    let d = sharedDefaults
-    if let value {
-      d.set(value, forKey: key)
-    } else {
-      d.removeObject(forKey: key)
-    }
-  }
-
-  // MARK: - In-Memory PDFKit Renderer
-
-  private static let maxPdfSessions = 4
-  private static let maxPdfRenderPixels: CGFloat = 16_000_000
-
-  private func clearAllPdfSessions() {
-    pdfLock.lock()
-    pdfLockEpoch &+= 1
-    pdfSessions.removeAll()
-    pdfLock.unlock()
-  }
-
-  private func openPdfInMemory(data: Data) throws -> [String: Any] {
-    pdfLock.lock()
-    let startEpoch = pdfLockEpoch
-    pdfLock.unlock()
-
-    guard let doc = PDFDocument(data: data), doc.pageCount > 0 else {
-      throw TamalockError.corruptedContainer("Failed to parse PDF document.")
-    }
-    let cappedCount = min(doc.pageCount, 10_000)
-    let sessionId = "pdf-\(UUID().uuidString.lowercased())"
-    var pages: [[String: Any]] = []
-    pages.reserveCapacity(cappedCount)
-    for i in 0..<cappedCount {
-      let bounds = doc.page(at: i)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
-      let w = bounds.width.isFinite && bounds.width > 0 ? Double(bounds.width) : 612.0
-      let h = bounds.height.isFinite && bounds.height > 0 ? Double(bounds.height) : 792.0
-      pages.append([
-        "index": i,
-        "name": "Page \(i + 1)",
-        "width": w,
-        "height": h,
-      ])
-    }
-    pdfLock.lock()
-    guard pdfLockEpoch == startEpoch else {
-      pdfLock.unlock()
-      throw TamalockError.boxLocked("pdf")
-    }
-    if pdfSessions.count >= Self.maxPdfSessions, let oldest = pdfSessions.keys.first {
-      pdfSessions.removeValue(forKey: oldest)
-    }
-    pdfSessions[sessionId] = doc
-    pdfLock.unlock()
-    return [
-      "sessionId": sessionId,
-      "pageCount": cappedCount,
-      "pages": pages,
-    ]
-  }
-
-  private func renderPdfPage(sessionId: String, pageIndex: Int, maxDim: Int) throws -> Data {
-    pdfLock.lock()
-    let doc = pdfSessions[sessionId]
-    pdfLock.unlock()
-    guard let page = doc?.page(at: pageIndex) else {
-      throw TamalockError.itemNotFound("PDF page \(pageIndex)")
-    }
-    let clampedMaxDim = min(max(maxDim, 64), 4096)
-    let mediaRect = page.bounds(for: .mediaBox)
-    guard mediaRect.width.isFinite, mediaRect.height.isFinite,
-          mediaRect.origin.x.isFinite, mediaRect.origin.y.isFinite,
-          mediaRect.width > 0, mediaRect.height > 0 else {
-      throw TamalockError.corruptedContainer("Invalid PDF mediaBox dimensions.")
-    }
-    var scale = min(2.5, CGFloat(clampedMaxDim) / max(1, max(mediaRect.width, mediaRect.height)))
-    let area = mediaRect.width * mediaRect.height
-    if !area.isFinite || area * scale * scale > Self.maxPdfRenderPixels {
-      scale = sqrt(Self.maxPdfRenderPixels / max(1, area))
-    }
-    guard scale.isFinite && scale > 0 else {
-      throw TamalockError.corruptedContainer("Invalid PDF render scale.")
-    }
-    let w = max(1, min(4096, Int((mediaRect.width * scale).rounded())))
-    let h = max(1, min(4096, Int((mediaRect.height * scale).rounded())))
-    guard let ctx = CGContext(
-      data: nil,
-      width: w,
-      height: h,
-      bitsPerComponent: 8,
-      bytesPerRow: 0,
-      space: CGColorSpaceCreateDeviceRGB(),
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-    ) else {
-      throw TamalockError.storageError("Failed to allocate PDF render context.")
-    }
-    ctx.setFillColor(NSColor.white.cgColor)
-    ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-    ctx.scaleBy(x: scale, y: scale)
-    ctx.translateBy(x: -mediaRect.minX, y: -mediaRect.minY)
-    page.draw(with: .mediaBox, to: ctx)
-    guard let cgImage = ctx.makeImage(),
-          let jpeg = MediaMetadataExtractor.encodeJpeg(cgImage) else {
-      throw TamalockError.storageError("Failed to encode rendered PDF page.")
-    }
-    return jpeg
   }
 
   // MARK: - macOS Now Playing & Remote Commands
@@ -826,32 +607,6 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
   }
 
-  private func isAuthorizedBundleSource(_ sourceURL: URL) -> Bool {
-    guard !BundlePaths.isSymbolicLink(sourceURL) else { return false }
-    let std = sourceURL.standardizedFileURL.resolvingSymlinksInPath()
-    guard std.pathExtension.lowercased() == "tamalock" else { return false }
-    let fm = FileManager.default
-    var roots: [URL] = []
-    if let groupURL = fm.containerURL(forSecurityApplicationGroupIdentifier: Self.appGroupId) {
-      roots.append(groupURL.appendingPathComponent("TamalockVault/Boxes", isDirectory: true))
-    }
-    if let appSupport = try? fm.url(
-      for: .applicationSupportDirectory,
-      in: .userDomainMask,
-      appropriateFor: nil,
-      create: false
-    ) {
-      roots.append(appSupport.appendingPathComponent("TamalockVault/Boxes", isDirectory: true))
-    }
-    if let ubiq = fm.url(forUbiquityContainerIdentifier: nil) {
-      roots.append(ubiq.appendingPathComponent("Documents/TamalockVault/Boxes", isDirectory: true))
-    }
-    return roots.contains { root in
-      let r = root.standardizedFileURL.resolvingSymlinksInPath().path
-      return std.path.hasPrefix(r + "/")
-    }
-  }
-
   private func presentExportBundlePanel(
     sourcePath: String,
     suggestedName: String,
@@ -859,7 +614,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
   ) {
     let sourceURL = URL(fileURLWithPath: sourcePath)
     workQueue.async {
-      guard self.isAuthorizedBundleSource(sourceURL) else {
+      guard AppleTempStagingGuard.isAuthorizedBundleSource(sourceURL, appGroupId: Self.appGroupId) else {
         DispatchQueue.main.async { result(false) }
         return
       }
@@ -875,7 +630,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
           }
           self.workQueue.async {
             do {
-              guard self.isAuthorizedBundleSource(sourceURL), !BundlePaths.isSymbolicLink(dest) else {
+              guard AppleTempStagingGuard.isAuthorizedBundleSource(sourceURL, appGroupId: Self.appGroupId), !BundlePaths.isSymbolicLink(dest) else {
                 DispatchQueue.main.async { result(false) }
                 return
               }
@@ -995,16 +750,11 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
           guard let name = f["name"] as? String,
                 let typed = f["bytes"] as? FlutterStandardTypedData
           else { continue }
-          let base = BundlePaths.sanitizeExportFilename(name, fallback: "item_\(index + 1)")
-          var unique = base
-          var suffix = 2
-          while usedNames.contains(unique.lowercased()) {
-            let ext = (base as NSString).pathExtension
-            let stem = (base as NSString).deletingPathExtension
-            unique = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
-            suffix += 1
-          }
-          usedNames.insert(unique.lowercased())
+          let unique = AppleTempStagingGuard.deduplicateFilename(
+            name,
+            fallback: "item_\(index + 1)",
+            usedLowercased: &usedNames
+          )
           do {
             let dest = try BundlePaths.safeChildURL(in: folder, filename: unique)
             try typed.data.write(to: dest, options: .atomic)
@@ -1023,38 +773,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
   }
 
   static func purgeAllTempStaging() {
-    let tmp = FileManager.default.temporaryDirectory
-    guard let items = try? FileManager.default.contentsOfDirectory(
-      at: tmp,
-      includingPropertiesForKeys: nil
-    ) else { return }
-    let prefixes = [
-      "tamalock_stage_",
-      "tamalock_share_",
-      "tamalock_export_",
-      "tamalock_bundle_",
-      "tamalock_comic_",
-      "tamalock_share_stage",
-      "tamalock_transfer_",
-      "tamalock_drag_",
-      "fp_fetch_",
-    ]
-    for item in items where prefixes.contains(where: { item.lastPathComponent.hasPrefix($0) }) {
-      try? FileManager.default.removeItem(at: item)
-    }
-  }
-
-  private static func validatedShareCleanupURL(_ rawPath: String?) -> URL? {
-    guard let rawPath, !rawPath.isEmpty else { return nil }
-    let candidate = URL(fileURLWithPath: rawPath).standardizedFileURL
-    let vals = try? candidate.resourceValues(forKeys: [.isSymbolicLinkKey])
-    guard vals?.isSymbolicLink != true else { return nil }
-    let tmpStd = FileManager.default.temporaryDirectory.standardizedFileURL.resolvingSymlinksInPath().path
-    let parentStd = candidate.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
-    guard parentStd == tmpStd, candidate.lastPathComponent.hasPrefix("tamalock_share_") else {
-      return nil
-    }
-    return candidate
+    AppleTempStagingGuard.purgeAllTempStaging()
   }
 
   private func presentSaveStagedFiles(
@@ -1063,19 +782,11 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     result: @escaping FlutterResult
   ) {
     // Fail closed: require a validated temporary tamalock_share_* staging directory.
-    guard let cleanupURL = Self.validatedShareCleanupURL(cleanupDirPath) else {
+    guard let cleanupURL = AppleTempStagingGuard.validatedShareCleanupURL(cleanupDirPath) else {
       result(false)
       return
     }
-    let allowedParent = cleanupURL.standardizedFileURL.resolvingSymlinksInPath().path
-    let safeURLs = paths.compactMap { raw -> URL? in
-      let rawURL = URL(fileURLWithPath: raw).standardizedFileURL
-      let vals = try? rawURL.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
-      guard vals?.isSymbolicLink != true, vals?.isRegularFile == true else { return nil }
-      let u = rawURL.resolvingSymlinksInPath()
-      guard u.deletingLastPathComponent().path == allowedParent else { return nil }
-      return u
-    }
+    let safeURLs = AppleTempStagingGuard.validatedStagedShareURLs(paths: paths, cleanupURL: cleanupURL)
     func finishCleanup() {
       try? FileManager.default.removeItem(at: cleanupURL)
     }
@@ -1139,16 +850,11 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         var allOk = true
         var usedNames = Set<String>()
         for (index, src) in safeURLs.enumerated() {
-          let base = BundlePaths.sanitizeExportFilename(src.lastPathComponent, fallback: "item_\(index + 1)")
-          var unique = base
-          var suffix = 2
-          while usedNames.contains(unique.lowercased()) {
-            let ext = (base as NSString).pathExtension
-            let stem = (base as NSString).deletingPathExtension
-            unique = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
-            suffix += 1
-          }
-          usedNames.insert(unique.lowercased())
+          let unique = AppleTempStagingGuard.deduplicateFilename(
+            src.lastPathComponent,
+            fallback: "item_\(index + 1)",
+            usedLowercased: &usedNames
+          )
           do {
             let dest = try BundlePaths.safeChildURL(in: folder, filename: unique)
             if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }

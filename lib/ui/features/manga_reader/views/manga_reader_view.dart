@@ -4,14 +4,15 @@ import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
-import '../../../../data/repositories/vault_repository.dart';
-import '../../../../data/services/apple_platform_bridge.dart';
+import '../../../../data/services/tamalock_platform_bridge.dart';
 import '../../../../domain/models/vault_models.dart';
+import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_lockout_guard.dart';
 import '../../../core/vision_overlay_controller.dart';
 import '../view_models/manga_reader_view_model.dart';
 import 'native_page_context_menu.dart';
+import 'synthetic_manga_page_card.dart';
 
 /// Lean MVVM Encrypted Manga Reader screen mounting [AdaptiveMangaReader] from
 /// `package:manga_reader_kit`, wired to:
@@ -37,7 +38,7 @@ class MangaReaderView extends StatefulWidget {
   final PreferencesRepository preferencesRepository;
   final String boxId;
   final VaultItem item;
-  final ApplePlatformBridge? platformBridge;
+  final TamalockPlatformBridge? platformBridge;
   final FoldPostureGeometry? postureOverride;
   final bool useNativeContextMenu;
   final VisionCapabilities? previewVisionCapabilities;
@@ -106,7 +107,10 @@ class _MangaReaderViewState extends State<MangaReaderView> {
 
   @override
   void dispose() {
-    setNativeMangaPageContextMenuSuspended(false);
+    setNativeMangaPageContextMenuSuspended(
+      false,
+      platformBridge: widget.platformBridge,
+    );
     _vm.removeListener(_onVmChanged);
     _zoomController.dispose();
     _vision.dispose();
@@ -123,14 +127,20 @@ class _MangaReaderViewState extends State<MangaReaderView> {
       await Future<void>.delayed(const Duration(milliseconds: 16));
     }
     if (!mounted) return;
-    setNativeMangaPageContextMenuSuspended(true);
+    setNativeMangaPageContextMenuSuspended(
+      true,
+      platformBridge: widget.platformBridge,
+    );
     final notice = await _vision.toggle(
       mode: mode,
       stageKey: _readerStageKey,
       loadImageBytes: () => src.loadPageBytes(pageIndex),
     );
     if (!_vision.isActive) {
-      setNativeMangaPageContextMenuSuspended(false);
+      setNativeMangaPageContextMenuSuspended(
+      false,
+      platformBridge: widget.platformBridge,
+    );
     }
     if (notice != null && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -145,7 +155,10 @@ class _MangaReaderViewState extends State<MangaReaderView> {
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
       onLocked: () {
-        setNativeMangaPageContextMenuSuspended(false);
+        setNativeMangaPageContextMenuSuspended(
+      false,
+      platformBridge: widget.platformBridge,
+    );
         _vision.clearCache();
       },
       child: ListenableBuilder(
@@ -213,7 +226,10 @@ class _MangaReaderViewState extends State<MangaReaderView> {
         return KeyedSubtree(
           key: _readerStageKey,
           child: AdaptiveMangaReader(
-            source: src,
+            source: VaultComicPageWidgetSource(
+              src,
+              pageDimensionsListenable: src.pageDimensionsListenable,
+            ),
             settingsController: _vm.settingsController,
             zoomController: _zoomController,
             initialPage: s.currentPage,
@@ -223,10 +239,20 @@ class _MangaReaderViewState extends State<MangaReaderView> {
             postureOverride: widget.postureOverride,
             keepHudVisible: _vision.isActive,
             pageContextMenuBuilder: widget.useNativeContextMenu
-                ? buildNativeMangaPageContextMenu
+                ? (ctx, pageIndex, actions, child) =>
+                      buildNativeMangaPageContextMenu(
+                        ctx,
+                        pageIndex,
+                        actions,
+                        child,
+                        platformBridge: widget.platformBridge,
+                      )
                 : null,
-            onPageInteractionActiveChanged:
-                setNativeMangaPageContextMenuSuspended,
+            onPageInteractionActiveChanged: (suspended) =>
+                setNativeMangaPageContextMenuSuspended(
+                  suspended,
+                  platformBridge: widget.platformBridge,
+                ),
             bottomRightOverlayVisible: _vision.hasAnyCapability,
             bottomRightOverlayBuilder: (_, _) => VisionActionControl(
               clear: true,
@@ -239,7 +265,10 @@ class _MangaReaderViewState extends State<MangaReaderView> {
             ),
             onPageChanged: (page) {
               _vision.dismiss();
-              setNativeMangaPageContextMenuSuspended(false);
+              setNativeMangaPageContextMenuSuspended(
+      false,
+      platformBridge: widget.platformBridge,
+    );
               _vm.onPageChanged(page);
               _probeCurrentPage();
             },

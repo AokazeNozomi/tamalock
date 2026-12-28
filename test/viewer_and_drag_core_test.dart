@@ -9,14 +9,14 @@ import 'package:tamalock/core/media/trickplay_pack.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/core/vault/metadata_log.dart';
 import 'package:tamalock/data/repositories/local_vault_repository.dart';
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
 import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
 import 'package:tamalock/data/services/vault_external_drag_exporter.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/cross_box_transfer_use_case.dart';
 import 'package:tamalock/ui/core/vault_audio_playback_controller.dart';
+import 'fakes/in_memory_preferences_service.dart';
 
 Uint8List _u32be(int v) {
   final out = Uint8List(4);

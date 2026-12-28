@@ -9,18 +9,18 @@ import 'package:tamalock/core/media/trickplay_pack.dart';
 import 'package:tamalock/core/storage/atomic_file_io.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/data/repositories/local_vault_repository.dart';
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
 import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
 import 'package:tamalock/data/services/vault_external_drag_exporter.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/cross_box_transfer_use_case.dart';
 import 'package:tamalock/ui/core/vault_audio_playback_controller.dart';
-import 'package:tamalock/ui/features/file_viewer/offline_document_sanitizer.dart';
+import 'package:tamalock/core/documents/offline_document_sanitizer.dart';
 import 'package:tamalock/ui/features/file_viewer/view_models/file_viewer_view_model.dart';
 import 'package:tamalock/ui/features/photo_viewer/view_models/photo_viewer_view_model.dart';
 import 'package:tamalock/ui/features/video_player/view_models/video_player_view_model.dart';
+import 'fakes/in_memory_preferences_service.dart';
 
 class _TrackingMemoryVaultRepository extends MockVaultRepository {
   _TrackingMemoryVaultRepository({super.seeded = false});
@@ -440,7 +440,7 @@ void main() {
       }
     });
 
-    test('FileViewerViewModel zeroizes source buffer, owned rawBytes, and sanitizedSvgBytes on lock', () async {
+    test('FileViewerViewModel zeroizes source buffer immediately after load and sanitizedSvgBytes on lock', () async {
       final repo = _TrackingMemoryVaultRepository(seeded: false);
       await repo.initialize();
       addTearDown(repo.dispose);
@@ -470,15 +470,12 @@ void main() {
       );
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
-      // Original readItemBytes buffer must already be zeroized immediately after copy.
+      // Original readItemBytes buffer must already be zeroized immediately after load.
       expect(source.every((b) => b == 0), isTrue);
-      final owned = vm.state.rawBytes!;
       final sanitized = vm.state.sanitizedSvgBytes!;
-      expect(owned.any((b) => b != 0), isTrue);
       expect(sanitized.any((b) => b != 0), isTrue);
 
       await repo.lockBox(box.id);
-      expect(owned.every((b) => b == 0), isTrue);
       expect(sanitized.every((b) => b == 0), isTrue);
       vm.dispose();
     });

@@ -14,15 +14,14 @@ import 'package:tamalock/core/storage/bundle_paths.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/core/storage/vault_blob_repository.dart';
 import 'package:tamalock/data/repositories/local_vault_repository.dart';
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/repositories/vault_repository.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
+import 'package:tamalock/domain/repositories/vault_repository.dart';
 import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/cross_box_transfer_use_case.dart';
 import 'package:tamalock/reader/subtitle_parser.dart';
-import 'package:tamalock/services/encrypted_media_server.dart';
+import 'package:tamalock/data/services/encrypted_media_server.dart';
 import 'package:tamalock/theme/app_theme.dart';
 import 'package:tamalock/ui/core/vault_audio_playback_controller.dart';
 import 'package:tamalock/ui/core/vault_lockout_guard.dart';
@@ -31,6 +30,7 @@ import 'package:tamalock/ui/features/box_browser/view_models/box_browser_view_mo
 import 'package:tamalock/ui/features/box_browser/views/browser_top_bar.dart';
 import 'package:tamalock/ui/features/media_gallery/views/media_gallery_view.dart';
 import 'package:tamalock/ui/features/photo_viewer/views/photo_viewer_view.dart';
+import 'fakes/in_memory_preferences_service.dart';
 
 class _ThrowingBiometricEnrollRepo extends MockVaultRepository {
   _ThrowingBiometricEnrollRepo({required super.capabilities})

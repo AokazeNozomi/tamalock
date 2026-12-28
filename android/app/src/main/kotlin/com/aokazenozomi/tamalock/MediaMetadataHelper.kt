@@ -332,14 +332,14 @@ object MediaMetadataHelper {
         return map
     }
 
-    private data class ExtractedMediaMeta(
+    internal data class ExtractedMediaMeta(
         val width: Int? = null,
         val height: Int? = null,
         val durationSeconds: Double? = null,
         val thumbnailBytes: ByteArray? = null,
     )
 
-    private fun extractPhotoMetadata(file: File): ExtractedMediaMeta {
+    internal fun extractPhotoMetadata(file: File): ExtractedMediaMeta {
         return try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeFile(file.absolutePath, bounds)

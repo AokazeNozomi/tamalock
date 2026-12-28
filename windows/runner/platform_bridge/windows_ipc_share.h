@@ -35,9 +35,6 @@ class WindowsIpcShare {
   static constexpr const wchar_t* kPipeNamePrefix =
       L"\\\\.\\pipe\\com.aokazenozomi.tamalock.ipc.";
 
-  // Returns the current user's SID-scoped named pipe path, or empty on failure.
-  static std::wstring GetPipeName();
-
   // Extracts file paths passed after `--save-files` on the process command line.
   static std::vector<std::wstring> ExtractSaveFilesFromCommandLine();
 

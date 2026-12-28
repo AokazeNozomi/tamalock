@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
 import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 
 /// Ensures decrypted image bytes can be decoded cleanly by Flutter's image
@@ -13,8 +13,10 @@ import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 ///   `mif1` / etc.) and transcodes them strictly in RAM via `libheif` FFI
 ///   inside a background [Isolate] so iPhone photos render seamlessly.
 abstract final class CrossPlatformImageDecoder {
+  static const bool _isWeb = bool.fromEnvironment('dart.library.js_util');
+
   static bool get _needsHeifFallback =>
-      !kIsWeb && (Platform.isWindows || Platform.isLinux);
+      !_isWeb && (Platform.isWindows || Platform.isLinux);
 
   static Future<Uint8List> normalizeForFlutter(Uint8List rawBytes) async {
     if (!_needsHeifFallback || !TamalockHeifFfi.isHeifContainer(rawBytes)) {

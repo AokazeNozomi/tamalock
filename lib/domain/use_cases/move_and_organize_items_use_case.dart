@@ -1,5 +1,5 @@
-import '../../data/repositories/vault_repository.dart';
 import '../models/vault_models.dart';
+import '../repositories/vault_repository.dart';
 
 /// Validates folder-tree invariants (preventing moving a folder into itself or
 /// any descendant) and executes atomic batch moves and collection updates.
@@ -7,7 +7,6 @@ class MoveAndOrganizeItemsUseCase {
   const MoveAndOrganizeItemsUseCase({required this.vaultRepository});
 
   final VaultRepository vaultRepository;
-  VaultRepository get _vaultRepository => vaultRepository;
 
   /// Moves [itemIds] into [targetFolderId] (`null` = box root), throwing a
   /// [StateError] if any selected folder would create a cycle.
@@ -21,7 +20,7 @@ class MoveAndOrganizeItemsUseCase {
       if (itemIds.contains(targetFolderId)) {
         throw StateError('Cannot move a folder into itself.');
       }
-      final tree = await _vaultRepository.listFolderTree(boxId);
+      final tree = await vaultRepository.listFolderTree(boxId);
       final ancestors = _ancestorsOf(tree, targetFolderId);
       for (final id in itemIds) {
         if (ancestors.contains(id)) {
@@ -29,7 +28,7 @@ class MoveAndOrganizeItemsUseCase {
         }
       }
     }
-    await _vaultRepository.moveItems(
+    await vaultRepository.moveItems(
       boxId: boxId,
       itemIds: itemIds,
       targetFolderId: targetFolderId,
@@ -42,7 +41,7 @@ class MoveAndOrganizeItemsUseCase {
     required String collectionId,
     required bool member,
   }) {
-    return _vaultRepository.setItemsInCollection(
+    return vaultRepository.setItemsInCollection(
       boxId: boxId,
       itemIds: itemIds,
       collectionId: collectionId,

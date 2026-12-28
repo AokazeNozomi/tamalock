@@ -1945,48 +1945,6 @@ final class TamalockBundleStore {
     ));
   }
 
-  Future<void> deleteItem({
-    required String boxId,
-    required String itemId,
-  }) async {
-    final safeId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
-    final (bundleDir, thumbCache, subs) = await _withBoxLock(safeId, () async {
-      final session = requireUnlocked(safeId);
-      final subs = session.index.subtitlesForItem(itemId);
-      await _commitOpsUnlocked(session, [
-        DeleteItemOp(
-          opId: VaultUuid.generateV4(),
-          timestamp: session.clock.tick(),
-          targetId: itemId,
-        ),
-        for (final s in subs)
-          AttachSubtitleTrackOp(
-            opId: VaultUuid.generateV4(),
-            timestamp: session.clock.tick(),
-            targetId: s.subId,
-            itemId: itemId,
-            label: s.label,
-            languageCode: s.languageCode,
-            format: s.format,
-            source: s.source,
-            deleted: true,
-          ),
-      ]);
-      return (session.bundleDir, session.thumbCache, subs);
-    });
-    await blobs.deleteItemBlobs(
-      bundleDir: bundleDir,
-      cache: thumbCache,
-      itemId: itemId,
-    );
-    for (final s in subs) {
-      await blobs.deleteSubtitleBlob(
-        bundleDir: bundleDir,
-        subId: s.subId,
-      );
-    }
-  }
-
   // -------------------------------------------------------------------------
   // Session Coordination Helpers
   // -------------------------------------------------------------------------

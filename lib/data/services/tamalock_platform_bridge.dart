@@ -105,50 +105,6 @@ class PlatformVaultEnvironment {
   }
 }
 
-/// Staged file descriptor returned by native OS pickers and desktop
-/// drag-and-drop bridges for Dart PQ encryption.
-class StagedImportFile {
-  const StagedImportFile({
-    required this.path,
-    required this.name,
-    required this.kind,
-    required this.mimeType,
-    this.assetId,
-    this.width,
-    this.height,
-    this.durationSeconds,
-    this.thumbnailBytes,
-    this.deleteStagingFileAfterImport = false,
-  });
-
-  final String path;
-  final String name;
-  final VaultItemKind kind;
-  final String mimeType;
-  final String? assetId;
-  final int? width;
-  final int? height;
-  final double? durationSeconds;
-  final Uint8List? thumbnailBytes;
-  final bool deleteStagingFileAfterImport;
-
-  factory StagedImportFile.fromMap(Map<dynamic, dynamic> map) {
-    return StagedImportFile(
-      path: map['path'] as String,
-      name: map['name'] as String,
-      kind: VaultItemKind.fromWire((map['kind'] as String?) ?? 'file'),
-      mimeType: (map['mimeType'] as String?) ?? 'application/octet-stream',
-      assetId: map['assetId'] as String?,
-      width: (map['width'] as num?)?.toInt(),
-      height: (map['height'] as num?)?.toInt(),
-      durationSeconds: (map['durationSeconds'] as num?)?.toDouble(),
-      thumbnailBytes: map['thumbnailBytes'] as Uint8List?,
-      deleteStagingFileAfterImport:
-          (map['deleteAfterImport'] as bool?) ?? false,
-    );
-  }
-}
-
 /// Stateless client for the unified native OS platform bridge
 /// (`com.aokazenozomi.tamalock/platform`) shared across iOS, iPadOS, macOS,
 /// Android, Windows, and Linux.
@@ -159,10 +115,8 @@ class TamalockPlatformBridge {
 
   final MethodChannel channel;
 
-  MethodChannel get _channel => channel;
-
   Future<PlatformVaultEnvironment> getEnvironment() async {
-    final map = await _channel.invokeMapMethod<dynamic, dynamic>(
+    final map = await channel.invokeMapMethod<dynamic, dynamic>(
       'getEnvironment',
     );
     if (map == null) {
@@ -196,7 +150,7 @@ class TamalockPlatformBridge {
 
   Future<Uint8List> createBiometricSeed96(String account) async {
     try {
-      final bytes = await _channel.invokeMethod<Uint8List>(
+      final bytes = await channel.invokeMethod<Uint8List>(
         'biometricSeedCreate',
         {'account': account},
       );
@@ -229,7 +183,7 @@ class TamalockPlatformBridge {
     required String reason,
   }) async {
     try {
-      final bytes = await _channel.invokeMethod<Uint8List>(
+      final bytes = await channel.invokeMethod<Uint8List>(
         'biometricSeedFetch',
         {'account': account, 'reason': reason},
       );
@@ -259,7 +213,7 @@ class TamalockPlatformBridge {
 
   Future<void> deleteBiometricSeed96(String account) async {
     try {
-      await _channel.invokeMethod<void>('biometricSeedDelete', {
+      await channel.invokeMethod<void>('biometricSeedDelete', {
         'account': account,
       });
     } on MissingPluginException {
@@ -269,7 +223,7 @@ class TamalockPlatformBridge {
 
   Future<void> syncDomains(List<({String id, String name})> boxes) async {
     try {
-      await _channel.invokeMethod<void>('syncDomains', {
+      await channel.invokeMethod<void>('syncDomains', {
         'boxes': [
           for (final b in boxes) {'id': b.id, 'name': b.name},
         ],
@@ -281,7 +235,7 @@ class TamalockPlatformBridge {
 
   Future<Set<String>?> listUnlockedSessionBoxIds() async {
     try {
-      final raw = await _channel.invokeListMethod<String>(
+      final raw = await channel.invokeListMethod<String>(
         'listUnlockedSessionBoxIds',
       );
       if (raw == null) return null;
@@ -297,7 +251,7 @@ class TamalockPlatformBridge {
     required Uint8List masterKeyBytes,
   }) async {
     try {
-      await _channel.invokeMethod<void>('syncSessionUnlock', {
+      await channel.invokeMethod<void>('syncSessionUnlock', {
         'boxId': boxId,
         'boxName': boxName,
         'masterKeyBytes': masterKeyBytes,
@@ -312,7 +266,7 @@ class TamalockPlatformBridge {
     required String boxName,
   }) async {
     try {
-      await _channel.invokeMethod<void>('syncSessionLock', {
+      await channel.invokeMethod<void>('syncSessionLock', {
         'boxId': boxId,
         'boxName': boxName,
       });
@@ -325,7 +279,7 @@ class TamalockPlatformBridge {
     List<({String id, String name})> boxes,
   ) async {
     try {
-      await _channel.invokeMethod<void>('syncSessionLockAll', {
+      await channel.invokeMethod<void>('syncSessionLockAll', {
         'boxes': [
           for (final b in boxes) {'id': b.id, 'name': b.name},
         ],
@@ -337,7 +291,7 @@ class TamalockPlatformBridge {
 
   Future<Map<String, String>> getBoxLabels() async {
     try {
-      final map = await _channel.invokeMapMethod<dynamic, dynamic>(
+      final map = await channel.invokeMapMethod<dynamic, dynamic>(
         'getBoxLabels',
       );
       if (map == null) return const {};
@@ -358,7 +312,7 @@ class TamalockPlatformBridge {
     required String name,
   }) async {
     try {
-      await _channel.invokeMethod<void>('setBoxLabel', {
+      await channel.invokeMethod<void>('setBoxLabel', {
         'boxId': boxId,
         'name': name,
       });
@@ -369,7 +323,7 @@ class TamalockPlatformBridge {
 
   Future<void> deleteBoxLabel(String boxId) async {
     try {
-      await _channel.invokeMethod<void>('deleteBoxLabel', {'boxId': boxId});
+      await channel.invokeMethod<void>('deleteBoxLabel', {'boxId': boxId});
     } on MissingPluginException {
       // No-op outside supported hosts.
     }
@@ -377,7 +331,7 @@ class TamalockPlatformBridge {
 
   Future<Map<String, dynamic>> getPrefs() async {
     try {
-      final map = await _channel.invokeMapMethod<dynamic, dynamic>('getPrefs');
+      final map = await channel.invokeMapMethod<dynamic, dynamic>('getPrefs');
       if (map == null) return const {};
       return {
         for (final entry in map.entries) entry.key.toString(): entry.value,
@@ -391,7 +345,7 @@ class TamalockPlatformBridge {
 
   Future<void> setPref(String key, Object? value) async {
     try {
-      await _channel.invokeMethod<void>('setPref', {
+      await channel.invokeMethod<void>('setPref', {
         'key': key,
         'value': value,
       });
@@ -405,7 +359,7 @@ class TamalockPlatformBridge {
   /// don't expose capture blocking.
   Future<void> setBlockScreenCapture(bool enabled) async {
     try {
-      await _channel.invokeMethod<void>('setBlockScreenCapture', {
+      await channel.invokeMethod<void>('setBlockScreenCapture', {
         'enabled': enabled,
       });
     } on MissingPluginException {
@@ -419,7 +373,7 @@ class TamalockPlatformBridge {
   /// (Syncthing, OneDrive, Nextcloud, or iCloud Drive for Windows).
   Future<String?> pickSyncedFolder() async {
     try {
-      return await _channel.invokeMethod<String>('pickSyncedFolder');
+      return await channel.invokeMethod<String>('pickSyncedFolder');
     } on MissingPluginException {
       return null;
     }
@@ -428,7 +382,7 @@ class TamalockPlatformBridge {
   Future<List<StagedImportFile>> pickPhotos({
     required bool deleteOriginals,
   }) async {
-    final list = await _channel.invokeListMethod<dynamic>('pickPhotos', {
+    final list = await channel.invokeListMethod<dynamic>('pickPhotos', {
       'deleteOriginals': deleteOriginals,
     });
     return (list ?? const [])
@@ -439,7 +393,7 @@ class TamalockPlatformBridge {
 
   Future<List<StagedImportFile>> captureFromCamera() async {
     try {
-      final list = await _channel.invokeListMethod<dynamic>('captureFromCamera');
+      final list = await channel.invokeListMethod<dynamic>('captureFromCamera');
       return (list ?? const [])
           .cast<Map<dynamic, dynamic>>()
           .map(StagedImportFile.fromMap)
@@ -451,14 +405,14 @@ class TamalockPlatformBridge {
 
   Future<bool> deletePhotoAssets(List<String> assetIds) async {
     if (assetIds.isEmpty) return false;
-    final ok = await _channel.invokeMethod<bool>('deletePhotoAssets', {
+    final ok = await channel.invokeMethod<bool>('deletePhotoAssets', {
       'assetIds': assetIds,
     });
     return ok ?? false;
   }
 
   Future<List<StagedImportFile>> pickFiles({bool allowMultiple = true}) async {
-    final list = await _channel.invokeListMethod<dynamic>('pickFiles', {
+    final list = await channel.invokeListMethod<dynamic>('pickFiles', {
       'allowMultiple': allowMultiple,
     });
     return (list ?? const [])
@@ -468,14 +422,14 @@ class TamalockPlatformBridge {
   }
 
   Future<String?> pickBundle() async {
-    return _channel.invokeMethod<String>('pickBundle');
+    return channel.invokeMethod<String>('pickBundle');
   }
 
   Future<bool> exportBundle({
     required String sourcePath,
     required String suggestedName,
   }) async {
-    final ok = await _channel.invokeMethod<bool>('exportBundle', {
+    final ok = await channel.invokeMethod<bool>('exportBundle', {
       'sourcePath': sourcePath,
       'suggestedName': suggestedName,
     });
@@ -485,7 +439,7 @@ class TamalockPlatformBridge {
   Future<bool> shareDecryptedFiles(
     List<({String name, Uint8List bytes})> files,
   ) async {
-    final ok = await _channel.invokeMethod<bool>('shareDecryptedFiles', {
+    final ok = await channel.invokeMethod<bool>('shareDecryptedFiles', {
       'files': [
         for (final f in files) {'name': f.name, 'bytes': f.bytes},
       ],
@@ -500,7 +454,7 @@ class TamalockPlatformBridge {
     required List<String> paths,
     required String cleanupDirPath,
   }) async {
-    final ok = await _channel.invokeMethod<bool>('shareStagedFiles', {
+    final ok = await channel.invokeMethod<bool>('shareStagedFiles', {
       'paths': paths,
       'cleanupDirPath': cleanupDirPath,
     });
@@ -515,7 +469,7 @@ class TamalockPlatformBridge {
     required String boxId,
     required String itemId,
   }) async {
-    final map = await _channel.invokeMapMethod<dynamic, dynamic>(
+    final map = await channel.invokeMapMethod<dynamic, dynamic>(
       'openComicSession',
       {'boxId': boxId, 'itemId': itemId},
     );
@@ -529,7 +483,7 @@ class TamalockPlatformBridge {
     required String sessionId,
     required int pageIndex,
   }) async {
-    final bytes = await _channel.invokeMethod<Uint8List>('readComicPage', {
+    final bytes = await channel.invokeMethod<Uint8List>('readComicPage', {
       'sessionId': sessionId,
       'pageIndex': pageIndex,
     });
@@ -541,7 +495,7 @@ class TamalockPlatformBridge {
 
   Future<void> closeComicSession(String sessionId) async {
     try {
-      await _channel.invokeMethod<void>('closeComicSession', {
+      await channel.invokeMethod<void>('closeComicSession', {
         'sessionId': sessionId,
       });
     } on MissingPluginException {
@@ -555,7 +509,7 @@ class TamalockPlatformBridge {
 
   Future<Map<String, dynamic>?> pdfOpenFromBytes(Uint8List pdfBytes) async {
     try {
-      final map = await _channel.invokeMapMethod<dynamic, dynamic>(
+      final map = await channel.invokeMapMethod<dynamic, dynamic>(
         'pdfOpenFromBytes',
         {'bytes': pdfBytes},
       );
@@ -574,7 +528,7 @@ class TamalockPlatformBridge {
     int maxPixelDimension = 2048,
   }) async {
     try {
-      return await _channel.invokeMethod<Uint8List>('pdfRenderPage', {
+      return await channel.invokeMethod<Uint8List>('pdfRenderPage', {
         'sessionId': sessionId,
         'pageIndex': pageIndex,
         'maxPixelDimension': maxPixelDimension,
@@ -586,7 +540,7 @@ class TamalockPlatformBridge {
 
   Future<void> pdfClose(String sessionId) async {
     try {
-      await _channel.invokeMethod<void>('pdfClose', {'sessionId': sessionId});
+      await channel.invokeMethod<void>('pdfClose', {'sessionId': sessionId});
     } on MissingPluginException {
       // No-op in tests / non-Apple environments.
     }
@@ -607,7 +561,7 @@ class TamalockPlatformBridge {
     Uint8List? artworkBytes,
   }) async {
     try {
-      await _channel.invokeMethod<void>('updateNowPlaying', {
+      await channel.invokeMethod<void>('updateNowPlaying', {
         'title': title,
         'artist': artist,
         'durationSeconds': durationSeconds,
@@ -623,7 +577,7 @@ class TamalockPlatformBridge {
 
   Future<void> clearNowPlaying() async {
     try {
-      await _channel.invokeMethod<void>('clearNowPlaying');
+      await channel.invokeMethod<void>('clearNowPlaying');
     } on MissingPluginException {
       // No-op outside supported hosts.
     }
@@ -633,7 +587,7 @@ class TamalockPlatformBridge {
   /// `UIContextMenuInteraction` single-page spring lift animations.
   Future<void> setPageContextMenus(List<Map<String, dynamic>> regions) async {
     try {
-      await _channel.invokeMethod<void>('setPageContextMenus', {
+      await channel.invokeMethod<void>('setPageContextMenus', {
         'regions': regions,
       });
     } on MissingPluginException {
@@ -642,19 +596,8 @@ class TamalockPlatformBridge {
   }
 
   // ---------------------------------------------------------------------------
-  // Native Apple VisionKit (Subject Lift / Live Text) & Dictionary Look Up
+  // Native Apple VisionKit (Subject Lift / Live Text)
   // ---------------------------------------------------------------------------
-
-  Future<bool> isVisionKitSupported() async {
-    try {
-      final supported = await _channel.invokeMethod<bool>(
-        'visionIsSupported',
-      );
-      return supported ?? false;
-    } on MissingPluginException {
-      return false;
-    }
-  }
 
   Future<String> presentVisionKitOverlay({
     required Uint8List imageBytes,
@@ -662,7 +605,7 @@ class TamalockPlatformBridge {
     required String mode, // 'subjectLift' | 'liveText'
   }) async {
     try {
-      final status = await _channel.invokeMethod<String>(
+      final status = await channel.invokeMethod<String>(
         'visionPresentOverlay',
         {
           'bytes': imageBytes,
@@ -684,7 +627,7 @@ class TamalockPlatformBridge {
   ) async {
     if (imageBytes.isEmpty) return (hasSubject: false, hasText: false);
     try {
-      final map = await _channel.invokeMapMethod<dynamic, dynamic>(
+      final map = await channel.invokeMapMethod<dynamic, dynamic>(
         'visionDetectCapabilities',
         {'bytes': imageBytes},
       );
@@ -702,21 +645,9 @@ class TamalockPlatformBridge {
 
   Future<void> dismissVisionKitOverlay() async {
     try {
-      await _channel.invokeMethod<void>('visionDismissOverlay');
+      await channel.invokeMethod<void>('visionDismissOverlay');
     } on MissingPluginException {
       // No-op outside Apple OS.
-    }
-  }
-
-  Future<bool> showNativeDictionaryLookup(String term) async {
-    if (term.trim().isEmpty) return false;
-    try {
-      final ok = await _channel.invokeMethod<bool>('showDictionaryLookup', {
-        'term': term.trim(),
-      });
-      return ok ?? false;
-    } on MissingPluginException {
-      return false;
     }
   }
 
@@ -729,18 +660,18 @@ class TamalockPlatformBridge {
   static final Map<String, _ChannelEventHandlers> _handlersByChannelName = {};
 
   _ChannelEventHandlers get _handlers => _handlersByChannelName.putIfAbsent(
-    _channel.name,
+    channel.name,
     _ChannelEventHandlers.new,
   );
 
   void _ensureIncomingHandler() {
-    final handlers = _handlersByChannelName[_channel.name];
+    final handlers = _handlersByChannelName[channel.name];
     if (handlers == null || handlers.isEmpty) {
-      _handlersByChannelName.remove(_channel.name);
-      _channel.setMethodCallHandler(null);
+      _handlersByChannelName.remove(channel.name);
+      channel.setMethodCallHandler(null);
       return;
     }
-    _channel.setMethodCallHandler((call) async {
+    channel.setMethodCallHandler((call) async {
       final raw = call.arguments is Map<dynamic, dynamic>
           ? call.arguments as Map<dynamic, dynamic>
           : const <dynamic, dynamic>{};

@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import 'apple_platform_bridge.dart';
+import '../../domain/models/vault_models.dart';
 
 /// Describes a dropped batch of external files paired with optional pointer
 /// coordinates inside the Flutter viewport so drops can target specific folders.
@@ -55,8 +55,6 @@ class DesktopDropService {
   final bool _bindChannel;
   final ValueNotifier<bool> _isDragging = ValueNotifier<bool>(false);
   final ValueNotifier<Offset?> _dragPosition = ValueNotifier<Offset?>(null);
-  final StreamController<List<StagedImportFile>> _droppedFiles =
-      StreamController<List<StagedImportFile>>.broadcast();
   final StreamController<DesktopFileDropEvent> _droppedEvents =
       StreamController<DesktopFileDropEvent>.broadcast();
 
@@ -72,7 +70,6 @@ class DesktopDropService {
 
   ValueListenable<bool> get isDragging => _isDragging;
   ValueListenable<Offset?> get dragPosition => _dragPosition;
-  Stream<List<StagedImportFile>> get droppedFiles => _droppedFiles.stream;
   Stream<DesktopFileDropEvent> get droppedEvents => _droppedEvents.stream;
 
   void setExternalDragHandlers({
@@ -121,7 +118,6 @@ class DesktopDropService {
             .map(StagedImportFile.fromMap)
             .toList();
         if (staged.isNotEmpty) {
-          _droppedFiles.add(staged);
           _droppedEvents.add(DesktopFileDropEvent(files: staged, position: pos));
         }
       case 'beginExternalDragSession':
@@ -225,7 +221,6 @@ class DesktopDropService {
     _isDragging.value = false;
     _dragPosition.value = null;
     if (files.isNotEmpty) {
-      _droppedFiles.add(files);
       _droppedEvents.add(
         DesktopFileDropEvent(files: files, position: position),
       );
@@ -242,7 +237,6 @@ class DesktopDropService {
     }
     _isDragging.dispose();
     _dragPosition.dispose();
-    _droppedFiles.close();
     _droppedEvents.close();
   }
 }

@@ -1,7 +1,7 @@
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../data/repositories/vault_repository.dart';
+import '../../domain/repositories/vault_repository.dart';
 
 /// Declarative route guard that listens to [vaultRepository] and pops the
 /// enclosing route once if [boxId] becomes locked (or deleted), replacing

@@ -8,104 +8,17 @@ import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../data/repositories/vault_repository.dart';
+import '../../../../core/documents/offline_document_sanitizer.dart';
 import '../../../../domain/models/vault_models.dart';
+import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../theme/app_theme.dart';
+import '../../../core/vault_item_action_dialogs.dart';
 import '../../../core/vault_lockout_guard.dart';
-import '../offline_document_sanitizer.dart';
 import '../view_models/file_viewer_view_model.dart';
+import 'file_viewer_renderers.dart';
+import 'offline_html_widget_factory.dart';
 
-export '../offline_document_sanitizer.dart'
-    show sanitizeOfflineHtml, sanitizeOfflineSvg;
-
-/// Strictly offline HTML `WidgetFactory` blocking all remote (`http`/`https`),
-/// `file:`, and `asset:` image/CSS/media fetches synchronously with zero
-/// network requests while allowing inline `data:image/...` and `data:image/svg+xml`.
-class OfflineVaultHtmlWidgetFactory extends WidgetFactory {
-  OfflineVaultHtmlWidgetFactory({this.onBlockedExternalMedia});
-
-  final ValueChanged<String>? onBlockedExternalMedia;
-
-  @override
-  ImageProvider? imageProviderFromNetwork(String url) {
-    onBlockedExternalMedia?.call(url);
-    return null;
-  }
-
-  @override
-  ImageProvider? imageProviderFromFileUri(String url) {
-    onBlockedExternalMedia?.call(url);
-    return null;
-  }
-
-  @override
-  ImageProvider? imageProviderFromAsset(String url) {
-    onBlockedExternalMedia?.call(url);
-    return null;
-  }
-
-  @override
-  Widget? buildImageWidget(BuildTree tree, ImageSource src) {
-    final lower = src.url.trim().toLowerCase();
-    if (lower.startsWith('data:image/svg+xml')) {
-      final rawBytes = bytesFromDataUri(src.url);
-      if (rawBytes != null && rawBytes.isNotEmpty) {
-        final sanitized = sanitizeOfflineSvg(
-          utf8.decode(rawBytes, allowMalformed: true),
-        );
-        return SvgPicture.memory(
-          Uint8List.fromList(utf8.encode(sanitized)),
-          fit: BoxFit.contain,
-        );
-      }
-      return _BlockedMediaBadge(label: 'Invalid inline SVG');
-    }
-    if (lower.startsWith('data:image/')) {
-      return super.buildImageWidget(tree, src);
-    }
-
-    onBlockedExternalMedia?.call(src.url);
-    return const _BlockedMediaBadge(label: 'External media blocked');
-  }
-}
-
-class _BlockedMediaBadge extends StatelessWidget {
-  const _BlockedMediaBadge({required this.label});
-
-  final String label;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = GlassTheme.colorsOf(context);
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: colors.trackFill,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            Icons.wifi_off_rounded,
-            size: 13,
-            color: colors.labelSecondary,
-          ),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: colors.labelSecondary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
+export 'offline_html_widget_factory.dart';
 
 /// Encrypted RAM-only offline document & code viewer supporting Markdown
 /// (GitHub Flavored), HTML (offline-only), SVG (zoomable with selectable
@@ -171,12 +84,12 @@ class _FileViewerViewState extends State<FileViewerView> {
 
   Future<void> _promptRename() async {
     final item = _vm.state.item;
-    final next = await showGlassTextPromptDialog(
+    final next = await showVaultRenameDialog(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'Rename File',
-      placeholder: item.name,
-      initialValue: item.name,
-      confirmLabel: 'Rename',
+      currentName: item.name,
     );
     if (next != null && next.trim().isNotEmpty) {
       await _vm.renameCurrent(next);
@@ -185,14 +98,14 @@ class _FileViewerViewState extends State<FileViewerView> {
 
   Future<void> _confirmDelete() async {
     final item = _vm.state.item;
-    final ok = await showGlassAlertConfirmation(
+    final ok = await showVaultDeleteDialog(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'Delete File?',
       message: '"${item.name}" will be permanently removed from this box.',
-      confirmLabel: 'Delete',
-      destructive: true,
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     await _vm.deleteCurrent();
     if (mounted) Navigator.of(context).pop(true);
   }
@@ -200,10 +113,13 @@ class _FileViewerViewState extends State<FileViewerView> {
   Future<bool> _handleLinkTap(String url) async {
     final trimmed = url.trim();
     if (trimmed.startsWith('#')) return true;
-    final ok = await showGlassAlertConfirmation(
+    final ok = await showBoxAlertConfirmation(
       context: context,
+      vaultRepository: widget.vaultRepository,
+      boxId: widget.boxId,
       title: 'External Link',
-      message: 'This file is offline. Confirm you want to leave Tamalock to inspect:\n$trimmed',
+      message:
+          'This file is offline. Confirm you want to leave Tamalock to inspect:\n$trimmed',
       confirmLabel: 'Copy URL',
     );
     if (ok == true) {
@@ -499,11 +415,7 @@ class _FileViewerTopBar extends StatelessWidget {
                 ),
               GlassMenuItem(
                 title: 'Rename…',
-                icon: Icon(
-                  Icons.drive_file_rename_outline_rounded,
-                  size: 16,
-                  color: fg,
-                ),
+                icon: Icon(kVaultRenameIcon, size: 16, color: fg),
                 onTap: onRename,
               ),
               GlassMenuItem(
@@ -638,36 +550,14 @@ class _FileViewerBody extends StatelessWidget {
 
     switch (mode) {
       case FileViewerMode.markdown:
-        final html = state.renderedHtml ?? '';
-        return SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(20, topPadding, 20, bottomPadding),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 780),
-              child: HtmlWidget(
-                html,
-                factoryBuilder: () => OfflineVaultHtmlWidgetFactory(
-                  onBlockedExternalMedia: onBlockedExternalMedia,
-                ),
-                customWidgetBuilder: _buildInlineSvgWidget,
-                onTapUrl: onTapUrl,
-                textStyle: TextStyle(
-                  fontSize: 15.5,
-                  height: 1.55,
-                  color: colors.labelPrimary,
-                ),
-              ),
-            ),
-          ),
-        );
-
       case FileViewerMode.html:
         final html = state.renderedHtml ?? '';
+        final isMarkdown = mode == FileViewerMode.markdown;
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(20, topPadding, 20, bottomPadding),
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 840),
+              constraints: BoxConstraints(maxWidth: isMarkdown ? 780 : 840),
               child: HtmlWidget(
                 html,
                 factoryBuilder: () => OfflineVaultHtmlWidgetFactory(
@@ -676,8 +566,8 @@ class _FileViewerBody extends StatelessWidget {
                 customWidgetBuilder: _buildInlineSvgWidget,
                 onTapUrl: onTapUrl,
                 textStyle: TextStyle(
-                  fontSize: 15,
-                  height: 1.5,
+                  fontSize: isMarkdown ? 15.5 : 15,
+                  height: isMarkdown ? 1.55 : 1.5,
                   color: colors.labelPrimary,
                 ),
               ),
@@ -689,7 +579,7 @@ class _FileViewerBody extends StatelessWidget {
         final svgBytes = state.sanitizedSvgBytes ?? Uint8List(0);
         return Padding(
           padding: EdgeInsets.fromLTRB(16, topPadding, 16, bottomPadding),
-          child: _SvgCanvas(
+          child: FileViewerSvgCanvas(
             backdrop: state.svgBackdrop,
             zoomController: svgZoomController,
             svgBytes: svgBytes,
@@ -698,7 +588,7 @@ class _FileViewerBody extends StatelessWidget {
 
       case FileViewerMode.csv:
         if (state.csvRows.isEmpty) {
-          return _CodeTextView(
+          return FileViewerCodeTextView(
             text: state.textContent ?? '',
             wordWrap: state.wordWrap,
             query: state.findQuery,
@@ -709,7 +599,7 @@ class _FileViewerBody extends StatelessWidget {
             bottomPadding: bottomPadding,
           );
         }
-        return _CsvTableView(
+        return FileViewerCsvTableView(
           rows: state.csvRows,
           topPadding: topPadding,
           bottomPadding: bottomPadding,
@@ -717,7 +607,7 @@ class _FileViewerBody extends StatelessWidget {
 
       case FileViewerMode.json:
       case FileViewerMode.plainText:
-        return _CodeTextView(
+        return FileViewerCodeTextView(
           text: state.textContent ?? '',
           wordWrap: state.wordWrap,
           query: state.findQuery,
@@ -759,212 +649,5 @@ class _FileViewerBody extends StatelessWidget {
       Uint8List.fromList(utf8.encode(sanitized)),
       fit: BoxFit.contain,
     );
-  }
-}
-
-class _SvgCanvas extends StatelessWidget {
-  const _SvgCanvas({
-    required this.backdrop,
-    required this.zoomController,
-    required this.svgBytes,
-  });
-
-  final SvgBackdropStyle backdrop;
-  final ZoomableMediaViewportController zoomController;
-  final Uint8List svgBytes;
-
-  @override
-  Widget build(BuildContext context) {
-    final bg = switch (backdrop) {
-      SvgBackdropStyle.dark => const Color(0xFF101218),
-      SvgBackdropStyle.light => const Color(0xFFF6F7F9),
-      SvgBackdropStyle.checkerboard => const Color(0xFFE5E7EC),
-    };
-    return ClipRSuperellipse(
-      borderRadius: BorderRadius.circular(18),
-      child: DecoratedBox(
-        decoration: BoxDecoration(color: bg),
-        child: CustomPaint(
-          painter: backdrop == SvgBackdropStyle.checkerboard
-              ? const _CheckerboardPainter()
-              : null,
-          child: ZoomableMediaViewport(
-            controller: zoomController,
-            minScale: 0.5,
-            maxScale: 8.0,
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: SvgPicture.memory(svgBytes, fit: BoxFit.contain),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CheckerboardPainter extends CustomPainter {
-  const _CheckerboardPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const cell = 14.0;
-    final paint = Paint()..color = const Color(0x14000000);
-    for (var y = 0.0; y < size.height; y += cell) {
-      final row = (y / cell).floor();
-      for (var x = (row.isEven ? 0.0 : cell); x < size.width; x += cell * 2) {
-        canvas.drawRect(Rect.fromLTWH(x, y, cell, cell), paint);
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _CsvTableView extends StatelessWidget {
-  const _CsvTableView({
-    required this.rows,
-    required this.topPadding,
-    required this.bottomPadding,
-  });
-
-  final List<List<String>> rows;
-  final double topPadding;
-  final double bottomPadding;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = GlassTheme.colorsOf(context);
-    final header = rows.first;
-    final bodyRows = rows.skip(1).toList(growable: false);
-    final colCount = header.length;
-
-    return SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(16, topPadding, 16, bottomPadding),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: DataTable(
-          headingTextStyle: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: colors.labelPrimary,
-          ),
-          dataTextStyle: TextStyle(
-            fontSize: 13,
-            color: colors.labelPrimary,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-          columns: [for (final h in header) DataColumn(label: Text(h))],
-          rows: [
-            for (final r in bodyRows)
-              DataRow(
-                cells: [
-                  for (var c = 0; c < colCount; c++)
-                    DataCell(Text(c < r.length ? r[c] : '')),
-                ],
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _CodeTextView extends StatelessWidget {
-  const _CodeTextView({
-    required this.text,
-    required this.wordWrap,
-    required this.query,
-    required this.activeMatchOffset,
-    required this.topPadding,
-    required this.bottomPadding,
-  });
-
-  final String text;
-  final bool wordWrap;
-  final String query;
-  final int? activeMatchOffset;
-  final double topPadding;
-  final double bottomPadding;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = GlassTheme.colorsOf(context);
-    final baseStyle = TextStyle(
-      fontFamily: 'monospace',
-      fontSize: 13.5,
-      height: 1.5,
-      color: colors.labelPrimary,
-    );
-
-    final trimmed = query.trim();
-    final content = trimmed.isEmpty
-        ? SelectableText(text, style: baseStyle)
-        : SelectableText.rich(
-            _buildHighlightedSpan(
-              text: text,
-              query: trimmed,
-              activeOffset: activeMatchOffset,
-              baseStyle: baseStyle,
-            ),
-          );
-
-    final padded = Padding(
-      padding: EdgeInsets.fromLTRB(18, topPadding, 18, bottomPadding),
-      child: content,
-    );
-
-    return SingleChildScrollView(
-      child: wordWrap
-          ? padded
-          : SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: padded,
-            ),
-    );
-  }
-
-  TextSpan _buildHighlightedSpan({
-    required String text,
-    required String query,
-    required int? activeOffset,
-    required TextStyle baseStyle,
-  }) {
-    final lowerText = text.toLowerCase();
-    final lowerQuery = query.toLowerCase();
-    final spans = <InlineSpan>[];
-    var cursor = 0;
-    var hits = 0;
-    while (cursor < text.length && hits < 500) {
-      final hit = lowerText.indexOf(lowerQuery, cursor);
-      if (hit < 0) {
-        spans.add(TextSpan(text: text.substring(cursor)));
-        break;
-      }
-      if (hit > cursor) {
-        spans.add(TextSpan(text: text.substring(cursor, hit)));
-      }
-      final isActive = hit == activeOffset;
-      spans.add(
-        TextSpan(
-          text: text.substring(hit, hit + query.length),
-          style: baseStyle.copyWith(
-            backgroundColor: isActive
-                ? AppTheme.accentBlue.withValues(alpha: 0.45)
-                : AppTheme.accentBlue.withValues(alpha: 0.2),
-            fontWeight: isActive ? FontWeight.w700 : null,
-          ),
-        ),
-      );
-      cursor = hit + query.length;
-      hits++;
-    }
-    if (cursor >= text.length && spans.isEmpty) {
-      spans.add(TextSpan(text: text));
-    }
-    return TextSpan(style: baseStyle, children: spans);
   }
 }

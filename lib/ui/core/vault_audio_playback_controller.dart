@@ -7,10 +7,10 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../data/repositories/preferences_repository.dart';
-import '../../data/repositories/vault_repository.dart';
-import '../../data/services/apple_platform_bridge.dart';
+import '../../domain/repositories/vault_repository.dart';
+import '../../data/services/tamalock_platform_bridge.dart';
 import '../../domain/models/vault_models.dart';
-import '../../services/encrypted_media_server.dart';
+import 'encrypted_media_session.dart';
 import 'media_clip_store.dart';
 
 enum AudioRepeatMode { off, all, one }
@@ -203,7 +203,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
 
   final VaultRepository vaultRepository;
   final PreferencesRepository preferencesRepository;
-  final ApplePlatformBridge? platformBridge;
+  final TamalockPlatformBridge? platformBridge;
   final bool enableNativePlayback;
 
   VaultAudioPlaybackState _state = const VaultAudioPlaybackState();
@@ -215,18 +215,12 @@ class VaultAudioPlaybackController extends ChangeNotifier {
   ValueListenable<double> get positionSecondsListenable =>
       _positionSecondsNotifier;
 
-  Player? _player;
-  EncryptedMediaLoopbackServer? _mediaServer;
-  final List<StreamSubscription<dynamic>> _subs = [];
-  Timer? _simTimer;
-  Timer? _progressPersistTimer;
+  final EncryptedMediaSession _session = EncryptedMediaSession();
   Timer? _sleepTimer;
   int _loadGeneration = 0;
   int _lastBoxMetadataRevision = -1;
   bool _verifyingActiveTrack = false;
   bool _disposed = false;
-  bool _loopSeekInFlight = false;
-  DateTime? _lastLoopSeekAt;
 
   MediaClipAndTranscriptHelper? _clipHelperForCurrent() {
     final entry = _state.currentEntry;
@@ -326,46 +320,37 @@ class VaultAudioPlaybackController extends ChangeNotifier {
       if (_disposed || myGen != _loadGeneration) return;
 
       if (enableNativePlayback && plaintextSize > 0) {
-        Player? player;
-        EncryptedMediaLoopbackServer? server;
-        try {
-          player = Player(
-            configuration: const PlayerConfiguration(title: 'Tamalock'),
-          );
-          server = await EncryptedMediaLoopbackServer.start(
-            vaultRepository: vaultRepository,
-            boxId: entry.boxId,
-            videoItem: entry.item,
-          );
-          if (_disposed || myGen != _loadGeneration) {
-            await player.dispose();
-            await server.close();
-            return;
-          }
-          _player = player;
-          _mediaServer = server;
+        final started = await _session.startNative(
+          vaultRepository: vaultRepository,
+          boxId: entry.boxId,
+          item: entry.item,
+          configuration: const PlayerConfiguration(title: 'Tamalock'),
+          isCancelled: () => _disposed || myGen != _loadGeneration,
+        );
+        if (started != null) {
+          final player = started.player;
+          final server = started.server;
           _bindPlayerStreams(player);
-          await player.open(Media(server.videoUri.toString()), play: autoPlay);
-          if (_disposed || myGen != _loadGeneration) {
+          try {
+            await player.open(Media(server.videoUri.toString()), play: autoPlay);
+            if (_disposed || myGen != _loadGeneration) {
+              _teardownActiveStream();
+              return;
+            }
+            if ((_state.playbackRate - 1.0).abs() > 0.01) {
+              await player.setRate(_state.playbackRate);
+            }
+            if (resumeSeconds > 0) {
+              await player.seek(
+                Duration(milliseconds: (resumeSeconds * 1000).round()),
+              );
+            }
+            if (_state.muted) {
+              await player.setVolume(0.0);
+            }
+          } catch (_) {
             _teardownActiveStream();
-            return;
           }
-          if ((_state.playbackRate - 1.0).abs() > 0.01) {
-            await player.setRate(_state.playbackRate);
-          }
-          if (resumeSeconds > 0) {
-            await player.seek(
-              Duration(milliseconds: (resumeSeconds * 1000).round()),
-            );
-          }
-          if (_state.muted) {
-            await player.setVolume(0.0);
-          }
-        } catch (_) {
-          await player?.dispose();
-          await server?.close();
-          _player = null;
-          _mediaServer = null;
         }
       }
 
@@ -373,9 +358,9 @@ class VaultAudioPlaybackController extends ChangeNotifier {
       _bindRemoteCommands();
       _state = _state.copyWith(
         isLoading: false,
-        isPlaying: _player != null ? _state.isPlaying : autoPlay,
+        isPlaying: _session.hasNativePlayer ? _state.isPlaying : autoPlay,
       );
-      if (_player == null && autoPlay) {
+      if (!_session.hasNativePlayer && autoPlay) {
         _startSimulatedTicker();
       }
       _startProgressTimer();
@@ -414,7 +399,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
   }
 
   void _bindPlayerStreams(Player player) {
-    _subs.add(
+    _session.addSubscription(
       player.stream.playing.listen((playing) {
         if (_disposed) return;
         _state = _state.copyWith(isPlaying: playing);
@@ -423,7 +408,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
         _safeNotify();
       }),
     );
-    _subs.add(
+    _session.addSubscription(
       player.stream.position.listen((pos) {
         if (_disposed) return;
         final secs = pos.inMilliseconds / 1000.0;
@@ -432,7 +417,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
         _enforceLoopIfNeeded(secs);
       }),
     );
-    _subs.add(
+    _session.addSubscription(
       player.stream.duration.listen((dur) {
         if (_disposed) return;
         final secs = dur.inMilliseconds / 1000.0;
@@ -443,7 +428,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
         }
       }),
     );
-    _subs.add(
+    _session.addSubscription(
       player.stream.completed.listen((done) {
         if (_disposed || !done) return;
         unawaited(_handleTrackCompleted());
@@ -455,8 +440,8 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     await _persistProgressNow(completed: true);
     if (_state.repeatMode == AudioRepeatMode.one) {
       await seekToSeconds(0.0);
-      if (_player != null) {
-        await _player!.play();
+      if (_session.player != null) {
+        await _session.player!.play();
       } else {
         _state = _state.copyWith(isPlaying: true);
         _startSimulatedTicker();
@@ -499,8 +484,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
   }
 
   void _startProgressTimer() {
-    _progressPersistTimer?.cancel();
-    _progressPersistTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+    _session.startProgressTimer(() {
       if (_disposed || !_state.isPlaying) return;
       unawaited(_persistProgressNow());
     });
@@ -526,8 +510,8 @@ class VaultAudioPlaybackController extends ChangeNotifier {
 
   Future<void> togglePlay() async {
     if (!_state.hasActiveTrack) return;
-    if (_player != null) {
-      await _player!.playOrPause();
+    if (_session.player != null) {
+      await _session.player!.playOrPause();
       return;
     }
     final nextPlaying = !_state.isPlaying;
@@ -535,7 +519,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     if (nextPlaying) {
       _startSimulatedTicker();
     } else {
-      _simTimer?.cancel();
+      _session.cancelSimulatedTicker();
       unawaited(_persistProgressNow());
     }
     _syncNowPlaying();
@@ -544,23 +528,22 @@ class VaultAudioPlaybackController extends ChangeNotifier {
 
   void pauseForVideoPlayback() {
     if (!_state.isPlaying) return;
-    _simTimer?.cancel();
+    _session.cancelSimulatedTicker();
     _state = _state.copyWith(isPlaying: false);
-    unawaited(_player?.pause());
+    unawaited(_session.player?.pause());
     _syncNowPlaying();
     _safeNotify();
   }
 
   void _startSimulatedTicker() {
-    _simTimer?.cancel();
-    _simTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+    _session.startSimulatedTicker(() {
       if (_disposed || !_state.isPlaying) {
-        _simTimer?.cancel();
+        _session.cancelSimulatedTicker();
         return;
       }
       final next = _state.positionSeconds + 0.1 * _state.playbackRate;
       if (_state.durationSeconds > 0 && next >= _state.durationSeconds) {
-        _simTimer?.cancel();
+        _session.cancelSimulatedTicker();
         _positionSecondsNotifier.value = _state.durationSeconds;
         _state = _state.copyWith(positionSeconds: _state.durationSeconds);
         unawaited(_handleTrackCompleted());
@@ -656,7 +639,9 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     _state = _state.copyWith(positionSeconds: clamped);
     _positionSecondsNotifier.value = clamped;
     _safeNotify();
-    await _player?.seek(Duration(milliseconds: (clamped * 1000).round()));
+    await _session.player?.seek(
+      Duration(milliseconds: (clamped * 1000).round()),
+    );
     unawaited(_persistProgressNow());
     _syncNowPlaying();
   }
@@ -668,14 +653,14 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     final next = !_state.muted;
     _state = _state.copyWith(muted: next);
     _safeNotify();
-    await _player?.setVolume(next ? 0.0 : 100.0);
+    await _session.player?.setVolume(next ? 0.0 : 100.0);
   }
 
   Future<void> setPlaybackRate(double rate) async {
     final clamped = rate.clamp(0.5, 2.0).toDouble();
     _state = _state.copyWith(playbackRate: clamped);
     _safeNotify();
-    await _player?.setRate(clamped);
+    await _session.player?.setRate(clamped);
     _syncNowPlaying();
   }
 
@@ -902,23 +887,11 @@ class VaultAudioPlaybackController extends ChangeNotifier {
   }
 
   void _enforceLoopIfNeeded(double currentSeconds) {
-    if (_loopSeekInFlight) return;
-    final lastAt = _lastLoopSeekAt;
-    final now = DateTime.now();
-    if (lastAt != null &&
-        now.difference(lastAt) < const Duration(milliseconds: 350)) {
-      return;
-    }
-    final clip = _state.selectedClip;
-    if (MediaClipAndTranscriptHelper.shouldLoopBack(clip, currentSeconds)) {
-      _loopSeekInFlight = true;
-      _lastLoopSeekAt = now;
-      unawaited(
-        seekToSeconds(clip!.startSeconds).whenComplete(() {
-          _loopSeekInFlight = false;
-        }),
-      );
-    }
+    _session.enforceLoopIfNeeded(
+      selectedClip: _state.selectedClip,
+      currentSeconds: currentSeconds,
+      seekToSeconds: seekToSeconds,
+    );
   }
 
   void stopForBox(String boxId) {
@@ -946,24 +919,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     _safeNotify();
   }
 
-  void _teardownActiveStream() {
-    _simTimer?.cancel();
-    _progressPersistTimer?.cancel();
-    for (final s in _subs) {
-      s.cancel();
-    }
-    _subs.clear();
-    final player = _player;
-    _player = null;
-    if (player != null) {
-      unawaited(player.stop().then((_) => player.dispose()).catchError((_) {}));
-    }
-    final server = _mediaServer;
-    _mediaServer = null;
-    if (server != null) {
-      unawaited(server.close().catchError((_) {}));
-    }
-  }
+  void _teardownActiveStream() => _session.teardown();
 
   void _syncNowPlaying() {
     final entry = _state.currentEntry;

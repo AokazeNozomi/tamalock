@@ -1,14 +1,15 @@
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../data/repositories/local_vault_repository.dart';
-import '../../data/repositories/mock_vault_repository.dart';
 import '../../data/repositories/preferences_repository.dart';
-import '../../data/repositories/vault_repository.dart';
 import '../../data/services/desktop_drop_service.dart';
-import '../../data/services/tamalock_platform_bridge.dart';
 import '../../data/services/preferences_service.dart';
 import '../../data/services/share_target_service.dart';
+import '../../data/services/tamalock_platform_bridge.dart';
 import '../../data/services/vault_external_drag_exporter.dart';
+import '../../domain/repositories/vault_repository.dart';
 import '../../domain/use_cases/batch_import_use_case.dart';
 import '../../domain/use_cases/cross_box_transfer_use_case.dart';
 import '../../domain/use_cases/lock_vault_use_case.dart';
@@ -77,7 +78,9 @@ class AppDependencies {
           vaultRepository: vaultRepository,
           batchImport: this.batchImportUseCase,
           crossBoxTransfer: this.crossBoxTransferUseCase,
-          externalDragExporter: this.externalDragExporter,
+          onAbortBoxExternalDrag: this.externalDragExporter.abortForBox,
+          onAbortAllExternalDrag: this.externalDragExporter.abortAll,
+          onEvictRenderCaches: evictGlobalRenderCaches,
           onStopBoxAudio: this.audioPlaybackController.stopForBox,
           onStopAllAudio: this.audioPlaybackController.stopAll,
         );
@@ -87,14 +90,31 @@ class AppDependencies {
     preferencesRepository.addListener(_onPreferencesChanged);
   }
 
+  /// Evicts Flutter's global decoded bitmap and SVG caches so decrypted media
+  /// never lingers in RAM or GPU textures after a box locks.
+  static void evictGlobalRenderCaches() {
+    try {
+      final cache = PaintingBinding.instance.imageCache;
+      cache.clear();
+      cache.clearLiveImages();
+    } catch (_) {
+      // Pure Dart unit tests without a Flutter binding initialized.
+    }
+    try {
+      svg.cache.clear();
+    } catch (_) {
+      // Pure Dart unit tests without a Flutter binding initialized.
+    }
+  }
+
   factory AppDependencies.production() {
     final bridge = TamalockPlatformBridge();
     final prefsRepo = PreferencesRepository(
-      service: AppleGroupPreferencesService(bridge),
+      service: PlatformPreferencesService(bridge),
     );
     final vaultRepo = LocalVaultRepository(
       platformBridge: bridge,
-      onBoxLocked: LockVaultUseCase.evictGlobalRenderCaches,
+      onBoxLocked: evictGlobalRenderCaches,
     );
     final bindDrop =
         !kIsWeb &&
@@ -114,21 +134,6 @@ class AppDependencies {
       platformBridge: bridge,
       desktopDropService: DesktopDropService(bindChannel: bindDrop),
       shareTargetService: ShareTargetService(bindChannel: bindShareTarget),
-    );
-  }
-
-  factory AppDependencies.mock({
-    bool seeded = true,
-    VaultRepository? vaultRepository,
-    PreferencesRepository? preferencesRepository,
-    DesktopDropService? desktopDropService,
-  }) {
-    return AppDependencies(
-      vaultRepository: vaultRepository ?? MockVaultRepository(seeded: seeded),
-      preferencesRepository:
-          preferencesRepository ??
-          PreferencesRepository(service: InMemoryPreferencesService()),
-      desktopDropService: desktopDropService,
     );
   }
 

@@ -1,4 +1,5 @@
 #include "windows_hello_store.h"
+#include "windows_com_helpers.h"
 
 #pragma warning(push)
 #pragma warning(disable : 4201 4265 4458 4996)
@@ -31,34 +32,6 @@ namespace {
 
 constexpr size_t kBiometricSeedLength = 96;
 constexpr size_t kMaxReadableFileBytes = 32U * 1024U * 1024U;
-
-template <typename T>
-class ComPtr {
- public:
-  ComPtr() = default;
-  ~ComPtr() { Reset(); }
-
-  ComPtr(const ComPtr&) = delete;
-  ComPtr& operator=(const ComPtr&) = delete;
-
-  void Reset() {
-    if (ptr_ != nullptr) {
-      ptr_->Release();
-      ptr_ = nullptr;
-    }
-  }
-
-  T* Get() const { return ptr_; }
-  T** Put() {
-    Reset();
-    return &ptr_;
-  }
-  T* operator->() const { return ptr_; }
-  explicit operator bool() const { return ptr_ != nullptr; }
-
- private:
-  T* ptr_ = nullptr;
-};
 
 // Shared RAII owner for a Win32 event HANDLE so late WinRT callbacks never
 // signal a closed or recycled handle after timeout or cancellation.

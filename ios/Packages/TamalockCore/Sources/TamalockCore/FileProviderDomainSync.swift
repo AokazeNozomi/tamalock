@@ -13,10 +13,6 @@ public final class FileProviderDomainSync: @unchecked Sendable {
 
     private init() {}
 
-    public func syncDomains(boxes: [BoxSummary]) {
-        syncDomainDescriptors(boxes.map { ($0.id, $0.isUnlocked ? $0.name : "Locked Box") })
-    }
-
     public func syncDomainDescriptors(_ descriptors: [(id: String, name: String)]) {
         domainQueue.async {
             let sem = DispatchSemaphore(value: 0)
@@ -66,21 +62,6 @@ public final class FileProviderDomainSync: @unchecked Sendable {
             }
             _ = sem.wait(timeout: .now() + 10)
         }
-    }
-
-    public func notifyBoxUnlocked(box: BoxSummary, vault: VaultManager) {
-        guard let masterKey = vault.activeMasterKey(boxId: box.id) else {
-            return
-        }
-        do {
-            try sessionStore.storeMasterKey(masterKey, forBoxId: box.id)
-        } catch {
-            // Never broadcast a Darwin state-change notification if session
-            // persistence failed, or listeners will immediately revoke the box.
-            return
-        }
-        registerAndSignalDomain(boxId: box.id, boxName: box.name)
-        VaultDarwinNotifier.postVaultStateChanged()
     }
 
     public func notifyBoxUnlocked(boxId: String, boxName: String, masterKeyData: Data) {
@@ -185,10 +166,6 @@ public final class FileProviderDomainSync: @unchecked Sendable {
             }
         }
         VaultDarwinNotifier.postVaultStateChanged()
-    }
-
-    public func notifyAllBoxesLocked(boxes: [BoxSummary]) {
-        notifyAllBoxesLocked(descriptors: boxes.map { ($0.id, $0.name) })
     }
 
     public func notifyAllBoxesLocked(descriptors: [(id: String, name: String)]) {

@@ -273,14 +273,6 @@ struct WindowsIpcShare::InspectSharedState {
   }
 };
 
-std::wstring WindowsIpcShare::GetPipeName() {
-  std::wstring sid_str;
-  if (!GetCurrentUserSid(nullptr, &sid_str) || sid_str.empty()) {
-    return std::wstring();
-  }
-  return std::wstring(kPipeNamePrefix) + sid_str;
-}
-
 std::vector<std::wstring> WindowsIpcShare::ExtractSaveFilesFromCommandLine() {
   std::vector<std::wstring> result;
   int argc = 0;

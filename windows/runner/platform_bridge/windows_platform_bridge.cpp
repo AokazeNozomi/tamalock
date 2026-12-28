@@ -1665,7 +1665,7 @@ void WindowsPlatformBridge::HandleMethodCall(
   }
 
   if (method == "deletePhotoAssets" || method == "visionIsSupported" ||
-      method == "showDictionaryLookup" || method == "presentDictionary") {
+      method == "showDictionaryLookup") {
     result->Success(flutter::EncodableValue(false));
     return;
   }

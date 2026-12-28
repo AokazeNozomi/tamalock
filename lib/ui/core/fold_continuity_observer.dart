@@ -4,7 +4,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/preferences_repository.dart';
-import '../../data/repositories/vault_repository.dart';
+import '../../domain/repositories/vault_repository.dart';
 import '../../data/services/tamalock_platform_bridge.dart';
 import '../../domain/use_cases/lock_vault_use_case.dart';
 

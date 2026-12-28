@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../core/media/cross_platform_image_decoder.dart';
-import '../../../../data/repositories/vault_repository.dart';
+import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../domain/models/vault_models.dart';
 
 @immutable

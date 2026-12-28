@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import 'tamalock_platform_bridge.dart';
+import '../../domain/models/vault_models.dart';
 
 /// Receives incoming OS share / "Save to Tamalock" batches across:
 /// - Android `ShareReceiverActivity` (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`)

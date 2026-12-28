@@ -466,53 +466,6 @@ public final class VaultManager: @unchecked Sendable {
         }
     }
 
-    public func renameBox(boxId: String, newName: String) throws -> BoxSummary {
-        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            throw TamalockError.invalidArgument("Box name cannot be empty.")
-        }
-        return try withLock {
-            let session = try requireSessionLocked(boxId: boxId)
-            session.header.name = trimmed
-            session.header.updatedAtMs = Int64(Date().timeIntervalSince1970 * 1000.0)
-            try persistManifestLocked(session, slots: session.manifest.slots, resealHeader: true)
-            cacheBoxLabelLocked(trimmed, forBoxId: session.boxId)
-            let mode = StorageMode(rawValue: session.header.storageLocation) ?? .local
-            return makeSummary(manifest: session.manifest, session: session, fallbackStorageMode: mode)
-        }
-    }
-
-    public func setBoxStorageMode(boxId: String, mode: StorageMode) throws -> BoxSummary {
-        if mode == .icloud && !isICloudAvailable() {
-            throw TamalockError.icloudUnavailable
-        }
-        return try withLock {
-            let session = try requireSessionLocked(boxId: boxId)
-            let destDir = try paths.bundleDirectory(boxId: session.boxId, storageMode: mode)
-            if session.boxDir.standardizedFileURL != destDir.standardizedFileURL {
-                guard !fileManager.fileExists(atPath: destDir.path) else {
-                    throw TamalockError.invalidArgument("Destination box directory already exists.")
-                }
-                try paths.ensureDirectoryExists(
-                    destDir.deletingLastPathComponent(),
-                    excludeFromBackup: mode == .local
-                )
-                try BundlePaths.copyBundleWithoutSymlinks(
-                    from: session.boxDir,
-                    to: destDir,
-                    excludeFromBackup: mode == .local
-                )
-                let oldDir = session.boxDir
-                session.boxDir = destDir
-                try? fileManager.removeItem(at: oldDir)
-            }
-            session.header.storageLocation = mode.rawValue
-            session.header.updatedAtMs = Int64(Date().timeIntervalSince1970 * 1000.0)
-            try persistManifestLocked(session, slots: session.manifest.slots, resealHeader: true)
-            return makeSummary(manifest: session.manifest, session: session, fallbackStorageMode: mode)
-        }
-    }
-
     public func deleteBox(boxId: String) throws {
         try withLock {
             let (boxDir, manifest) = try paths.locateBundle(boxId: boxId)
@@ -555,29 +508,6 @@ public final class VaultManager: @unchecked Sendable {
             return folders
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
                 .map { ($0, counts[$0.id] ?? 0) }
-        }
-    }
-
-    public func listSubtitles(boxId: String, videoItemId: String) throws -> [VaultItem] {
-        try withLock {
-            let session = try requireSessionLocked(boxId: boxId)
-            guard let video = session.state.item(byId: videoItemId) else {
-                throw TamalockError.itemNotFound(videoItemId)
-            }
-            let videoBase = (video.name as NSString).deletingPathExtension.lowercased()
-            return session.state.items
-                .filter { item in
-                    guard item.id != videoItemId else { return false }
-                    let ext = (item.name as NSString).pathExtension.lowercased()
-                    guard Self.supportedSubtitleExtensions.contains(ext) else { return false }
-                    if item.attachedToItemId == videoItemId { return true }
-                    guard item.attachedToItemId == nil, item.parentFolderId == video.parentFolderId else {
-                        return false
-                    }
-                    let subBase = (item.name as NSString).deletingPathExtension.lowercased()
-                    return subBase == videoBase || subBase.hasPrefix("\(videoBase).")
-                }
-                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         }
     }
 
@@ -869,38 +799,6 @@ public final class VaultManager: @unchecked Sendable {
         }
     }
 
-    public func updateComicProgress(
-        boxId: String,
-        itemId: String,
-        progress: ComicReadingProgress
-    ) throws -> VaultItem {
-        try withLock {
-            let session = try requireSessionLocked(boxId: boxId)
-            guard session.state.item(byId: itemId) != nil else {
-                throw TamalockError.itemNotFound(itemId)
-            }
-            try commitOpsLocked([
-                VaultMetaOp(
-                    ts: session.clock.tick(),
-                    targetId: itemId,
-                    body: .upsertReadingProgress(
-                        ReadingProgressPayload(
-                            pageIndex: progress.pageIndex,
-                            totalPages: progress.totalPages,
-                            readingDirection: progress.readingDirection,
-                            layoutMode: progress.layoutMode,
-                            offsetFirstPage: progress.offsetFirstPage
-                        )
-                    )
-                )
-            ], session: session)
-            guard let updated = session.state.item(byId: itemId) else {
-                throw TamalockError.itemNotFound(itemId)
-            }
-            return updated
-        }
-    }
-
     /// Recursively tombstones [itemId] and any descendants/sidecars in a single
     /// batched encrypted metadata log write (O(N) instead of O(N^2)).
     public func deleteItem(boxId: String, itemId: String) throws {
@@ -945,20 +843,7 @@ public final class VaultManager: @unchecked Sendable {
         }
     }
 
-    // MARK: - Portable Encrypted .tamalock Bundle Export / Import
-
-    public func exportEncryptedArchive(boxId: String, to destinationURL: URL) throws -> URL {
-        let (boxDir, _) = try paths.locateBundle(boxId: boxId)
-        if fileManager.fileExists(atPath: destinationURL.path) {
-            try fileManager.removeItem(at: destinationURL)
-        }
-        try BundlePaths.copyBundleWithoutSymlinks(
-            from: boxDir,
-            to: destinationURL,
-            excludeFromBackup: false
-        )
-        return destinationURL
-    }
+    // MARK: - Portable Encrypted .tamalock Bundle Import
 
     public func importEncryptedArchive(from archiveURL: URL) throws -> BoxSummary {
         guard !BundlePaths.isSymbolicLink(archiveURL) else {

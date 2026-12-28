@@ -1,17 +1,15 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import '../../core/crypto/pq_crypto.dart';
-import '../../domain/models/vault_models.dart';
-import '../services/apple_platform_bridge.dart';
-import 'vault_repository.dart';
+import 'package:tamalock/core/crypto/pq_crypto.dart';
+import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/domain/repositories/vault_repository.dart';
 
 /// In-memory [VaultRepository] for deterministic unit tests, widget tests, and
 /// live UI previews (zero filesystem or native channel dependencies).
 class MockVaultRepository extends VaultRepository {
   MockVaultRepository({
     bool seeded = true,
-    this.onPlayVideoMock,
     VaultCapabilities? capabilities,
   }) : _capabilities =
            capabilities ??
@@ -24,7 +22,6 @@ class MockVaultRepository extends VaultRepository {
     if (seeded) _seedDemoVault();
   }
 
-  final Future<void> Function(VaultItem item)? onPlayVideoMock;
   final VaultCapabilities _capabilities;
   final List<BoxSummary> _boxes = [];
   final Map<String, List<VaultItem>> _itemsByBox = {};
@@ -494,6 +491,18 @@ class MockVaultRepository extends VaultRepository {
     _itemsByBox.remove(boxId);
     _passwords.remove(boxId);
     notifyListeners();
+  }
+
+  @override
+  VaultItem? findItem(String boxId, String itemId) {
+    final box = findBox(boxId);
+    if (box == null || !box.isUnlocked) return null;
+    final items = _itemsByBox[boxId];
+    if (items == null) return null;
+    for (final item in items) {
+      if (item.id == itemId) return item;
+    }
+    return null;
   }
 
   @override

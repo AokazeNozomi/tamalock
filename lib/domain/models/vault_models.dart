@@ -735,3 +735,47 @@ abstract final class VaultErrorFormatter {
     return error.toString().replaceFirst('Exception: ', '');
   }
 }
+
+/// Staged file descriptor returned by native OS pickers and desktop
+/// drag-and-drop bridges for Dart PQ encryption.
+class StagedImportFile {
+  const StagedImportFile({
+    required this.path,
+    required this.name,
+    required this.kind,
+    required this.mimeType,
+    this.assetId,
+    this.width,
+    this.height,
+    this.durationSeconds,
+    this.thumbnailBytes,
+    this.deleteStagingFileAfterImport = false,
+  });
+
+  final String path;
+  final String name;
+  final VaultItemKind kind;
+  final String mimeType;
+  final String? assetId;
+  final int? width;
+  final int? height;
+  final double? durationSeconds;
+  final Uint8List? thumbnailBytes;
+  final bool deleteStagingFileAfterImport;
+
+  factory StagedImportFile.fromMap(Map<dynamic, dynamic> map) {
+    return StagedImportFile(
+      path: map['path'] as String,
+      name: map['name'] as String,
+      kind: VaultItemKind.fromWire((map['kind'] as String?) ?? 'file'),
+      mimeType: (map['mimeType'] as String?) ?? 'application/octet-stream',
+      assetId: map['assetId'] as String?,
+      width: (map['width'] as num?)?.toInt(),
+      height: (map['height'] as num?)?.toInt(),
+      durationSeconds: (map['durationSeconds'] as num?)?.toDouble(),
+      thumbnailBytes: map['thumbnailBytes'] as Uint8List?,
+      deleteStagingFileAfterImport:
+          (map['deleteAfterImport'] as bool?) ?? false,
+    );
+  }
+}

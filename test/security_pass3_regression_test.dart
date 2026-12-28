@@ -6,12 +6,12 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/storage/atomic_file_io.dart';
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
 import 'package:tamalock/data/services/vault_external_drag_exporter.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/ui/core/vault_audio_playback_controller.dart';
+import 'fakes/in_memory_preferences_service.dart';
 
 class _Pass3Repo extends MockVaultRepository {
   _Pass3Repo() : super(seeded: false);
@@ -23,6 +23,19 @@ class _Pass3Repo extends MockVaultRepository {
   final Map<String, Completer<void>> itemGates = {};
   bool useTree = false;
   bool throwOnReadSubtitle = false;
+
+  @override
+  VaultItem? findItem(String boxId, String itemId) {
+    if (useTree) {
+      for (final items in tree.values) {
+        for (final item in items) {
+          if (item.id == itemId) return item;
+        }
+      }
+      return null;
+    }
+    return super.findItem(boxId, itemId);
+  }
 
   @override
   Future<List<VaultItem>> listItems({

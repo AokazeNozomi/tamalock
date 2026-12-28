@@ -3,7 +3,14 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/core/pq_vault.dart';
+import 'package:tamalock/core/crypto/chunked_cipher_v2.dart';
+import 'package:tamalock/core/crypto/crypto_worker.dart';
+import 'package:tamalock/core/crypto/pq_crypto.dart';
+import 'package:tamalock/core/crypto/vault_uuid.dart';
+import 'package:tamalock/core/storage/biometric_seed_store.dart';
+import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
+import 'package:tamalock/core/vault/metadata_log.dart';
+import 'package:tamalock/core/vault/vault_index.dart';
 
 Uint8List _hexToBytes(String hex) {
   final out = Uint8List(hex.length ~/ 2);

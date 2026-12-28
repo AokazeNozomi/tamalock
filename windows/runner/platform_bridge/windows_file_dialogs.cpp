@@ -1,4 +1,5 @@
 #include "windows_file_dialogs.h"
+#include "windows_com_helpers.h"
 
 #pragma warning(push)
 #pragma warning(disable : 4201)
@@ -16,34 +17,6 @@
 
 namespace tamalock {
 namespace {
-
-template <typename T>
-class ComPtr {
- public:
-  ComPtr() = default;
-  ~ComPtr() { Reset(); }
-
-  ComPtr(const ComPtr&) = delete;
-  ComPtr& operator=(const ComPtr&) = delete;
-
-  void Reset() {
-    if (ptr_ != nullptr) {
-      ptr_->Release();
-      ptr_ = nullptr;
-    }
-  }
-
-  T* Get() const { return ptr_; }
-  T** Put() {
-    Reset();
-    return &ptr_;
-  }
-  T* operator->() const { return ptr_; }
-  explicit operator bool() const { return ptr_ != nullptr; }
-
- private:
-  T* ptr_ = nullptr;
-};
 
 uint64_t GenerateRandomNonce64() {
   uint64_t nonce = 0;
@@ -343,54 +316,6 @@ bool IsWindowsReservedDeviceName(const std::wstring& name) {
     return true;
   }
   return false;
-}
-
-std::wstring SanitizeFileName(const std::wstring& raw_name) {
-  std::wstring clean;
-  clean.reserve(raw_name.size() + 1U);
-  for (wchar_t ch : raw_name) {
-    if (ch < 32 || ch == L'<' || ch == L'>' || ch == L':' || ch == L'"' ||
-        ch == L'/' || ch == L'\\' || ch == L'|' || ch == L'?' || ch == L'*') {
-      clean.push_back(L'_');
-    } else {
-      clean.push_back(ch);
-    }
-  }
-  while (!clean.empty() && (clean.back() == L' ' || clean.back() == L'.')) {
-    clean.pop_back();
-  }
-  if (clean.empty() || clean == L"." || clean == L"..") {
-    return L"file";
-  }
-  if (IsWindowsReservedDeviceName(clean)) {
-    clean.insert(clean.begin(), L'_');
-  }
-  return clean;
-}
-
-std::wstring DeduplicateFileName(const std::wstring& sanitized,
-                                 std::set<std::wstring>* used_lower) {
-  if (used_lower == nullptr) {
-    return sanitized;
-  }
-  const std::wstring lower = ToLowerWide(sanitized);
-  if (used_lower->insert(lower).second) {
-    return sanitized;
-  }
-
-  const size_t dot = sanitized.find_last_of(L'.');
-  const bool has_ext = (dot != std::wstring::npos && dot > 0);
-  const std::wstring stem = has_ext ? sanitized.substr(0, dot) : sanitized;
-  const std::wstring ext = has_ext ? sanitized.substr(dot) : std::wstring();
-
-  for (uint32_t suffix = 1; suffix < 100000U; ++suffix) {
-    const std::wstring candidate =
-        stem + L" (" + std::to_wstring(suffix) + L")" + ext;
-    if (used_lower->insert(ToLowerWide(candidate)).second) {
-      return candidate;
-    }
-  }
-  return sanitized;
 }
 
 bool IsValidTempCleanupDir(const std::wstring& cleanup_dir_path,
@@ -853,7 +778,8 @@ std::optional<std::wstring> PickSaveFilePath(HWND owner_hwnd,
   }
   dialog->SetTitle(L"Save Decrypted Copy");
 
-  const std::wstring sanitized = SanitizeFileName(default_name);
+  const std::wstring sanitized =
+      WindowsFileDialogs::SanitizeExportFileName(default_name);
   dialog->SetFileName(sanitized.c_str());
 
   const COMDLG_FILTERSPEC all_files[] = {{L"All Files", L"*.*"}};
@@ -1032,7 +958,7 @@ bool WindowsFileDialogs::ExportBundleToDestination(
     return false;
   }
 
-  std::wstring bundle_name = SanitizeFileName(
+  std::wstring bundle_name = SanitizeExportFileName(
       suggested_name.empty() ? std::wstring(L"Tamalock") : suggested_name);
   if (!EndsWithInsensitive(bundle_name, L".tamalock")) {
     bundle_name.append(L".tamalock");
@@ -1126,20 +1052,6 @@ bool WindowsFileDialogs::ExportBundleToDestination(
   return true;
 }
 
-bool WindowsFileDialogs::ExportBundle(
-    HWND owner_hwnd,
-    const std::wstring& source_path,
-    const std::wstring& suggested_name,
-    const std::vector<std::wstring>& authorized_roots) {
-  const std::optional<std::wstring> dest_root =
-      PickExportBundleDestination(owner_hwnd, source_path, authorized_roots);
-  if (!dest_root.has_value() || dest_root->empty()) {
-    return false;
-  }
-  return ExportBundleToDestination(source_path, *dest_root, suggested_name,
-                                   authorized_roots, nullptr);
-}
-
 std::optional<ShareDestination>
 WindowsFileDialogs::PickShareDestinationForMemoryFiles(
     HWND owner_hwnd,
@@ -1189,24 +1101,13 @@ bool WindowsFileDialogs::WriteDecryptedFilesToDestination(
       return false;
     }
     const std::wstring unique_name =
-        DeduplicateFileName(SanitizeFileName(file.name), &used_names);
+        DeduplicateExportFileName(file.name, &used_names);
     const std::wstring target = JoinPath(destination.path, unique_name);
     if (WriteBytesToFile(target, file.bytes)) {
       any_saved = true;
     }
   }
   return any_saved;
-}
-
-bool WindowsFileDialogs::ShareDecryptedFiles(
-    HWND owner_hwnd,
-    const std::vector<MemoryFileToSave>& files) {
-  const std::optional<ShareDestination> destination =
-      PickShareDestinationForMemoryFiles(owner_hwnd, files);
-  if (!destination.has_value()) {
-    return false;
-  }
-  return WriteDecryptedFilesToDestination(*destination, files, nullptr);
 }
 
 std::optional<ShareDestination> WindowsFileDialogs::PickShareDestinationForPaths(
@@ -1273,27 +1174,13 @@ bool WindowsFileDialogs::CopyStagedFilesToDestination(
       return false;
     }
     const std::wstring unique_name =
-        DeduplicateFileName(SanitizeFileName(BaseName(src)), &used_names);
+        DeduplicateExportFileName(BaseName(src), &used_names);
     const std::wstring target = JoinPath(destination.path, unique_name);
     if (::CopyFileW(src.c_str(), target.c_str(), FALSE) != FALSE) {
       any_saved = true;
     }
   }
   return any_saved;
-}
-
-bool WindowsFileDialogs::ShareStagedFiles(
-    HWND owner_hwnd,
-    const std::vector<std::wstring>& paths,
-    const std::wstring& cleanup_dir_path) {
-  const std::optional<ShareDestination> destination =
-      PickShareDestinationForPaths(owner_hwnd, paths, cleanup_dir_path);
-  if (!destination.has_value()) {
-    CleanupShareTempDir(cleanup_dir_path);
-    return false;
-  }
-  return CopyStagedFilesToDestination(*destination, paths, cleanup_dir_path,
-                                      nullptr);
 }
 
 void WindowsFileDialogs::CleanupShareTempDir(
@@ -1416,7 +1303,16 @@ std::wstring BuildOwnerOnlySecurityDescriptorString() {
 
 std::wstring WindowsFileDialogs::SanitizeExportFileName(
     const std::wstring& raw_name) {
-  std::wstring clean = SanitizeFileName(raw_name);
+  std::wstring clean;
+  clean.reserve(raw_name.size() + 1U);
+  for (wchar_t ch : raw_name) {
+    if (ch < 32 || ch == L'<' || ch == L'>' || ch == L':' || ch == L'"' ||
+        ch == L'/' || ch == L'\\' || ch == L'|' || ch == L'?' || ch == L'*') {
+      clean.push_back(L'_');
+    } else {
+      clean.push_back(ch);
+    }
+  }
   TrimLeadingDotsAndSpaces(&clean);
   TrimTrailingDotsAndSpaces(&clean);
   if (clean.empty() || clean == L"." || clean == L"..") {

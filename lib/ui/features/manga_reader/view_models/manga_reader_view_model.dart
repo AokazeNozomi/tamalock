@@ -1,17 +1,16 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
+import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
-import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../data/repositories/preferences_repository.dart';
-import '../../../../data/repositories/vault_repository.dart';
 import '../../../../domain/models/vault_models.dart';
+import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../reader/encrypted_cbz_reader.dart';
-import '../views/synthetic_manga_page_card.dart';
 
 @immutable
 class MangaReaderState {
@@ -167,35 +166,6 @@ class VaultComicPageSource extends ComicPageSource {
         _cachePageLoad(target).catchError((Object _) => null).ignore();
       }
     }
-  }
-
-  @override
-  Widget? buildPageWidget(BuildContext context, int pageIndex) {
-    final meta = pages[pageIndex];
-    return FutureBuilder<Uint8List?>(
-      future: loadPageBytes(pageIndex),
-      builder: (context, snapshot) {
-        final bytes = snapshot.data;
-        if (bytes != null && bytes.isNotEmpty) {
-          return Image.memory(
-            bytes,
-            fit: BoxFit.contain,
-            gaplessPlayback: true,
-            filterQuality: FilterQuality.medium,
-          );
-        }
-        if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(
-            child: CircularProgressIndicator(strokeWidth: 2),
-          );
-        }
-        return SyntheticMangaPageCard(
-          title: title,
-          pageIndex: pageIndex,
-          isWide: meta.isWideSpread,
-        );
-      },
-    );
   }
 
   void clearCache() {

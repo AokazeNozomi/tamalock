@@ -6,23 +6,22 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/apple_platform_bridge.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
 import 'package:tamalock/domain/models/app_preferences.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/main.dart';
 import 'package:tamalock/theme/app_theme.dart';
-import 'package:tamalock/ui/core/app_dependencies.dart';
 import 'package:tamalock/ui/core/tamalock_shell.dart';
 import 'package:tamalock/ui/features/box_settings/views/box_settings_view.dart';
 import 'package:tamalock/ui/features/settings/views/settings_view.dart';
 import 'package:tamalock/ui/features/workspace/views/workspace_view.dart';
+import 'fakes/in_memory_preferences_service.dart';
+import 'fakes/test_app_dependencies.dart';
 
 void main() {
   testWidgets('Empty vault renders First-Run Welcome and defaults prefs cleanly', (
     WidgetTester tester,
   ) async {
-    final deps = AppDependencies.mock(seeded: false);
+    final deps = createMockAppDependencies(seeded: false);
     addTearDown(deps.dispose);
 
     await tester.pumpWidget(TamalockApp(dependencies: deps));
@@ -47,7 +46,7 @@ void main() {
     ];
 
     for (final size in sizes) {
-      final deps = AppDependencies.mock(seeded: true);
+      final deps = createMockAppDependencies(seeded: true);
       await deps.initialize();
 
       tester.view.physicalSize = size;
@@ -77,7 +76,7 @@ void main() {
   testWidgets('Settings Option A renders Light & Dark and Tabletop/Book Pose splits', (
     WidgetTester tester,
   ) async {
-    final deps = AppDependencies.mock(seeded: true);
+    final deps = createMockAppDependencies(seeded: true);
     await deps.initialize();
     addTearDown(deps.dispose);
 
@@ -134,7 +133,7 @@ void main() {
   testWidgets('Book-Pose Workspace & Box Settings render cleanly without overflow', (
     WidgetTester tester,
   ) async {
-    final deps = AppDependencies.mock(seeded: true);
+    final deps = createMockAppDependencies(seeded: true);
     await deps.initialize();
     addTearDown(deps.dispose);
 
@@ -183,7 +182,7 @@ void main() {
   testWidgets('Desktop Finder drag-and-drop shows GlassDropZone and encrypts files', (
     WidgetTester tester,
   ) async {
-    final deps = AppDependencies.mock(seeded: true);
+    final deps = createMockAppDependencies(seeded: true);
     await deps.initialize();
     addTearDown(deps.dispose);
 
@@ -259,7 +258,7 @@ void main() {
   testWidgets('Toggling Glass Style in Settings updates GlassTheme.of(context).profile live', (
     WidgetTester tester,
   ) async {
-    final deps = AppDependencies.mock(seeded: true);
+    final deps = createMockAppDependencies(seeded: true);
     await deps.initialize();
     addTearDown(deps.dispose);
 

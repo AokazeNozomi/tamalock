@@ -3,9 +3,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import '../core/crypto/pq_crypto.dart';
-import '../data/repositories/vault_repository.dart';
-import '../domain/models/vault_models.dart';
+import '../../core/crypto/pq_crypto.dart';
+import '../../domain/models/vault_models.dart';
+import '../../domain/repositories/vault_repository.dart';
 
 /// Cross-platform RAM-only localhost HTTP byte-range proxy for `media_kit`
 /// (`libmpv` + `libass`).

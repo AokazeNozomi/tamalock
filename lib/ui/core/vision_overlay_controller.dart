@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../data/services/apple_platform_bridge.dart';
+import '../../data/services/tamalock_platform_bridge.dart';
 
 enum VisionOverlayMode { subjectLift, liveText }
 
@@ -46,15 +46,15 @@ class VisionCapabilities {
 /// selectable text on that image.
 class VisionOverlayController extends ChangeNotifier {
   VisionOverlayController({
-    ApplePlatformBridge? platformBridge,
+    TamalockPlatformBridge? platformBridge,
     VisionCapabilities? previewCapabilities,
-  }) : _bridge = platformBridge ?? ApplePlatformBridge(),
+  }) : _bridge = platformBridge,
        _previewCapabilities = previewCapabilities,
        _capabilities = previewCapabilities ?? VisionCapabilities.none;
 
   static const int _maxCacheEntries = 64;
 
-  final ApplePlatformBridge _bridge;
+  final TamalockPlatformBridge? _bridge;
   final VisionCapabilities? _previewCapabilities;
   final Map<String, VisionCapabilities> _cache = <String, VisionCapabilities>{};
 
@@ -120,7 +120,9 @@ class VisionOverlayController extends ChangeNotifier {
     if (_disposed || generation != _probeGeneration) return;
     if (bytes == null || bytes.isEmpty) return;
 
-    final detected = await _bridge.detectVisionKitCapabilities(bytes);
+    final bridge = _bridge;
+    if (bridge == null) return;
+    final detected = await bridge.detectVisionKitCapabilities(bytes);
     if (_disposed || generation != _probeGeneration) return;
 
     final next = VisionCapabilities(
@@ -165,7 +167,11 @@ class VisionOverlayController extends ChangeNotifier {
     final modeWire = mode == VisionOverlayMode.subjectLift
         ? 'subjectLift'
         : 'liveText';
-    final status = await _bridge.presentVisionKitOverlay(
+    final bridge = _bridge;
+    if (bridge == null) {
+      return 'VisionKit requires a supported Apple device.';
+    }
+    final status = await bridge.presentVisionKitOverlay(
       imageBytes: bytes,
       bounds: bounds,
       mode: modeWire,
@@ -200,7 +206,7 @@ class VisionOverlayController extends ChangeNotifier {
     if (hadActive && !_disposed) {
       notifyListeners();
     }
-    await _bridge.dismissVisionKitOverlay();
+    await _bridge?.dismissVisionKitOverlay();
   }
 
   void clearCache() {
@@ -213,7 +219,7 @@ class VisionOverlayController extends ChangeNotifier {
     if (changed && !_disposed) {
       notifyListeners();
     }
-    _bridge.dismissVisionKitOverlay();
+    _bridge?.dismissVisionKitOverlay();
   }
 
   @override
@@ -222,7 +228,7 @@ class VisionOverlayController extends ChangeNotifier {
     _probeGeneration++;
     _cache.clear();
     _activeMode = null;
-    _bridge.dismissVisionKitOverlay();
+    _bridge?.dismissVisionKitOverlay();
     super.dispose();
   }
 }

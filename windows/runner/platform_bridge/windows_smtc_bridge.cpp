@@ -1,4 +1,5 @@
 #include "windows_smtc_bridge.h"
+#include "windows_com_helpers.h"
 
 #pragma warning(push)
 #pragma warning(disable : 4201 4265 4458 4996)
@@ -54,34 +55,6 @@ namespace {
 constexpr boolean kWinRtTrue = 1;
 constexpr boolean kWinRtFalse = 0;
 constexpr double kMaxTimelineSeconds = 365.0 * 24.0 * 3600.0;
-
-template <typename T>
-class ComPtr {
- public:
-  ComPtr() = default;
-  ~ComPtr() { Reset(); }
-
-  ComPtr(const ComPtr&) = delete;
-  ComPtr& operator=(const ComPtr&) = delete;
-
-  void Reset() {
-    if (ptr_ != nullptr) {
-      ptr_->Release();
-      ptr_ = nullptr;
-    }
-  }
-
-  T* Get() const { return ptr_; }
-  T** Put() {
-    Reset();
-    return &ptr_;
-  }
-  T* operator->() const { return ptr_; }
-  explicit operator bool() const { return ptr_ != nullptr; }
-
- private:
-  T* ptr_ = nullptr;
-};
 
 class ScopedEventHandle {
  public:

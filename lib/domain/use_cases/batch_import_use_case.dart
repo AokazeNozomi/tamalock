@@ -2,9 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import '../../data/repositories/vault_repository.dart';
-import '../../data/services/apple_platform_bridge.dart';
 import '../models/vault_models.dart';
+import '../repositories/vault_repository.dart';
 
 /// Orchestrates non-blocking background encryption of picked photos/files with
 /// strict cancellation & lock-time zeroization guarantees:
@@ -15,7 +14,6 @@ class BatchImportUseCase {
   BatchImportUseCase({required this.vaultRepository});
 
   final VaultRepository vaultRepository;
-  VaultRepository get _vaultRepository => vaultRepository;
   final ValueNotifier<ImportBatchProgress?> progress =
       ValueNotifier<ImportBatchProgress?>(null);
 
@@ -86,11 +84,11 @@ class BatchImportUseCase {
     // Darwin notification or TTL revocation) without going through LockVaultUseCase.
     void onVaultLockWatch() {
       if (_generation != myGen) return;
-      if (_vaultRepository.findBox(boxId)?.isUnlocked != true) {
+      if (vaultRepository.findBox(boxId)?.isUnlocked != true) {
         abortForBox(boxId);
       }
     }
-    _vaultRepository.addListener(onVaultLockWatch);
+    vaultRepository.addListener(onVaultLockWatch);
 
     try {
       for (var i = 0; i < files.length; i++) {
@@ -100,7 +98,7 @@ class BatchImportUseCase {
         }
         final staged = files[i];
         try {
-          final item = await _vaultRepository.importStagedFile(
+          final item = await vaultRepository.importStagedFile(
             boxId: boxId,
             file: staged,
             parentFolderId: parentFolderId,
@@ -128,14 +126,14 @@ class BatchImportUseCase {
       }
 
       if (imported.isNotEmpty && _generation == myGen) {
-        await _vaultRepository.refreshBoxes();
+        await vaultRepository.refreshBoxes();
       }
 
       var deletedOriginals = false;
       if (deletePhotoOriginals &&
           verifiedPhotoAssetIds.isNotEmpty &&
           _generation == myGen) {
-        deletedOriginals = await _vaultRepository.deletePhotoAssets(
+        deletedOriginals = await vaultRepository.deletePhotoAssets(
           verifiedPhotoAssetIds,
         );
       }
@@ -146,7 +144,7 @@ class BatchImportUseCase {
         skippedCount: skipped,
       );
     } finally {
-      _vaultRepository.removeListener(onVaultLockWatch);
+      vaultRepository.removeListener(onVaultLockWatch);
       if (_generation == myGen) {
         _activeBoxId = null;
         _cancelRequested = false;

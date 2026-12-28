@@ -1,4 +1,4 @@
-import 'apple_platform_bridge.dart';
+import 'tamalock_platform_bridge.dart';
 
 /// Stateless key-value storage service for non-sensitive app preferences.
 abstract class PreferencesService {
@@ -6,37 +6,18 @@ abstract class PreferencesService {
   Future<void> write(String key, Object? value);
 }
 
-/// Persists preferences in Apple's shared App Group `UserDefaults`
-/// (`group.com.aokazenozomi.tamalock`) so `PrivacyOverlay.swift`,
-/// `TamalockShareExtension`, and `TamalockFileProviderUI` read them synchronously.
-class AppleGroupPreferencesService implements PreferencesService {
-  const AppleGroupPreferencesService(this._bridge);
+/// Persists preferences through the unified platform bridge so native
+/// extensions (e.g. Apple App Group `UserDefaults` read by
+/// `PrivacyOverlay.swift`, `TamalockShareExtension`, and
+/// `TamalockFileProviderUI`) stay in sync.
+class PlatformPreferencesService implements PreferencesService {
+  const PlatformPreferencesService(this._bridge);
 
-  final ApplePlatformBridge _bridge;
+  final TamalockPlatformBridge _bridge;
 
   @override
   Future<Map<String, dynamic>> loadAll() => _bridge.getPrefs();
 
   @override
   Future<void> write(String key, Object? value) => _bridge.setPref(key, value);
-}
-
-/// In-memory preferences service for unit/widget tests and headless previews.
-class InMemoryPreferencesService implements PreferencesService {
-  InMemoryPreferencesService([Map<String, dynamic>? initial])
-    : _store = Map<String, dynamic>.from(initial ?? const {});
-
-  final Map<String, dynamic> _store;
-
-  @override
-  Future<Map<String, dynamic>> loadAll() async => Map.unmodifiable(_store);
-
-  @override
-  Future<void> write(String key, Object? value) async {
-    if (value == null) {
-      _store.remove(key);
-    } else {
-      _store[key] = value;
-    }
-  }
 }

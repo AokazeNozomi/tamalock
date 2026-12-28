@@ -27,13 +27,13 @@ public struct ComicSessionManifest: Codable, Equatable, Sendable {
     public let pages: [ComicPageDescriptor]
 }
 
-/// Decodes encrypted CBZ/ZIP, CBR/RAR, CB7/7z, and PDF comic archives on demand.
-/// ZIP, 7z, and PDF stay 100% in memory; RAR uses an ephemeral temp file purged on close.
+/// Decodes encrypted CBR/RAR and CB7/7z comic archives on demand.
+/// 7z stays 100% in memory; RAR uses an ephemeral temp file purged on close.
+/// (`extractCoverThumbnail` still supports CBZ/ZIP, CBR/RAR, CB7/7z, and PDF.)
 public final class ComicArchiveSession: @unchecked Sendable {
     private enum Backing {
         case memoryImages(entries: [(name: String, data: Data)])
         case rar(archive: URKArchive, filenames: [String], tempFileURL: URL)
-        case pdf(document: PDFDocument)
     }
 
     public let sessionId: String
@@ -65,23 +65,6 @@ public final class ComicArchiveSession: @unchecked Sendable {
         let sessionId = UUID().uuidString.lowercased()
 
         switch ext {
-        case "cbz", "zip":
-            let header = try vault.readItemHeader(boxId: boxId, itemId: itemId)
-            guard header.plaintextSize <= UInt64(maxSessionArchiveBytes) else {
-                throw TamalockError.corruptedContainer("Comic archive exceeds maximum safe size.")
-            }
-            let data = try vault.readItemData(boxId: boxId, itemId: itemId)
-            let entries = try extractZipImages(from: data)
-            let pages = buildDescriptors(from: entries)
-            return ComicArchiveSession(
-                sessionId: sessionId,
-                boxId: boxId,
-                itemId: itemId,
-                format: ext.uppercased(),
-                pages: pages,
-                backing: .memoryImages(entries: entries)
-            )
-
         case "cb7", "7z":
             let header = try vault.readItemHeader(boxId: boxId, itemId: itemId)
             guard header.plaintextSize <= UInt64(maxSessionArchiveBytes) else {
@@ -161,38 +144,6 @@ public final class ComicArchiveSession: @unchecked Sendable {
                 throw TamalockError.corruptedContainer("Failed to read RAR/CBR archive: \(error.localizedDescription)")
             }
 
-        case "pdf":
-            let header = try vault.readItemHeader(boxId: boxId, itemId: itemId)
-            guard header.plaintextSize <= UInt64(maxSessionArchiveBytes) else {
-                throw TamalockError.corruptedContainer("PDF document exceeds maximum safe size.")
-            }
-            let data = try vault.readItemData(boxId: boxId, itemId: itemId)
-            guard let doc = PDFDocument(data: data) else {
-                throw TamalockError.corruptedContainer("Failed to decode PDF document.")
-            }
-            let cappedPages = min(doc.pageCount, maxPageCount)
-            var pages: [ComicPageDescriptor] = []
-            pages.reserveCapacity(cappedPages)
-            for idx in 0..<cappedPages {
-                let bounds = doc.page(at: idx)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 1200, height: 1700)
-                pages.append(
-                    ComicPageDescriptor(
-                        index: idx,
-                        name: "Page \(idx + 1)",
-                        width: Double(bounds.width),
-                        height: Double(bounds.height)
-                    )
-                )
-            }
-            return ComicArchiveSession(
-                sessionId: sessionId,
-                boxId: boxId,
-                itemId: itemId,
-                format: "PDF",
-                pages: pages,
-                backing: .pdf(document: doc)
-            )
-
         default:
             throw TamalockError.invalidArgument("Unsupported comic format: .\(ext)")
         }
@@ -242,13 +193,6 @@ public final class ComicArchiveSession: @unchecked Sendable {
                 filename: filenames[index],
                 maxBytes: Self.maxPageBytes
             )
-
-        case .pdf(let doc):
-            guard let page = doc.page(at: index),
-                  let rendered = Self.renderPDFPageToJPEG(page, maxPixelDimension: 2200) else {
-                throw TamalockError.corruptedContainer("Failed to render PDF page \(index + 1).")
-            }
-            return rendered
         }
     }
 
@@ -545,130 +489,6 @@ public final class ComicArchiveSession: @unchecked Sendable {
         if fileName.hasPrefix(".") { return false }
         let ext = URL(fileURLWithPath: fileName).pathExtension.lowercased()
         return imageExtensions.contains(ext)
-    }
-
-    /// Extracts ONLY supported image entries from a ZIP/CBZ archive using bounded
-    /// Central-Directory parsing and streaming `inflateRawBounded`, completely
-    /// bypassing `ZipContainer.open`'s unbounded full-archive decompression.
-    private static func extractZipImages(
-        from data: Data,
-        maxTotalBytes: Int = maxSessionArchiveBytes
-    ) throws -> [(name: String, data: Data)] {
-        guard data.count >= 22 else {
-            throw TamalockError.corruptedContainer("ZIP/CBZ archive truncated.")
-        }
-        func u16(_ d: Data, _ o: Int) -> UInt16 {
-            UInt16(d[o]) | (UInt16(d[o + 1]) << 8)
-        }
-        func u32(_ d: Data, _ o: Int) -> UInt32 {
-            UInt32(d[o])
-                | (UInt32(d[o + 1]) << 8)
-                | (UInt32(d[o + 2]) << 16)
-                | (UInt32(d[o + 3]) << 24)
-        }
-        let searchFloor = max(0, data.count - 65_557)
-        var eocdPos: Int?
-        var idx = data.count - 22
-        while idx >= searchFloor {
-            if u32(data, idx) == 0x0605_4B50 {
-                let commentLen = Int(u16(data, idx + 20))
-                if idx + 22 + commentLen == data.count {
-                    eocdPos = idx
-                    break
-                }
-            }
-            idx -= 1
-        }
-        guard let eocd = eocdPos else {
-            throw TamalockError.corruptedContainer("Missing ZIP End of Central Directory.")
-        }
-        let cdSize = Int(u32(data, eocd + 12))
-        let cdOffset = Int(u32(data, eocd + 16))
-        guard cdSize > 0, cdSize <= 8 * 1024 * 1024,
-              cdOffset >= 0, cdOffset + cdSize <= data.count else {
-            throw TamalockError.corruptedContainer("ZIP Central Directory out of bounds.")
-        }
-
-        struct ZipImageEntry {
-            let name: String
-            let method: UInt16
-            let compressedSize: Int
-            let localOffset: Int
-        }
-
-        var entries: [ZipImageEntry] = []
-        var cursor = cdOffset
-        let cdEnd = cdOffset + cdSize
-        var totalSeen = 0
-        while cursor + 46 <= cdEnd {
-            guard u32(data, cursor) == 0x0201_4B50 else { break }
-            totalSeen += 1
-            guard totalSeen <= maxPageCount else {
-                throw TamalockError.corruptedContainer("ZIP/CBZ archive exceeds maximum entry count.")
-            }
-            let method = u16(data, cursor + 10)
-            let compSize = Int(u32(data, cursor + 20))
-            let uncompSize = Int(u32(data, cursor + 24))
-            let nameLen = Int(u16(data, cursor + 28))
-            let extraLen = Int(u16(data, cursor + 30))
-            let commentLen = Int(u16(data, cursor + 32))
-            let localOff = Int(u32(data, cursor + 42))
-            let nameStart = cursor + 46
-            let next = nameStart + nameLen + extraLen + commentLen
-            guard next <= cdEnd else { break }
-            if let name = String(data: data.subdata(in: nameStart..<(nameStart + nameLen)), encoding: .utf8),
-               !name.hasSuffix("/"),
-               isSupportedImagePath(name),
-               (method == 0 || method == 8),
-               compSize >= 0, compSize <= maxPageBytes,
-               uncompSize >= 0, uncompSize <= maxPageBytes {
-                entries.append(
-                    ZipImageEntry(
-                        name: name,
-                        method: method,
-                        compressedSize: compSize,
-                        localOffset: localOff
-                    )
-                )
-            }
-            cursor = next
-        }
-
-        entries.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        var runningTotal = 0
-        var out: [(String, Data)] = []
-        out.reserveCapacity(entries.count)
-        for entry in entries {
-            guard entry.localOffset >= 0, entry.localOffset + 30 <= data.count,
-                  u32(data, entry.localOffset) == 0x0403_4B50 else { continue }
-            let lNameLen = Int(u16(data, entry.localOffset + 26))
-            let lExtraLen = Int(u16(data, entry.localOffset + 28))
-            let payloadStart = entry.localOffset + 30 + lNameLen + lExtraLen
-            let payloadEnd = payloadStart + entry.compressedSize
-            guard payloadStart >= entry.localOffset, payloadEnd <= data.count else { continue }
-            let payload = data.subdata(in: payloadStart..<payloadEnd)
-            let remainingBudget = min(maxPageBytes, maxTotalBytes - runningTotal)
-            guard remainingBudget > 0 else {
-                throw TamalockError.corruptedContainer("ZIP/CBZ archive exceeded safe memory budget.")
-            }
-            let imageBytes: Data
-            if entry.method == 0 {
-                guard payload.count <= remainingBudget else {
-                    throw TamalockError.corruptedContainer("ZIP/CBZ page exceeds safe memory budget.")
-                }
-                imageBytes = payload
-            } else {
-                guard let inflated = inflateRawBounded(payload, maxBytes: remainingBudget) else {
-                    throw TamalockError.corruptedContainer("ZIP/CBZ decompression exceeded safe memory budget.")
-                }
-                imageBytes = inflated
-            }
-            if !imageBytes.isEmpty {
-                runningTotal += imageBytes.count
-                out.append((entry.name, imageBytes))
-            }
-        }
-        return out
     }
 
     private static func extractSevenZipImages(

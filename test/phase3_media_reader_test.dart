@@ -9,12 +9,11 @@ import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:tamalock/core/media/audio_metadata_extractor.dart';
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
 import 'package:tamalock/reader/encrypted_cbz_reader.dart';
 import 'package:tamalock/theme/app_theme.dart';
-import 'package:tamalock/ui/features/audio_player/view_models/audio_player_view_model.dart';
+import 'package:tamalock/ui/core/vault_audio_playback_controller.dart';
 import 'package:tamalock/ui/features/audio_player/views/audio_player_view.dart';
 import 'package:tamalock/ui/features/manga_reader/view_models/manga_reader_view_model.dart';
 import 'package:tamalock/ui/features/manga_reader/views/manga_reader_view.dart';
@@ -24,6 +23,7 @@ import 'package:tamalock/ui/features/video_player/view_models/video_player_view_
 import 'package:tamalock/ui/features/video_player/views/video_player_view.dart';
 
 import 'helpers/zip_test_helper.dart';
+import 'fakes/in_memory_preferences_service.dart';
 
 Future<void> _waitUntil(ChangeNotifier notifier, bool Function() predicate) async {
   if (predicate()) return;
@@ -147,7 +147,7 @@ void main() {
   });
 
   group('Milestones 3.2–3.5 — Media & Reader ViewModels', () {
-    test('AudioPlayerViewModel loads dual lyrics, loops A–B clip, and respects lock privacy', () async {
+    test('VaultAudioPlaybackController loads dual lyrics, loops A–B clip, and respects lock privacy', () async {
       final repo = MockVaultRepository(seeded: true);
       await repo.initialize();
       final prefs = PreferencesRepository(service: InMemoryPreferencesService());
@@ -156,14 +156,18 @@ void main() {
       final items = await repo.listItems(boxId: 'box-manga');
       final audio = items.firstWhere((i) => i.isAudio);
 
-      final vm = AudioPlayerViewModel(
+      final vm = VaultAudioPlaybackController(
         vaultRepository: repo,
         preferencesRepository: prefs,
-        boxId: 'box-manga',
-        item: audio,
         enableNativePlayback: false,
       );
       addTearDown(vm.dispose);
+      await vm.playQueue(
+        boxId: 'box-manga',
+        items: [audio],
+        initialIndex: 0,
+        autoPlay: false,
+      );
       await _waitUntil(vm, () => !vm.state.isLoading);
 
       expect(vm.state.tracks.length, 2);

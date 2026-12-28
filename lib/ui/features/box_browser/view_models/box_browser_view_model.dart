@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
-import '../../../../data/repositories/vault_repository.dart';
-import '../../../../data/services/apple_platform_bridge.dart';
+import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../domain/models/vault_models.dart';
 import '../../../../domain/use_cases/batch_import_use_case.dart';
 import '../../../../domain/use_cases/move_and_organize_items_use_case.dart';

@@ -4,8 +4,8 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../data/repositories/vault_repository.dart';
-import '../../../../data/services/apple_platform_bridge.dart';
+import '../../../../domain/repositories/vault_repository.dart';
+import '../../../../data/services/tamalock_platform_bridge.dart';
 import '../../../../domain/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_lockout_guard.dart';
@@ -30,7 +30,7 @@ class MediaGalleryView extends StatefulWidget {
   final String boxId;
   final List<VaultItem> items;
   final int initialIndex;
-  final ApplePlatformBridge? platformBridge;
+  final TamalockPlatformBridge? platformBridge;
   final VoidCallback? onBeforeVideoPlayback;
 
   @override

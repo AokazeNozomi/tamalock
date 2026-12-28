@@ -11,16 +11,16 @@ import 'package:tamalock/core/storage/bundle_paths.dart';
 import 'package:tamalock/core/storage/vault_blob_repository.dart';
 import 'package:tamalock/core/storage/vault_metadata_store.dart';
 import 'package:tamalock/core/vault/vault_index.dart';
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/data/services/desktop_drop_service.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
 import 'package:tamalock/data/services/vault_external_drag_exporter.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
-import 'package:tamalock/services/encrypted_media_server.dart';
+import 'package:tamalock/data/services/encrypted_media_server.dart';
 import 'package:tamalock/ui/core/app_dependencies.dart';
-import 'package:tamalock/ui/features/file_viewer/offline_document_sanitizer.dart';
+import 'package:tamalock/core/documents/offline_document_sanitizer.dart';
 import 'package:tamalock/ui/features/file_viewer/view_models/file_viewer_view_model.dart';
+import 'fakes/in_memory_preferences_service.dart';
 
 class _RealHttpOverrides extends HttpOverrides {}
 
@@ -30,6 +30,19 @@ class _Pass5Repo extends MockVaultRepository {
   final Map<String?, List<VaultItem>> tree = {};
   final Map<String, Uint8List> bytesByItem = {};
   bool useTree = false;
+
+  @override
+  VaultItem? findItem(String boxId, String itemId) {
+    if (useTree) {
+      for (final items in tree.values) {
+        for (final item in items) {
+          if (item.id == itemId) return item;
+        }
+      }
+      return null;
+    }
+    return super.findItem(boxId, itemId);
+  }
 
   @override
   Future<List<VaultItem>> listItems({

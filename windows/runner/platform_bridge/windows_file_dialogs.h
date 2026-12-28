@@ -61,14 +61,6 @@ class WindowsFileDialogs {
       const std::vector<std::wstring>& authorized_roots,
       const std::atomic<bool>* alive = nullptr);
 
-  // Prompts for a destination directory and atomically copies the validated
-  // .tamalock bundle directory at |source_path| to
-  // <dest>\<suggested_name>.tamalock.
-  static bool ExportBundle(HWND owner_hwnd,
-                           const std::wstring& source_path,
-                           const std::wstring& suggested_name,
-                           const std::vector<std::wstring>& authorized_roots);
-
   // UI-thread STA dialog phase for saving in-memory decrypted files.
   static std::optional<ShareDestination> PickShareDestinationForMemoryFiles(
       HWND owner_hwnd,
@@ -80,11 +72,6 @@ class WindowsFileDialogs {
       const ShareDestination& destination,
       const std::vector<MemoryFileToSave>& files,
       const std::atomic<bool>* alive = nullptr);
-
-  // Saves in-memory decrypted files using IFileSaveDialog (single file) or
-  // IFileOpenDialog(FOS_PICKFOLDERS) (multiple files).
-  static bool ShareDecryptedFiles(HWND owner_hwnd,
-                                  const std::vector<MemoryFileToSave>& files);
 
   // UI-thread STA dialog phase for saving pre-decrypted staged files on disk.
   // Validates |cleanup_dir_path| as a non-reparse %TEMP%\tamalock_share_*
@@ -103,14 +90,6 @@ class WindowsFileDialogs {
       const std::vector<std::wstring>& paths,
       const std::wstring& cleanup_dir_path,
       const std::atomic<bool>* alive = nullptr);
-
-  // Saves pre-decrypted staged files on disk using IFileSaveDialog (single
-  // file) or IFileOpenDialog(FOS_PICKFOLDERS) (multiple files), and ALWAYS
-  // recursively deletes |cleanup_dir_path| if it is a validated non-reparse
-  // %TEMP%\tamalock_share_* staging directory.
-  static bool ShareStagedFiles(HWND owner_hwnd,
-                               const std::vector<std::wstring>& paths,
-                               const std::wstring& cleanup_dir_path);
 
   // Validates |cleanup_dir_path| as a non-reparse %TEMP%\tamalock_share_*
   // directory and recursively deletes it.

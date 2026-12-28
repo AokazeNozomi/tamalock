@@ -3,10 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/data/services/desktop_drop_service.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
 import 'package:tamalock/data/services/vault_external_drag_exporter.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
@@ -14,6 +13,7 @@ import 'package:tamalock/domain/use_cases/move_and_organize_items_use_case.dart'
 import 'package:tamalock/theme/app_theme.dart';
 import 'package:tamalock/ui/features/box_browser/views/box_browser_view.dart';
 import 'package:tamalock/ui/features/box_browser/views/browser_drag_targets.dart';
+import 'fakes/in_memory_preferences_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

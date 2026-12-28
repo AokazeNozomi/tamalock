@@ -3,7 +3,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
-import '../../../../data/repositories/vault_repository.dart';
+import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../theme/app_theme.dart';
 import '../view_models/settings_view_model.dart';
 import 'settings_sections.dart';

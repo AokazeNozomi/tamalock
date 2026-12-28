@@ -4,8 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/storage/atomic_file_io.dart';
-import '../../domain/models/vault_models.dart';
-import '../services/apple_platform_bridge.dart';
+import '../models/vault_models.dart';
 
 /// Random-access encrypted byte-range reader holding an open handle for
 /// streaming decrypted media in RAM without reopening/re-parsing headers per
@@ -70,6 +69,10 @@ abstract class VaultRepository extends ChangeNotifier {
     }
     return null;
   }
+
+  /// Looks up a single item or folder inside an unlocked box in O(1) when
+  /// backed by an in-memory index, returning `null` if locked or missing.
+  VaultItem? findItem(String boxId, String itemId);
 
   Future<void> initialize({String? initialSyncedFolderPath});
   Future<void> refreshBoxes();

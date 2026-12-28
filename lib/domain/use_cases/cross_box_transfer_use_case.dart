@@ -4,9 +4,8 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/storage/atomic_file_io.dart';
-import '../../data/repositories/vault_repository.dart';
-import '../../data/services/tamalock_platform_bridge.dart';
 import '../models/vault_models.dart';
+import '../repositories/vault_repository.dart';
 
 /// Streams items and nested folder trees between two unlocked `.tamalock` v2
 /// boxes, re-encrypting every blob, thumbnail, trickplay pack, and subtitle

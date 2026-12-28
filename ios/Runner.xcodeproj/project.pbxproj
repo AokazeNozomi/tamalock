@@ -20,6 +20,7 @@
 		776AAB75EDD4A3C4037EA6E5 /* TamalockCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2A95358098847DDA0523271C /* TamalockCore */; };
 		A1B2C3012F00000100000022 /* TamalockGlassUI in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3012F00000100000021 /* TamalockGlassUI */; };
 		A1B2C3012F00000100000024 /* TamalockGlassUI in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3012F00000100000023 /* TamalockGlassUI */; };
+		A1B2C3012F00000100000042 /* TamalockAppleBridge in Frameworks */ = {isa = PBXBuildFile; productRef = A1B2C3012F00000100000041 /* TamalockAppleBridge */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		95745AB17ADDAA6545B7B9DB /* TamalockFileProvider.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 80E14FCF81CA711C153F2749 /* TamalockFileProvider.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -192,6 +193,7 @@
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
 				A1B2C3012F0000010000000A /* TamalockCore in Frameworks */,
+				A1B2C3012F00000100000042 /* TamalockAppleBridge in Frameworks */,
 				E71B6B8F1869C8D6F97D9ED9 /* Pods_Runner.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -380,6 +382,7 @@
 			packageProductDependencies = (
 				78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */,
 				A1B2C3012F00000100000009 /* TamalockCore */,
+				A1B2C3012F00000100000041 /* TamalockAppleBridge */,
 			);
 			productName = Runner;
 			productReference = 97C146EE1CF9000F007C117D /* Runner.app */;
@@ -1374,6 +1377,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A1B2C3012F00000100000008 /* XCLocalSwiftPackageReference "TamalockCore" */;
 			productName = TamalockGlassUI;
+		};
+		A1B2C3012F00000100000041 /* TamalockAppleBridge */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A1B2C3012F00000100000008 /* XCLocalSwiftPackageReference "TamalockCore" */;
+			productName = TamalockAppleBridge;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

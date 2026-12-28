@@ -4,12 +4,13 @@ import 'dart:math' as math;
 import 'package:liquid_glass_media/liquid_glass_media.dart';
 
 import '../../core/crypto/pq_crypto.dart';
-import '../../data/repositories/vault_repository.dart';
+import '../../domain/repositories/vault_repository.dart';
 import '../../reader/subtitle_parser.dart';
 
 /// Shared media clip bookmark & dual-track transcript helper used by both
-/// [AudioPlayerViewModel] and [VideoPlayerViewModel] to eliminate duplicated
-/// CRDT clip CRUD, A–B range marking, and dual-subtitle cue merging logic.
+/// [VaultAudioPlaybackController] and [VideoPlayerViewModel] to eliminate
+/// duplicated CRDT clip CRUD, A–B range marking, and dual-subtitle cue merging
+/// logic.
 class MediaClipAndTranscriptHelper {
   const MediaClipAndTranscriptHelper({
     required this.vaultRepository,

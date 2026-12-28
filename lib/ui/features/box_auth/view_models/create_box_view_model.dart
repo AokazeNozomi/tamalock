@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
-import '../../../../data/repositories/vault_repository.dart';
 import '../../../../domain/models/vault_models.dart';
+import '../../../../domain/repositories/vault_repository.dart';
 
 @immutable
 class CreateBoxState {
@@ -48,9 +48,7 @@ class CreateBoxViewModel extends ChangeNotifier {
   bool _disposed = false;
 
   CreateBoxState get state => _state;
-  VaultCapabilities get capabilities => vaultRepository.capabilities;
   BiometryKind get biometry => vaultRepository.capabilities.biometryKind;
-  bool get isICloudAvailable => vaultRepository.capabilities.isICloudAvailable;
   bool get hasSyncedStorage => vaultRepository.capabilities.hasSyncedStorage;
   StorageMode get syncStorageMode => vaultRepository.capabilities.syncStorageMode;
   String get syncStorageLabel => vaultRepository.capabilities.syncStorageLabel;

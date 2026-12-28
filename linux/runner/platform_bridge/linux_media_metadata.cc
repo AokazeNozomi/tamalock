@@ -373,33 +373,4 @@ FlValue* StagedFilesToFlValue(const std::vector<StagedFileInfo>& files) {
   return g_steal_pointer(&list);
 }
 
-std::string SanitizeExportFilename(const std::string& raw_name,
-                                   const std::string& fallback) {
-  std::string base = BasenameOf(raw_name);
-  std::string out;
-  out.reserve(base.size());
-  for (unsigned char c : base) {
-    if (c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c == ':' ||
-        c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
-      out.push_back('_');
-    } else {
-      out.push_back(static_cast<char>(c));
-    }
-  }
-  // Trim leading/trailing whitespace and dots.
-  while (!out.empty() && (out.front() == ' ' || out.front() == '.')) {
-    out.erase(out.begin());
-  }
-  while (!out.empty() && out.back() == ' ') {
-    out.pop_back();
-  }
-  if (out.empty() || out == "." || out == "..") {
-    return fallback;
-  }
-  if (out.size() > 200) {
-    out.resize(200);
-  }
-  return out;
-}
-
 }  // namespace tamalock

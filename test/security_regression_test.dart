@@ -9,11 +9,11 @@ import 'package:tamalock/core/media/audio_metadata_extractor.dart';
 import 'package:tamalock/core/storage/biometric_seed_store.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/data/repositories/local_vault_repository.dart';
-import 'package:tamalock/data/services/apple_platform_bridge.dart';
+import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/reader/encrypted_cbz_reader.dart';
 import 'package:tamalock/reader/subtitle_parser.dart';
-import 'package:tamalock/services/encrypted_media_server.dart';
+import 'package:tamalock/data/services/encrypted_media_server.dart';
 
 import 'helpers/zip_test_helper.dart';
 
@@ -243,7 +243,7 @@ void main() {
         defaultArgon2Params: Argon2idParams.testing,
       );
       final repo = LocalVaultRepository(
-        platformBridge: ApplePlatformBridge(),
+        platformBridge: TamalockPlatformBridge(),
         storeOverride: store,
       );
       await repo.initialize();

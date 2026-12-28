@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/storage/atomic_file_io.dart';
-import '../repositories/vault_repository.dart';
+import '../../domain/repositories/vault_repository.dart';
 
 class _ActiveDragSession {
   _ActiveDragSession({
@@ -51,7 +51,6 @@ class VaultExternalDragExporter {
   final VaultRepository vaultRepository;
   final Map<String, _ActiveDragSession> _sessions = {};
   final Map<String, _UncommittedExport> _uncommittedExports = {};
-  final Set<String> _ephemeralCleanupPaths = {};
   int _inFlightFulfillments = 0;
 
   static String _uncommittedKey(
@@ -158,7 +157,6 @@ class VaultExternalDragExporter {
     for (final id in toRemove) {
       _sessions.remove(id);
     }
-    _purgeEphemeralFiles();
   }
 
   void abortAll() {
@@ -166,7 +164,6 @@ class VaultExternalDragExporter {
       session.cancelled = true;
     }
     _sessions.clear();
-    _purgeEphemeralFiles();
   }
 
   /// Lazily decrypts [itemId] (or a folder tree rooted at [itemId]) directly
@@ -199,7 +196,7 @@ class VaultExternalDragExporter {
       if (await FileSystemEntity.isLink(destinationPath)) {
         return false;
       }
-      final record = await _findItemById(session.boxId, itemId);
+      final record = vaultRepository.findItem(session.boxId, itemId);
       if (record == null ||
           session.cancelled ||
           vaultRepository.findBox(session.boxId)?.isUnlocked != true) {
@@ -299,10 +296,6 @@ class VaultExternalDragExporter {
     }
   }
 
-  void trackEphemeralFile(String path) {
-    _ephemeralCleanupPaths.add(path);
-  }
-
   Future<bool> _exportFolderRecursive({
     required _ActiveDragSession session,
     required String folderId,
@@ -396,28 +389,6 @@ class VaultExternalDragExporter {
     return true;
   }
 
-  Future<dynamic> _findItemById(String boxId, String itemId) async {
-    final visitedFolders = <String>{};
-
-    Future<dynamic> walk(String? parentFolderId, int depth) async {
-      if (depth >= maxFolderDepth) return null;
-      final items = await vaultRepository.listItems(
-        boxId: boxId,
-        parentFolderId: parentFolderId,
-      );
-      for (final item in items) {
-        if (item.id == itemId) return item;
-        if (item.isFolder && visitedFolders.add(item.id)) {
-          final nested = await walk(item.id, depth + 1);
-          if (nested != null) return nested;
-        }
-      }
-      return null;
-    }
-
-    return walk(null, 0);
-  }
-
   static String _uniqueSanitizedName(
     String raw,
     Set<String> usedNames, {
@@ -481,13 +452,6 @@ class VaultExternalDragExporter {
         File(path).deleteSync();
       }
     } catch (_) {}
-  }
-
-  void _purgeEphemeralFiles() {
-    for (final path in _ephemeralCleanupPaths.toList(growable: false)) {
-      _ephemeralCleanupPaths.remove(path);
-      _deleteEntityNoFollow(path);
-    }
   }
 
   void _onVaultChanged() {

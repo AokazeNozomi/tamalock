@@ -15,6 +15,10 @@ let package = Package(
         .library(
             name: "TamalockGlassUI",
             targets: ["TamalockGlassUI"]
+        ),
+        .library(
+            name: "TamalockAppleBridge",
+            targets: ["TamalockAppleBridge"]
         )
     ],
     dependencies: [
@@ -42,9 +46,13 @@ let package = Package(
             name: "TamalockGlassUI",
             dependencies: ["TamalockCore"]
         ),
+        .target(
+            name: "TamalockAppleBridge",
+            dependencies: ["TamalockCore"]
+        ),
         .testTarget(
             name: "TamalockCoreTests",
-            dependencies: ["CArgon2", "TamalockCore", "TamalockGlassUI"]
+            dependencies: ["CArgon2", "TamalockCore", "TamalockGlassUI", "TamalockAppleBridge"]
         )
     ]
 )

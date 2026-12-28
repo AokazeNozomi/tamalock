@@ -5,10 +5,10 @@ import 'dart:ui' show Color;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/reader/subtitle_parser.dart';
-import 'package:tamalock/services/encrypted_media_server.dart';
+import 'package:tamalock/data/services/encrypted_media_server.dart';
 
 void main() {
   group('SubtitleParser', () {

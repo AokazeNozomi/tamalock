@@ -475,23 +475,6 @@ bool CreateUniqueSiblingStagingDir(const std::string& parent_dir,
   return false;
 }
 
-std::string DeduplicateFilename(const std::string& base,
-                                std::set<std::string>* used_lower) {
-  std::string candidate = base;
-  int suffix = 2;
-  const size_t dot = base.find_last_of('.');
-  const bool has_ext =
-      (dot != std::string::npos && dot > 0 && dot + 1 < base.size());
-  const std::string stem = has_ext ? base.substr(0, dot) : base;
-  const std::string ext = has_ext ? base.substr(dot) : "";
-
-  while (used_lower->count(ToLowerAscii(candidate)) > 0) {
-    candidate = stem + " (" + std::to_string(suffix++) + ")" + ext;
-  }
-  used_lower->insert(ToLowerAscii(candidate));
-  return candidate;
-}
-
 std::string ValidateShareCleanupDir(const std::string& raw_path) {
   if (raw_path.empty()) return "";
   struct stat st {};
@@ -710,7 +693,8 @@ void OnExportBundleResponse(GtkNativeDialog* native,
     struct stat src_st {};
     if (!canon_src.empty() && lstat(canon_src.c_str(), &src_st) == 0 &&
         !S_ISLNK(src_st.st_mode) && S_ISDIR(src_st.st_mode)) {
-      std::string safe_name = SanitizeExportFilename(suggested, "Tamalock");
+      std::string safe_name =
+          LinuxFilePortals::SanitizeExportName(suggested, "Tamalock");
       if (!EndsWithTamalockCaseInsensitive(safe_name)) {
         safe_name += ".tamalock";
       }
@@ -862,9 +846,10 @@ void OnShareDecryptedResponse(GtkNativeDialog* native,
       ok = true;
       std::set<std::string> used;
       for (size_t i = 0; i < files.size(); ++i) {
-        const std::string base = SanitizeExportFilename(
+        const std::string base = LinuxFilePortals::SanitizeExportName(
             files[i].name, "item_" + std::to_string(i + 1));
-        const std::string unique = DeduplicateFilename(base, &used);
+        const std::string unique =
+            LinuxFilePortals::DeduplicateExportName(base, &used);
         std::string dst = chosen;
         if (!dst.empty() && dst.back() != '/') dst.push_back('/');
         dst += unique;
@@ -948,9 +933,10 @@ void OnShareStagedResponse(GtkNativeDialog* native,
       ok = true;
       std::set<std::string> used;
       for (size_t i = 0; i < safe_paths.size(); ++i) {
-        const std::string base = SanitizeExportFilename(
+        const std::string base = LinuxFilePortals::SanitizeExportName(
             BasenameOf(safe_paths[i]), "item_" + std::to_string(i + 1));
-        const std::string unique = DeduplicateFilename(base, &used);
+        const std::string unique =
+            LinuxFilePortals::DeduplicateExportName(base, &used);
         std::string dst = chosen;
         if (!dst.empty() && dst.back() != '/') dst.push_back('/');
         dst += unique;
@@ -1136,7 +1122,7 @@ void LinuxFilePortals::ShareDecryptedFiles(
     gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog),
                                                    TRUE);
     const std::string safe_name =
-        SanitizeExportFilename(files[0].name, "item");
+        LinuxFilePortals::SanitizeExportName(files[0].name, "item");
     gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog),
                                       safe_name.c_str());
   } else {
@@ -1209,7 +1195,7 @@ void LinuxFilePortals::ShareStagedFiles(GtkWindow* parent,
     gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dialog),
                                                    TRUE);
     const std::string safe_name =
-        SanitizeExportFilename(BasenameOf(safe_paths[0]), "item");
+        LinuxFilePortals::SanitizeExportName(BasenameOf(safe_paths[0]), "item");
     gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog),
                                       safe_name.c_str());
   } else {
@@ -1365,7 +1351,20 @@ void LinuxFilePortals::CleanupDragTempDir(const std::string& dir_path) {
 
 std::string LinuxFilePortals::SanitizeExportName(const std::string& raw,
                                                  const std::string& fallback) {
-  std::string clean = SanitizeExportFilename(raw, fallback);
+  std::string base = BasenameOf(raw);
+  std::string clean;
+  clean.reserve(base.size());
+  for (unsigned char c : base) {
+    if (c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c == ':' ||
+        c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+      clean.push_back('_');
+    } else {
+      clean.push_back(static_cast<char>(c));
+    }
+  }
+  while (!clean.empty() && (clean.front() == ' ' || clean.front() == '.')) {
+    clean.erase(clean.begin());
+  }
   TrimTrailingDotsAndSpacesUtf8(&clean);
   if (clean.empty() || clean == "." || clean == "..") {
     return fallback;

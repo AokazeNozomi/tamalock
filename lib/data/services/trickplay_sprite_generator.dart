@@ -3,11 +3,11 @@ import 'dart:typed_data';
 
 import 'package:media_kit/media_kit.dart';
 
-import '../core/crypto/pq_crypto.dart';
-import '../core/media/trickplay_pack.dart';
-import '../data/repositories/vault_repository.dart';
-import '../domain/models/vault_models.dart';
-import '../services/encrypted_media_server.dart';
+import '../../core/crypto/pq_crypto.dart';
+import '../../core/media/trickplay_pack.dart';
+import '../../domain/models/vault_models.dart';
+import '../../domain/repositories/vault_repository.dart';
+import 'encrypted_media_server.dart';
 
 /// Asynchronously generates and encrypts a bounded `TMTP` video trickplay
 /// frame pack (`thumbs/<itemId>.tpt`) strictly in RAM over

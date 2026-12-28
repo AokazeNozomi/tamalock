@@ -10,10 +10,9 @@ import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/storage/biometric_seed_store.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/data/repositories/local_vault_repository.dart';
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/apple_platform_bridge.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
+import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
 import 'package:tamalock/domain/use_cases/lock_vault_use_case.dart';
@@ -26,6 +25,7 @@ import 'package:tamalock/ui/features/settings/view_models/settings_view_model.da
 import 'package:tamalock/ui/features/workspace/view_models/workspace_view_model.dart';
 
 import 'helpers/zip_test_helper.dart';
+import 'fakes/in_memory_preferences_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -72,7 +72,7 @@ void main() {
           ),
         );
         final repo = LocalVaultRepository(
-          platformBridge: ApplePlatformBridge(),
+          platformBridge: TamalockPlatformBridge(),
           storeOverride: store,
         );
         await repo.initialize();
@@ -215,7 +215,7 @@ void main() {
           ),
         );
         final repo = LocalVaultRepository(
-          platformBridge: ApplePlatformBridge(),
+          platformBridge: TamalockPlatformBridge(),
           storeOverride: store,
         );
         await repo.initialize();
@@ -302,7 +302,7 @@ void main() {
           ),
         );
         final repo = LocalVaultRepository(
-          platformBridge: ApplePlatformBridge(),
+          platformBridge: TamalockPlatformBridge(),
           storeOverride: store,
         );
         await repo.initialize();
@@ -419,7 +419,7 @@ void main() {
           ),
         );
         final reloadedRepo = LocalVaultRepository(
-          platformBridge: ApplePlatformBridge(),
+          platformBridge: TamalockPlatformBridge(),
           storeOverride: reloadedStore,
         );
         await reloadedRepo.initialize();
@@ -536,12 +536,12 @@ void main() {
     );
 
     test(
-      'ApplePlatformBridge isolates event handlers by MethodChannel name',
+      'TamalockPlatformBridge isolates event handlers by MethodChannel name',
       () async {
         final chA = MethodChannel('com.aokazenozomi.tamalock/test_a_${DateTime.now().microsecondsSinceEpoch}');
         final chB = MethodChannel('com.aokazenozomi.tamalock/test_b_${DateTime.now().microsecondsSinceEpoch}');
-        final bridgeA = ApplePlatformBridge(channel: chA);
-        final bridgeB = ApplePlatformBridge(channel: chB);
+        final bridgeA = TamalockPlatformBridge(channel: chA);
+        final bridgeB = TamalockPlatformBridge(channel: chB);
         var aCount = 0;
         var bCount = 0;
         bridgeA.setVaultStateChangedHandler(() => aCount++);

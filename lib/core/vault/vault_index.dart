@@ -286,6 +286,14 @@ final class RamThumbnailLruCache {
   }
 }
 
+/// Reason why an index item matched a [VaultIndexInMemory.searchWithReasons] query.
+enum VaultIndexSearchMatchReason {
+  itemName,
+  folderName,
+  collection,
+  bookmark,
+}
+
 /// RAM-only deterministic CRDT/LWW vault index & search engine.
 final class VaultIndexInMemory {
   final LwwTable<String, VaultFolderRecord> _folders = LwwTable();
@@ -600,14 +608,23 @@ final class VaultIndexInMemory {
     return (folderIds: folderIds, itemIds: itemIds, subIds: subIds);
   }
 
-  /// RAM-only substring search across decrypted item names, folder names,
-  /// collection names, and bookmark notes/labels.
-  ({List<VaultFolderRecord> folders, List<VaultItemRecord> items}) search(
-    String query,
-  ) {
+  /// RAM-only substring search returning both matching folders and typed
+  /// `(item, reason)` match records so callers never re-scan collections or
+  /// re-run substring matching.
+  ({
+    List<VaultFolderRecord> folders,
+    List<({VaultItemRecord item, VaultIndexSearchMatchReason reason})> items,
+  })
+  searchWithReasons(String query) {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) {
-      return (folders: allFolders, items: allItems);
+      return (
+        folders: allFolders,
+        items: [
+          for (final item in allItems)
+            (item: item, reason: VaultIndexSearchMatchReason.itemName),
+        ],
+      );
     }
 
     final matchedColIds = _collections.activeValues
@@ -627,15 +644,37 @@ final class VaultIndexInMemory {
     final folders = _folders.activeValues
         .where((f) => f.name.toLowerCase().contains(q))
         .toList();
-    final items = _items.activeValues.where((item) {
-      if (item.attachedToItemId != null) return false;
-      if (item.name.toLowerCase().contains(q)) return true;
-      if (matchedBookmarkItemIds.contains(item.id)) return true;
-      return matchedColIds.isNotEmpty &&
-          collectionIdsForItem(item.id).intersection(matchedColIds).isNotEmpty;
-    }).toList();
+    final items =
+        <({VaultItemRecord item, VaultIndexSearchMatchReason reason})>[];
+    for (final item in _items.activeValues) {
+      if (item.attachedToItemId != null) continue;
+      if (item.name.toLowerCase().contains(q)) {
+        items.add((item: item, reason: VaultIndexSearchMatchReason.itemName));
+        continue;
+      }
+      if (matchedColIds.isNotEmpty &&
+          collectionIdsForItem(item.id).intersection(matchedColIds).isNotEmpty) {
+        items.add((item: item, reason: VaultIndexSearchMatchReason.collection));
+        continue;
+      }
+      if (matchedBookmarkItemIds.contains(item.id)) {
+        items.add((item: item, reason: VaultIndexSearchMatchReason.bookmark));
+      }
+    }
 
     return (folders: folders, items: items);
+  }
+
+  /// RAM-only substring search across decrypted item names, folder names,
+  /// collection names, and bookmark notes/labels.
+  ({List<VaultFolderRecord> folders, List<VaultItemRecord> items}) search(
+    String query,
+  ) {
+    final matched = searchWithReasons(query);
+    return (
+      folders: matched.folders,
+      items: [for (final entry in matched.items) entry.item],
+    );
   }
 
   /// Discards all decrypted metadata from RAM immediately on Lock / Lock on Fold.

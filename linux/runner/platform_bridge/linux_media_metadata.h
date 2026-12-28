@@ -43,11 +43,6 @@ std::vector<StagedFileInfo> StagePathsForImport(
 // Caller owns the returned FlValue* (use g_autoptr(FlValue)).
 FlValue* StagedFilesToFlValue(const std::vector<StagedFileInfo>& files);
 
-// Sanitizes a filename for export/save dialogs by stripping path separators,
-// control characters, and traversal segments.
-std::string SanitizeExportFilename(const std::string& raw_name,
-                                   const std::string& fallback = "item");
-
 }  // namespace tamalock
 
 #endif  // TAMALOCK_LINUX_MEDIA_METADATA_H_

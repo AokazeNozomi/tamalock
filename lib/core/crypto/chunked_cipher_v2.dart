@@ -515,33 +515,6 @@ abstract final class ChunkedCipherV2 {
     expectedItemUuid: expectedItemUuid,
   );
 
-  /// O(1) random-access range decryption on an already-open [RandomAccessFile].
-  ///
-  /// Supplying [cachedContext] skips per-call HKDF-SHA-512 key derivation and
-  /// leaves context ownership with the caller.
-  static Future<Uint8List> readRangeFromOpenFile({
-    required RandomAccessFile raf,
-    required int fileLength,
-    Uint8List? masterKey,
-    ItemCipherContext? cachedContext,
-    required int offset,
-    required int length,
-    ChunkedHeaderV2? cachedHeader,
-    String? expectedItemUuid,
-  }) => _readRangeWithReader(
-    readAt: (position, count) async {
-      await raf.setPosition(position);
-      return raf.read(count);
-    },
-    fileLength: fileLength,
-    masterKey: masterKey,
-    cachedContext: cachedContext,
-    offset: offset,
-    length: length,
-    cachedHeader: cachedHeader,
-    expectedItemUuid: expectedItemUuid,
-  );
-
   static Future<Uint8List> _readRangeWithReader({
     required Future<Uint8List> Function(int position, int count) readAt,
     required int fileLength,

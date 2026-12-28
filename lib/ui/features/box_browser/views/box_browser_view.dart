@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../data/repositories/preferences_repository.dart';
-import '../../../../data/repositories/vault_repository.dart';
+import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../data/services/desktop_drop_service.dart';
 import '../../../../data/services/vault_external_drag_exporter.dart';
 import '../../../../domain/models/vault_models.dart';
@@ -17,6 +17,7 @@ import '../../../../domain/use_cases/batch_import_use_case.dart';
 import '../../../../domain/use_cases/cross_box_transfer_use_case.dart';
 import '../../../../domain/use_cases/move_and_organize_items_use_case.dart';
 import '../../../../theme/app_theme.dart';
+import '../../../core/vault_item_action_dialogs.dart';
 import '../../../core/vault_lockout_guard.dart';
 import '../view_models/box_browser_view_model.dart';
 import 'browser_drag_targets.dart';
@@ -183,54 +184,20 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     super.dispose();
   }
 
-  Future<void> _showItemInfoPopover(VaultItem item) async {
-    await GlassDialog.show<void>(
-      context: context,
-      title: item.name,
-      content: BoxDialogLockoutGuard(
-        vaultRepository: widget.vaultRepository,
-        boxId: widget.boxId,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _InfoLine(label: 'Type', value: item.kind.name.toUpperCase()),
-              if (!item.isFolder)
-                _InfoLine(label: 'Size', value: item.formattedSize),
-              if (item.width != null && item.height != null)
-                _InfoLine(
-                  label: 'Dimensions',
-                  value: '${item.width} × ${item.height}',
-                ),
-              if (item.formattedDuration != null)
-                _InfoLine(label: 'Duration', value: item.formattedDuration!),
-              if (item.extension.isNotEmpty)
-                _InfoLine(label: 'Format', value: item.extension),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        GlassDialogAction(
-          label: 'Done',
-          isPrimary: true,
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ],
-    );
-  }
+  Future<void> _showItemInfoPopover(VaultItem item) => showVaultItemInfoDialog(
+    context: context,
+    vaultRepository: widget.vaultRepository,
+    boxId: widget.boxId,
+    item: item,
+  );
 
   Future<void> _promptRenameItem(VaultItem item) async {
-    final nextName = await showBoxTextPromptDialog(
+    final nextName = await showVaultRenameDialog(
       context: context,
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
       title: 'Rename',
-      placeholder: item.name,
-      initialValue: item.name,
-      confirmLabel: 'Rename',
+      currentName: item.name,
     );
     if (nextName != null && nextName.trim().isNotEmpty) {
       await _vm.renameItem(item.id, nextName);
@@ -238,14 +205,12 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   }
 
   Future<void> _promptRenameCollection(VaultCollection collection) async {
-    final nextName = await showBoxTextPromptDialog(
+    final nextName = await showVaultRenameDialog(
       context: context,
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
       title: 'Rename Collection',
-      placeholder: collection.name,
-      initialValue: collection.name,
-      confirmLabel: 'Rename',
+      currentName: collection.name,
     );
     if (nextName != null && nextName.trim().isNotEmpty) {
       await _vm.renameCollection(collection.id, nextName);
@@ -253,16 +218,14 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   }
 
   Future<void> _confirmDeleteCollection(VaultCollection collection) async {
-    final ok = await showBoxAlertConfirmation(
+    final ok = await showVaultDeleteDialog(
       context: context,
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
       title: 'Delete "${collection.name}"?',
       message: 'Items remain in the box.',
-      confirmLabel: 'Delete',
-      destructive: true,
     );
-    if (ok == true) {
+    if (ok) {
       await _vm.deleteCollection(collection.id);
     }
   }
@@ -301,7 +264,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
         ),
         GlassConfirmationDialogAction(
           label: 'Rename…',
-          icon: GlassIcon.gear(size: 15),
+          icon: const Icon(kVaultRenameIcon, size: 15),
           onPressed: () => _promptRenameItem(item),
         ),
         GlassConfirmationDialogAction(
@@ -326,7 +289,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
           icon: GlassIcon.trash(size: 16, color: AppTheme.destructive),
           isDestructive: true,
           onPressed: () async {
-            final ok = await showBoxAlertConfirmation(
+            final ok = await showVaultDeleteDialog(
               context: context,
               vaultRepository: widget.vaultRepository,
               boxId: widget.boxId,
@@ -334,10 +297,8 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
               message: item.isFolder
                   ? 'This folder and all nested contents will be permanently removed.'
                   : 'This item will be permanently removed from the box.',
-              confirmLabel: 'Delete',
-              destructive: true,
             );
-            if (ok == true) await _vm.deleteItem(item.id);
+            if (ok) await _vm.deleteItem(item.id);
           },
         ),
       ],
@@ -546,17 +507,15 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   Future<void> _confirmDeleteSelected() async {
     final count = _vm.state.selectedIds.length;
     if (count == 0) return;
-    final ok = await showBoxAlertConfirmation(
+    final ok = await showVaultDeleteDialog(
       context: context,
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
       title: 'Delete $count ${count == 1 ? 'Item' : 'Items'}?',
       message:
           'Selected items and nested folder contents will be permanently removed.',
-      confirmLabel: 'Delete',
-      destructive: true,
     );
-    if (ok == true) await _vm.deleteSelected();
+    if (ok) await _vm.deleteSelected();
   }
 
   void _adjustColumnsBy(int delta, int currentColumns) {
@@ -1073,42 +1032,6 @@ class _BrowserProgressOverlay extends StatelessWidget {
           builder: (_, transfer, _) => buildPill(transfer, imp),
         );
       },
-    );
-  }
-}
-
-class _InfoLine extends StatelessWidget {
-  const _InfoLine({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = GlassTheme.colorsOf(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: [
-          Text(
-            label,
-            style: TextStyle(fontSize: 13, color: colors.labelSecondary),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: colors.labelPrimary,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

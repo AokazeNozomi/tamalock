@@ -4,30 +4,49 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../data/services/apple_platform_bridge.dart';
+import '../../../../data/services/tamalock_platform_bridge.dart';
 
 /// Tracks active single-page screen regions on iOS/iPadOS and syncs them to
 /// Apple's native `UIContextMenuInteraction` (so tapping and holding any single
 /// portrait half in double-page mode triggers genuine Apple spring lift + haptic
 /// + native `UIMenu` with SF Symbols).
 class _NativePageContextMenuRegistry {
-  static final _bridge = ApplePlatformBridge();
+  static TamalockPlatformBridge? _bridge;
   static final Map<int, _RegisteredPageRegion> _regions = {};
   static bool _syncScheduled = false;
   static bool _handlerBound = false;
   static bool _suspended = false;
 
-  static void setSuspended(bool suspended) {
+  static void attachBridge(TamalockPlatformBridge? bridge) {
+    if (identical(_bridge, bridge)) return;
+    if (_handlerBound && _bridge != null) {
+      _bridge?.setPageContextMenuHandler(null);
+      _handlerBound = false;
+    }
+    _bridge = bridge;
+    if (_regions.isNotEmpty && bridge != null) {
+      _ensureHandler();
+      _scheduleSync();
+    }
+  }
+
+  static void setSuspended(bool suspended, {TamalockPlatformBridge? bridge}) {
+    if (bridge != null) attachBridge(bridge);
     if (_suspended == suspended) return;
     _suspended = suspended;
     if (suspended) {
-      _bridge.setPageContextMenus(const []);
+      _bridge?.setPageContextMenus(const []);
     } else {
       _scheduleSync();
     }
   }
 
-  static void register(int pageIndex, _RegisteredPageRegion region) {
+  static void register(
+    int pageIndex,
+    _RegisteredPageRegion region, {
+    TamalockPlatformBridge? bridge,
+  }) {
+    if (bridge != null) attachBridge(bridge);
     _regions[pageIndex] = region;
     _ensureHandler();
     _scheduleSync();
@@ -42,9 +61,10 @@ class _NativePageContextMenuRegistry {
   }
 
   static void _ensureHandler() {
-    if (_handlerBound) return;
+    final bridge = _bridge;
+    if (_handlerBound || bridge == null) return;
     _handlerBound = true;
-    _bridge.setPageContextMenuHandler((pageIndex, actionIndex) {
+    bridge.setPageContextMenuHandler((pageIndex, actionIndex) {
       if (_suspended) return;
       final region = _regions[pageIndex];
       if (region == null) return;
@@ -59,8 +79,10 @@ class _NativePageContextMenuRegistry {
     _syncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _syncScheduled = false;
+      final bridge = _bridge;
+      if (bridge == null) return;
       if (_suspended) {
-        _bridge.setPageContextMenus(const []);
+        bridge.setPageContextMenus(const []);
         return;
       }
       final payload = <Map<String, dynamic>>[];
@@ -83,9 +105,9 @@ class _NativePageContextMenuRegistry {
           ],
         });
       }
-      _bridge.setPageContextMenus(payload);
+      bridge.setPageContextMenus(payload);
       if (_regions.isEmpty && _handlerBound) {
-        _bridge.setPageContextMenuHandler(null);
+        bridge.setPageContextMenuHandler(null);
         _handlerBound = false;
       }
     });
@@ -115,24 +137,32 @@ class _RegisteredPageRegion {
 
 /// Suspends or resumes iOS native `UIContextMenuInteraction` page regions
 /// (e.g., while VisionKit overlays or zoom/drag interactions are active).
-void setNativeMangaPageContextMenuSuspended(bool suspended) {
-  _NativePageContextMenuRegistry.setSuspended(suspended);
+void setNativeMangaPageContextMenuSuspended(
+  bool suspended, {
+  TamalockPlatformBridge? platformBridge,
+}) {
+  _NativePageContextMenuRegistry.setSuspended(
+    suspended,
+    bridge: platformBridge,
+  );
 }
 
 /// Bridges `manga_reader_kit`'s [PageContextMenuBuilder] to:
 /// - **iOS / iPadOS**: Genuine native `UIContextMenuInteraction` single-page
-///   lift animation + SF-Symbol `UIMenu` via [ApplePlatformBridge]
+///   lift animation + SF-Symbol `UIMenu` via [TamalockPlatformBridge]
 /// - **macOS / Desktop / Android**: Pointer-anchored smoked-crystal right-click
-///   & long-press Liquid Glass context menu ([showLiquidGlassContextMenu]).
+///   & long-press Liquid Glass context menu ([showGlassConfirmationDialog]).
 Widget buildNativeMangaPageContextMenu(
   BuildContext context,
   int pageIndex,
   List<PageContextAction> actions,
-  Widget child,
-) {
+  Widget child, {
+  TamalockPlatformBridge? platformBridge,
+}) {
   return _NativePageContextMenuWrapper(
     pageIndex: pageIndex,
     actions: actions,
+    platformBridge: platformBridge,
     child: child,
   );
 }
@@ -142,11 +172,13 @@ class _NativePageContextMenuWrapper extends StatefulWidget {
     required this.pageIndex,
     required this.actions,
     required this.child,
+    this.platformBridge,
   });
 
   final int pageIndex;
   final List<PageContextAction> actions;
   final Widget child;
+  final TamalockPlatformBridge? platformBridge;
 
   @override
   State<_NativePageContextMenuWrapper> createState() =>
@@ -193,6 +225,7 @@ class _NativePageContextMenuWrapperState
         actions: widget.actions,
         resolveRect: _currentGlobalRect,
       ),
+      bridge: widget.platformBridge,
     );
   }
 

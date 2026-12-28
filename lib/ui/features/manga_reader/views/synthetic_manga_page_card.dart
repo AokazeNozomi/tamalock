@@ -1,4 +1,66 @@
+import 'dart:typed_data';
+
+import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
+
+/// View-layer adapter wrapping a pure ViewModel [ComicPageSource] to render
+/// decrypted RAM page bytes or fall back to [SyntheticMangaPageCard].
+class VaultComicPageWidgetSource extends ComicPageSource {
+  VaultComicPageWidgetSource(
+    this._delegate, {
+    this.pageDimensionsListenable,
+  });
+
+  final ComicPageSource _delegate;
+
+  @override
+  String get title => _delegate.title;
+
+  @override
+  List<ComicPageMeta> get pages => _delegate.pages;
+
+  @override
+  List<ComicChapter> get chapters => _delegate.chapters;
+
+  @override
+  int get pageCount => _delegate.pageCount;
+
+  @override
+  final ValueNotifier<Map<int, Size>>? pageDimensionsListenable;
+
+  @override
+  Future<Uint8List?> loadPageBytes(int pageIndex) =>
+      _delegate.loadPageBytes(pageIndex);
+
+  @override
+  Widget? buildPageWidget(BuildContext context, int pageIndex) {
+    final meta = pages[pageIndex];
+    return FutureBuilder<Uint8List?>(
+      future: loadPageBytes(pageIndex),
+      builder: (context, snapshot) {
+        final bytes = snapshot.data;
+        if (bytes != null && bytes.isNotEmpty) {
+          return Image.memory(
+            bytes,
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+            filterQuality: FilterQuality.medium,
+          );
+        }
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(strokeWidth: 2),
+          );
+        }
+        return SyntheticMangaPageCard(
+          title: title,
+          pageIndex: pageIndex,
+          isWide: meta.isWideSpread,
+        );
+      },
+    );
+  }
+}
 
 /// Monochrome manga-ink preview card rendered when a synthetic/mock comic page
 /// has no backing image bytes.

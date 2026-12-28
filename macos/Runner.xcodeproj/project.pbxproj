@@ -45,6 +45,7 @@
 		AA11223344556677889900D3 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA11223344556677889900D0 /* PrivacyInfo.xcprivacy */; };
 		AA11223344556677889900D4 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA11223344556677889900D0 /* PrivacyInfo.xcprivacy */; };
 		AA11223344556677889900C2 /* TamalockCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA11223344556677889900C1 /* TamalockCore */; };
+		AA11223344556677889900E2 /* TamalockAppleBridge in Frameworks */ = {isa = PBXBuildFile; productRef = AA11223344556677889900E1 /* TamalockAppleBridge */; };
 		B219EEE0D666CC2E9471F0D1 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 45757900B0529B46566F373D /* Cocoa.framework */; };
 		B62073B34B338744E5981469 /* TamalockGlassUI in Frameworks */ = {isa = PBXBuildFile; productRef = 8AB2F703AAD56905860E8B83 /* TamalockGlassUI */; };
 		C6561DD80BC6E1D854824031 /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C1B43759588C2433B46ABC68 /* Pods_Runner.framework */; };
@@ -182,6 +183,7 @@
 			files = (
 				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
 				AA11223344556677889900C2 /* TamalockCore in Frameworks */,
+				AA11223344556677889900E2 /* TamalockAppleBridge in Frameworks */,
 				C6561DD80BC6E1D854824031 /* Pods_Runner.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -434,6 +436,7 @@
 			packageProductDependencies = (
 				78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */,
 				AA11223344556677889900C1 /* TamalockCore */,
+				AA11223344556677889900E1 /* TamalockAppleBridge */,
 			);
 			productName = Runner;
 			productReference = 33CC10ED2044A3C60003C045 /* tamalock.app */;
@@ -1412,6 +1415,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A7CCB8AA9E18FED467F05B8C /* XCLocalSwiftPackageReference "TamalockCore" */;
 			productName = TamalockCore;
+		};
+		AA11223344556677889900E1 /* TamalockAppleBridge */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A7CCB8AA9E18FED467F05B8C /* XCLocalSwiftPackageReference "TamalockCore" */;
+			productName = TamalockAppleBridge;
 		};
 		FF3707C9AA59AE132767B9C8 /* TamalockCore */ = {
 			isa = XCSwiftPackageProductDependency;

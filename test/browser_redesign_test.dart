@@ -5,15 +5,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:tamalock/data/repositories/mock_vault_repository.dart';
+import 'fakes/mock_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/apple_platform_bridge.dart';
-import 'package:tamalock/data/services/preferences_service.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
 import 'package:tamalock/domain/use_cases/move_and_organize_items_use_case.dart';
 import 'package:tamalock/theme/app_theme.dart';
-import 'package:tamalock/ui/core/app_dependencies.dart';
 import 'package:tamalock/ui/features/box_auth/views/create_box_sheet.dart';
 import 'package:tamalock/ui/features/box_auth/views/unlock_box_sheet.dart';
 import 'package:tamalock/ui/features/box_browser/views/box_browser_view.dart';
@@ -22,6 +19,8 @@ import 'package:tamalock/ui/features/box_browser/views/browser_item_cards.dart';
 import 'package:tamalock/ui/features/box_browser/views/browser_nested_folder_picker.dart';
 import 'package:tamalock/ui/features/box_browser/views/browser_selection_dock.dart';
 import 'package:tamalock/ui/features/workspace/views/workspace_view.dart';
+import 'fakes/in_memory_preferences_service.dart';
+import 'fakes/test_app_dependencies.dart';
 
 final _testPng = Uint8List.fromList(<int>[
   0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
@@ -793,7 +792,7 @@ void main() {
 
       final repo = MockVaultRepository(seeded: true);
       await repo.initialize();
-      final deps = AppDependencies.mock(vaultRepository: repo);
+      final deps = createMockAppDependencies(vaultRepository: repo);
 
       await tester.pumpWidget(
         wrapApp(WorkspaceView(dependencies: deps)),
