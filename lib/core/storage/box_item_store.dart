@@ -368,6 +368,147 @@ final class BoxItemStore {
     );
   }
 
+  /// Streams and imports an item directly from [readRange] without creating
+  /// plaintext temp files, deduplicating across the unlocked box (unless
+  /// [attachedToItemId] marks a sidecar).
+  Future<ImportedItemResult> importFromReaderChecked({
+    required String boxId,
+    required int plaintextSize,
+    required Future<Uint8List> Function(int offset, int length) readRange,
+    required String name,
+    required String kind,
+    required String mimeType,
+    String? parentFolderId,
+    int? width,
+    int? height,
+    double? durationSeconds,
+    Uint8List? thumbnailBytes,
+    String? attachedToItemId,
+    Map<String, dynamic> exif = const {},
+    String? knownContentSha256,
+    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
+    void Function()? assertActive,
+  }) async {
+    final session = coordinator.requireUnlocked(boxId);
+    void checkActive() {
+      coordinator.requireActiveSession(session);
+      assertActive?.call();
+    }
+
+    checkActive();
+    final normalizedKnownSha = knownContentSha256?.trim().toLowerCase();
+    if (attachedToItemId == null &&
+        normalizedKnownSha != null &&
+        normalizedKnownSha.isNotEmpty) {
+      final existing = await _findOrBackfillDuplicate(
+        session: session,
+        sha256: normalizedKnownSha,
+        sizeBytes: plaintextSize,
+      );
+      if (existing != null) {
+        checkActive();
+        return (record: existing, isDuplicate: true);
+      }
+    }
+    checkActive();
+    final bundleDir = session.bundleDir;
+    final itemId = VaultUuid.generateV4();
+    final keyCopy = Uint8List.fromList(session.masterKey);
+    final ({ChunkedHeaderV2 header, String contentSha256}) encrypted;
+    try {
+      encrypted = await _blobs.writeItemFromReaderWithHash(
+        bundleDir: bundleDir,
+        masterKey: keyCopy,
+        itemId: itemId,
+        plaintextSize: plaintextSize,
+        readRange: readRange,
+        chunkSize: chunkSize,
+        assertActive: checkActive,
+      );
+    } catch (_) {
+      await coordinator.safeDeleteItemBlobs(
+        bundleDir,
+        session.thumbCache,
+        itemId,
+      );
+      rethrow;
+    } finally {
+      PqCrypto.zeroize(keyCopy);
+    }
+    if (!coordinator.isSessionCurrent(session)) {
+      await coordinator.safeDeleteItemBlobs(
+        bundleDir,
+        session.thumbCache,
+        itemId,
+      );
+      throw VaultCryptoException(
+        'box_locked',
+        'Box ${session.boxId} is locked.',
+      );
+    }
+    try {
+      checkActive();
+    } catch (_) {
+      await coordinator.safeDeleteItemBlobs(
+        bundleDir,
+        session.thumbCache,
+        itemId,
+      );
+      rethrow;
+    }
+    final actualSha256 = encrypted.contentSha256;
+    final actualSize = encrypted.header.plaintextSize;
+    final matchesPrecheck =
+        normalizedKnownSha != null &&
+        normalizedKnownSha.isNotEmpty &&
+        actualSha256 == normalizedKnownSha &&
+        actualSize == plaintextSize;
+    if (attachedToItemId == null && !matchesPrecheck) {
+      final VaultItemRecord? existing;
+      try {
+        existing = await _findOrBackfillDuplicate(
+          session: session,
+          sha256: actualSha256,
+          sizeBytes: actualSize,
+        );
+      } catch (_) {
+        await coordinator.safeDeleteItemBlobs(
+          bundleDir,
+          session.thumbCache,
+          itemId,
+        );
+        rethrow;
+      }
+      if (existing != null) {
+        await coordinator.safeDeleteItemBlobs(
+          bundleDir,
+          session.thumbCache,
+          itemId,
+        );
+        checkActive();
+        return (record: existing, isDuplicate: true);
+      }
+    }
+    return _finalizeImportedItemChecked(
+      session: session,
+      bundleDir: bundleDir,
+      itemId: itemId,
+      sizeBytes: actualSize,
+      name: name,
+      kind: kind,
+      mimeType: mimeType,
+      parentFolderId: parentFolderId,
+      width: width,
+      height: height,
+      durationSeconds: durationSeconds,
+      thumbnailBytes: thumbnailBytes,
+      attachedToItemId: attachedToItemId,
+      exif: exif,
+      contentSha256: actualSha256,
+      assertActive: assertActive,
+    );
+  }
+
   Future<VaultItemRecord> renameOrMoveItem({
     required String boxId,
     required String itemId,
@@ -886,10 +1027,16 @@ final class BoxItemStore {
     String? attachedToItemId,
     Map<String, dynamic> exif = const {},
     required String contentSha256,
+    void Function()? assertActive,
   }) async {
+    void checkActive() {
+      coordinator.requireActiveSession(session);
+      assertActive?.call();
+    }
+
     var committed = false;
     try {
-      coordinator.requireActiveSession(session);
+      checkActive();
       final hasThumb = thumbnailBytes != null && thumbnailBytes.isNotEmpty;
       if (hasThumb) {
         final keyCopy = Uint8List.fromList(session.masterKey);
@@ -900,16 +1047,17 @@ final class BoxItemStore {
             cache: session.thumbCache,
             itemId: itemId,
             thumbnailBytes: thumbnailBytes,
-            assertActive: () => coordinator.requireActiveSession(session),
+            assertActive: checkActive,
           );
         } finally {
           PqCrypto.zeroize(keyCopy);
         }
-        coordinator.requireActiveSession(session);
+        checkActive();
       }
       final result = await coordinator.commitLocked<ImportedItemResult>(
         session.boxId,
         (active) {
+          assertActive?.call();
           if (attachedToItemId == null) {
             final winner = active.index.findActiveByContentSha256(
               contentSha256,

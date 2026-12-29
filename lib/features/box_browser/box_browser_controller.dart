@@ -8,9 +8,9 @@ import '../../app/error_formatter.dart';
 import '../../core/models/vault_models.dart';
 import '../settings/preferences_controller.dart';
 import '../vault/box_catalog_controller.dart';
-import '../vault/vault_batch_operations.dart';
 import '../vault/vault_items_service.dart';
 import '../vault/vault_media_data_service.dart';
+import '../work/work_controller.dart';
 import 'box_browser_model.dart';
 
 part 'box_browser_controller.g.dart';
@@ -572,7 +572,7 @@ class BoxBrowserController extends _$BoxBrowserController {
     );
     if (!ref.mounted || staged.isEmpty) return null;
     final res = await ref
-        .read(batchImportControllerProvider.notifier)
+        .read(workControllerProvider.notifier)
         .importFiles(
           boxId: _boxId,
           files: staged,
@@ -610,7 +610,7 @@ class BoxBrowserController extends _$BoxBrowserController {
   }) async {
     if (staged.isEmpty) return null;
     final res = await ref
-        .read(batchImportControllerProvider.notifier)
+        .read(workControllerProvider.notifier)
         .importFiles(
           boxId: _boxId,
           files: staged,
@@ -632,7 +632,7 @@ class BoxBrowserController extends _$BoxBrowserController {
       _mediaService.loadThumbnail(_boxId, itemId);
 
   void cancelImport() =>
-      ref.read(batchImportControllerProvider.notifier).cancel();
+      ref.read(workControllerProvider.notifier).cancelForBox(_boxId);
 
   Future<void> _scheduleMetadataReload() {
     if (_reloadingMetadata) {

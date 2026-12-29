@@ -6,6 +6,8 @@ import '../../app/error_formatter.dart';
 import '../../core/models/vault_models.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/vault_items_service.dart';
+import '../work/work_controller.dart';
+import '../work/work_model.dart';
 import 'share_target_model.dart';
 
 part 'share_target_controller.g.dart';
@@ -181,39 +183,40 @@ class ShareTargetController extends _$ShareTargetController {
     if (box == null || !box.isUnlocked || state.isSaving) return false;
     final boxId = box.id;
     final parentFolderId = state.selectedFolderId;
-    final catalog = ref.read(boxCatalogControllerProvider.notifier);
-    final itemsService = ref.read(vaultItemsServiceProvider);
 
     state = state.copyWith(isSaving: true, savedCount: 0, error: null);
-    var importedAny = false;
-    var refreshed = false;
-    try {
-      for (var i = 0; i < files.length; i++) {
-        final outcome = await itemsService.importStagedFileDetailed(
+    final handle = ref
+        .read(workControllerProvider.notifier)
+        .saveSharedItems(
           boxId: boxId,
-          file: files[i],
+          files: files,
           parentFolderId: parentFolderId,
-          deferRefresh: true,
         );
-        if (!outcome.isDuplicate) importedAny = true;
-        if (!ref.mounted) return false;
-        state = state.copyWith(savedCount: i + 1);
+    var cancelled = false;
+    final sub = handle.updates.listen((event) {
+      if (!ref.mounted) return;
+      switch (event) {
+        case WorkProgressUpdate<ImportResult>(:final completed):
+          state = state.copyWith(savedCount: completed);
+        case WorkCancelled<ImportResult>():
+          cancelled = true;
+        case WorkQueued<ImportResult>():
+        case WorkSucceeded<ImportResult>():
+        case WorkFailed<ImportResult>():
+          break;
       }
-      if (importedAny) {
-        await catalog.refreshBoxes();
-        refreshed = true;
-      }
-      return true;
+    });
+    try {
+      await handle.result;
+      return !cancelled;
     } catch (e) {
       if (!ref.mounted) return false;
       state = state.copyWith(error: VaultErrorFormatter.format(e));
       return false;
     } finally {
+      await sub.cancel();
       if (ref.mounted) {
         state = state.copyWith(isSaving: false);
-      }
-      if (importedAny && !refreshed) {
-        unawaited(catalog.refreshBoxes().catchError((Object _) {}));
       }
     }
   }

@@ -369,6 +369,55 @@ class VaultItemsService implements ExternalDragVaultSource {
     deferRefresh: deferRefresh,
   )).item;
 
+  /// Streams and imports an item directly from [readRange] without creating
+  /// plaintext temp files, preserving metadata and deduplicating by SHA-256.
+  Future<({VaultItem item, bool isDuplicate})> importItemFromReaderDetailed({
+    required String boxId,
+    required int plaintextSize,
+    required Future<Uint8List> Function(int offset, int length) readRange,
+    required String name,
+    required VaultItemKind kind,
+    required String mimeType,
+    String? parentFolderId,
+    int? width,
+    int? height,
+    double? durationSeconds,
+    Uint8List? thumbnailBytes,
+    Map<String, dynamic> exif = const {},
+    String? knownContentSha256,
+    bool deferRefresh = false,
+    void Function()? assertActive,
+  }) async {
+    final store = _catalog.requireStore;
+    final result = await store.importFromReaderChecked(
+      boxId: boxId,
+      plaintextSize: plaintextSize,
+      readRange: readRange,
+      name: name,
+      kind: kind.wireValue,
+      mimeType: mimeType,
+      parentFolderId: parentFolderId,
+      width: width,
+      height: height,
+      durationSeconds: durationSeconds,
+      thumbnailBytes: thumbnailBytes,
+      exif: exif,
+      knownContentSha256: knownContentSha256,
+      assertActive: assertActive,
+    );
+    final session = store.requireUnlocked(boxId);
+    if (!result.isDuplicate) {
+      _catalog.bumpMetadataRevision(boxId);
+      if (!deferRefresh) {
+        await _catalog.refreshBoxes();
+      }
+    }
+    return (
+      item: VaultRecordMapper.itemFromRecord(result.record, session.index),
+      isDuplicate: result.isDuplicate,
+    );
+  }
+
   Future<bool> deletePhotoAssets(List<String> assetIds) =>
       _bridge.deletePhotoAssets(assetIds);
 

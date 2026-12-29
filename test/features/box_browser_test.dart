@@ -18,10 +18,10 @@ import 'package:tamalock/features/box_browser/browser_nested_folder_picker.dart'
 import 'package:tamalock/features/box_browser/browser_selection_dock.dart';
 import 'package:tamalock/features/box_browser/browser_top_bar.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
-import 'package:tamalock/features/vault/vault_batch_operations.dart';
 import 'package:tamalock/features/vault/vault_items_service.dart';
 import 'package:tamalock/features/vault/vault_media_data_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
+import 'package:tamalock/features/work/work_controller.dart';
 import 'package:tamalock/features/workspace/workspace_view.dart';
 import 'package:tamalock/app/theme.dart';
 
@@ -118,21 +118,19 @@ Future<void> _waitForImportDone(
   if (doneCondition != null) {
     await _waitUntilAsync(
       tester,
-      () =>
-          doneCondition() &&
-          env.container.read(batchImportControllerProvider) == null,
+      () => doneCondition() && !env.container.read(hasActiveWorkProvider),
     );
   } else {
-    // Wait for FakeAsync microtasks to kick off batchImportControllerProvider,
+    // Wait for FakeAsync microtasks to kick off workControllerProvider,
     // then wait for real disk/crypto I/O to complete.
     await _waitUntilAsync(
       tester,
-      () => env.container.read(batchImportControllerProvider) != null,
+      () => env.container.read(hasActiveWorkProvider),
       timeout: const Duration(seconds: 1),
     );
     await _waitUntilAsync(
       tester,
-      () => env.container.read(batchImportControllerProvider) == null,
+      () => !env.container.read(hasActiveWorkProvider),
     );
   }
   await tester.pump();

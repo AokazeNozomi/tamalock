@@ -330,6 +330,42 @@ final class TamalockBundleStore {
     chunkSize: chunkSize,
   );
 
+  Future<ImportedItemResult> importFromReaderChecked({
+    required String boxId,
+    required int plaintextSize,
+    required Future<Uint8List> Function(int offset, int length) readRange,
+    required String name,
+    required String kind,
+    required String mimeType,
+    String? parentFolderId,
+    int? width,
+    int? height,
+    double? durationSeconds,
+    Uint8List? thumbnailBytes,
+    String? attachedToItemId,
+    Map<String, dynamic> exif = const {},
+    String? knownContentSha256,
+    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
+    void Function()? assertActive,
+  }) => items.importFromReaderChecked(
+    boxId: boxId,
+    plaintextSize: plaintextSize,
+    readRange: readRange,
+    name: name,
+    kind: kind,
+    mimeType: mimeType,
+    parentFolderId: parentFolderId,
+    width: width,
+    height: height,
+    durationSeconds: durationSeconds,
+    thumbnailBytes: thumbnailBytes,
+    attachedToItemId: attachedToItemId,
+    exif: exif,
+    knownContentSha256: knownContentSha256,
+    chunkSize: chunkSize,
+    assertActive: assertActive,
+  );
+
   Future<VaultItemRecord> renameOrMoveItem({
     required String boxId,
     required String itemId,

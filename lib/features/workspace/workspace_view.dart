@@ -20,8 +20,8 @@ import '../settings/settings_view.dart';
 import '../share_target/share_target_sheet.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/box_modal_lockout.dart';
-import '../vault/vault_batch_operations.dart';
 import '../vault/vault_providers.dart';
+import '../work/work_controller.dart';
 import 'desktop_shortcuts.dart';
 import 'first_run_welcome_view.dart';
 import 'workspace_controller.dart';
@@ -237,7 +237,7 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
     bool moveInsteadOfCopy,
   ) async {
     if (!targetBox.isUnlocked || payload.boxId == targetBox.id) return;
-    final transfer = ref.read(crossBoxTransferControllerProvider.notifier);
+    final work = ref.read(workControllerProvider.notifier);
     try {
       if (moveInsteadOfCopy) {
         final confirmed = await showBoxScopedDialog<bool>(
@@ -252,13 +252,13 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
           ),
         );
         if (confirmed != true || !mounted) return;
-        await transfer.moveItems(
+        await work.moveItems(
           sourceBoxId: payload.boxId,
           destinationBoxId: targetBox.id,
           itemIds: payload.itemIds,
         );
       } else {
-        await transfer.copyItems(
+        await work.copyItems(
           sourceBoxId: payload.boxId,
           destinationBoxId: targetBox.id,
           itemIds: payload.itemIds,

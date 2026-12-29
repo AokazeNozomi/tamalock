@@ -11,8 +11,8 @@ import '../../core/models/vault_models.dart';
 import '../../platform/desktop_drop_service.dart';
 import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
-import '../vault/vault_batch_operations.dart';
 import '../vault/vault_providers.dart';
+import '../work/work_controller.dart';
 import 'box_browser_controller.dart';
 import 'box_browser_model.dart';
 import 'browser_drag_targets.dart';
@@ -636,21 +636,7 @@ class _BrowserProgressOverlay extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final imp = ref.watch(batchImportControllerProvider);
-    final transfer = ref.watch(crossBoxTransferControllerProvider);
-    final active = (transfer != null && transfer.boxId == boxId)
-        ? (
-            progress: transfer,
-            cancel: () =>
-                ref.read(crossBoxTransferControllerProvider.notifier).cancel(),
-          )
-        : (imp != null && imp.boxId == boxId)
-        ? (
-            progress: imp,
-            cancel: () =>
-                ref.read(batchImportControllerProvider.notifier).cancel(),
-          )
-        : null;
+    final active = ref.watch(workProgressForBoxProvider(boxId));
     return Positioned(
       left: 16,
       right: 16,
@@ -658,9 +644,13 @@ class _BrowserProgressOverlay extends ConsumerWidget {
       child: Center(
         child: GlassFloatingProgressPill(
           visible: active != null,
-          label: active?.progress.label ?? '',
-          progress: active?.progress.fraction ?? 0.0,
-          onCancel: active?.cancel,
+          label: active?.label ?? '',
+          progress: active?.fraction ?? 0.0,
+          onCancel: active != null
+              ? () => ref
+                    .read(workControllerProvider.notifier)
+                    .cancelForBox(boxId)
+              : null,
         ),
       ),
     );

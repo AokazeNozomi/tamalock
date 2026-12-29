@@ -12,10 +12,10 @@ import '../../core/models/vault_models.dart';
 import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/box_modal_lockout.dart';
-import '../vault/vault_batch_operations.dart';
 import '../vault/vault_item_action_dialogs.dart';
 import '../vault/vault_media_data_service.dart';
 import '../vault/vault_providers.dart';
+import '../work/work_controller.dart';
 import 'box_browser_controller.dart';
 
 /// Stateless item/collection action helpers for [BoxBrowserView]: context
@@ -303,7 +303,7 @@ abstract final class BrowserItemActions {
     }
     try {
       await ref
-          .read(crossBoxTransferControllerProvider.notifier)
+          .read(workControllerProvider.notifier)
           .copyItems(
             sourceBoxId: payload.boxId,
             destinationBoxId: boxId,

@@ -4,9 +4,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
-import 'package:tamalock/features/vault/vault_batch_operations.dart';
 import 'package:tamalock/features/vault/vault_items_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
+import 'package:tamalock/features/work/work_controller.dart';
 
 import '../fakes/test_vault_harness.dart';
 
@@ -63,7 +63,7 @@ class _FaultInjectingVaultItemsService extends VaultItemsService {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('BatchImportController & BoxCatalogController.lockBox', () {
+  group('WorkController imports & BoxCatalogController.lockBox', () {
     test('keeps encrypted items on Cancel and aborts on lockBox', () async {
       final faultControl = _ImportFaultControl();
       final env = createTestVaultEnv(
@@ -82,14 +82,12 @@ void main() {
       faultControl.reset();
       final boxId = seeded.primaryBox.id;
 
-      final batchSub = env.container.listen(
-        batchImportControllerProvider,
+      final progressSub = env.container.listen(
+        workProgressForBoxProvider(boxId),
         (_, _) {},
       );
-      addTearDown(batchSub.close);
-      final batchImport = env.container.read(
-        batchImportControllerProvider.notifier,
-      );
+      addTearDown(progressSub.close);
+      final work = env.container.read(workControllerProvider.notifier);
 
       final files = List.generate(5, (i) {
         final f = env.writeTempFile('f$i.jpg', [10 + i, 20 + i, 30 + i]);
@@ -109,14 +107,14 @@ void main() {
           await secondGate.future;
         }
       };
-      final cancelFuture = batchImport.importFiles(boxId: boxId, files: files);
+      final cancelFuture = work.importFiles(boxId: boxId, files: files);
       await firstDone.future;
-      batchImport.cancel();
+      work.cancelForBox(boxId);
       secondGate.complete();
       final cancelResult = await cancelFuture;
       expect(cancelResult.importedItems.length, greaterThanOrEqualTo(1));
       expect(cancelResult.importedItems.length, lessThan(5));
-      expect(env.container.read(batchImportControllerProvider), isNull);
+      expect(env.container.read(workProgressForBoxProvider(boxId)), isNull);
 
       final lockStarted = Completer<void>();
       final lockGate = Completer<void>();
@@ -136,15 +134,13 @@ void main() {
           await lockGate.future;
         }
       };
-      final lockFuture = batchImport.importFiles(
-        boxId: boxId,
-        files: lockFiles,
-      );
+      final lockFuture = work.importFiles(boxId: boxId, files: lockFiles);
       await lockStarted.future;
       await env.catalog.lockBox(boxId);
+      expect(env.container.read(workProgressForBoxProvider(boxId)), isNull);
       lockGate.complete();
       await lockFuture;
-      expect(env.container.read(batchImportControllerProvider), isNull);
+      expect(env.container.read(workProgressForBoxProvider(boxId)), isNull);
       expect(
         env.container.read(boxSummaryProvider(boxId))?.isUnlocked,
         isFalse,
@@ -173,14 +169,12 @@ void main() {
       faultControl.reset();
       final boxId = seeded.primaryBox.id;
 
-      final batchSub = env.container.listen(
-        batchImportControllerProvider,
+      final progressSub = env.container.listen(
+        workProgressForBoxProvider(boxId),
         (_, _) {},
       );
-      addTearDown(batchSub.close);
-      final batchImport = env.container.read(
-        batchImportControllerProvider.notifier,
-      );
+      addTearDown(progressSub.close);
+      final work = env.container.read(workControllerProvider.notifier);
 
       final uniqueBytes = [1, 2, 3, 4, 5, 6];
       final firstFile = File('${tmp.path}/first.jpg')
@@ -193,7 +187,7 @@ void main() {
         if (index == 2) throw StateError('Simulated read failure');
       };
 
-      final result = await batchImport.importFiles(
+      final result = await work.importFiles(
         boxId: boxId,
         deletePhotoOriginals: true,
         files: [
@@ -232,6 +226,93 @@ void main() {
       expect(firstFile.existsSync(), isFalse);
       expect(dupFile.existsSync(), isFalse);
       expect(badFile.existsSync(), isFalse);
+    });
+
+    test('cancel and lock-abort remove remaining staged files and empty tamalock_stage dir', () async {
+      final faultControl = _ImportFaultControl();
+      final env = createTestVaultEnv(
+        prefix: 'tamalock_batch_stage_',
+        extraOverrides: [
+          vaultItemsServiceProvider.overrideWith(
+            (ref) => _FaultInjectingVaultItemsService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              control: faultControl,
+            ),
+          ),
+        ],
+      );
+      final seeded = await seedTestVault(env);
+      faultControl.reset();
+      final boxId = seeded.primaryBox.id;
+      final work = env.container.read(workControllerProvider.notifier);
+
+      // Cancel case
+      final cancelDir = await Directory.systemTemp.createTemp(
+        'tamalock_stage_cancel_',
+      );
+      addTearDown(() {
+        if (cancelDir.existsSync()) cancelDir.deleteSync(recursive: true);
+      });
+      final cancelFiles = List.generate(3, (i) {
+        final f = File('${cancelDir.path}/c$i.jpg')
+          ..writeAsBytesSync([1 + i, 2 + i, 3 + i]);
+        return StagedImportFile(
+          path: f.path,
+          name: 'c$i.jpg',
+          kind: VaultItemKind.photo,
+          mimeType: 'image/jpeg',
+          deleteStagingFileAfterImport: true,
+        );
+      });
+      final cancelEntered = Completer<void>();
+      final cancelGate = Completer<void>();
+      faultControl.onBeforeImport = (index) async {
+        if (index == 0) {
+          cancelEntered.complete();
+          await cancelGate.future;
+        }
+      };
+      final cancelFuture = work.importFiles(boxId: boxId, files: cancelFiles);
+      await cancelEntered.future;
+      work.cancelForBox(boxId);
+      cancelGate.complete();
+      await cancelFuture;
+      expect(cancelDir.existsSync(), isFalse);
+
+      // Lock-abort case
+      final lockDir = await Directory.systemTemp.createTemp(
+        'tamalock_stage_lock_',
+      );
+      addTearDown(() {
+        if (lockDir.existsSync()) lockDir.deleteSync(recursive: true);
+      });
+      final lockFiles = List.generate(3, (i) {
+        final f = File('${lockDir.path}/l$i.jpg')
+          ..writeAsBytesSync([4 + i, 5 + i, 6 + i]);
+        return StagedImportFile(
+          path: f.path,
+          name: 'l$i.jpg',
+          kind: VaultItemKind.photo,
+          mimeType: 'image/jpeg',
+          deleteStagingFileAfterImport: true,
+        );
+      });
+      faultControl.reset();
+      final lockEntered = Completer<void>();
+      final lockGate = Completer<void>();
+      faultControl.onBeforeImport = (index) async {
+        if (index == 0) {
+          lockEntered.complete();
+          await lockGate.future;
+        }
+      };
+      final lockFuture = work.importFiles(boxId: boxId, files: lockFiles);
+      await lockEntered.future;
+      await env.catalog.lockBox(boxId);
+      lockGate.complete();
+      await lockFuture;
+      expect(lockDir.existsSync(), isFalse);
     });
   });
 }

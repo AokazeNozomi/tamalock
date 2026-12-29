@@ -5,43 +5,72 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/models/vault_models.dart';
+import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
-import 'package:tamalock/features/vault/vault_batch_operations.dart';
+import 'package:tamalock/features/vault/vault_comic_service.dart';
 import 'package:tamalock/features/vault/vault_items_service.dart';
 import 'package:tamalock/features/vault/vault_media_data_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
+import 'package:tamalock/features/work/work_controller.dart';
 import 'package:tamalock/platform/vault_external_drag_exporter.dart';
 
 import '../fakes/test_vault_harness.dart';
+
+class _GatedRangeReader implements VaultItemRangeReader {
+  _GatedRangeReader({
+    required this.inner,
+    required this.gate,
+    required this.onReadStart,
+  });
+
+  final VaultItemRangeReader inner;
+  final Completer<void> gate;
+  final void Function() onReadStart;
+  bool _gatedOnce = false;
+
+  @override
+  int get plaintextSize => inner.plaintextSize;
+
+  @override
+  Future<Uint8List> readRange({
+    required int offset,
+    required int length,
+  }) async {
+    if (!_gatedOnce) {
+      _gatedOnce = true;
+      onReadStart();
+      await gate.future;
+    }
+    return inner.readRange(offset: offset, length: length);
+  }
+
+  @override
+  Future<void> close() => inner.close();
+}
 
 class _GatedMediaDataService extends VaultMediaDataService {
   const _GatedMediaDataService({
     required super.catalog,
     required super.bridge,
     required this.gates,
-    required this.onDecryptStart,
+    required this.onReadStart,
   });
 
   final Map<String, Completer<void>> gates;
-  final void Function() onDecryptStart;
+  final void Function() onReadStart;
 
   @override
-  Future<void> decryptItemToFile({
+  Future<VaultItemRangeReader> openItemRangeReader({
     required String boxId,
     required String itemId,
-    required File destFile,
-    bool Function()? isCancelled,
   }) async {
-    onDecryptStart();
+    final inner = await super.openItemRangeReader(boxId: boxId, itemId: itemId);
     final gate = gates[itemId];
-    if (gate != null) {
-      await gate.future;
-    }
-    return super.decryptItemToFile(
-      boxId: boxId,
-      itemId: itemId,
-      destFile: destFile,
-      isCancelled: isCancelled,
+    if (gate == null) return inner;
+    return _GatedRangeReader(
+      inner: inner,
+      gate: gate,
+      onReadStart: onReadStart,
     );
   }
 }
@@ -79,10 +108,16 @@ class _CyclicFolderVaultItemsService extends VaultItemsService {
   }
 }
 
+Set<String> _snapshotTempEntries() => Directory.systemTemp
+    .listSync(followLinks: false)
+    .map((e) => e.path)
+    .where((p) => p.contains('tamalock_transfer_'))
+    .toSet();
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('CrossBoxTransferController', () {
+  group('WorkController streaming cross-box transfer', () {
     test(
       'copies by default, moves when requested, and aborts on lock',
       () async {
@@ -111,16 +146,14 @@ void main() {
           ),
         );
 
-        final transferSub = env.container.listen(
-          crossBoxTransferControllerProvider,
+        final progressSub = env.container.listen(
+          workProgressForBoxProvider(dst.id),
           (_, _) {},
         );
-        addTearDown(transferSub.close);
-        final transfer = env.container.read(
-          crossBoxTransferControllerProvider.notifier,
-        );
+        addTearDown(progressSub.close);
+        final work = env.container.read(workControllerProvider.notifier);
 
-        final copied = await transfer.copyItems(
+        final copied = await work.copyItems(
           sourceBoxId: src.id,
           destinationBoxId: dst.id,
           itemIds: [item.id],
@@ -129,7 +162,7 @@ void main() {
         expect((await env.items.listItems(boxId: src.id)).length, 1);
         expect((await env.items.listItems(boxId: dst.id)).length, 1);
 
-        final moved = await transfer.moveItems(
+        final moved = await work.moveItems(
           sourceBoxId: src.id,
           destinationBoxId: dst.id,
           itemIds: [item.id],
@@ -140,8 +173,7 @@ void main() {
         expect((await env.items.listItems(boxId: dst.id)).length, 1);
 
         await env.catalog.lockBox(dst.id);
-        transfer.abortForBox(dst.id);
-        expect(env.container.read(crossBoxTransferControllerProvider), isNull);
+        expect(env.container.read(workProgressForBoxProvider(dst.id)), isNull);
       },
     );
 
@@ -178,16 +210,8 @@ void main() {
           ),
         );
 
-        final transferSub = env.container.listen(
-          crossBoxTransferControllerProvider,
-          (_, _) {},
-        );
-        addTearDown(transferSub.close);
-        final transfer = env.container.read(
-          crossBoxTransferControllerProvider.notifier,
-        );
-
-        final count = await transfer.moveItems(
+        final work = env.container.read(workControllerProvider.notifier);
+        final count = await work.moveItems(
           sourceBoxId: srcBox.id,
           destinationBoxId: dstBox.id,
           itemIds: [folder.id, child.id],
@@ -208,9 +232,9 @@ void main() {
       },
     );
 
-    test('abortForBox immediately removes active tamalock_transfer_* staging directory', () async {
+    test('streaming transfer creates zero temp files, clears progress synchronously on abort/lock, closes range reader, and leaves zero orphan blobs', () async {
       final gates = <String, Completer<void>>{};
-      final decryptStarted = Completer<void>();
+      final readStarted = Completer<void>();
       final env = createTestVaultEnv(
         prefix: 'tamalock_xfer_abort_',
         extraOverrides: [
@@ -219,8 +243,8 @@ void main() {
               catalog: ref.watch(boxCatalogControllerProvider.notifier),
               bridge: ref.watch(platformBridgeProvider),
               gates: gates,
-              onDecryptStart: () {
-                if (!decryptStarted.isCompleted) decryptStarted.complete();
+              onReadStart: () {
+                if (!readStarted.isCompleted) readStarted.complete();
               },
             ),
           ),
@@ -241,50 +265,48 @@ void main() {
       final item = await env.importUtf8(
         boxId: src.id,
         name: 'secret.txt',
-        text: 'secret',
+        text: 'secret streaming payload',
       );
       final gate = Completer<void>();
       gates[item.id] = gate;
 
-      final beforeDirs = Directory.systemTemp
-          .listSync(followLinks: false)
-          .whereType<Directory>()
-          .map((d) => d.path)
-          .where((p) => p.contains('tamalock_transfer_'))
-          .toSet();
-
-      final transferSub = env.container.listen(
-        crossBoxTransferControllerProvider,
+      final beforeTemp = _snapshotTempEntries();
+      final progressSub = env.container.listen(
+        workProgressForBoxProvider(dst.id),
         (_, _) {},
       );
-      addTearDown(transferSub.close);
-      final transfer = env.container.read(
-        crossBoxTransferControllerProvider.notifier,
-      );
-      final future = transfer.copyItems(
+      addTearDown(progressSub.close);
+      final work = env.container.read(workControllerProvider.notifier);
+
+      final future = work.copyItems(
         sourceBoxId: src.id,
         destinationBoxId: dst.id,
         itemIds: [item.id],
       );
-      await decryptStarted.future;
+      await readStarted.future;
 
-      final duringDirs = Directory.systemTemp
-          .listSync(followLinks: false)
-          .whereType<Directory>()
-          .map((d) => d.path)
-          .where(
-            (p) => p.contains('tamalock_transfer_') && !beforeDirs.contains(p),
-          )
-          .toList();
-      expect(duringDirs, isNotEmpty);
+      // Zero tamalock_transfer_* staging dirs or files created during transfer.
+      expect(_snapshotTempEntries().difference(beforeTemp), isEmpty);
+      expect(env.container.read(workProgressForBoxProvider(dst.id)), isNotNull);
 
-      transfer.abortForBox(src.id);
-      for (final path in duringDirs) {
-        expect(Directory(path).existsSync(), isFalse);
-      }
+      final srcSession = env.catalog.requireStore.requireUnlocked(src.id);
+      expect(srcSession.openRangeReaderCount, 1);
+
+      // Lock aborts synchronously, clears progress immediately, and revokes reader.
+      await env.catalog.lockBox(src.id);
+      expect(env.container.read(workProgressForBoxProvider(dst.id)), isNull);
+      expect(srcSession.openRangeReaderCount, 0);
 
       gate.complete();
       expect(await future, 0);
+      expect(await env.items.listItems(boxId: dst.id), isEmpty);
+
+      final dstSession = env.catalog.requireStore.requireUnlocked(dst.id);
+      final itemsDir = Directory('${dstSession.bundleDir.path}/items');
+      final orphanBlobs = itemsDir.existsSync()
+          ? itemsDir.listSync(followLinks: false)
+          : const <FileSystemEntity>[];
+      expect(orphanBlobs, isEmpty);
     });
 
     test(
@@ -338,16 +360,8 @@ void main() {
         treeByFolder[folderB.id] = [folderA];
         cyclicItems.sourceBoxId = src.id;
 
-        final transferSub = env.container.listen(
-          crossBoxTransferControllerProvider,
-          (_, _) {},
-        );
-        addTearDown(transferSub.close);
-        final transfer = env.container.read(
-          crossBoxTransferControllerProvider.notifier,
-        );
-
-        final copied = await transfer.copyItems(
+        final work = env.container.read(workControllerProvider.notifier);
+        final copied = await work.copyItems(
           sourceBoxId: src.id,
           destinationBoxId: dst.id,
           itemIds: [folderA.id],
@@ -355,7 +369,7 @@ void main() {
         expect(copied, 2);
 
         await expectLater(
-          transfer.moveItems(
+          work.moveItems(
             sourceBoxId: src.id,
             destinationBoxId: dst.id,
             itemIds: [folderA.id],
@@ -365,7 +379,7 @@ void main() {
         expect(deletedItemIds, isEmpty);
 
         await expectLater(
-          transfer.moveItems(
+          work.moveItems(
             sourceBoxId: src.id,
             destinationBoxId: dst.id,
             itemIds: ['missing-id'],
@@ -472,17 +486,10 @@ void main() {
         format: 'srt',
       );
 
-      final transferSub = env.container.listen(
-        crossBoxTransferControllerProvider,
-        (_, _) {},
-      );
-      addTearDown(transferSub.close);
-      final transfer = env.container.read(
-        crossBoxTransferControllerProvider.notifier,
-      );
+      final work = env.container.read(workControllerProvider.notifier);
 
       // Copy first: must not duplicate existing English subtitle, should merge trickplay + Japanese.
-      final copied = await transfer.copyItems(
+      final copied = await work.copyItems(
         sourceBoxId: src.id,
         destinationBoxId: dst.id,
         itemIds: [srcVideo.id],
@@ -505,7 +512,7 @@ void main() {
       expect(await env.items.listItems(boxId: src.id), hasLength(1));
 
       // Move next: still 1 video, 2 unique subtitles, trickplay intact, and source deleted.
-      final moved = await transfer.moveItems(
+      final moved = await work.moveItems(
         sourceBoxId: src.id,
         destinationBoxId: dst.id,
         itemIds: [srcVideo.id],
@@ -523,6 +530,233 @@ void main() {
         trickplayBytes,
       );
       expect(await env.items.listItems(boxId: src.id), isEmpty);
+    });
+
+    test('preserves EXIF, thumbnails, remapped subtitle progress, clip bookmarks, comic progress, page bookmarks, and wide spreads across copy and move', () async {
+      final env = createTestVaultEnv(prefix: 'tamalock_xfer_meta_');
+      await env.initialize();
+      final comic = env.container.read(vaultComicServiceProvider);
+      final work = env.container.read(workControllerProvider.notifier);
+
+      final src = await env.catalog.createBox(
+        name: 'Source',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw1',
+      );
+      final dst = await env.catalog.createBox(
+        name: 'Dest',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw2',
+      );
+
+      // 1. Photo with EXIF + dimensions + thumbnail
+      final photoThumb = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 1, 2, 3]);
+      final photoRec = await env.catalog.requireStore.importBytes(
+        boxId: src.id,
+        bytes: Uint8List.fromList([10, 20, 30, 40, 50]),
+        name: 'sunset.jpg',
+        kind: VaultItemKind.photo.wireValue,
+        mimeType: 'image/jpeg',
+        width: 1920,
+        height: 1080,
+        thumbnailBytes: photoThumb,
+        exif: const {'camera': 'Leica Q3', 'iso': 200},
+      );
+
+      // 2. Video with trickplay + dual subtitles + progress + clip bookmark
+      final videoRec = await env.catalog.requireStore.importBytes(
+        boxId: src.id,
+        bytes: Uint8List.fromList(List.generate(512, (i) => (i * 3) & 0xFF)),
+        name: 'movie.mp4',
+        kind: VaultItemKind.video.wireValue,
+        mimeType: 'video/mp4',
+        width: 1280,
+        height: 720,
+        durationSeconds: 120.0,
+      );
+      final trickplay = Uint8List.fromList([0x54, 0x50, 9, 8, 7]);
+      await env.media.saveTrickplay(
+        boxId: src.id,
+        itemId: videoRec.id,
+        trickplayBytes: trickplay,
+      );
+      final enTrack = (await env.media.attachSubtitleBytes(
+        boxId: src.id,
+        itemId: videoRec.id,
+        subtitleBytes: Uint8List.fromList(
+          utf8.encode('1\n00:00:00,000 --> 00:00:02,000\nEnglish line\n'),
+        ),
+        label: 'English',
+        languageCode: 'en',
+        format: 'srt',
+      ))!;
+      final jaTrack = (await env.media.attachSubtitleBytes(
+        boxId: src.id,
+        itemId: videoRec.id,
+        subtitleBytes: Uint8List.fromList(
+          utf8.encode('1\n00:00:00,000 --> 00:00:02,000\n日本語\n'),
+        ),
+        label: 'Japanese',
+        languageCode: 'ja',
+        format: 'srt',
+      ))!;
+      await env.media.updateMediaProgress(
+        boxId: src.id,
+        itemId: videoRec.id,
+        positionMilliseconds: 42000,
+        durationMilliseconds: 120000,
+        playbackRate: 1.5,
+        audioTrackId: 'track-2',
+        primarySubtitleId: enTrack.subId,
+        secondarySubtitleId: jaTrack.subId,
+        lastOpenedAtMilliseconds: 1700000000000,
+      );
+      await env.media.upsertClipBookmark(
+        boxId: src.id,
+        itemId: videoRec.id,
+        startMs: 5000,
+        endMs: 12000,
+        label: 'Favorite Scene',
+        isLooping: true,
+      );
+
+      // 3. Comic with reading progress + page bookmarks + wide spreads
+      final comicRec = await env.catalog.requireStore.importBytes(
+        boxId: src.id,
+        bytes: Uint8List.fromList(List.generate(256, (i) => (i + 7) & 0xFF)),
+        name: 'vol1.cbz',
+        kind: VaultItemKind.comic.wireValue,
+        mimeType: 'application/vnd.comicbook+zip',
+      );
+      await comic.updateComicProgress(
+        boxId: src.id,
+        itemId: comicRec.id,
+        pageIndex: 14,
+        totalPages: 180,
+        readingDirection: 'rtl',
+        layoutMode: 'double',
+        offsetFirstPage: false,
+      );
+      await comic.upsertPageBookmark(
+        boxId: src.id,
+        itemId: comicRec.id,
+        pageIndex: 22,
+        chapterLabel: 'Ch. 2',
+        note: 'Splash page',
+      );
+      await comic.setWideSpreadOverride(
+        boxId: src.id,
+        itemId: comicRec.id,
+        pageIndex: 22,
+        isWideSpread: true,
+      );
+
+      // Copy first, then move (repeat verifies dedup on clips & page bookmarks).
+      expect(
+        await work.copyItems(
+          sourceBoxId: src.id,
+          destinationBoxId: dst.id,
+          itemIds: [photoRec.id, videoRec.id, comicRec.id],
+        ),
+        3,
+      );
+      expect(
+        await work.moveItems(
+          sourceBoxId: src.id,
+          destinationBoxId: dst.id,
+          itemIds: [photoRec.id, videoRec.id, comicRec.id],
+        ),
+        3,
+      );
+      expect(await env.items.listItems(boxId: src.id), isEmpty);
+
+      final dstItems = await env.items.listItems(boxId: dst.id);
+      expect(dstItems, hasLength(3));
+
+      final dstPhoto = dstItems.firstWhere((i) => i.name == 'sunset.jpg');
+      expect(dstPhoto.width, 1920);
+      expect(dstPhoto.height, 1080);
+      expect(dstPhoto.exif['camera'], 'Leica Q3');
+      expect(dstPhoto.exif['iso'], 200);
+      expect(await env.media.loadThumbnail(dst.id, dstPhoto.id), photoThumb);
+
+      final dstVideo = dstItems.firstWhere((i) => i.name == 'movie.mp4');
+      expect(await env.media.loadTrickplay(dst.id, dstVideo.id), trickplay);
+      final dstTracks = env.media.subtitleTracksForItem(dst.id, dstVideo.id);
+      expect(dstTracks, hasLength(2));
+      final dstEn = dstTracks.firstWhere((t) => t.languageCode == 'en');
+      final dstJa = dstTracks.firstWhere((t) => t.languageCode == 'ja');
+      final dstProg = env.media.mediaProgressForItem(dst.id, dstVideo.id)!;
+      expect(dstProg.positionMilliseconds, 42000);
+      expect(dstProg.durationMilliseconds, 120000);
+      expect(dstProg.playbackRate, 1.5);
+      expect(dstProg.audioTrackId, 'track-2');
+      expect(dstProg.primarySubtitleId, dstEn.subId);
+      expect(dstProg.secondarySubtitleId, dstJa.subId);
+      expect(dstProg.primarySubtitleId, isNot(enTrack.subId));
+      expect(dstProg.secondarySubtitleId, isNot(jaTrack.subId));
+      final dstClips = env.media.clipBookmarksForItem(dst.id, dstVideo.id);
+      expect(dstClips, hasLength(1));
+      expect(dstClips.single.label, 'Favorite Scene');
+      expect(dstClips.single.startMs, 5000);
+      expect(dstClips.single.endMs, 12000);
+      expect(dstClips.single.isLooping, isTrue);
+
+      final dstComic = dstItems.firstWhere((i) => i.name == 'vol1.cbz');
+      expect(dstComic.comicProgress?.pageIndex, 14);
+      expect(dstComic.comicProgress?.totalPages, 180);
+      expect(dstComic.comicProgress?.readingDirection, 'rtl');
+      expect(dstComic.comicProgress?.layoutMode, 'double');
+      expect(dstComic.comicProgress?.offsetFirstPage, isFalse);
+      final dstPageMarks = comic.pageBookmarksForItem(dst.id, dstComic.id);
+      expect(dstPageMarks, hasLength(1));
+      expect(dstPageMarks.single.pageIndex, 22);
+      expect(dstPageMarks.single.chapterLabel, 'Ch. 2');
+      expect(dstPageMarks.single.note, 'Splash page');
+      expect(comic.wideSpreadPagesForItem(dst.id, dstComic.id), {22});
+    });
+
+    test('transfers a 0-byte file cleanly with zero temp files', () async {
+      final env = createTestVaultEnv(prefix: 'tamalock_xfer_empty_');
+      await env.initialize();
+      final src = await env.catalog.createBox(
+        name: 'Source',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw1',
+      );
+      final dst = await env.catalog.createBox(
+        name: 'Dest',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw2',
+      );
+      final emptyRec = await env.catalog.requireStore.importBytes(
+        boxId: src.id,
+        bytes: Uint8List(0),
+        name: 'empty.bin',
+        kind: VaultItemKind.file.wireValue,
+        mimeType: 'application/octet-stream',
+      );
+      final beforeTemp = _snapshotTempEntries();
+      final work = env.container.read(workControllerProvider.notifier);
+      expect(
+        await work.copyItems(
+          sourceBoxId: src.id,
+          destinationBoxId: dst.id,
+          itemIds: [emptyRec.id],
+        ),
+        1,
+      );
+      expect(_snapshotTempEntries().difference(beforeTemp), isEmpty);
+      final dstItems = await env.items.listItems(boxId: dst.id);
+      expect(dstItems, hasLength(1));
+      expect(dstItems.single.sizeBytes, 0);
+      expect(
+        await env.media.readItemBytes(
+          boxId: dst.id,
+          itemId: dstItems.single.id,
+        ),
+        isEmpty,
+      );
     });
   });
 }
