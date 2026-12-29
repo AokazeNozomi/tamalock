@@ -1,59 +1,54 @@
 import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart' as pkg_ffi;
 
-typedef _MoveFileExWNative =
-    ffi.Int32 Function(
-      ffi.Pointer<ffi.Uint16> lpExistingFileName,
-      ffi.Pointer<ffi.Uint16> lpNewFileName,
-      ffi.Uint32 dwFlags,
-    );
-typedef _MoveFileExWDart =
-    int Function(
-      ffi.Pointer<ffi.Uint16> lpExistingFileName,
-      ffi.Pointer<ffi.Uint16> lpNewFileName,
-      int dwFlags,
-    );
+typedef _MoveFileExWNative = ffi.Int32 Function(
+  ffi.Pointer<ffi.Uint16> lpExistingFileName,
+  ffi.Pointer<ffi.Uint16> lpNewFileName,
+  ffi.Uint32 dwFlags,
+);
+typedef _MoveFileExWDart = int Function(
+  ffi.Pointer<ffi.Uint16> lpExistingFileName,
+  ffi.Pointer<ffi.Uint16> lpNewFileName,
+  int dwFlags,
+);
 
-typedef _Win32CreateFileWNative =
-    ffi.IntPtr Function(
-      ffi.Pointer<ffi.Uint16> lpFileName,
-      ffi.Uint32 dwDesiredAccess,
-      ffi.Uint32 dwShareMode,
-      ffi.Pointer<ffi.Void> lpSecurityAttributes,
-      ffi.Uint32 dwCreationDisposition,
-      ffi.Uint32 dwFlagsAndAttributes,
-      ffi.IntPtr hTemplateFile,
-    );
-typedef _Win32CreateFileWDart =
-    int Function(
-      ffi.Pointer<ffi.Uint16> lpFileName,
-      int dwDesiredAccess,
-      int dwShareMode,
-      ffi.Pointer<ffi.Void> lpSecurityAttributes,
-      int dwCreationDisposition,
-      int dwFlagsAndAttributes,
-      int hTemplateFile,
-    );
+typedef _Win32CreateFileWNative = ffi.IntPtr Function(
+  ffi.Pointer<ffi.Uint16> lpFileName,
+  ffi.Uint32 dwDesiredAccess,
+  ffi.Uint32 dwShareMode,
+  ffi.Pointer<ffi.Void> lpSecurityAttributes,
+  ffi.Uint32 dwCreationDisposition,
+  ffi.Uint32 dwFlagsAndAttributes,
+  ffi.IntPtr hTemplateFile,
+);
+typedef _Win32CreateFileWDart = int Function(
+  ffi.Pointer<ffi.Uint16> lpFileName,
+  int dwDesiredAccess,
+  int dwShareMode,
+  ffi.Pointer<ffi.Void> lpSecurityAttributes,
+  int dwCreationDisposition,
+  int dwFlagsAndAttributes,
+  int hTemplateFile,
+);
 
-typedef _Win32WriteFileNative =
-    ffi.Int32 Function(
-      ffi.IntPtr hFile,
-      ffi.Pointer<ffi.Uint8> lpBuffer,
-      ffi.Uint32 nNumberOfBytesToWrite,
-      ffi.Pointer<ffi.Uint32> lpNumberOfBytesWritten,
-      ffi.Pointer<ffi.Void> lpOverlapped,
-    );
-typedef _Win32WriteFileDart =
-    int Function(
-      int hFile,
-      ffi.Pointer<ffi.Uint8> lpBuffer,
-      int nNumberOfBytesToWrite,
-      ffi.Pointer<ffi.Uint32> lpNumberOfBytesWritten,
-      ffi.Pointer<ffi.Void> lpOverlapped,
-    );
+typedef _Win32WriteFileNative = ffi.Int32 Function(
+  ffi.IntPtr hFile,
+  ffi.Pointer<ffi.Uint8> lpBuffer,
+  ffi.Uint32 nNumberOfBytesToWrite,
+  ffi.Pointer<ffi.Uint32> lpNumberOfBytesWritten,
+  ffi.Pointer<ffi.Void> lpOverlapped,
+);
+typedef _Win32WriteFileDart = int Function(
+  int hFile,
+  ffi.Pointer<ffi.Uint8> lpBuffer,
+  int nNumberOfBytesToWrite,
+  ffi.Pointer<ffi.Uint32> lpNumberOfBytesWritten,
+  ffi.Pointer<ffi.Void> lpOverlapped,
+);
 
 typedef _Win32FlushFileBuffersNative = ffi.Int32 Function(ffi.IntPtr hFile);
 typedef _Win32FlushFileBuffersDart = int Function(int hFile);
@@ -61,98 +56,113 @@ typedef _Win32FlushFileBuffersDart = int Function(int hFile);
 typedef _Win32CloseHandleNative = ffi.Int32 Function(ffi.IntPtr hObject);
 typedef _Win32CloseHandleDart = int Function(int hObject);
 
-typedef _Win32ReadFileNative =
-    ffi.Int32 Function(
-      ffi.IntPtr hFile,
-      ffi.Pointer<ffi.Uint8> lpBuffer,
-      ffi.Uint32 nNumberOfBytesToRead,
-      ffi.Pointer<ffi.Uint32> lpNumberOfBytesRead,
-      ffi.Pointer<ffi.Void> lpOverlapped,
-    );
-typedef _Win32ReadFileDart =
-    int Function(
-      int hFile,
-      ffi.Pointer<ffi.Uint8> lpBuffer,
-      int nNumberOfBytesToRead,
-      ffi.Pointer<ffi.Uint32> lpNumberOfBytesRead,
-      ffi.Pointer<ffi.Void> lpOverlapped,
-    );
+typedef _Win32ReadFileNative = ffi.Int32 Function(
+  ffi.IntPtr hFile,
+  ffi.Pointer<ffi.Uint8> lpBuffer,
+  ffi.Uint32 nNumberOfBytesToRead,
+  ffi.Pointer<ffi.Uint32> lpNumberOfBytesRead,
+  ffi.Pointer<ffi.Void> lpOverlapped,
+);
+typedef _Win32ReadFileDart = int Function(
+  int hFile,
+  ffi.Pointer<ffi.Uint8> lpBuffer,
+  int nNumberOfBytesToRead,
+  ffi.Pointer<ffi.Uint32> lpNumberOfBytesRead,
+  ffi.Pointer<ffi.Void> lpOverlapped,
+);
 
 typedef _Win32GetFileTypeNative = ffi.Uint32 Function(ffi.IntPtr hFile);
 typedef _Win32GetFileTypeDart = int Function(int hFile);
 
-typedef _Win32GetFileInformationByHandleNative =
-    ffi.Int32 Function(
-      ffi.IntPtr hFile,
-      ffi.Pointer<ffi.Void> lpFileInformation,
-    );
-typedef _Win32GetFileInformationByHandleDart =
-    int Function(int hFile, ffi.Pointer<ffi.Void> lpFileInformation);
+typedef _Win32GetFileInformationByHandleNative = ffi.Int32 Function(
+  ffi.IntPtr hFile,
+  ffi.Pointer<ffi.Void> lpFileInformation,
+);
+typedef _Win32GetFileInformationByHandleDart = int Function(
+  int hFile,
+  ffi.Pointer<ffi.Void> lpFileInformation,
+);
 
-typedef _Win32GetFileSizeExNative =
-    ffi.Int32 Function(ffi.IntPtr hFile, ffi.Pointer<ffi.Int64> lpFileSize);
-typedef _Win32GetFileSizeExDart =
-    int Function(int hFile, ffi.Pointer<ffi.Int64> lpFileSize);
+typedef _Win32GetFileSizeExNative = ffi.Int32 Function(
+  ffi.IntPtr hFile,
+  ffi.Pointer<ffi.Int64> lpFileSize,
+);
+typedef _Win32GetFileSizeExDart = int Function(
+  int hFile,
+  ffi.Pointer<ffi.Int64> lpFileSize,
+);
 
-typedef _Win32SetFilePointerExNative =
-    ffi.Int32 Function(
-      ffi.IntPtr hFile,
-      ffi.Int64 liDistanceToMove,
-      ffi.Pointer<ffi.Int64> lpNewFilePointer,
-      ffi.Uint32 dwMoveMethod,
-    );
-typedef _Win32SetFilePointerExDart =
-    int Function(
-      int hFile,
-      int liDistanceToMove,
-      ffi.Pointer<ffi.Int64> lpNewFilePointer,
-      int dwMoveMethod,
-    );
+typedef _Win32SetFilePointerExNative = ffi.Int32 Function(
+  ffi.IntPtr hFile,
+  ffi.Int64 liDistanceToMove,
+  ffi.Pointer<ffi.Int64> lpNewFilePointer,
+  ffi.Uint32 dwMoveMethod,
+);
+typedef _Win32SetFilePointerExDart = int Function(
+  int hFile,
+  int liDistanceToMove,
+  ffi.Pointer<ffi.Int64> lpNewFilePointer,
+  int dwMoveMethod,
+);
 
 typedef _Win32GetLastErrorNative = ffi.Uint32 Function();
 typedef _Win32GetLastErrorDart = int Function();
 
-typedef _PosixChmodNative =
-    ffi.Int32 Function(ffi.Pointer<ffi.Int8> path, ffi.Uint32 mode);
+typedef _PosixChmodNative = ffi.Int32 Function(
+  ffi.Pointer<ffi.Int8> path,
+  ffi.Uint32 mode,
+);
 typedef _PosixChmodDart = int Function(ffi.Pointer<ffi.Int8> path, int mode);
 
-typedef _PosixOpenNative =
-    ffi.Int32 Function(
-      ffi.Pointer<ffi.Int8> path,
-      ffi.Int32 oflag,
-      ffi.VarArgs<(ffi.Uint32,)>,
-    );
-typedef _PosixOpenDart =
-    int Function(ffi.Pointer<ffi.Int8> path, int oflag, int mode);
+typedef _PosixOpenNative = ffi.Int32 Function(
+  ffi.Pointer<ffi.Int8> path,
+  ffi.Int32 oflag,
+  ffi.VarArgs<(ffi.Uint32,)>,
+);
+typedef _PosixOpenDart = int Function(
+  ffi.Pointer<ffi.Int8> path,
+  int oflag,
+  int mode,
+);
 
 typedef _PosixCloseNative = ffi.Int32 Function(ffi.Int32 fd);
 typedef _PosixCloseDart = int Function(int fd);
 
-typedef _PosixWriteNative =
-    ffi.IntPtr Function(
-      ffi.Int32 fd,
-      ffi.Pointer<ffi.Uint8> buf,
-      ffi.Size count,
-    );
-typedef _PosixWriteDart =
-    int Function(int fd, ffi.Pointer<ffi.Uint8> buf, int count);
+typedef _PosixWriteNative = ffi.IntPtr Function(
+  ffi.Int32 fd,
+  ffi.Pointer<ffi.Uint8> buf,
+  ffi.Size count,
+);
+typedef _PosixWriteDart = int Function(
+  int fd,
+  ffi.Pointer<ffi.Uint8> buf,
+  int count,
+);
 
 typedef _PosixFsyncNative = ffi.Int32 Function(ffi.Int32 fd);
 typedef _PosixFsyncDart = int Function(int fd);
 
-typedef _PosixReadNative =
-    ffi.IntPtr Function(
-      ffi.Int32 fd,
-      ffi.Pointer<ffi.Uint8> buf,
-      ffi.Size count,
-    );
-typedef _PosixReadDart =
-    int Function(int fd, ffi.Pointer<ffi.Uint8> buf, int count);
+typedef _PosixReadNative = ffi.IntPtr Function(
+  ffi.Int32 fd,
+  ffi.Pointer<ffi.Uint8> buf,
+  ffi.Size count,
+);
+typedef _PosixReadDart = int Function(
+  int fd,
+  ffi.Pointer<ffi.Uint8> buf,
+  int count,
+);
 
-typedef _PosixLseekNative =
-    ffi.Int64 Function(ffi.Int32 fd, ffi.Int64 offset, ffi.Int32 whence);
-typedef _PosixLseek32Native =
-    ffi.Int32 Function(ffi.Int32 fd, ffi.Int32 offset, ffi.Int32 whence);
+typedef _PosixLseekNative = ffi.Int64 Function(
+  ffi.Int32 fd,
+  ffi.Int64 offset,
+  ffi.Int32 whence,
+);
+typedef _PosixLseek32Native = ffi.Int32 Function(
+  ffi.Int32 fd,
+  ffi.Int32 offset,
+  ffi.Int32 whence,
+);
 typedef _PosixLseek32Dart = int Function(int fd, int offset, int whence);
 typedef _PosixLseekDart = int Function(int fd, int offset, int whence);
 
@@ -260,8 +270,8 @@ final class _Win32Kernel32 {
               ),
         ),
         readFile: tryLookup(
-          () => kernel32
-              .lookupFunction<_Win32ReadFileNative, _Win32ReadFileDart>(
+          () =>
+              kernel32.lookupFunction<_Win32ReadFileNative, _Win32ReadFileDart>(
                 'ReadFile',
               ),
         ),
@@ -272,22 +282,25 @@ final class _Win32Kernel32 {
               ),
         ),
         flushFileBuffers: tryLookup(
-          () => kernel32.lookupFunction<
-            _Win32FlushFileBuffersNative,
-            _Win32FlushFileBuffersDart
-          >('FlushFileBuffers'),
+          () =>
+              kernel32.lookupFunction<
+                _Win32FlushFileBuffersNative,
+                _Win32FlushFileBuffersDart
+              >('FlushFileBuffers'),
         ),
         setFilePointerEx: tryLookup(
-          () => kernel32.lookupFunction<
-            _Win32SetFilePointerExNative,
-            _Win32SetFilePointerExDart
-          >('SetFilePointerEx'),
+          () =>
+              kernel32.lookupFunction<
+                _Win32SetFilePointerExNative,
+                _Win32SetFilePointerExDart
+              >('SetFilePointerEx'),
         ),
         getFileSizeEx: tryLookup(
-          () => kernel32.lookupFunction<
-            _Win32GetFileSizeExNative,
-            _Win32GetFileSizeExDart
-          >('GetFileSizeEx'),
+          () =>
+              kernel32.lookupFunction<
+                _Win32GetFileSizeExNative,
+                _Win32GetFileSizeExDart
+              >('GetFileSizeEx'),
         ),
         getFileType: tryLookup(
           () => kernel32
@@ -296,10 +309,11 @@ final class _Win32Kernel32 {
               ),
         ),
         getFileInformationByHandle: tryLookup(
-          () => kernel32.lookupFunction<
-            _Win32GetFileInformationByHandleNative,
-            _Win32GetFileInformationByHandleDart
-          >('GetFileInformationByHandle'),
+          () =>
+              kernel32.lookupFunction<
+                _Win32GetFileInformationByHandleNative,
+                _Win32GetFileInformationByHandleDart
+              >('GetFileInformationByHandle'),
         ),
       );
     } catch (_) {
@@ -500,7 +514,9 @@ final class _PosixExclusivePrivateFileWriter
           final n = _writeFn(_fd, ptr, batchLen - writtenInBatch);
           if (n > 0) {
             writtenInBatch += n;
-          } else if (n < 0 && _errnoFn != null && _errnoFn().value == _posixEintr) {
+          } else if (n < 0 &&
+              _errnoFn != null &&
+              _errnoFn().value == _posixEintr) {
             continue;
           } else {
             final err = _errnoFn != null ? _errnoFn().value : -1;
@@ -876,7 +892,8 @@ final class _Win32RegularFileReader extends RegularFileReader {
   }
 }
 
-/// Platform-native file descriptor/handle operations backing `AtomicFileIo`.
+/// Platform-native file descriptor/handle operations, bounded regular-file
+/// reads, private stream copies, and atomic file replacement.
 abstract final class NativeFileHandles {
   static const int _moveFileReplaceExisting = 0x00000001;
   static const int _moveFileWriteThrough = 0x00000008;
@@ -1185,7 +1202,7 @@ abstract final class NativeFileHandles {
     }
     if (handle == -1 || handle == 0) {
       if (openErr == 2 /* ERROR_FILE_NOT_FOUND */ ||
-          openErr == 3 /* ERROR_PATH_NOT_FOUND */) {
+          openErr == 3 /* ERROR_PATH_NOT_FOUND */ ) {
         throw BoundedFileReadException(
           BoundedReadErrorKind.notFound,
           'File not found: ${file.path}',
@@ -1248,7 +1265,10 @@ abstract final class NativeFileHandles {
     final readFn = libc?.read;
     final lseekFn = libc?.lseek;
     final errnoFn = libc?.errno;
-    if (openFn == null || closeFn == null || readFn == null || lseekFn == null) {
+    if (openFn == null ||
+        closeFn == null ||
+        readFn == null ||
+        lseekFn == null) {
       throw BoundedFileReadException(
         BoundedReadErrorKind.notRegularFile,
         'POSIX safe regular-file read APIs unavailable: ${file.path}',
@@ -1269,7 +1289,7 @@ abstract final class NativeFileHandles {
       pkg_ffi.calloc.free(ptr);
     }
     if (fd < 0) {
-      if (openErr == 2 /* ENOENT */) {
+      if (openErr == 2 /* ENOENT */ ) {
         throw BoundedFileReadException(
           BoundedReadErrorKind.notFound,
           'File not found: ${file.path}',
@@ -1299,9 +1319,7 @@ abstract final class NativeFileHandles {
       int probed;
       do {
         probed = readFn(fd, probeBuf, 1);
-      } while (probed < 0 &&
-          errnoFn != null &&
-          errnoFn().value == _posixEintr);
+      } while (probed < 0 && errnoFn != null && errnoFn().value == _posixEintr);
       if (probed < 0) {
         final err = errnoFn != null ? errnoFn().value : -1;
         throw BoundedFileReadException(
@@ -1343,6 +1361,126 @@ abstract final class NativeFileHandles {
       chmod(ptr, mode);
     } finally {
       pkg_ffi.calloc.free(ptr);
+    }
+  }
+
+  /// Reads a regular non-symlink file from a single verified
+  /// [RegularFileReader] handle in a background isolate, enforcing [maxBytes]
+  /// both before reading and per chunk so at most `maxBytes + 1` bytes can ever
+  /// be read or buffered.
+  static Future<Uint8List> readBoundedRegularFile(
+    File file, {
+    required int maxBytes,
+  }) {
+    final path = file.path;
+    return Isolate.run(
+      () => _readBoundedRegularFileImpl(File(path), maxBytes: maxBytes),
+    );
+  }
+
+  static Future<Uint8List> _readBoundedRegularFileImpl(
+    File file, {
+    required int maxBytes,
+  }) async {
+    if (maxBytes < 0) {
+      throw const BoundedFileReadException(
+        BoundedReadErrorKind.tooLarge,
+        'Negative maxBytes limit.',
+      );
+    }
+    final reader = await openRegularFileReadOnly(file);
+    try {
+      final length = await reader.length();
+      if (length > maxBytes) {
+        throw BoundedFileReadException(
+          BoundedReadErrorKind.tooLarge,
+          'File length ($length bytes) exceeds limit ($maxBytes bytes).',
+        );
+      }
+      const chunkBytes = 64 * 1024;
+      final chunks = <Uint8List>[];
+      var total = 0;
+      try {
+        while (true) {
+          final remainingAllowance = (maxBytes - total) + 1;
+          final toRead = remainingAllowance < chunkBytes
+              ? remainingAllowance
+              : chunkBytes;
+          final chunk = await reader.read(toRead);
+          if (chunk.isEmpty) break;
+          total += chunk.length;
+          if (total > maxBytes) {
+            chunk.fillRange(0, chunk.length, 0);
+            throw BoundedFileReadException(
+              BoundedReadErrorKind.tooLarge,
+              'File grew past limit ($maxBytes bytes) during read.',
+            );
+          }
+          chunks.add(chunk);
+        }
+        return consolidateByteChunksAndZeroize(chunks, total);
+      } catch (_) {
+        zeroizeByteChunks(chunks);
+        rethrow;
+      }
+    } finally {
+      await reader.close();
+    }
+  }
+
+  /// Streams [source] to [destination] in a background isolate using a single
+  /// verified `O_NOFOLLOW | O_NONBLOCK` read handle and an exclusive `0600`
+  /// writer, zeroizing each chunk buffer before releasing it.
+  static Future<void> copyRegularFilePrivate(File source, File destination) {
+    final srcPath = source.path;
+    final dstPath = destination.path;
+    return Isolate.run(
+      () => _copyRegularFilePrivateImpl(File(srcPath), File(dstPath)),
+    );
+  }
+
+  static Future<void> _copyRegularFilePrivateImpl(
+    File source,
+    File destination,
+  ) async {
+    final reader = await openRegularFileReadOnly(source);
+    ExclusivePrivateFileWriter? writer;
+    var createdDestination = false;
+    var committed = false;
+    try {
+      writer = await openExclusivePrivateFile(destination.path);
+      createdDestination = true;
+      const chunkBytes = 256 * 1024;
+      while (true) {
+        final chunk = await reader.read(chunkBytes);
+        if (chunk.isEmpty) break;
+        try {
+          await writer.writeFrom(chunk);
+        } finally {
+          chunk.fillRange(0, chunk.length, 0);
+        }
+      }
+      await writer.flush();
+      await writer.close();
+      writer = null;
+      committed = true;
+    } finally {
+      try {
+        await reader.close();
+      } catch (_) {}
+      if (!committed) {
+        try {
+          await writer?.close();
+        } catch (_) {}
+        if (createdDestination) {
+          try {
+            if (!await FileSystemEntity.isLink(destination.path) &&
+                await destination.exists()) {
+              await destination.delete();
+            }
+          } catch (_) {}
+        }
+      }
     }
   }
 }

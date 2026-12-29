@@ -7,7 +7,8 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/crypto/vault_manifest.dart';
-import '../../core/storage/atomic_file_io.dart';
+import '../../core/storage/export_filename_sanitizer.dart';
+import '../../core/storage/native_file_handles.dart';
 import '../../core/storage/tamalock_bundle_store.dart';
 import '../../core/vault/vault_index.dart';
 import '../../core/models/vault_models.dart';
@@ -160,7 +161,7 @@ class LocalVaultRepository extends VaultRepository {
       final isSynced =
           dir != null &&
           syncedRoot != null &&
-          AtomicFileIo.isPathInsideRoot(dir.path, syncedRoot.path);
+          ExportFilenameSanitizer.isPathInsideRoot(dir.path, syncedRoot.path);
       final syncedFallbackMode =
           _capabilities.cloudSyncKind == CloudSyncKind.icloud
           ? StorageMode.icloud
@@ -450,10 +451,10 @@ class LocalVaultRepository extends VaultRepository {
           final canonicalTemp = await Directory.systemTemp
               .resolveSymbolicLinks();
           final canonicalParent = await parent.resolveSymbolicLinks();
-          final normalizedTemp = AtomicFileIo.normalizeForCompare(
+          final normalizedTemp = ExportFilenameSanitizer.normalizeForCompare(
             canonicalTemp,
           );
-          final normalizedParent = AtomicFileIo.normalizeForCompare(
+          final normalizedParent = ExportFilenameSanitizer.normalizeForCompare(
             canonicalParent,
           );
           final segments = canonicalParent
@@ -463,7 +464,10 @@ class LocalVaultRepository extends VaultRepository {
               .toList();
           final leafName = segments.isEmpty ? '' : segments.last;
           final isStrictChildOfTemp =
-              AtomicFileIo.isPathInsideRoot(canonicalParent, canonicalTemp) &&
+              ExportFilenameSanitizer.isPathInsideRoot(
+                canonicalParent,
+                canonicalTemp,
+              ) &&
               normalizedParent != normalizedTemp;
           if (isStrictChildOfTemp && leafName.startsWith('tamalock_bundle_')) {
             await parent.delete(recursive: true);
@@ -1035,7 +1039,7 @@ class LocalVaultRepository extends VaultRepository {
   }) async {
     final session = _requireStore.requireUnlocked(boxId);
     final shareDir = await Directory.systemTemp.createTemp('tamalock_share_');
-    AtomicFileIo.setPrivatePermissions(shareDir.path, isDirectory: true);
+    NativeFileHandles.setPrivatePermissions(shareDir.path, isDirectory: true);
     final paths = <String>[];
     final usedNames = <String>{};
     final nextSuffixByStem = <String, int>{};
@@ -1050,7 +1054,7 @@ class LocalVaultRepository extends VaultRepository {
         final id = itemIds[idx];
         final rec = session.index.itemById(id);
         if (rec == null) continue;
-        final unique = AtomicFileIo.uniqueSanitizedExportFilename(
+        final unique = ExportFilenameSanitizer.uniqueSanitizedExportFilename(
           rec.name,
           usedNames,
           fallback: 'item_${idx + 1}',
@@ -1309,7 +1313,7 @@ class LocalVaultRepository extends VaultRepository {
     try {
       final Uint8List bytes;
       try {
-        bytes = await AtomicFileIo.readBoundedRegularFile(
+        bytes = await NativeFileHandles.readBoundedRegularFile(
           source,
           maxBytes: maxSubtitleBytes,
         );

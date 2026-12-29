@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../../core/crypto/pq_crypto.dart';
-import '../../core/storage/atomic_file_io.dart';
+import '../../core/storage/native_file_handles.dart';
 import '../../core/models/vault_models.dart';
 
 /// Random-access encrypted byte-range reader holding an open handle for
@@ -212,7 +212,7 @@ abstract class VaultRepository extends ChangeNotifier {
       if (isCancelled?.call() == true) {
         throw StateError('Decryption cancelled.');
       }
-      writer = await AtomicFileIo.openExclusivePrivateFile(tmpFile.path);
+      writer = await NativeFileHandles.openExclusivePrivateFile(tmpFile.path);
       await writer.writeFrom(bytes);
       await writer.flush();
       await writer.close();
@@ -226,7 +226,7 @@ abstract class VaultRepository extends ChangeNotifier {
           'Refusing to overwrite symlinked destination path.',
         );
       }
-      await AtomicFileIo.replaceAtomically(tmpFile, destFile);
+      await NativeFileHandles.replaceAtomically(tmpFile, destFile);
       committed = true;
     } finally {
       PqCrypto.zeroize(bytes);

@@ -6,7 +6,7 @@ import '../crypto/chunked_cipher_v2.dart';
 import '../crypto/pq_crypto.dart';
 import '../crypto/vault_uuid.dart';
 import '../vault/vault_index.dart';
-import 'atomic_file_io.dart';
+import 'native_file_handles.dart';
 import 'bundle_paths.dart';
 
 /// Dedicated encrypted blob I/O repository handling `.tmi` chunked media blobs,
@@ -169,7 +169,7 @@ final class VaultBlobRepository {
     const maxThumbSealedBytes = 8 * 1024 * 1024 + 64;
     final Uint8List sealed;
     try {
-      sealed = await AtomicFileIo.readBoundedRegularFile(
+      sealed = await NativeFileHandles.readBoundedRegularFile(
         file,
         maxBytes: maxThumbSealedBytes,
       );
@@ -257,7 +257,7 @@ final class VaultBlobRepository {
     const maxSealedBytes = maxTrickplayBytes + 64;
     final Uint8List sealed;
     try {
-      sealed = await AtomicFileIo.readBoundedRegularFile(
+      sealed = await NativeFileHandles.readBoundedRegularFile(
         file,
         maxBytes: maxSealedBytes,
       );
@@ -333,7 +333,7 @@ final class VaultBlobRepository {
     const maxSubSealedBytes = maxSubtitleBytes + 64;
     final Uint8List sealed;
     try {
-      sealed = await AtomicFileIo.readBoundedRegularFile(
+      sealed = await NativeFileHandles.readBoundedRegularFile(
         file,
         maxBytes: maxSubSealedBytes,
       );

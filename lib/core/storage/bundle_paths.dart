@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
+
 import '../crypto/pq_crypto.dart';
 import '../crypto/vault_manifest.dart';
 import '../crypto/vault_uuid.dart';
-import 'atomic_file_io.dart';
+import 'native_file_handles.dart';
 
 /// Strict, path-traversal-safe path resolver and atomic file writer for
 /// `.tamalock` v2 directory bundles.
@@ -59,13 +61,15 @@ final class BundlePaths {
 
   Directory bundleDir(String boxId, {required String storageLocation}) {
     final safeBox = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
-    return Directory('${rootForLocation(storageLocation).path}/$safeBox.tamalock');
+    return Directory(
+      p.join(rootForLocation(storageLocation).path, '$safeBox.tamalock'),
+    );
   }
 
   Future<Directory?> locateBundleDir(String boxId) async {
     final safeBox = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
     for (final root in searchRoots) {
-      final dir = Directory('${root.path}/$safeBox.tamalock');
+      final dir = Directory(p.join(root.path, '$safeBox.tamalock'));
       if (await FileSystemEntity.isLink(dir.path)) continue;
       final mf = manifestFile(dir);
       if (await FileSystemEntity.isLink(mf.path)) continue;
@@ -74,35 +78,40 @@ final class BundlePaths {
     return null;
   }
 
-  File manifestFile(Directory bundleDir) => File('${bundleDir.path}/manifest.tml');
-  Directory itemsDir(Directory bundleDir) => Directory('${bundleDir.path}/items');
-  Directory thumbsDir(Directory bundleDir) => Directory('${bundleDir.path}/thumbs');
-  Directory subsDir(Directory bundleDir) => Directory('${bundleDir.path}/subs');
-  Directory metaDir(Directory bundleDir) => Directory('${bundleDir.path}/meta');
+  File manifestFile(Directory bundleDir) =>
+      File(p.join(bundleDir.path, 'manifest.tml'));
+  Directory itemsDir(Directory bundleDir) =>
+      Directory(p.join(bundleDir.path, 'items'));
+  Directory thumbsDir(Directory bundleDir) =>
+      Directory(p.join(bundleDir.path, 'thumbs'));
+  Directory subsDir(Directory bundleDir) =>
+      Directory(p.join(bundleDir.path, 'subs'));
+  Directory metaDir(Directory bundleDir) =>
+      Directory(p.join(bundleDir.path, 'meta'));
 
   File itemFile(Directory bundleDir, String itemId) {
     final safe = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
-    return File('${itemsDir(bundleDir).path}/$safe.tmi');
+    return File(p.join(itemsDir(bundleDir).path, '$safe.tmi'));
   }
 
   File thumbFile(Directory bundleDir, String itemId) {
     final safe = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
-    return File('${thumbsDir(bundleDir).path}/$safe.tmt');
+    return File(p.join(thumbsDir(bundleDir).path, '$safe.tmt'));
   }
 
   File trickplayFile(Directory bundleDir, String itemId) {
     final safe = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
-    return File('${thumbsDir(bundleDir).path}/$safe.tpt');
+    return File(p.join(thumbsDir(bundleDir).path, '$safe.tpt'));
   }
 
   File subFile(Directory bundleDir, String subId) {
     final safe = VaultUuid.requireSafeId(subId, fieldName: 'subId');
-    return File('${subsDir(bundleDir).path}/$safe.tms');
+    return File(p.join(subsDir(bundleDir).path, '$safe.tms'));
   }
 
   File metaLogFile(Directory bundleDir, String deviceId) {
     final safe = VaultUuid.requireSafeId(deviceId, fieldName: 'deviceId');
-    return File('${metaDir(bundleDir).path}/$safe.tmm');
+    return File(p.join(metaDir(bundleDir).path, '$safe.tmm'));
   }
 
   Future<void> ensureBundleStructure(Directory bundleDir) async {
@@ -117,7 +126,7 @@ final class BundlePaths {
   /// manifests exceeding [VaultManifestV2.maxManifestBytes] to prevent OOM DoS.
   static Future<Uint8List> readManifestBytesBounded(File mf) async {
     try {
-      return await AtomicFileIo.readBoundedRegularFile(
+      return await NativeFileHandles.readBoundedRegularFile(
         mf,
         maxBytes: VaultManifestV2.maxManifestBytes,
       );
@@ -147,17 +156,20 @@ final class BundlePaths {
   /// Win32 `MoveFileExW`).
   static Future<void> atomicWrite(File target, Uint8List bytes) async {
     await target.parent.create(recursive: true);
-    AtomicFileIo.setPrivatePermissions(target.parent.path, isDirectory: true);
+    NativeFileHandles.setPrivatePermissions(
+      target.parent.path,
+      isDirectory: true,
+    );
     final tmp = File('${target.path}.tmp.${VaultUuid.generateV4()}');
     ExclusivePrivateFileWriter? writer;
     var committed = false;
     try {
-      writer = await AtomicFileIo.openExclusivePrivateFile(tmp.path);
+      writer = await NativeFileHandles.openExclusivePrivateFile(tmp.path);
       await writer.writeFrom(bytes);
       await writer.flush();
       await writer.close();
       writer = null;
-      await AtomicFileIo.replaceAtomically(tmp, target);
+      await NativeFileHandles.replaceAtomically(tmp, target);
       committed = true;
     } finally {
       if (!committed) {
@@ -188,21 +200,21 @@ final class BundlePaths {
     }
     const allowedDirs = {'items', 'thumbs', 'subs', 'meta'};
     final staging = Directory(
-      '${dst.parent.path}/.import_${VaultUuid.generateV4()}.tmp',
+      p.join(dst.parent.path, '.import_${VaultUuid.generateV4()}.tmp'),
     );
     var committed = false;
     try {
       await staging.create(recursive: true);
-      AtomicFileIo.setPrivatePermissions(staging.path, isDirectory: true);
-      final srcManifest = File('${src.path}/manifest.tml');
+      NativeFileHandles.setPrivatePermissions(staging.path, isDirectory: true);
+      final srcManifest = File(p.join(src.path, 'manifest.tml'));
       final manifestBytes = await readManifestBytesBounded(srcManifest);
       await atomicWrite(
-        File('${staging.path}/manifest.tml'),
+        File(p.join(staging.path, 'manifest.tml')),
         manifestBytes,
       );
 
       for (final sub in allowedDirs) {
-        final srcSub = Directory('${src.path}/$sub');
+        final srcSub = Directory(p.join(src.path, sub));
         final subType = await FileSystemEntity.type(
           srcSub.path,
           followLinks: false,
@@ -214,9 +226,9 @@ final class BundlePaths {
             'Refusing to import non-directory or symlinked $sub.',
           );
         }
-        final dstSub = Directory('${staging.path}/$sub');
+        final dstSub = Directory(p.join(staging.path, sub));
         await dstSub.create(recursive: true);
-        AtomicFileIo.setPrivatePermissions(dstSub.path, isDirectory: true);
+        NativeFileHandles.setPrivatePermissions(dstSub.path, isDirectory: true);
         await for (final entity in srcSub.list(followLinks: false)) {
           if (entity is Link) {
             throw const VaultCryptoException(
@@ -231,11 +243,11 @@ final class BundlePaths {
               'Refusing to import non-regular file inside bundle.',
             );
           }
-          final name = entity.uri.pathSegments.where((s) => s.isNotEmpty).last;
+          final name = p.basename(entity.path);
           try {
-            await AtomicFileIo.copyRegularFilePrivate(
+            await NativeFileHandles.copyRegularFilePrivate(
               entity,
-              File('${dstSub.path}/$name'),
+              File(p.join(dstSub.path, name)),
             );
           } on BoundedFileReadException catch (e) {
             throw VaultCryptoException(

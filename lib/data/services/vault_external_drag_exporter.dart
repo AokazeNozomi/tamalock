@@ -3,7 +3,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../../core/crypto/pq_crypto.dart';
-import '../../core/storage/atomic_file_io.dart';
+import '../../core/storage/export_filename_sanitizer.dart';
+import '../../core/storage/native_file_handles.dart';
 import '../../domain/repositories/vault_repository.dart';
 
 class _ActiveDragSession {
@@ -40,9 +41,7 @@ class _UncommittedExport {
 /// the drop, recursively materializing folders while aborting immediately if
 /// the source box locks or the drag session is cancelled.
 class VaultExternalDragExporter {
-  VaultExternalDragExporter({
-    required this.vaultRepository,
-  }) {
+  VaultExternalDragExporter({required this.vaultRepository}) {
     vaultRepository.addListener(_onVaultChanged);
   }
 
@@ -218,7 +217,10 @@ class VaultExternalDragExporter {
             return false;
           }
           createdDirs.add(targetDir.path);
-          AtomicFileIo.setPrivatePermissions(targetDir.path, isDirectory: true);
+          NativeFileHandles.setPrivatePermissions(
+            targetDir.path,
+            isDirectory: true,
+          );
         }
         final canonicalRoot = await targetDir.resolveSymbolicLinks();
         final visitedFolders = <String>{record.id};
@@ -344,10 +346,16 @@ class VaultExternalDragExporter {
             return false;
           }
           createdDirs.add(subDir.path);
-          AtomicFileIo.setPrivatePermissions(subDir.path, isDirectory: true);
+          NativeFileHandles.setPrivatePermissions(
+            subDir.path,
+            isDirectory: true,
+          );
         }
         final canonicalChild = await subDir.resolveSymbolicLinks();
-        if (!AtomicFileIo.isPathInsideRoot(canonicalChild, canonicalRoot)) {
+        if (!ExportFilenameSanitizer.isPathInsideRoot(
+          canonicalChild,
+          canonicalRoot,
+        )) {
           return false;
         }
         final ok = await _exportFolderRecursive(
@@ -394,7 +402,7 @@ class VaultExternalDragExporter {
     String raw,
     Set<String> usedNames, {
     Map<String, int>? nextSuffixByStem,
-  }) => AtomicFileIo.uniqueSanitizedExportFilename(
+  }) => ExportFilenameSanitizer.uniqueSanitizedExportFilename(
     raw,
     usedNames,
     fallback: 'item',
@@ -410,10 +418,7 @@ class VaultExternalDragExporter {
     } catch (_) {}
   }
 
-  Future<void> _deleteEntityNoFollowAsync(
-    String path, {
-    int depth = 0,
-  }) async {
+  Future<void> _deleteEntityNoFollowAsync(String path, {int depth = 0}) async {
     if (depth > maxFolderDepth) return;
     try {
       if (await FileSystemEntity.isLink(path)) {

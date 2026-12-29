@@ -7,7 +7,7 @@ import 'package:cryptography/cryptography.dart';
 import 'crypto_worker.dart';
 import 'pq_crypto.dart';
 import 'vault_uuid.dart';
-import '../storage/atomic_file_io.dart';
+import '../storage/native_file_handles.dart';
 
 /// 48-byte big-endian binary header for `.tmi` v2 chunked encrypted blobs.
 final class ChunkedHeaderV2 {
@@ -131,11 +131,7 @@ final class ChunkedHeaderV2 {
 /// (`fileKey`, `noncePrefix`, `uuidBytes`) and zeroizing them cleanly on
 /// [dispose].
 final class ItemCipherContext {
-  ItemCipherContext._(
-    this._fileKey,
-    this._noncePrefix,
-    this._uuidBytes,
-  );
+  ItemCipherContext._(this._fileKey, this._noncePrefix, this._uuidBytes);
 
   final Uint8List _fileKey;
   final Uint8List _noncePrefix;
@@ -197,7 +193,8 @@ final class ItemCipherContext {
 abstract final class ChunkedCipherV2 {
   static const int _fileEncryptBatchTargetBytes = 256 * 1024; // 256 KiB
   static const int _fileDecryptBatchTargetBytes = 1024 * 1024; // 1 MiB
-  static const int _hashStreamChunkBytes = ChunkedHeaderV2.defaultChunkSize; // 64 KiB
+  static const int _hashStreamChunkBytes =
+      ChunkedHeaderV2.defaultChunkSize; // 64 KiB
 
   static String _bytesToHex(List<int> bytes) {
     final out = StringBuffer();
@@ -208,7 +205,7 @@ abstract final class ChunkedCipherV2 {
   }
 
   /// Streams [sourceFile] in 64 KiB chunks into a streaming O(1)-RAM SHA-256
-  /// sink via `AtomicFileIo.openRegularFileReadOnly`, zeroizing every chunk.
+  /// sink via `NativeFileHandles.openRegularFileReadOnly`, zeroizing every chunk.
   static Future<({String sha256, int sizeBytes})> computeFileSha256(
     File sourceFile, {
     void Function()? assertActive,
@@ -216,7 +213,7 @@ abstract final class ChunkedCipherV2 {
     assertActive?.call();
     final RegularFileReader reader;
     try {
-      reader = await AtomicFileIo.openRegularFileReadOnly(sourceFile);
+      reader = await NativeFileHandles.openRegularFileReadOnly(sourceFile);
     } on BoundedFileReadException catch (e) {
       throw VaultCryptoException(
         'corrupted_container',
@@ -271,7 +268,7 @@ abstract final class ChunkedCipherV2 {
     }
     final RegularFileReader reader;
     try {
-      reader = await AtomicFileIo.openRegularFileReadOnly(encryptedFile);
+      reader = await NativeFileHandles.openRegularFileReadOnly(encryptedFile);
     } on BoundedFileReadException catch (e) {
       throw VaultCryptoException(
         'corrupted_container',
@@ -530,7 +527,7 @@ abstract final class ChunkedCipherV2 {
     assertActive?.call();
     final RegularFileReader reader;
     try {
-      reader = await AtomicFileIo.openRegularFileReadOnly(sourceFile);
+      reader = await NativeFileHandles.openRegularFileReadOnly(sourceFile);
     } on BoundedFileReadException catch (e) {
       throw VaultCryptoException(
         'corrupted_container',
@@ -589,7 +586,7 @@ abstract final class ChunkedCipherV2 {
       assertActive?.call();
       await destFile.parent.create(recursive: true);
       assertActive?.call();
-      writer = await AtomicFileIo.openExclusivePrivateFile(tempFile.path);
+      writer = await NativeFileHandles.openExclusivePrivateFile(tempFile.path);
       await writer.writeFrom(header.serialize());
 
       final totalChunks = header.chunkCount;
@@ -664,8 +661,8 @@ abstract final class ChunkedCipherV2 {
   }
 
   static Future<void> _atomicReplace(File tempFile, File destFile) async {
-    AtomicFileIo.setPrivatePermissions(tempFile.path);
-    await AtomicFileIo.replaceAtomically(tempFile, destFile);
+    NativeFileHandles.setPrivatePermissions(tempFile.path);
+    await NativeFileHandles.replaceAtomically(tempFile, destFile);
   }
 
   /// Reads and validates the 48-byte `TML2` header from [encryptedFile] using
@@ -676,7 +673,7 @@ abstract final class ChunkedCipherV2 {
   }) async {
     final RegularFileReader reader;
     try {
-      reader = await AtomicFileIo.openRegularFileReadOnly(encryptedFile);
+      reader = await NativeFileHandles.openRegularFileReadOnly(encryptedFile);
     } on BoundedFileReadException catch (e) {
       throw VaultCryptoException(
         'corrupted_container',
@@ -718,7 +715,7 @@ abstract final class ChunkedCipherV2 {
     }
     final RegularFileReader reader;
     try {
-      reader = await AtomicFileIo.openRegularFileReadOnly(encryptedFile);
+      reader = await NativeFileHandles.openRegularFileReadOnly(encryptedFile);
     } on BoundedFileReadException catch (e) {
       throw VaultCryptoException(
         'corrupted_container',
@@ -794,7 +791,9 @@ abstract final class ChunkedCipherV2 {
     }
     final header =
         cachedHeader ??
-        ChunkedHeaderV2.deserialize(await readAt(0, ChunkedHeaderV2.headerSize));
+        ChunkedHeaderV2.deserialize(
+          await readAt(0, ChunkedHeaderV2.headerSize),
+        );
     if (expectedItemUuid != null &&
         header.itemUuid.toLowerCase() != expectedItemUuid.toLowerCase()) {
       throw const VaultCryptoException(
@@ -857,10 +856,7 @@ abstract final class ChunkedCipherV2 {
       final lastChunk = (clampedEnd - 1) ~/ cs;
       final totalChunks = header.chunkCount;
 
-      final chunksPerBatch = math.max(
-        1,
-        _fileDecryptBatchTargetBytes ~/ cs,
-      );
+      final chunksPerBatch = math.max(1, _fileDecryptBatchTargetBytes ~/ cs);
       if (lastChunk - firstChunk + 1 <= chunksPerBatch) {
         return await _readAndDecryptChunkRange(
           readAt: readAt,
@@ -883,7 +879,10 @@ abstract final class ChunkedCipherV2 {
           batchFirst <= lastChunk;
           batchFirst += chunksPerBatch
         ) {
-          final batchLast = math.min(lastChunk, batchFirst + chunksPerBatch - 1);
+          final batchLast = math.min(
+            lastChunk,
+            batchFirst + chunksPerBatch - 1,
+          );
           final batchPlainStart = batchFirst * cs;
           final batchPlainEnd = math.min(
             (batchLast + 1) * cs,
@@ -908,7 +907,11 @@ abstract final class ChunkedCipherV2 {
             outputLength: sliceLen,
           );
           try {
-            result.setRange(outCursor, outCursor + batchPlain.length, batchPlain);
+            result.setRange(
+              outCursor,
+              outCursor + batchPlain.length,
+              batchPlain,
+            );
             outCursor += batchPlain.length;
           } finally {
             PqCrypto.zeroize(batchPlain);
@@ -982,7 +985,7 @@ abstract final class ChunkedCipherV2 {
   }) async {
     final RegularFileReader reader;
     try {
-      reader = await AtomicFileIo.openRegularFileReadOnly(encryptedFile);
+      reader = await NativeFileHandles.openRegularFileReadOnly(encryptedFile);
     } on BoundedFileReadException catch (e) {
       throw VaultCryptoException(
         'corrupted_container',

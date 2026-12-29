@@ -7,7 +7,7 @@ import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/audio_metadata_extractor.dart';
 import '../../platform/cross_platform_image_decoder.dart';
-import '../../core/storage/atomic_file_io.dart';
+import '../../core/storage/native_file_handles.dart';
 import '../../core/models/vault_models.dart';
 import '../../platform/cross_platform_pdf_reader.dart';
 import '../../core/media/encrypted_cbz_reader.dart';
@@ -163,7 +163,7 @@ abstract final class StagedMediaMetadataEnricher {
   _extractCbzCover(File source) async {
     RegularFileReader? readerHandle;
     try {
-      final opened = await AtomicFileIo.openRegularFileReadOnly(source);
+      final opened = await NativeFileHandles.openRegularFileReadOnly(source);
       readerHandle = opened;
       final totalSize = await opened.length();
       final reader = await EncryptedCbzReader.open(
@@ -223,7 +223,7 @@ abstract final class StagedMediaMetadataEnricher {
   >
   _extractPdfCover(File source) async {
     try {
-      final pdfBytes = await AtomicFileIo.readBoundedRegularFile(
+      final pdfBytes = await NativeFileHandles.readBoundedRegularFile(
         source,
         maxBytes: _maxPdfBytes,
       );
@@ -277,7 +277,7 @@ abstract final class StagedMediaMetadataEnricher {
   >
   _extractFfiArchiveCover(File source) async {
     try {
-      final archiveBytes = await AtomicFileIo.readBoundedRegularFile(
+      final archiveBytes = await NativeFileHandles.readBoundedRegularFile(
         source,
         maxBytes: TamalockArchiveFfi.maxArchiveBytes,
       );
@@ -337,7 +337,7 @@ abstract final class StagedMediaMetadataEnricher {
   }
 
   static Future<Uint8List> _readFilePrefix(File file, int maxBytes) async {
-    final reader = await AtomicFileIo.openRegularFileReadOnly(file);
+    final reader = await NativeFileHandles.openRegularFileReadOnly(file);
     try {
       final total = await reader.length();
       final toRead = total < maxBytes ? total : maxBytes;

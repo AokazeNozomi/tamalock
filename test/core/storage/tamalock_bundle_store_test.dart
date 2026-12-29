@@ -7,7 +7,7 @@ import 'package:tamalock/core/crypto/chunked_cipher_v2.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/crypto/vault_manifest.dart';
 import 'package:tamalock/core/crypto/vault_uuid.dart';
-import 'package:tamalock/core/storage/atomic_file_io.dart';
+import 'package:tamalock/core/storage/export_filename_sanitizer.dart';
 import 'package:tamalock/core/storage/biometric_seed_store.dart';
 import 'package:tamalock/core/storage/bundle_paths.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
@@ -222,7 +222,10 @@ void main() {
         storageLocation: StorageMode.syncedFolder.wireValue,
       );
       expect(
-        AtomicFileIo.isPathInsideRoot(session.bundleDir.path, syncedDir.path),
+        ExportFilenameSanitizer.isPathInsideRoot(
+          session.bundleDir.path,
+          syncedDir.path,
+        ),
         isTrue,
       );
 

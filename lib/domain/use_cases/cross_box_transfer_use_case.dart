@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/crypto/chunked_cipher_v2.dart';
 import '../../core/crypto/pq_crypto.dart';
-import '../../core/storage/atomic_file_io.dart';
+import '../../core/storage/native_file_handles.dart';
 import '../../core/models/vault_models.dart';
 import '../repositories/vault_repository.dart';
 
@@ -173,7 +173,10 @@ class CrossBoxTransferUseCase {
 
       stagingDir = await Directory.systemTemp.createTemp('tamalock_transfer_');
       _activeStagingDir = stagingDir;
-      AtomicFileIo.setPrivatePermissions(stagingDir.path, isDirectory: true);
+      NativeFileHandles.setPrivatePermissions(
+        stagingDir.path,
+        isDirectory: true,
+      );
 
       var transferredCount = 0;
       for (var i = 0; i < plan.length; i++) {

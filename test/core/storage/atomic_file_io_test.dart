@@ -6,11 +6,12 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/crypto/chunked_cipher_v2.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
-import 'package:tamalock/core/storage/atomic_file_io.dart';
+import 'package:tamalock/core/storage/export_filename_sanitizer.dart';
+import 'package:tamalock/core/storage/native_file_handles.dart';
 import 'package:tamalock/core/storage/bundle_paths.dart';
 
 void main() {
-  group('AtomicFileIo file replacement & root checks', () {
+  group('NativeFileHandles file replacement & root checks', () {
     test('replaces existing files atomically and normalizes roots', () async {
       final tmpDir = await Directory.systemTemp.createTemp('tamalock_atomic_');
       addTearDown(() async {
@@ -20,19 +21,19 @@ void main() {
       final staged = File('${tmpDir.path}/manifest.tml.tmp');
       await target.writeAsString('v1');
       await staged.writeAsString('v2');
-      await AtomicFileIo.replaceAtomically(staged, target);
+      await NativeFileHandles.replaceAtomically(staged, target);
       expect(await target.readAsString(), 'v2');
       expect(await staged.exists(), isFalse);
 
       expect(
-        AtomicFileIo.isPathInsideRoot(
+        ExportFilenameSanitizer.isPathInsideRoot(
           '/tmp/sync/box-1.tamalock',
           '/tmp/sync/',
         ),
         isTrue,
       );
       expect(
-        AtomicFileIo.isPathInsideRoot(
+        ExportFilenameSanitizer.isPathInsideRoot(
           '/tmp/sync-other/box-1.tamalock',
           '/tmp/sync',
         ),
@@ -50,8 +51,10 @@ void main() {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
       final path = '${tempDir.path}/direct.bin';
-      final payload = Uint8List.fromList(List.generate(300 * 1024, (i) => i % 251));
-      final writer = await AtomicFileIo.openExclusivePrivateFile(path);
+      final payload = Uint8List.fromList(
+        List.generate(300 * 1024, (i) => i % 251),
+      );
+      final writer = await NativeFileHandles.openExclusivePrivateFile(path);
       try {
         await writer.writeFrom(payload);
         await writer.flush();
@@ -63,7 +66,7 @@ void main() {
       expect(f.statSync().mode & 0x1FF, 0x180);
 
       await expectLater(
-        AtomicFileIo.openExclusivePrivateFile(path),
+        NativeFileHandles.openExclusivePrivateFile(path),
         throwsA(isA<FileSystemException>()),
       );
       expect(f.readAsBytesSync(), equals(payload));
@@ -71,32 +74,40 @@ void main() {
       final linkPath = '${tempDir.path}/link.bin';
       Link(linkPath).createSync(path);
       await expectLater(
-        AtomicFileIo.openExclusivePrivateFile(linkPath),
+        NativeFileHandles.openExclusivePrivateFile(linkPath),
         throwsA(isA<FileSystemException>()),
       );
     });
 
-    test('copyRegularFilePrivate preserves pre-existing destination on EEXIST', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_eexist_');
-      addTearDown(() async {
-        if (await tempDir.exists()) await tempDir.delete(recursive: true);
-      });
-      final src = File('${tempDir.path}/src.bin')..writeAsStringSync('new-data');
-      final dst = File('${tempDir.path}/dst.bin')
-        ..writeAsStringSync('do-not-delete');
+    test(
+      'copyRegularFilePrivate preserves pre-existing destination on EEXIST',
+      () async {
+        final tempDir = await Directory.systemTemp.createTemp(
+          'tamalock_eexist_',
+        );
+        addTearDown(() async {
+          if (await tempDir.exists()) await tempDir.delete(recursive: true);
+        });
+        final src = File('${tempDir.path}/src.bin')
+          ..writeAsStringSync('new-data');
+        final dst = File('${tempDir.path}/dst.bin')
+          ..writeAsStringSync('do-not-delete');
 
-      await expectLater(
-        AtomicFileIo.copyRegularFilePrivate(src, dst),
-        throwsA(isA<FileSystemException>()),
-      );
-      expect(dst.existsSync(), isTrue);
-      expect(dst.readAsStringSync(), 'do-not-delete');
-    });
+        await expectLater(
+          NativeFileHandles.copyRegularFilePrivate(src, dst),
+          throwsA(isA<FileSystemException>()),
+        );
+        expect(dst.existsSync(), isTrue);
+        expect(dst.readAsStringSync(), 'do-not-delete');
+      },
+    );
   });
 
-  group('AtomicFileIo.readBoundedRegularFile & non-regular refusal', () {
+  group('NativeFileHandles.readBoundedRegularFile & non-regular refusal', () {
     test('rejects missing, symlink, directory, and oversized files', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_bounded_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_bounded_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -109,11 +120,11 @@ void main() {
       final missing = File('${tempDir.path}/missing.bin');
 
       expect(
-        await AtomicFileIo.readBoundedRegularFile(goodFile, maxBytes: 4),
+        await NativeFileHandles.readBoundedRegularFile(goodFile, maxBytes: 4),
         Uint8List.fromList([1, 2, 3, 4]),
       );
       await expectLater(
-        AtomicFileIo.readBoundedRegularFile(bigFile, maxBytes: 4),
+        NativeFileHandles.readBoundedRegularFile(bigFile, maxBytes: 4),
         throwsA(
           isA<BoundedFileReadException>().having(
             (e) => e.kind,
@@ -123,7 +134,7 @@ void main() {
         ),
       );
       await expectLater(
-        AtomicFileIo.readBoundedRegularFile(missing, maxBytes: 4),
+        NativeFileHandles.readBoundedRegularFile(missing, maxBytes: 4),
         throwsA(
           isA<BoundedFileReadException>().having(
             (e) => e.kind,
@@ -133,7 +144,10 @@ void main() {
         ),
       );
       await expectLater(
-        AtomicFileIo.readBoundedRegularFile(File(subDir.path), maxBytes: 4),
+        NativeFileHandles.readBoundedRegularFile(
+          File(subDir.path),
+          maxBytes: 4,
+        ),
         throwsA(
           isA<BoundedFileReadException>().having(
             (e) => e.kind,
@@ -145,7 +159,10 @@ void main() {
       if (!Platform.isWindows) {
         final link = Link('${tempDir.path}/sym.bin')..createSync(goodFile.path);
         await expectLater(
-          AtomicFileIo.readBoundedRegularFile(File(link.path), maxBytes: 4),
+          NativeFileHandles.readBoundedRegularFile(
+            File(link.path),
+            maxBytes: 4,
+          ),
           throwsA(
             isA<BoundedFileReadException>().having(
               (e) => e.kind,
@@ -158,7 +175,9 @@ void main() {
     });
 
     test('round-trips multi-chunk files and rejects overflow', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_chunk_rd_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_chunk_rd_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -166,13 +185,13 @@ void main() {
         List<int>.generate(320 * 1024, (i) => i & 0xFF),
       );
       final file = File('${tempDir.path}/large.bin')..writeAsBytesSync(payload);
-      final read = await AtomicFileIo.readBoundedRegularFile(
+      final read = await NativeFileHandles.readBoundedRegularFile(
         file,
         maxBytes: payload.length,
       );
       expect(read, payload);
       await expectLater(
-        AtomicFileIo.readBoundedRegularFile(
+        NativeFileHandles.readBoundedRegularFile(
           file,
           maxBytes: payload.length - 1,
         ),
@@ -186,85 +205,95 @@ void main() {
       );
     });
 
-    test('rejects POSIX FIFO, symlink, and directory without blocking', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_fd_ro_');
-      addTearDown(() async {
-        if (await tempDir.exists()) await tempDir.delete(recursive: true);
-      });
-      final masterKey = Uint8List.fromList(List.generate(32, (i) => i + 3));
-      const itemUuid = '44444444-4444-4444-8444-444444444444';
+    test(
+      'rejects POSIX FIFO, symlink, and directory without blocking',
+      () async {
+        final tempDir = await Directory.systemTemp.createTemp(
+          'tamalock_fd_ro_',
+        );
+        addTearDown(() async {
+          if (await tempDir.exists()) await tempDir.delete(recursive: true);
+        });
+        final masterKey = Uint8List.fromList(List.generate(32, (i) => i + 3));
+        const itemUuid = '44444444-4444-4444-8444-444444444444';
 
-      final subDir = Directory('${tempDir.path}/dir')..createSync();
-      await expectLater(
-        ChunkedCipherV2.decryptFile(
-          encryptedFile: File(subDir.path),
-          masterKey: masterKey,
-          expectedItemUuid: itemUuid,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
+        final subDir = Directory('${tempDir.path}/dir')..createSync();
+        await expectLater(
+          ChunkedCipherV2.decryptFile(
+            encryptedFile: File(subDir.path),
+            masterKey: masterKey,
+            expectedItemUuid: itemUuid,
           ),
-        ),
-      );
-
-      if (Platform.isWindows) {
-        markTestSkipped('POSIX FIFO/symlink checks require non-Windows host.');
-        return;
-      }
-
-      final realFile = File('${tempDir.path}/real.tmi')
-        ..writeAsBytesSync(Uint8List(64));
-      final symFile = Link('${tempDir.path}/sym.tmi')
-        ..createSync(realFile.path);
-      await expectLater(
-        ChunkedCipherV2.decryptFile(
-          encryptedFile: File(symFile.path),
-          masterKey: masterKey,
-          expectedItemUuid: itemUuid,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
           ),
-        ),
-      );
+        );
 
-      final fifoPath = '${tempDir.path}/pipe.tmi';
-      expect(Process.runSync('mkfifo', [fifoPath]).exitCode, 0);
+        if (Platform.isWindows) {
+          markTestSkipped(
+            'POSIX FIFO/symlink checks require non-Windows host.',
+          );
+          return;
+        }
 
-      final sw = Stopwatch()..start();
-      await expectLater(
-        AtomicFileIo.readBoundedRegularFile(File(fifoPath), maxBytes: 1024),
-        throwsA(
-          isA<BoundedFileReadException>().having(
-            (e) => e.kind,
-            'kind',
-            BoundedReadErrorKind.notRegularFile,
+        final realFile = File('${tempDir.path}/real.tmi')
+          ..writeAsBytesSync(Uint8List(64));
+        final symFile = Link('${tempDir.path}/sym.tmi')
+          ..createSync(realFile.path);
+        await expectLater(
+          ChunkedCipherV2.decryptFile(
+            encryptedFile: File(symFile.path),
+            masterKey: masterKey,
+            expectedItemUuid: itemUuid,
           ),
-        ),
-      );
-      await expectLater(
-        ChunkedCipherV2.decryptFile(
-          encryptedFile: File(fifoPath),
-          masterKey: masterKey,
-          expectedItemUuid: itemUuid,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
           ),
-        ),
-      );
-      sw.stop();
-      expect(sw.elapsedMilliseconds, lessThan(500));
-    });
+        );
+
+        final fifoPath = '${tempDir.path}/pipe.tmi';
+        expect(Process.runSync('mkfifo', [fifoPath]).exitCode, 0);
+
+        final sw = Stopwatch()..start();
+        await expectLater(
+          NativeFileHandles.readBoundedRegularFile(
+            File(fifoPath),
+            maxBytes: 1024,
+          ),
+          throwsA(
+            isA<BoundedFileReadException>().having(
+              (e) => e.kind,
+              'kind',
+              BoundedReadErrorKind.notRegularFile,
+            ),
+          ),
+        );
+        await expectLater(
+          ChunkedCipherV2.decryptFile(
+            encryptedFile: File(fifoPath),
+            masterKey: masterKey,
+            expectedItemUuid: itemUuid,
+          ),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
+          ),
+        );
+        sw.stop();
+        expect(sw.elapsedMilliseconds, lessThan(500));
+      },
+    );
 
     test('BundlePaths.atomicWrite creates mode 0600 and copy helpers reject FIFOs cleanly', () async {
       final tempDir = await Directory.systemTemp.createTemp('tamalock_bp_');
@@ -336,7 +365,7 @@ void main() {
         Abi.iosX64,
       ]) {
         expect(
-          AtomicFileIo.posixReadOnlyNoFollowFlagsForAbi(abi),
+          NativeFileHandles.posixReadOnlyNoFollowFlagsForAbi(abi),
           0x01000104,
           reason: 'Darwin ABI $abi',
         );
@@ -347,17 +376,13 @@ void main() {
         Abi.androidArm64,
         Abi.androidArm,
       ]) {
-        final flags = AtomicFileIo.posixReadOnlyNoFollowFlagsForAbi(abi);
+        final flags = NativeFileHandles.posixReadOnlyNoFollowFlagsForAbi(abi);
         expect(flags, 0x00088800, reason: 'ARM/ARM64 ABI $abi');
         expect(flags & 0x10000, 0, reason: 'Must not set O_DIRECT on $abi');
       }
-      for (final abi in [
-        Abi.linuxX64,
-        Abi.androidX64,
-        Abi.linuxRiscv64,
-      ]) {
+      for (final abi in [Abi.linuxX64, Abi.androidX64, Abi.linuxRiscv64]) {
         expect(
-          AtomicFileIo.posixReadOnlyNoFollowFlagsForAbi(abi),
+          NativeFileHandles.posixReadOnlyNoFollowFlagsForAbi(abi),
           0x000A0800,
           reason: 'x86/x64/RISC-V ABI $abi',
         );
@@ -366,15 +391,24 @@ void main() {
 
     test('posixErrnoSymbolForPlatform selects Darwin, Android Bionic, and glibc symbols', () {
       expect(
-        AtomicFileIo.posixErrnoSymbolForPlatform(isApple: true, isAndroid: false),
+        NativeFileHandles.posixErrnoSymbolForPlatform(
+          isApple: true,
+          isAndroid: false,
+        ),
         '__error',
       );
       expect(
-        AtomicFileIo.posixErrnoSymbolForPlatform(isApple: false, isAndroid: true),
+        NativeFileHandles.posixErrnoSymbolForPlatform(
+          isApple: false,
+          isAndroid: true,
+        ),
         '__errno',
       );
       expect(
-        AtomicFileIo.posixErrnoSymbolForPlatform(isApple: false, isAndroid: false),
+        NativeFileHandles.posixErrnoSymbolForPlatform(
+          isApple: false,
+          isAndroid: false,
+        ),
         '__errno_location',
       );
     });
@@ -387,7 +421,7 @@ void main() {
         Abi.linuxIA32,
       ]) {
         expect(
-          AtomicFileIo.posixLseekSymbolForAbi(abi),
+          NativeFileHandles.posixLseekSymbolForAbi(abi),
           'lseek64',
           reason: '32-bit ABI $abi',
         );
@@ -403,7 +437,7 @@ void main() {
         Abi.linuxRiscv64,
       ]) {
         expect(
-          AtomicFileIo.posixLseekSymbolForAbi(abi),
+          NativeFileHandles.posixLseekSymbolForAbi(abi),
           'lseek',
           reason: '64-bit/Darwin ABI $abi',
         );
@@ -414,21 +448,33 @@ void main() {
   group('Export filename sanitization & deduplication', () {
     test('neutralizes ADS colons, illegal chars, reserved Windows names, and UTF-8 byte overflows', () {
       expect(
-        AtomicFileIo.sanitizeExportFilename('report.txt:hidden'),
+        ExportFilenameSanitizer.sanitizeExportFilename('report.txt:hidden'),
         'report.txt_hidden',
       );
       expect(
-        AtomicFileIo.sanitizeExportFilename('a<b>c:d"e|f?g*.txt'),
+        ExportFilenameSanitizer.sanitizeExportFilename('a<b>c:d"e|f?g*.txt'),
         'a_b_c_d_e_f_g_.txt',
       );
-      expect(AtomicFileIo.sanitizeExportFilename('CON'), '_CON');
-      expect(AtomicFileIo.sanitizeExportFilename('nul.txt'), '_nul.txt');
-      expect(AtomicFileIo.sanitizeExportFilename('com1.log'), '_com1.log');
-      expect(AtomicFileIo.sanitizeExportFilename('LPT9.pdf'), '_LPT9.pdf');
-      expect(AtomicFileIo.sanitizeExportFilename('trail. . '), 'trail');
+      expect(ExportFilenameSanitizer.sanitizeExportFilename('CON'), '_CON');
+      expect(
+        ExportFilenameSanitizer.sanitizeExportFilename('nul.txt'),
+        '_nul.txt',
+      );
+      expect(
+        ExportFilenameSanitizer.sanitizeExportFilename('com1.log'),
+        '_com1.log',
+      );
+      expect(
+        ExportFilenameSanitizer.sanitizeExportFilename('LPT9.pdf'),
+        '_LPT9.pdf',
+      );
+      expect(
+        ExportFilenameSanitizer.sanitizeExportFilename('trail. . '),
+        'trail',
+      );
 
       final emojiName = '${List.filled(100, '🔐').join()}.png';
-      final sanitized = AtomicFileIo.sanitizeExportFilename(
+      final sanitized = ExportFilenameSanitizer.sanitizeExportFilename(
         emojiName,
         maxUtf8Bytes: 180,
       );
@@ -439,18 +485,18 @@ void main() {
 
     test('neutralizes reserved DOS names exposed by truncation and leading spaces/dots', () {
       expect(
-        AtomicFileIo.sanitizeExportFilename('CON${' ' * 180}a.txt'),
+        ExportFilenameSanitizer.sanitizeExportFilename('CON${' ' * 180}a.txt'),
         '_CON.txt',
       );
       expect(
-        AtomicFileIo.sanitizeExportFilename('NUL${' ' * 180}a'),
+        ExportFilenameSanitizer.sanitizeExportFilename('NUL${' ' * 180}a'),
         '_NUL',
       );
       expect(
-        AtomicFileIo.sanitizeExportFilename('...   CON.log'),
+        ExportFilenameSanitizer.sanitizeExportFilename('...   CON.log'),
         '_CON.log',
       );
-      final tight = AtomicFileIo.sanitizeExportFilename(
+      final tight = ExportFilenameSanitizer.sanitizeExportFilename(
         'COM1${' ' * 10}x.txt',
         maxUtf8Bytes: 8,
       );
@@ -458,13 +504,13 @@ void main() {
       expect(tight.toUpperCase().startsWith('COM1.'), isFalse);
       expect(tight.toUpperCase() == 'COM1', isFalse);
 
-      final conTrail = AtomicFileIo.sanitizeExportFilename(
+      final conTrail = ExportFilenameSanitizer.sanitizeExportFilename(
         'CON.${' ' * 175}a',
         maxUtf8Bytes: 180,
       );
       expect(conTrail, '_CON');
       expect(utf8.encode(conTrail).length, lessThanOrEqualTo(180));
-      final nulTrail = AtomicFileIo.sanitizeExportFilename(
+      final nulTrail = ExportFilenameSanitizer.sanitizeExportFilename(
         'NUL.${'.' * 175}x',
         maxUtf8Bytes: 180,
       );
@@ -484,7 +530,7 @@ void main() {
         final used = <String>{};
         final generated = <String>[];
         for (var i = 0; i < 20; i++) {
-          final unique = AtomicFileIo.uniqueSanitizedExportFilename(
+          final unique = ExportFilenameSanitizer.uniqueSanitizedExportFilename(
             raw,
             used,
             fallback: 'item',
@@ -505,7 +551,7 @@ void main() {
       final longName = '${'a' * 176}.pdf';
       final stopwatch = Stopwatch()..start();
       for (var i = 0; i < 2000; i++) {
-        final candidate = AtomicFileIo.uniqueSanitizedExportFilename(
+        final candidate = ExportFilenameSanitizer.uniqueSanitizedExportFilename(
           longName,
           usedNames,
           maxUtf8Bytes: 180,
@@ -526,7 +572,7 @@ void main() {
       final next1 = <String, int>{};
       final sw1 = Stopwatch()..start();
       for (var i = 0; i < 1000; i++) {
-        final name = AtomicFileIo.uniqueSanitizedExportFilename(
+        final name = ExportFilenameSanitizer.uniqueSanitizedExportFilename(
           longName,
           used1,
           maxUtf8Bytes: 180,
@@ -535,7 +581,7 @@ void main() {
         expect(utf8.encode(name).length, lessThanOrEqualTo(180));
       }
       for (var i = 100; i < 1000; i++) {
-        final name = AtomicFileIo.uniqueSanitizedExportFilename(
+        final name = ExportFilenameSanitizer.uniqueSanitizedExportFilename(
           '${'a' * 170} ($i).pdf',
           used1,
           maxUtf8Bytes: 180,
@@ -551,7 +597,7 @@ void main() {
       final next2 = <String, int>{};
       final sw2 = Stopwatch()..start();
       for (var i = 100; i < 1000; i++) {
-        final name = AtomicFileIo.uniqueSanitizedExportFilename(
+        final name = ExportFilenameSanitizer.uniqueSanitizedExportFilename(
           '${'a' * 170} ($i).pdf',
           used2,
           maxUtf8Bytes: 180,
@@ -560,7 +606,7 @@ void main() {
         expect(utf8.encode(name).length, lessThanOrEqualTo(180));
       }
       for (var i = 0; i < 900; i++) {
-        final name = AtomicFileIo.uniqueSanitizedExportFilename(
+        final name = ExportFilenameSanitizer.uniqueSanitizedExportFilename(
           longName,
           used2,
           maxUtf8Bytes: 180,

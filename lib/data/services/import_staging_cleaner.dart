@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import '../../core/storage/atomic_file_io.dart';
+import '../../core/storage/export_filename_sanitizer.dart';
 import '../../core/models/vault_models.dart';
 
 /// Safely deletes leftover plaintext import staging files (and empty staging
@@ -24,13 +24,13 @@ abstract final class ImportStagingCleaner {
       return false;
     }
     final canonicalDir = await dir.resolveSymbolicLinks();
-    final normDir = AtomicFileIo.normalizeForCompare(canonicalDir);
+    final normDir = ExportFilenameSanitizer.normalizeForCompare(canonicalDir);
 
     if (canonicalAndroidNoBackupStaging != null) {
-      final normAndroidRoot = AtomicFileIo.normalizeForCompare(
+      final normAndroidRoot = ExportFilenameSanitizer.normalizeForCompare(
         canonicalAndroidNoBackupStaging,
       );
-      if (AtomicFileIo.isPathInsideRoot(
+      if (ExportFilenameSanitizer.isPathInsideRoot(
             canonicalDir,
             canonicalAndroidNoBackupStaging,
           ) &&
@@ -39,8 +39,11 @@ abstract final class ImportStagingCleaner {
       }
     }
 
-    final normTemp = AtomicFileIo.normalizeForCompare(canonicalTemp);
-    if (!AtomicFileIo.isPathInsideRoot(canonicalDir, canonicalTemp) ||
+    final normTemp = ExportFilenameSanitizer.normalizeForCompare(canonicalTemp);
+    if (!ExportFilenameSanitizer.isPathInsideRoot(
+          canonicalDir,
+          canonicalTemp,
+        ) ||
         normDir == normTemp) {
       return false;
     }
@@ -98,7 +101,10 @@ abstract final class ImportStagingCleaner {
         }
         final canonicalFile = await file.resolveSymbolicLinks();
         final canonicalParent = await parent.resolveSymbolicLinks();
-        if (!AtomicFileIo.isPathInsideRoot(canonicalFile, canonicalParent)) {
+        if (!ExportFilenameSanitizer.isPathInsideRoot(
+          canonicalFile,
+          canonicalParent,
+        )) {
           continue;
         }
         await file.delete();

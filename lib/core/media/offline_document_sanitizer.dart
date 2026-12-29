@@ -77,6 +77,9 @@ String sanitizeOfflineHtml(String rawHtml) {
         attrsToUpdate[entry.key] = _sanitizeCssLinear(entry.value);
       } else if (_htmlUrlAttrs.contains(lowerKey) ||
           lowerKey.endsWith(':href')) {
+        // Leave `img[src]` for OfflineVaultHtmlWidgetFactory to intercept
+        // synchronously and render the "External media blocked" badge.
+        if (tag == 'img' && lowerKey == 'src') continue;
         if (!_isAllowedOfflineReference(entry.value)) {
           attrsToRemove.add(entry.key);
         }
