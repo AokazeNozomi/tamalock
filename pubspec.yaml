@@ -46,10 +46,33 @@ dependencies:
   flutter_widget_from_html_core: ^0.18.0
   markdown: ^7.4.0
   flutter_svg: ^2.6.0
+  flutter_localizations:
+    sdk: flutter
+  meta: ^1.19.0
+  path: ^1.9.1
+  dart_mappable: ^4.11.0
+  flutter_riverpod: ^3.5.0
+  riverpod_annotation: ^4.0.8
+  auto_route: ^11.2.0
+  slang: ^4.19.4
+  slang_flutter: ^4.19.0
+  shared_preferences: ^2.5.6
+  flutter_secure_storage: ^11.2.0
+  audio_metadata_reader: ^1.8.1
+  html: ^0.15.8
+  xml: ^7.2.0
+  subtitle: ^0.2.0
+  image_size_getter: ^2.4.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  build_runner: ^2.16.2+1
+  dart_mappable_builder: ^4.11.0
+  riverpod_generator: ^4.0.10
+  auto_route_generator: ^10.7.0
+  slang_build_runner: ^4.19.0
+  pigeon: ^32.0.0
 
 flutter:
   uses-material-design: true
