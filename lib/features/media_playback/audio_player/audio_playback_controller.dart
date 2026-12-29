@@ -34,6 +34,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
 
   late MediaTransportBinding _transport;
   int _loadGeneration = 0;
+  int _captionGeneration = 0;
   ({String boxId, String itemId})? _pendingTarget;
   int _lastBoxMetadataRevision = -1;
   bool _verifyingActiveTrack = false;
@@ -157,6 +158,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
     int? generation,
   }) async {
     final myGen = generation ?? ++_loadGeneration;
+    _captionGeneration++;
     _pendingTarget = null;
     final entry = state.currentEntry;
     if (entry == null || !ref.mounted) return;
@@ -557,6 +559,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
       return;
     }
     final myGen = _loadGeneration;
+    final captionGen = _captionGeneration;
     final merged = await store.mergeDualVaultTracks(
       primarySubId: pId,
       secondarySubId: state.secondaryTrackId,
@@ -565,6 +568,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
     );
     if (!ref.mounted ||
         myGen != _loadGeneration ||
+        captionGen != _captionGeneration ||
         !_isBoxUnlocked(entry.boxId)) {
       return;
     }
@@ -572,6 +576,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
   }
 
   Future<void> selectPrimaryTrack(String? trackId) async {
+    _captionGeneration++;
     if (trackId == null) {
       state = state.copyWith(primaryTrackId: null, secondaryTrackId: null);
     } else {
@@ -586,6 +591,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
   }
 
   Future<void> toggleSecondaryTrack(String? trackId) async {
+    _captionGeneration++;
     if (trackId == null || trackId == state.primaryTrackId) {
       state = state.copyWith(secondaryTrackId: null);
     } else {
@@ -742,6 +748,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
     required bool immediateZeroize,
   }) {
     _loadGeneration++;
+    _captionGeneration++;
     _pendingTarget = null;
     _transport.teardown();
     _transport.unbindRemoteCommands();

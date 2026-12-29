@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -39,6 +38,9 @@ class VideoPlayerController extends _$VideoPlayerController {
   List<SubtitleTrack> _embeddedSubtitles = const [];
   List<AudioTrack> _embeddedAudioTracks = const [];
   final Map<String, String> _loadedVaultSidBySubId = {};
+  final Set<String> _loadedVaultSids = {};
+  final Map<String, Future<String?>> _inFlightVaultSubLoads = {};
+  int _captionGeneration = 0;
   double? _lastPersistedPositionSeconds;
   bool _boxLockedOut = false;
   Uint8List? _activeThumbnail;
@@ -126,6 +128,9 @@ class VideoPlayerController extends _$VideoPlayerController {
     _embeddedSubtitles = const [];
     _embeddedAudioTracks = const [];
     _loadedVaultSidBySubId.clear();
+    _loadedVaultSids.clear();
+    _inFlightVaultSubLoads.clear();
+    _captionGeneration++;
     _transport.positionSeconds = 0.0;
     if (ref.mounted) {
       state = const VideoPlayerState(
@@ -328,7 +333,12 @@ class VideoPlayerController extends _$VideoPlayerController {
       onTracks: (tracks) {
         if (!ref.mounted) return;
         _embeddedSubtitles = tracks.subtitle
-            .where((t) => t.id != 'auto' && t.id != 'no')
+            .where(
+              (t) =>
+                  t.id != 'auto' &&
+                  t.id != 'no' &&
+                  !_loadedVaultSids.contains(t.id),
+            )
             .toList();
         _embeddedAudioTracks = tracks.audio
             .where((t) => t.id != 'auto' && t.id != 'no')
@@ -391,10 +401,16 @@ class VideoPlayerController extends _$VideoPlayerController {
     );
   }
 
-  Future<void> _reloadTranscriptCues() async {
+  bool _isCaptionGenCurrent(int gen) =>
+      ref.mounted && !_boxLockedOut && gen == _captionGeneration;
+
+  Future<void> _reloadTranscriptCues({int? generation}) async {
+    final myGen = generation ?? _captionGeneration;
     final pId = state.primaryTrackId;
     if (pId == null || !pId.startsWith('vault:')) {
-      state = state.copyWith(transcriptCues: const []);
+      if (_isCaptionGenCurrent(myGen)) {
+        state = state.copyWith(transcriptCues: const []);
+      }
       return;
     }
     final sId = state.secondaryTrackId;
@@ -406,21 +422,24 @@ class VideoPlayerController extends _$VideoPlayerController {
       idPrefix: 'vcue',
       fallbackFilename: 'track.srt',
     );
-    if (!ref.mounted || _boxLockedOut) return;
+    if (!_isCaptionGenCurrent(myGen)) return;
     state = state.copyWith(transcriptCues: merged);
   }
 
-  Future<void> _applyDualSubtitlesToMpv() async {
+  Future<void> _applyDualSubtitlesToMpv({int? generation}) async {
+    final myGen = generation ?? _captionGeneration;
     final player = _transport.player;
     if (player == null) return;
     final primary = state.primaryTrackId;
     final secondary = state.secondaryTrackId;
     if (primary == null) {
       await player.setSubtitleTrack(SubtitleTrack.no());
+      if (!_isCaptionGenCurrent(myGen)) return;
       await _setMpvProperty(player, 'secondary-sid', 'no');
       return;
     }
-    await _activatePrimaryOnMpv(player, primary);
+    await _activatePrimaryOnMpv(player, primary, generation: myGen);
+    if (!_isCaptionGenCurrent(myGen)) return;
     if (secondary == null) {
       await _setMpvProperty(player, 'secondary-sid', 'no');
     } else if (secondary.startsWith('embedded:')) {
@@ -430,13 +449,18 @@ class VideoPlayerController extends _$VideoPlayerController {
         player,
         secondary.substring(6),
       );
+      if (!_isCaptionGenCurrent(myGen)) return;
       if (sid != null) {
         await _setMpvProperty(player, 'secondary-sid', sid);
       }
     }
   }
 
-  Future<void> _activatePrimaryOnMpv(Player player, String trackId) async {
+  Future<void> _activatePrimaryOnMpv(
+    Player player,
+    String trackId, {
+    required int generation,
+  }) async {
     if (trackId.startsWith('embedded:')) {
       final rawId = trackId.substring(9);
       final match = _embeddedSubtitles.where((t) => t.id == rawId).firstOrNull;
@@ -446,36 +470,37 @@ class VideoPlayerController extends _$VideoPlayerController {
       return;
     }
     if (trackId.startsWith('vault:')) {
-      final subId = trackId.substring(6);
-      final bytes = await _mediaService.readSubtitleBytes(
-        boxId: args.boxId,
-        subId: subId,
+      // Stream vault subtitles strictly over the RAM loopback server so
+      // media_kit never writes plaintext SubtitleTrack.data temp files to disk.
+      final sid = await _ensureVaultSubtitleLoadedOnMpv(
+        player,
+        trackId.substring(6),
       );
-      try {
-        if (!ref.mounted || _boxLockedOut || bytes.isEmpty) return;
-        final track = _mediaService
-            .subtitleTracksForItem(args.boxId, args.item.id)
-            .where((t) => t.subId == subId)
-            .firstOrNull;
-        await player.setSubtitleTrack(
-          SubtitleTrack.data(
-            utf8.decode(bytes, allowMalformed: true),
-            title: track?.label ?? t.mediaPlayback.video.subtitlesFallback,
-            language: track?.languageCode,
-          ),
-        );
-      } finally {
-        PqCrypto.zeroize(bytes);
-      }
+      if (!_isCaptionGenCurrent(generation)) return;
+      await _setMpvProperty(player, 'sid', sid ?? 'no');
     }
   }
 
   Future<String?> _ensureVaultSubtitleLoadedOnMpv(
     Player player,
     String subId,
-  ) async {
+  ) {
     final existing = _loadedVaultSidBySubId[subId];
-    if (existing != null) return existing;
+    if (existing != null) return Future<String?>.value(existing);
+    final inflight = _inFlightVaultSubLoads[subId];
+    if (inflight != null) return inflight;
+
+    final future = _loadVaultSubtitleOnMpv(player, subId);
+    _inFlightVaultSubLoads[subId] = future;
+    future.whenComplete(() {
+      if (identical(_inFlightVaultSubLoads[subId], future)) {
+        _inFlightVaultSubLoads.remove(subId);
+      }
+    });
+    return future;
+  }
+
+  Future<String?> _loadVaultSubtitleOnMpv(Player player, String subId) async {
     final server = _transport.mediaServer;
     final track = _mediaService
         .subtitleTracksForItem(args.boxId, args.item.id)
@@ -514,7 +539,8 @@ class VideoPlayerController extends _$VideoPlayerController {
             )
             .timeout(const Duration(milliseconds: 1500));
 
-        await platform.command(['sub-add', uri, 'auto', track.label]);
+        // 'cached' registers the RAM loopback track without hijacking sid.
+        await platform.command(['sub-add', uri, 'cached', track.label]);
 
         List<SubtitleTrack> updatedSubs;
         try {
@@ -522,18 +548,22 @@ class VideoPlayerController extends _$VideoPlayerController {
         } on TimeoutException {
           updatedSubs = player.state.tracks.subtitle;
         }
-        final added =
-            updatedSubs
-                .where(
-                  (t) =>
-                      t.id != 'auto' &&
-                      t.id != 'no' &&
-                      !beforeIds.contains(t.id),
-                )
-                .lastOrNull ??
-            updatedSubs.lastOrNull;
-        if (added != null && added.id != 'auto' && added.id != 'no') {
+        final added = updatedSubs
+            .where(
+              (t) =>
+                  t.id != 'auto' && t.id != 'no' && !beforeIds.contains(t.id),
+            )
+            .lastOrNull;
+        if (added != null && ref.mounted && !_boxLockedOut) {
           _loadedVaultSidBySubId[subId] = added.id;
+          _loadedVaultSids.add(added.id);
+          final filtered = _embeddedSubtitles
+              .where((t) => !_loadedVaultSids.contains(t.id))
+              .toList();
+          if (filtered.length != _embeddedSubtitles.length) {
+            _embeddedSubtitles = filtered;
+            _refreshClipsAndTracks();
+          }
           return added.id;
         }
       }
@@ -677,6 +707,7 @@ class VideoPlayerController extends _$VideoPlayerController {
 
   Future<void> selectPrimaryTrack(String? trackId) async {
     if (!ref.mounted || _boxLockedOut) return;
+    final myGen = ++_captionGeneration;
     if (trackId == null) {
       state = state.copyWith(primaryTrackId: null, secondaryTrackId: null);
     } else {
@@ -687,21 +718,22 @@ class VideoPlayerController extends _$VideoPlayerController {
             : state.secondaryTrackId,
       );
     }
-    await _applyDualSubtitlesToMpv();
-    if (!ref.mounted || _boxLockedOut) return;
-    await _reloadTranscriptCues();
+    await _applyDualSubtitlesToMpv(generation: myGen);
+    if (!_isCaptionGenCurrent(myGen)) return;
+    await _reloadTranscriptCues(generation: myGen);
   }
 
   Future<void> toggleSecondaryTrack(String? trackId) async {
     if (!ref.mounted || _boxLockedOut) return;
+    final myGen = ++_captionGeneration;
     if (trackId == null || trackId == state.primaryTrackId) {
       state = state.copyWith(secondaryTrackId: null);
     } else {
       state = state.copyWith(secondaryTrackId: trackId);
     }
-    await _applyDualSubtitlesToMpv();
-    if (!ref.mounted || _boxLockedOut) return;
-    await _reloadTranscriptCues();
+    await _applyDualSubtitlesToMpv(generation: myGen);
+    if (!_isCaptionGenCurrent(myGen)) return;
+    await _reloadTranscriptCues(generation: myGen);
   }
 
   Future<void> importSubtitle() async {

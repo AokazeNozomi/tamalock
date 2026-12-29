@@ -456,9 +456,6 @@ class ComicPageEntry with ComicPageEntryMappable {
   final String name;
   final double? width;
   final double? height;
-
-  static ComicPageEntry fromMap(Map<dynamic, dynamic> map) =>
-      ComicPageEntryMapper.fromMap(Map<String, dynamic>.from(map));
 }
 
 @MappableClass()
@@ -486,13 +483,6 @@ class ComicSessionManifest with ComicSessionManifestMappable {
   final int pageCount;
   final List<ComicPageEntry> pages;
   final List<ComicChapterEntry> chapters;
-
-  static ComicSessionManifest fromMap(Map<dynamic, dynamic> map) {
-    final normalized = Map<String, dynamic>.from(map);
-    final rawPages = (normalized['pages'] as List<dynamic>?) ?? const [];
-    normalized.putIfAbsent('pageCount', () => rawPages.length);
-    return ComicSessionManifestMapper.fromMap(normalized);
-  }
 }
 
 /// Encrypted manga/comic page bookmark persisted in CRDT `.tmm` logs.

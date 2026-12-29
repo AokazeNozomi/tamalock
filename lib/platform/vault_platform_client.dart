@@ -528,17 +528,24 @@ class AppleMediaClient {
     }
   }
 
-  Future<Map<String, dynamic>?> pdfOpenFromBytes(Uint8List pdfBytes) async {
+  Future<({String sessionId, int pageCount, List<ComicPageEntry> pages})?>
+  pdfOpenFromBytes(Uint8List pdfBytes) async {
     try {
       final dto = await _api.pdfOpenFromBytes(pdfBytes);
       if (dto == null) return null;
-      return {
-        'sessionId': dto.sessionId,
-        'pageCount': dto.pageCount,
-        'pages': [
-          for (final p in dto.pages) {'width': p.width, 'height': p.height},
+      return (
+        sessionId: dto.sessionId,
+        pageCount: dto.pageCount,
+        pages: [
+          for (var i = 0; i < dto.pages.length; i++)
+            ComicPageEntry(
+              index: i,
+              name: 'Page ${i + 1}',
+              width: dto.pages[i].width,
+              height: dto.pages[i].height,
+            ),
         ],
-      };
+      );
     } on Object catch (e) {
       if (_isChannelUnavailable(e)) return null;
       rethrow;

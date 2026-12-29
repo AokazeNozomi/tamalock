@@ -9,7 +9,12 @@ import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 import '../fakes/test_media_fixtures.dart';
 
 class _RecordingAppleMediaApi extends AppleMediaApi {
+  _RecordingAppleMediaApi({this.pdfDocumentToReturn, this.onPdfOpen});
+
+  final HostPdfDocumentInfo? pdfDocumentToReturn;
+  final void Function()? onPdfOpen;
   final List<String> calls = [];
+  final List<String> closedPdfSessionIds = [];
 
   @override
   Future<HostComicSessionManifest> openComicSession(
@@ -34,7 +39,8 @@ class _RecordingAppleMediaApi extends AppleMediaApi {
   @override
   Future<HostPdfDocumentInfo?> pdfOpenFromBytes(Uint8List bytes) async {
     calls.add('pdfOpenFromBytes');
-    return null;
+    onPdfOpen?.call();
+    return pdfDocumentToReturn;
   }
 
   @override
@@ -50,6 +56,7 @@ class _RecordingAppleMediaApi extends AppleMediaApi {
   @override
   Future<void> pdfClose(String sessionId) async {
     calls.add('pdfClose');
+    closedPdfSessionIds.add(sessionId);
   }
 
   @override
@@ -185,6 +192,97 @@ void main() {
           expect(api.calls, isEmpty);
         }
       },
+    );
+
+    test(
+      'Apple PDFKit open returns typed indexed pages and closes cleanly',
+      () async {
+        final api = _RecordingAppleMediaApi(
+          pdfDocumentToReturn: HostPdfDocumentInfo(
+            sessionId: 'pdfkit-1',
+            pageCount: 2,
+            pages: [
+              HostPdfPageInfo(width: 612, height: 792),
+              HostPdfPageInfo(width: 595, height: 842),
+            ],
+          ),
+        );
+        final ctx = await createFastTestStore(prefix: 'tamalock_pdfkit_ok_');
+        final session = await ctx.store.createBox(name: 'Docs', password: 'pw');
+        final item = await ctx.store.importBytes(
+          boxId: session.boxId,
+          bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31]),
+          name: 'manual.pdf',
+          kind: 'comic',
+          mimeType: 'application/pdf',
+        );
+        final manager = ComicReaderSessionManager(
+          bridge: TamalockPlatformBridge(
+            appleMedia: AppleMediaClient(api: api),
+          ),
+        );
+        addTearDown(manager.dispose);
+
+        final manifest = await manager.openSession(
+          store: ctx.store,
+          boxId: session.boxId,
+          itemId: item.id,
+        );
+        expect(manifest.sessionId, 'pdfkit-1');
+        expect(manifest.pageCount, 2);
+        expect(manifest.pages.map((p) => p.index).toList(), [0, 1]);
+        expect(manifest.pages.map((p) => p.name).toList(), ['Page 1', 'Page 2']);
+        expect(manifest.pages[0].width, 612);
+        expect(manifest.pages[1].height, 842);
+
+        await manager.closeSession(manifest.sessionId);
+        expect(api.closedPdfSessionIds, ['pdfkit-1']);
+      },
+      skip: !Platform.isIOS && !Platform.isMacOS,
+    );
+
+    test(
+      'Apple PDFKit open closes native session if box locks mid-open',
+      () async {
+        final ctx = await createFastTestStore(prefix: 'tamalock_pdfkit_lock_');
+        final session = await ctx.store.createBox(name: 'Docs', password: 'pw');
+        final item = await ctx.store.importBytes(
+          boxId: session.boxId,
+          bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31]),
+          name: 'manual.pdf',
+          kind: 'comic',
+          mimeType: 'application/pdf',
+        );
+        final api = _RecordingAppleMediaApi(
+          pdfDocumentToReturn: HostPdfDocumentInfo(
+            sessionId: 'pdfkit-locked',
+            pageCount: 1,
+            pages: [HostPdfPageInfo(width: 612, height: 792)],
+          ),
+          onPdfOpen: () => ctx.store.lockBox(session.boxId),
+        );
+        final manager = ComicReaderSessionManager(
+          bridge: TamalockPlatformBridge(
+            appleMedia: AppleMediaClient(api: api),
+          ),
+        );
+        addTearDown(manager.dispose);
+
+        await expectLater(
+          manager.openSession(
+            store: ctx.store,
+            boxId: session.boxId,
+            itemId: item.id,
+          ),
+          throwsA(isA<Exception>()),
+        );
+        expect(api.closedPdfSessionIds, ['pdfkit-locked']);
+        await expectLater(
+          manager.readPage(sessionId: 'pdfkit-locked', pageIndex: 0),
+          throwsA(isA<StateError>()),
+        );
+      },
+      skip: !Platform.isIOS && !Platform.isMacOS,
     );
   });
 }

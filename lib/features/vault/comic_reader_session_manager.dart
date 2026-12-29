@@ -143,28 +143,33 @@ final class ComicReaderSessionManager {
         }
         final isAppleHost = Platform.isIOS || Platform.isMacOS;
         if (isAppleHost) {
-          final pdfMap = await _bridge.pdfOpenFromBytes(bytes);
-          if (pdfMap != null) {
-            final sid = pdfMap['sessionId'] as String;
-            if (!store.isUnlocked(boxId)) {
+          final pdfDoc = await _bridge.pdfOpenFromBytes(bytes);
+          if (pdfDoc != null) {
+            final sid = pdfDoc.sessionId;
+            try {
+              if (!store.isUnlocked(boxId)) {
+                throw VaultCryptoException(
+                  'box_locked',
+                  'Box $boxId is locked.',
+                );
+              }
+              final manifest = ComicSessionManifest(
+                sessionId: sid,
+                title:
+                    rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ??
+                    t.vault.pdfFallbackTitle,
+                format: 'PDF',
+                pageCount: pdfDoc.pageCount > 0
+                    ? pdfDoc.pageCount
+                    : pdfDoc.pages.length,
+                pages: pdfDoc.pages,
+              );
+              _sessions[sid] = _NativePdfComicSession(boxId);
+              return manifest;
+            } catch (_) {
               await _bridge.pdfClose(sid);
-              throw VaultCryptoException('box_locked', 'Box $boxId is locked.');
+              rethrow;
             }
-            _sessions[sid] = _NativePdfComicSession(boxId);
-            final rawPages = (pdfMap['pages'] as List<dynamic>?) ?? const [];
-            return ComicSessionManifest(
-              sessionId: sid,
-              title:
-                  rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ??
-                  t.vault.pdfFallbackTitle,
-              format: 'PDF',
-              pageCount:
-                  (pdfMap['pageCount'] as num?)?.toInt() ?? rawPages.length,
-              pages: rawPages
-                  .cast<Map<dynamic, dynamic>>()
-                  .map(ComicPageEntry.fromMap)
-                  .toList(),
-            );
           }
         }
         final pdfium = await CrossPlatformPdfReader.openFromBytes(bytes);

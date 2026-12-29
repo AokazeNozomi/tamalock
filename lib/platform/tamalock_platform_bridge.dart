@@ -149,7 +149,8 @@ class TamalockPlatformBridge {
   Future<void> closeComicSession(String sessionId) =>
       appleMedia.closeComicSession(sessionId);
 
-  Future<Map<String, dynamic>?> pdfOpenFromBytes(Uint8List pdfBytes) =>
+  Future<({String sessionId, int pageCount, List<ComicPageEntry> pages})?>
+  pdfOpenFromBytes(Uint8List pdfBytes) =>
       appleMedia.pdfOpenFromBytes(pdfBytes);
 
   Future<Uint8List?> pdfRenderPage({
