@@ -9,7 +9,7 @@ public final class VaultManager: @unchecked Sendable {
         "ass", "ssa", "srt", "vtt", "lrc"
     ]
 
-    private final class UnlockedSession {
+    internal final class UnlockedSession {
         let boxId: String
         var boxDir: URL
         let masterKey: SymmetricKey
@@ -41,18 +41,18 @@ public final class VaultManager: @unchecked Sendable {
     }
 
     private let lock = NSRecursiveLock()
-    private let fileManager = FileManager.default
-    private let paths: BundlePaths
-    private let keySlots: KeySlotManager
-    private let metadataStore: MetadataLogStore
-    private let biometricStore: BiometricKeyStoring
-    private let labelStore: SharedSessionKeyStore?
-    private let deviceId: String
+    internal let fileManager = FileManager.default
+    internal let paths: BundlePaths
+    internal let keySlots: KeySlotManager
+    internal let metadataStore: MetadataLogStore
+    internal let biometricStore: BiometricKeyStoring
+    internal let labelStore: SharedSessionKeyStore?
+    internal let deviceId: String
 
-    private var sessions: [String: UnlockedSession] = [:]
-    private var inMemoryLabels: [String: String] = [:]
-    private var globalLockEpoch: UInt64 = 0
-    private var boxLockEpochs: [String: UInt64] = [:]
+    internal var sessions: [String: UnlockedSession] = [:]
+    internal var inMemoryLabels: [String: String] = [:]
+    internal var globalLockEpoch: UInt64 = 0
+    internal var boxLockEpochs: [String: UInt64] = [:]
 
     public init(
         localRoot: URL? = nil,
@@ -137,7 +137,7 @@ public final class VaultManager: @unchecked Sendable {
         return base
     }
 
-    private func withLock<T>(_ body: () throws -> T) rethrows -> T {
+    internal func withLock<T>(_ body: () throws -> T) rethrows -> T {
         lock.lock()
         defer { lock.unlock() }
         return try body()
@@ -181,88 +181,6 @@ public final class VaultManager: @unchecked Sendable {
                 }
             }
             return summariesById.values.sorted { $0.createdAt > $1.createdAt }
-        }
-    }
-
-    public func createBox(
-        name: String,
-        unlockPolicy: UnlockPolicy,
-        storageMode: StorageMode = .local,
-        password: String? = nil
-    ) throws -> BoxSummary {
-        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedName.isEmpty else {
-            throw TamalockError.invalidArgument("Box name cannot be empty.")
-        }
-        if storageMode == .icloud && !isICloudAvailable() {
-            throw TamalockError.icloudUnavailable
-        }
-
-        let needsPassword = unlockPolicy != .biometricOnly
-        let needsBiometric = unlockPolicy != .passwordOnly
-        if needsPassword && (password ?? "").isEmpty {
-            throw TamalockError.missingRequiredFactor("A password is required for this box.")
-        }
-
-        let boxId = UUID().uuidString.lowercased()
-        let startGlobalEpoch = withLock { globalLockEpoch }
-        let masterKey = CryptoPrimitives.generateMasterKey()
-        let nowMs = Int64(Date().timeIntervalSince1970 * 1000.0)
-        let header = DecryptedBoxHeaderV2(
-            name: trimmedName,
-            storageLocation: storageMode.rawValue,
-            createdAtMs: nowMs,
-            updatedAtMs: nowMs
-        )
-
-        var slots: [VaultKeySlotV2] = []
-        var createdBioAccount: String?
-        var createdBoxDir: URL?
-
-        do {
-            if needsPassword, let pw = password {
-                slots.append(try keySlots.buildPasswordSlot(boxId: boxId, masterKey: masterKey, password: pw))
-            }
-            if needsBiometric {
-                let (slot, account) = try keySlots.buildBiometricPqSlot(boxId: boxId, masterKey: masterKey)
-                createdBioAccount = account
-                slots.append(slot)
-            }
-
-            let sealedHeader = try VaultManifestV2.sealHeader(header, masterKey: masterKey, boxId: boxId)
-            let manifest = VaultManifestV2(boxId: boxId, slots: slots, encryptedHeader: sealedHeader)
-
-            let boxDir = try paths.bundleDirectory(boxId: boxId, storageMode: storageMode)
-            if withLock({ globalLockEpoch != startGlobalEpoch }) {
-                throw TamalockError.boxLocked(boxId)
-            }
-            try paths.ensureBundleSubdirectories(boxDir: boxDir, excludeFromBackup: storageMode == .local)
-            createdBoxDir = boxDir
-            try paths.writeAtomically(try manifest.encode(), to: paths.manifestURL(boxDir: boxDir))
-            try metadataStore.writeInitialLog(boxDir: boxDir, boxId: boxId, masterKey: masterKey)
-
-            let session = UnlockedSession(
-                boxId: boxId,
-                boxDir: boxDir,
-                masterKey: masterKey,
-                manifest: manifest,
-                header: header,
-                localOps: [],
-                clock: HlcClock(deviceId: deviceId),
-                state: MergedVaultState()
-            )
-            return try withLock {
-                guard globalLockEpoch == startGlobalEpoch, (boxLockEpochs[boxId] ?? 0) == 0 else {
-                    throw TamalockError.boxLocked(boxId)
-                }
-                sessions[boxId] = session
-                cacheBoxLabelLocked(header.name, forBoxId: boxId)
-                return makeSummary(manifest: manifest, session: session, fallbackStorageMode: storageMode)
-            }
-        } catch {
-            if let dir = createdBoxDir { try? fileManager.removeItem(at: dir) }
-            if let acct = createdBioAccount { biometricStore.deleteSecret(account: acct) }
-            throw error
         }
     }
 
@@ -418,62 +336,6 @@ public final class VaultManager: @unchecked Sendable {
                 return "\(url.lastPathComponent):\(size):\(mtime)"
             }
             .joined(separator: "|")
-    }
-
-    /// Instant password rotation without re-encrypting any `.tmi` blobs.
-    public func changePassword(
-        boxId: String,
-        currentPassword: String,
-        newPassword: String
-    ) throws {
-        try withLock {
-            let session = try requireSessionLocked(boxId: boxId)
-            _ = try session.manifest.unlockWithPassword(currentPassword)
-            let newSlot = try keySlots.buildPasswordSlot(
-                boxId: session.boxId,
-                masterKey: session.masterKey,
-                password: newPassword
-            )
-            var updatedSlots = session.manifest.slots.filter { $0.kind != .password }
-            updatedSlots.insert(newSlot, at: 0)
-            session.header.updatedAtMs = Int64(Date().timeIntervalSince1970 * 1000.0)
-            try persistManifestLocked(session, slots: updatedSlots, resealHeader: true)
-        }
-    }
-
-    public func setBiometricEnabled(boxId: String, enabled: Bool) throws {
-        try withLock {
-            let session = try requireSessionLocked(boxId: boxId)
-            var updatedSlots = session.manifest.slots
-            if enabled {
-                if !session.manifest.hasBiometricPqSlot {
-                    let (slot, _) = try keySlots.buildBiometricPqSlot(
-                        boxId: session.boxId,
-                        masterKey: session.masterKey
-                    )
-                    updatedSlots.append(slot)
-                }
-            } else {
-                guard session.manifest.hasPasswordSlot else {
-                    throw TamalockError.invalidArgument(
-                        "Cannot disable biometric unlock on a box with no password slot."
-                    )
-                }
-                keySlots.deleteBiometricSeeds(boxId: session.boxId, for: updatedSlots)
-                updatedSlots.removeAll { $0.kind == .hybridPqBiometric }
-            }
-            try persistManifestLocked(session, slots: updatedSlots, resealHeader: false)
-        }
-    }
-
-    public func deleteBox(boxId: String) throws {
-        try withLock {
-            let (boxDir, manifest) = try paths.locateBundle(boxId: boxId)
-            sessions.removeValue(forKey: manifest.boxId)
-            removeBoxLabelLocked(forBoxId: manifest.boxId)
-            keySlots.deleteBiometricSeeds(boxId: manifest.boxId, for: manifest.slots)
-            try fileManager.removeItem(at: boxDir)
-        }
     }
 
     // MARK: - Items, Folders & Subtitles
@@ -946,52 +808,7 @@ public final class VaultManager: @unchecked Sendable {
         }
     }
 
-    // MARK: - Portable Encrypted .tamalock Bundle Import
-
-    public func importEncryptedArchive(from archiveURL: URL) throws -> BoxSummary {
-        guard !BundlePaths.isSymbolicLink(archiveURL) else {
-            throw TamalockError.corruptedContainer("Refusing to import symlinked bundle.")
-        }
-        let mfURL = paths.manifestURL(boxDir: archiveURL)
-        guard !BundlePaths.isSymbolicLink(mfURL), fileManager.fileExists(atPath: mfURL.path) else {
-            throw TamalockError.corruptedContainer("Missing manifest.tml in .tamalock bundle.")
-        }
-        let manifestData = try BundlePaths.readBoundedRegularFile(
-            at: mfURL,
-            maxBytes: VaultManifestV2.maxManifestBytes
-        )
-        let manifest = try VaultManifestV2.decode(manifestData)
-        let dest = try paths.bundleDirectory(boxId: manifest.boxId, storageMode: .local)
-        if fileManager.fileExists(atPath: dest.path)
-            || (try? paths.locateBundle(boxId: manifest.boxId)) != nil
-        {
-            throw TamalockError.invalidArgument("A box with ID \(manifest.boxId) already exists.")
-        }
-        try paths.ensureDirectoryExists(dest.deletingLastPathComponent(), excludeFromBackup: true)
-        try BundlePaths.copyBundleWithoutSymlinks(
-            from: archiveURL,
-            to: dest,
-            excludeFromBackup: true
-        )
-        return makeSummary(manifest: manifest, session: nil, fallbackStorageMode: .local)
-    }
-
     // MARK: - Session Coordination Helpers
-
-    private func persistManifestLocked(
-        _ session: UnlockedSession,
-        slots: [VaultKeySlotV2],
-        resealHeader: Bool
-    ) throws {
-        try keySlots.persistManifest(
-            boxDir: session.boxDir,
-            manifest: &session.manifest,
-            header: session.header,
-            masterKey: session.masterKey,
-            slots: slots,
-            resealHeader: resealHeader
-        )
-    }
 
     private func openSession(
         boxDir: URL,
@@ -1048,7 +865,7 @@ public final class VaultManager: @unchecked Sendable {
         )
     }
 
-    private func requireSessionLocked(boxId: String) throws -> UnlockedSession {
+    internal func requireSessionLocked(boxId: String) throws -> UnlockedSession {
         let id = try BundlePaths.requireSafeId(boxId, fieldName: "boxId")
         guard let session = sessions[id] else { throw TamalockError.boxLocked(id) }
         return session
@@ -1061,7 +878,7 @@ public final class VaultManager: @unchecked Sendable {
         return current
     }
 
-    private func makeSummary(
+    internal func makeSummary(
         manifest: VaultManifestV2,
         session: UnlockedSession?,
         fallbackStorageMode: StorageMode
@@ -1084,7 +901,7 @@ public final class VaultManager: @unchecked Sendable {
         )
     }
 
-    private func cacheBoxLabelLocked(_ name: String, forBoxId boxId: String) {
+    internal func cacheBoxLabelLocked(_ name: String, forBoxId boxId: String) {
         let key = boxId.lowercased()
         inMemoryLabels[key] = name
         labelStore?.storeBoxLabel(name, forBoxId: key)
@@ -1098,11 +915,5 @@ public final class VaultManager: @unchecked Sendable {
             return persisted
         }
         return nil
-    }
-
-    private func removeBoxLabelLocked(forBoxId boxId: String) {
-        let key = boxId.lowercased()
-        inMemoryLabels.removeValue(forKey: key)
-        labelStore?.removeBoxLabel(forBoxId: key)
     }
 }

@@ -275,7 +275,11 @@ class MediaImportClient {
     required String sourcePath,
     required String suggestedName,
     String? authorizedSyncedRoot,
-  }) => _api.exportBundle(sourcePath, suggestedName, authorizedSyncedRoot);
+  }) => _api.exportBundle(
+    sourcePath,
+    suggestedName,
+    authorizedSyncedRoot ?? (!kIsWeb && Platform.isLinux ? '' : null),
+  );
 
   Future<bool> shareDecryptedFiles(
     List<({String name, Uint8List bytes})> files,

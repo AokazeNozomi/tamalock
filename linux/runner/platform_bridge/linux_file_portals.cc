@@ -19,7 +19,6 @@
 #include <thread>
 #include <utility>
 
-#include "platform_bridge/linux_media_metadata.h"
 #include "platform_bridge/linux_secret_store.h"
 
 namespace tamalock {
@@ -51,15 +50,6 @@ struct PortalRuntimeState {
 };
 
 namespace {
-
-void RespondSuccess(FlMethodCall* call, FlValue* value) {
-  g_autoptr(GError) error = nullptr;
-  if (!fl_method_call_respond_success(call, value, &error)) {
-    g_warning("Tamalock: failed to respond to %s: %s",
-              fl_method_call_get_name(call),
-              error ? error->message : "unknown");
-  }
-}
 
 std::string ToLowerAscii(std::string s) {
   std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
@@ -506,25 +496,31 @@ std::string ValidateShareCleanupDir(const std::string& raw_path) {
 // Async dialog contexts & main-loop dispatch helpers
 // ---------------------------------------------------------------------------
 
+using BoolRespondFn = void (*)(TamalockPigeonMediaImportApiResponseHandle*,
+                               gboolean);
+using FolderRespondFn = void (*)(TamalockPigeonMediaImportApiResponseHandle*,
+                                 const gchar*);
+
 struct BoolResultPayload {
-  FlMethodCall* method_call = nullptr;
+  TamalockPigeonMediaImportApiResponseHandle* response_handle = nullptr;
   std::shared_ptr<PortalRuntimeState> state;
+  BoolRespondFn respond = nullptr;
   bool value = false;
 };
 
 gboolean DeliverBoolOnMainLoop(gpointer user_data) {
   std::unique_ptr<BoolResultPayload> payload(
       static_cast<BoolResultPayload*>(user_data));
-  if (payload->state && payload->state->alive.load()) {
-    g_autoptr(FlValue) val = fl_value_new_bool(payload->value ? TRUE : FALSE);
-    RespondSuccess(payload->method_call, val);
+  if (payload->state && payload->state->alive.load() &&
+      payload->respond != nullptr) {
+    payload->respond(payload->response_handle, payload->value ? TRUE : FALSE);
   }
-  g_object_unref(payload->method_call);
+  g_object_unref(payload->response_handle);
   return G_SOURCE_REMOVE;
 }
 
 struct StagedFilesPayload {
-  FlMethodCall* method_call = nullptr;
+  TamalockPigeonMediaImportApiResponseHandle* response_handle = nullptr;
   std::shared_ptr<PortalRuntimeState> state;
   std::vector<StagedFileInfo> files;
 };
@@ -533,10 +529,11 @@ gboolean DeliverStagedFilesOnMainLoop(gpointer user_data) {
   std::unique_ptr<StagedFilesPayload> payload(
       static_cast<StagedFilesPayload*>(user_data));
   if (payload->state && payload->state->alive.load()) {
-    g_autoptr(FlValue) val = StagedFilesToFlValue(payload->files);
-    RespondSuccess(payload->method_call, val);
+    g_autoptr(FlValue) val = StagedFilesToPigeonFlValue(payload->files);
+    tamalock_pigeon_media_import_api_respond_pick_files(
+        payload->response_handle, val);
   }
-  g_object_unref(payload->method_call);
+  g_object_unref(payload->response_handle);
   return G_SOURCE_REMOVE;
 }
 
@@ -544,7 +541,8 @@ struct SimpleFolderDialogCtx {
   LinuxFilePortals* portals = nullptr;
   std::shared_ptr<PortalRuntimeState> state;
   GtkFileChooserNative* dialog = nullptr;
-  FlMethodCall* method_call = nullptr;
+  TamalockPigeonMediaImportApiResponseHandle* response_handle = nullptr;
+  FolderRespondFn respond = nullptr;
 };
 
 void OnSimpleFolderResponse(GtkNativeDialog* native,
@@ -557,21 +555,20 @@ void OnSimpleFolderResponse(GtkNativeDialog* native,
   }
   std::unique_ptr<SimpleFolderDialogCtx> ctx(raw_ctx);
 
-  if (ctx->state && ctx->state->alive.load()) {
+  if (ctx->state && ctx->state->alive.load() && ctx->respond != nullptr) {
     if (response_id == GTK_RESPONSE_ACCEPT) {
       g_autofree gchar* folder =
           gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(native));
       if (folder != nullptr && folder[0] != '\0') {
-        g_autoptr(FlValue) val = fl_value_new_string(folder);
-        RespondSuccess(ctx->method_call, val);
+        ctx->respond(ctx->response_handle, folder);
       } else {
-        RespondSuccess(ctx->method_call, nullptr);
+        ctx->respond(ctx->response_handle, nullptr);
       }
     } else {
-      RespondSuccess(ctx->method_call, nullptr);
+      ctx->respond(ctx->response_handle, nullptr);
     }
   }
-  g_object_unref(ctx->method_call);
+  g_object_unref(ctx->response_handle);
   g_object_unref(ctx->dialog);
 }
 
@@ -579,7 +576,7 @@ struct PickFilesDialogCtx {
   LinuxFilePortals* portals = nullptr;
   std::shared_ptr<PortalRuntimeState> state;
   GtkFileChooserNative* dialog = nullptr;
-  FlMethodCall* method_call = nullptr;
+  TamalockPigeonMediaImportApiResponseHandle* response_handle = nullptr;
 };
 
 void OnPickFilesResponse(GtkNativeDialog* native,
@@ -593,15 +590,16 @@ void OnPickFilesResponse(GtkNativeDialog* native,
   std::unique_ptr<PickFilesDialogCtx> ctx(raw_ctx);
 
   if (!ctx->state || !ctx->state->alive.load()) {
-    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     return;
   }
 
   if (response_id != GTK_RESPONSE_ACCEPT) {
     g_autoptr(FlValue) empty = fl_value_new_list();
-    RespondSuccess(ctx->method_call, empty);
-    g_object_unref(ctx->method_call);
+    tamalock_pigeon_media_import_api_respond_pick_files(ctx->response_handle,
+                                                        empty);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     return;
   }
@@ -617,12 +615,12 @@ void OnPickFilesResponse(GtkNativeDialog* native,
   g_slist_free_full(files, g_free);
   g_object_unref(ctx->dialog);
 
-  FlMethodCall* call = ctx->method_call;
+  TamalockPigeonMediaImportApiResponseHandle* handle = ctx->response_handle;
   std::shared_ptr<PortalRuntimeState> state = std::move(ctx->state);
-  std::thread([call, state = std::move(state),
+  std::thread([handle, state = std::move(state),
                paths = std::move(selected_paths)]() {
     auto* payload = new StagedFilesPayload();
-    payload->method_call = call;
+    payload->response_handle = handle;
     payload->state = state;
     if (state->alive.load()) {
       payload->files = StagePathsForImport(paths);
@@ -635,7 +633,7 @@ struct ExportBundleDialogCtx {
   LinuxFilePortals* portals = nullptr;
   std::shared_ptr<PortalRuntimeState> state;
   GtkFileChooserNative* dialog = nullptr;
-  FlMethodCall* method_call = nullptr;
+  TamalockPigeonMediaImportApiResponseHandle* response_handle = nullptr;
   std::string source_path;
   std::string suggested_name;
   std::vector<std::string> authorized_roots;
@@ -652,15 +650,15 @@ void OnExportBundleResponse(GtkNativeDialog* native,
   std::unique_ptr<ExportBundleDialogCtx> ctx(raw_ctx);
 
   if (!ctx->state || !ctx->state->alive.load()) {
-    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     return;
   }
 
   if (response_id != GTK_RESPONSE_ACCEPT) {
-    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
-    RespondSuccess(ctx->method_call, f);
-    g_object_unref(ctx->method_call);
+    tamalock_pigeon_media_import_api_respond_export_bundle(ctx->response_handle,
+                                                           FALSE);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     return;
   }
@@ -671,19 +669,19 @@ void OnExportBundleResponse(GtkNativeDialog* native,
   g_object_unref(ctx->dialog);
 
   if (dest_folder.empty()) {
-    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
-    RespondSuccess(ctx->method_call, f);
-    g_object_unref(ctx->method_call);
+    tamalock_pigeon_media_import_api_respond_export_bundle(ctx->response_handle,
+                                                           FALSE);
+    g_object_unref(ctx->response_handle);
     return;
   }
 
-  FlMethodCall* call = ctx->method_call;
+  TamalockPigeonMediaImportApiResponseHandle* handle = ctx->response_handle;
   std::shared_ptr<PortalRuntimeState> state = std::move(ctx->state);
   std::string src = std::move(ctx->source_path);
   std::string suggested = std::move(ctx->suggested_name);
   std::vector<std::string> authorized_roots = std::move(ctx->authorized_roots);
 
-  std::thread([call, state = std::move(state), src = std::move(src),
+  std::thread([handle, state = std::move(state), src = std::move(src),
                suggested = std::move(suggested),
                authorized_roots = std::move(authorized_roots),
                dest_folder = std::move(dest_folder)]() {
@@ -772,7 +770,9 @@ void OnExportBundleResponse(GtkNativeDialog* native,
       }
     }
 
-    auto* payload = new BoolResultPayload{call, state, ok};
+    auto* payload = new BoolResultPayload{
+        handle, state, tamalock_pigeon_media_import_api_respond_export_bundle,
+        ok};
     g_idle_add(DeliverBoolOnMainLoop, payload);
   }).detach();
 }
@@ -781,7 +781,7 @@ struct ShareDecryptedCtx {
   LinuxFilePortals* portals = nullptr;
   std::shared_ptr<PortalRuntimeState> state;
   GtkFileChooserNative* dialog = nullptr;
-  FlMethodCall* method_call = nullptr;
+  TamalockPigeonMediaImportApiResponseHandle* response_handle = nullptr;
   std::vector<DecryptedFilePayload> files;
   bool single_file_save = false;
 
@@ -805,15 +805,15 @@ void OnShareDecryptedResponse(GtkNativeDialog* native,
   std::unique_ptr<ShareDecryptedCtx> ctx(raw_ctx);
 
   if (!ctx->state || !ctx->state->alive.load()) {
-    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     return;
   }
 
   if (response_id != GTK_RESPONSE_ACCEPT) {
-    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
-    RespondSuccess(ctx->method_call, f);
-    g_object_unref(ctx->method_call);
+    tamalock_pigeon_media_import_api_respond_share_decrypted_files(
+        ctx->response_handle, FALSE);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     return;
   }
@@ -824,18 +824,18 @@ void OnShareDecryptedResponse(GtkNativeDialog* native,
   g_object_unref(ctx->dialog);
 
   if (chosen.empty()) {
-    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
-    RespondSuccess(ctx->method_call, f);
-    g_object_unref(ctx->method_call);
+    tamalock_pigeon_media_import_api_respond_share_decrypted_files(
+        ctx->response_handle, FALSE);
+    g_object_unref(ctx->response_handle);
     return;
   }
 
-  FlMethodCall* call = ctx->method_call;
+  TamalockPigeonMediaImportApiResponseHandle* handle = ctx->response_handle;
   std::shared_ptr<PortalRuntimeState> state = std::move(ctx->state);
   bool single = ctx->single_file_save;
   auto files = std::move(ctx->files);
 
-  std::thread([call, state = std::move(state), single,
+  std::thread([handle, state = std::move(state), single,
                chosen = std::move(chosen),
                files = std::move(files)]() mutable {
     bool ok = false;
@@ -866,7 +866,9 @@ void OnShareDecryptedResponse(GtkNativeDialog* native,
       }
     }
 
-    auto* payload = new BoolResultPayload{call, state, ok};
+    auto* payload = new BoolResultPayload{
+        handle, state,
+        tamalock_pigeon_media_import_api_respond_share_decrypted_files, ok};
     g_idle_add(DeliverBoolOnMainLoop, payload);
   }).detach();
 }
@@ -875,7 +877,7 @@ struct ShareStagedCtx {
   LinuxFilePortals* portals = nullptr;
   std::shared_ptr<PortalRuntimeState> state;
   GtkFileChooserNative* dialog = nullptr;
-  FlMethodCall* method_call = nullptr;
+  TamalockPigeonMediaImportApiResponseHandle* response_handle = nullptr;
   std::vector<std::string> safe_paths;
   std::string cleanup_dir;
   bool single_file_save = false;
@@ -898,7 +900,7 @@ void OnShareStagedResponse(GtkNativeDialog* native,
   std::string chosen = chosen_raw ? chosen_raw : "";
   g_object_unref(ctx->dialog);
 
-  FlMethodCall* call = ctx->method_call;
+  TamalockPigeonMediaImportApiResponseHandle* handle = ctx->response_handle;
   std::shared_ptr<PortalRuntimeState> state = std::move(ctx->state);
   std::string cleanup_dir = std::move(ctx->cleanup_dir);
   auto safe_paths = std::move(ctx->safe_paths);
@@ -907,23 +909,25 @@ void OnShareStagedResponse(GtkNativeDialog* native,
   if (!state || !state->alive.load()) {
     RecursiveDeleteNoFollow(cleanup_dir);
     if (state) state->UntrackCleanupDir(cleanup_dir);
-    g_object_unref(call);
+    g_object_unref(handle);
     return;
   }
 
   if (response_id != GTK_RESPONSE_ACCEPT || chosen.empty()) {
     // Always delete cleanup_dir_path even when canceled.
-    std::thread([call, state = std::move(state),
+    std::thread([handle, state = std::move(state),
                  cleanup_dir = std::move(cleanup_dir)]() {
       RecursiveDeleteNoFollow(cleanup_dir);
       state->UntrackCleanupDir(cleanup_dir);
-      auto* payload = new BoolResultPayload{call, state, false};
+      auto* payload = new BoolResultPayload{
+          handle, state,
+          tamalock_pigeon_media_import_api_respond_share_staged_files, false};
       g_idle_add(DeliverBoolOnMainLoop, payload);
     }).detach();
     return;
   }
 
-  std::thread([call, state = std::move(state), single,
+  std::thread([handle, state = std::move(state), single,
                chosen = std::move(chosen), safe_paths = std::move(safe_paths),
                cleanup_dir = std::move(cleanup_dir)]() {
     bool ok = false;
@@ -950,12 +954,54 @@ void OnShareStagedResponse(GtkNativeDialog* native,
     RecursiveDeleteNoFollow(cleanup_dir);
     state->UntrackCleanupDir(cleanup_dir);
 
-    auto* payload = new BoolResultPayload{call, state, ok};
+    auto* payload = new BoolResultPayload{
+        handle, state,
+        tamalock_pigeon_media_import_api_respond_share_staged_files, ok};
     g_idle_add(DeliverBoolOnMainLoop, payload);
   }).detach();
 }
 
 }  // namespace
+
+FlValue* StagedFilesToPigeonFlValue(const std::vector<StagedFileInfo>& files) {
+  FlValue* list = fl_value_new_list();
+  for (const auto& info : files) {
+    int64_t width_val = 0;
+    int64_t* width_ptr = nullptr;
+    if (info.width.has_value()) {
+      width_val = static_cast<int64_t>(*info.width);
+      width_ptr = &width_val;
+    }
+    int64_t height_val = 0;
+    int64_t* height_ptr = nullptr;
+    if (info.height.has_value()) {
+      height_val = static_cast<int64_t>(*info.height);
+      height_ptr = &height_val;
+    }
+    double duration_val = 0.0;
+    double* duration_ptr = nullptr;
+    if (info.duration_seconds.has_value()) {
+      duration_val = *info.duration_seconds;
+      duration_ptr = &duration_val;
+    }
+    const uint8_t* thumb_ptr =
+        info.thumbnail_bytes.empty() ? nullptr : info.thumbnail_bytes.data();
+    const size_t thumb_len =
+        info.thumbnail_bytes.empty() ? 0 : info.thumbnail_bytes.size();
+
+    g_autoptr(TamalockPigeonHostStagedImportFile) dto =
+        tamalock_pigeon_host_staged_import_file_new(
+            info.path.c_str(), info.name.c_str(), info.kind.c_str(),
+            info.mime_type.c_str(), /*asset_id=*/nullptr, width_ptr, height_ptr,
+            duration_ptr, thumb_ptr, thumb_len,
+            info.delete_after_import ? TRUE : FALSE);
+    fl_value_append_take(
+        list,
+        fl_value_new_custom_object(tamalock_pigeon_host_staged_import_file_type_id,
+                                   G_OBJECT(dto)));
+  }
+  return list;
+}
 
 LinuxFilePortals::LinuxFilePortals()
     : state_(std::make_shared<PortalRuntimeState>()) {}
@@ -1013,27 +1059,34 @@ bool LinuxFilePortals::UntrackDialog(GtkNativeDialog* native) {
   return true;
 }
 
-void LinuxFilePortals::PickSyncedFolder(GtkWindow* parent,
-                                        FlMethodCall* method_call) {
+void LinuxFilePortals::PickSyncedFolder(
+    GtkWindow* parent,
+    TamalockPigeonMediaImportApiResponseHandle* response_handle) {
   GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
       "Select Synced Folder", parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
       "Select", "Cancel");
 
   auto* ctx = new SimpleFolderDialogCtx{
-      this, state_, dialog, FL_METHOD_CALL(g_object_ref(method_call))};
+      this,
+      state_,
+      dialog,
+      TAMALOCK_PIGEON_MEDIA_IMPORT_API_RESPONSE_HANDLE(
+          g_object_ref(response_handle)),
+      tamalock_pigeon_media_import_api_respond_pick_synced_folder};
   const gulong handler_id = g_signal_connect(
       dialog, "response", G_CALLBACK(OnSimpleFolderResponse), ctx);
   TrackDialog(dialog, handler_id, [ctx]() {
-    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     delete ctx;
   });
   gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
 }
 
-void LinuxFilePortals::PickFiles(GtkWindow* parent,
-                                 bool allow_multiple,
-                                 FlMethodCall* method_call) {
+void LinuxFilePortals::PickFiles(
+    GtkWindow* parent,
+    bool allow_multiple,
+    TamalockPigeonMediaImportApiResponseHandle* response_handle) {
   GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
       allow_multiple ? "Import Files" : "Import File", parent,
       GTK_FILE_CHOOSER_ACTION_OPEN, "Import", "Cancel");
@@ -1041,43 +1094,52 @@ void LinuxFilePortals::PickFiles(GtkWindow* parent,
                                        allow_multiple ? TRUE : FALSE);
 
   auto* ctx = new PickFilesDialogCtx{
-      this, state_, dialog, FL_METHOD_CALL(g_object_ref(method_call))};
+      this, state_, dialog,
+      TAMALOCK_PIGEON_MEDIA_IMPORT_API_RESPONSE_HANDLE(
+          g_object_ref(response_handle))};
   const gulong handler_id = g_signal_connect(
       dialog, "response", G_CALLBACK(OnPickFilesResponse), ctx);
   TrackDialog(dialog, handler_id, [ctx]() {
-    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     delete ctx;
   });
   gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
 }
 
-void LinuxFilePortals::PickBundle(GtkWindow* parent,
-                                  FlMethodCall* method_call) {
+void LinuxFilePortals::PickBundle(
+    GtkWindow* parent,
+    TamalockPigeonMediaImportApiResponseHandle* response_handle) {
   GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
       "Select Tamalock Bundle", parent, GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
       "Open", "Cancel");
 
   auto* ctx = new SimpleFolderDialogCtx{
-      this, state_, dialog, FL_METHOD_CALL(g_object_ref(method_call))};
+      this,
+      state_,
+      dialog,
+      TAMALOCK_PIGEON_MEDIA_IMPORT_API_RESPONSE_HANDLE(
+          g_object_ref(response_handle)),
+      tamalock_pigeon_media_import_api_respond_pick_bundle};
   const gulong handler_id = g_signal_connect(
       dialog, "response", G_CALLBACK(OnSimpleFolderResponse), ctx);
   TrackDialog(dialog, handler_id, [ctx]() {
-    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     delete ctx;
   });
   gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
 }
 
-void LinuxFilePortals::ExportBundle(GtkWindow* parent,
-                                    std::string source_path,
-                                    std::string suggested_name,
-                                    std::vector<std::string> authorized_roots,
-                                    FlMethodCall* method_call) {
+void LinuxFilePortals::ExportBundle(
+    GtkWindow* parent,
+    std::string source_path,
+    std::string suggested_name,
+    std::vector<std::string> authorized_roots,
+    TamalockPigeonMediaImportApiResponseHandle* response_handle) {
   if (ValidateAuthorizedBundleSource(source_path, authorized_roots).empty()) {
-    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
-    RespondSuccess(method_call, f);
+    tamalock_pigeon_media_import_api_respond_export_bundle(response_handle,
+                                                           FALSE);
     return;
   }
 
@@ -1089,14 +1151,15 @@ void LinuxFilePortals::ExportBundle(GtkWindow* parent,
       this,
       state_,
       dialog,
-      FL_METHOD_CALL(g_object_ref(method_call)),
+      TAMALOCK_PIGEON_MEDIA_IMPORT_API_RESPONSE_HANDLE(
+          g_object_ref(response_handle)),
       std::move(source_path),
       std::move(suggested_name),
       std::move(authorized_roots)};
   const gulong handler_id = g_signal_connect(
       dialog, "response", G_CALLBACK(OnExportBundleResponse), ctx);
   TrackDialog(dialog, handler_id, [ctx]() {
-    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     delete ctx;
   });
@@ -1106,10 +1169,10 @@ void LinuxFilePortals::ExportBundle(GtkWindow* parent,
 void LinuxFilePortals::ShareDecryptedFiles(
     GtkWindow* parent,
     std::vector<DecryptedFilePayload> files,
-    FlMethodCall* method_call) {
+    TamalockPigeonMediaImportApiResponseHandle* response_handle) {
   if (files.empty()) {
-    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
-    RespondSuccess(method_call, f);
+    tamalock_pigeon_media_import_api_respond_share_decrypted_files(
+        response_handle, FALSE);
     return;
   }
 
@@ -1135,29 +1198,31 @@ void LinuxFilePortals::ShareDecryptedFiles(
   ctx->portals = this;
   ctx->state = state_;
   ctx->dialog = dialog;
-  ctx->method_call = FL_METHOD_CALL(g_object_ref(method_call));
+  ctx->response_handle = TAMALOCK_PIGEON_MEDIA_IMPORT_API_RESPONSE_HANDLE(
+      g_object_ref(response_handle));
   ctx->files = std::move(files);
   ctx->single_file_save = single;
 
   const gulong handler_id = g_signal_connect(
       dialog, "response", G_CALLBACK(OnShareDecryptedResponse), ctx);
   TrackDialog(dialog, handler_id, [ctx]() {
-    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     delete ctx;  // ~ShareDecryptedCtx() zeroizes every decrypted byte buffer.
   });
   gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
 }
 
-void LinuxFilePortals::ShareStagedFiles(GtkWindow* parent,
-                                        std::vector<std::string> paths,
-                                        std::string cleanup_dir_path,
-                                        FlMethodCall* method_call) {
+void LinuxFilePortals::ShareStagedFiles(
+    GtkWindow* parent,
+    std::vector<std::string> paths,
+    std::string cleanup_dir_path,
+    TamalockPigeonMediaImportApiResponseHandle* response_handle) {
   const std::string validated_cleanup =
       ValidateShareCleanupDir(cleanup_dir_path);
   if (validated_cleanup.empty()) {
-    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
-    RespondSuccess(method_call, f);
+    tamalock_pigeon_media_import_api_respond_share_staged_files(response_handle,
+                                                                FALSE);
     return;
   }
 
@@ -1179,8 +1244,8 @@ void LinuxFilePortals::ShareStagedFiles(GtkWindow* parent,
 
   if (safe_paths.empty()) {
     RecursiveDeleteNoFollow(validated_cleanup);
-    g_autoptr(FlValue) f = fl_value_new_bool(FALSE);
-    RespondSuccess(method_call, f);
+    tamalock_pigeon_media_import_api_respond_share_staged_files(response_handle,
+                                                                FALSE);
     return;
   }
 
@@ -1208,7 +1273,8 @@ void LinuxFilePortals::ShareStagedFiles(GtkWindow* parent,
       this,
       state_,
       dialog,
-      FL_METHOD_CALL(g_object_ref(method_call)),
+      TAMALOCK_PIGEON_MEDIA_IMPORT_API_RESPONSE_HANDLE(
+          g_object_ref(response_handle)),
       std::move(safe_paths),
       validated_cleanup,
       single};
@@ -1219,7 +1285,7 @@ void LinuxFilePortals::ShareStagedFiles(GtkWindow* parent,
     if (ctx->state) {
       ctx->state->UntrackCleanupDir(ctx->cleanup_dir);
     }
-    g_object_unref(ctx->method_call);
+    g_object_unref(ctx->response_handle);
     g_object_unref(ctx->dialog);
     delete ctx;
   });

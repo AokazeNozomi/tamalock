@@ -11,6 +11,7 @@ add_executable(${BINARY_NAME} WIN32
   "main.cpp"
   "utils.cpp"
   "win32_window.cpp"
+  "platform_bridge/platform_apis.g.cc"
   "platform_bridge/windows_drop_target.cpp"
   "platform_bridge/windows_file_dialogs.cpp"
   "platform_bridge/windows_hello_store.cpp"
@@ -27,6 +28,12 @@ add_executable(${BINARY_NAME} WIN32
 # Apply the standard set of build settings. This can be removed for applications
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})
+
+# Pigeon's generated C++ source includes unused static internal helpers
+# (PigeonInternalDeepEquals, PigeonInternalDeepHash, PigeonInternalToString)
+# that trigger C4505 under /W4 /WX.
+set_source_files_properties("platform_bridge/platform_apis.g.cc"
+  PROPERTIES COMPILE_OPTIONS "/wd4505")
 
 # Add preprocessor definitions for the build version.
 target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION=\"${FLUTTER_VERSION}\"")

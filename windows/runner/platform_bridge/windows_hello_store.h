@@ -59,7 +59,7 @@ class WindowsHelloStore {
   // Overwrites and deletes the DPAPI seed file for |account|.
   bool DeleteBiometricSeed(const std::string& account) const;
 
-  // General user-scoped DPAPI seal/unseal helpers (also used for labels.dpapi).
+  // General user-scoped DPAPI seal/unseal helpers.
   static bool DpapiProtect(const std::vector<uint8_t>& plaintext,
                            const std::string& entropy_tag,
                            std::vector<uint8_t>* out_ciphertext);

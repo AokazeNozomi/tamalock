@@ -34,9 +34,7 @@ let package = Package(
         .target(
             name: "TamalockCore",
             dependencies: [
-                "CArgon2",
-                .product(name: "SWCompression", package: "SWCompression"),
-                .product(name: "UnrarKit", package: "UnrarKit")
+                "CArgon2"
             ],
             resources: [
                 .copy("PrivacyInfo.xcprivacy")
@@ -48,7 +46,11 @@ let package = Package(
         ),
         .target(
             name: "TamalockAppleBridge",
-            dependencies: ["TamalockCore"]
+            dependencies: [
+                "TamalockCore",
+                .product(name: "SWCompression", package: "SWCompression"),
+                .product(name: "UnrarKit", package: "UnrarKit")
+            ]
         ),
         .testTarget(
             name: "TamalockCoreTests",

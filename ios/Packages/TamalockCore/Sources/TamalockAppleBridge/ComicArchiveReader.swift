@@ -1,10 +1,9 @@
-import Compression
 import CoreGraphics
 import Foundation
 import ImageIO
 import PDFKit
 import SWCompression
-import UniformTypeIdentifiers
+import TamalockCore
 import UnrarKit
 
 public struct ComicPageDescriptor: Codable, Equatable, Sendable {
@@ -21,15 +20,44 @@ public struct ComicPageDescriptor: Codable, Equatable, Sendable {
     }
 }
 
-public struct ComicSessionManifest: Codable, Equatable, Sendable {
-    public let sessionId: String
-    public let format: String
-    public let pages: [ComicPageDescriptor]
+public struct ComicChapterDescriptor: Codable, Equatable, Sendable {
+    public let title: String
+    public let startPageIndex: Int
+
+    public init(title: String, startPageIndex: Int) {
+        self.title = title
+        self.startPageIndex = startPageIndex
+    }
 }
 
-/// Decodes encrypted CBR/RAR and CB7/7z comic archives on demand.
+public struct ComicSessionManifest: Codable, Equatable, Sendable {
+    public let sessionId: String
+    public let title: String
+    public let format: String
+    public let pageCount: Int
+    public let pages: [ComicPageDescriptor]
+    public let chapters: [ComicChapterDescriptor]
+
+    public init(
+        sessionId: String,
+        title: String,
+        format: String,
+        pageCount: Int,
+        pages: [ComicPageDescriptor],
+        chapters: [ComicChapterDescriptor] = []
+    ) {
+        self.sessionId = sessionId
+        self.title = title
+        self.format = format
+        self.pageCount = pageCount
+        self.pages = pages
+        self.chapters = chapters
+    }
+}
+
+/// Decodes encrypted CBR/RAR and CB7/7z comic archives on demand in the main
+/// Apple Runner process (keeps `SWCompression` and `UnrarKit` out of app extensions).
 /// 7z stays 100% in memory; RAR uses an ephemeral temp file purged on close.
-/// (`extractCoverThumbnail` still supports CBZ/ZIP, CBR/RAR, CB7/7z, and PDF.)
 public final class ComicArchiveSession: @unchecked Sendable {
     private enum Backing {
         case memoryImages(entries: [(name: String, data: Data)])
@@ -39,6 +67,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
     public let sessionId: String
     public let boxId: String
     public let itemId: String
+    public let title: String
     public let format: String
     public let pages: [ComicPageDescriptor]
 
@@ -46,13 +75,8 @@ public final class ComicArchiveSession: @unchecked Sendable {
     private let lock = NSLock()
     private var closed = false
 
-    private static let imageExtensions: Set<String> = [
-        "jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "tif", "tiff"
-    ]
     private static let maxPageBytes = 32 * 1024 * 1024 // 32 MiB per page
     private static let maxSessionArchiveBytes = 256 * 1024 * 1024 // 256 MiB total
-    private static let maxThumbnailDecompressedBytes = 24 * 1024 * 1024 // 24 MiB
-    private static let maxThumbnailCompressedBytes = 16 * 1024 * 1024 // 16 MiB
     private static let maxPageCount = 10_000
 
     public static func open(
@@ -61,7 +85,10 @@ public final class ComicArchiveSession: @unchecked Sendable {
         itemId: String,
         fileName: String
     ) throws -> ComicArchiveSession {
-        let ext = URL(fileURLWithPath: fileName).pathExtension.lowercased()
+        let url = URL(fileURLWithPath: fileName)
+        let ext = url.pathExtension.lowercased()
+        let stem = url.deletingPathExtension().lastPathComponent
+        let title = stem.isEmpty ? fileName : stem
         let sessionId = UUID().uuidString.lowercased()
 
         switch ext {
@@ -77,6 +104,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
                 sessionId: sessionId,
                 boxId: boxId,
                 itemId: itemId,
+                title: title,
                 format: ext.uppercased(),
                 pages: pages,
                 backing: .memoryImages(entries: entries)
@@ -120,7 +148,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
                         !info.isDirectory &&
                         info.uncompressedSize >= 0 &&
                         info.uncompressedSize <= Int64(maxPageBytes) &&
-                        isSupportedImagePath(info.filename)
+                        ComicCoverExtractor.isSupportedImagePath(info.filename)
                     }
                     .map(\.filename)
                     .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
@@ -135,6 +163,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
                     sessionId: sessionId,
                     boxId: boxId,
                     itemId: itemId,
+                    title: title,
                     format: ext.uppercased(),
                     pages: pages,
                     backing: .rar(archive: archive, filenames: cappedNames, tempFileURL: tempDir)
@@ -153,6 +182,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
         sessionId: String,
         boxId: String,
         itemId: String,
+        title: String,
         format: String,
         pages: [ComicPageDescriptor],
         backing: Backing
@@ -160,6 +190,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
         self.sessionId = sessionId
         self.boxId = boxId
         self.itemId = itemId
+        self.title = title
         self.format = format
         self.pages = pages
         self.backing = backing
@@ -170,7 +201,14 @@ public final class ComicArchiveSession: @unchecked Sendable {
     }
 
     public var manifest: ComicSessionManifest {
-        ComicSessionManifest(sessionId: sessionId, format: format, pages: pages)
+        ComicSessionManifest(
+            sessionId: sessionId,
+            title: title,
+            format: format,
+            pageCount: pages.count,
+            pages: pages,
+            chapters: []
+        )
     }
 
     public func pageData(at index: Int) throws -> Data {
@@ -206,23 +244,18 @@ public final class ComicArchiveSession: @unchecked Sendable {
         }
     }
 
-    // MARK: - Cover Thumbnail Helper for Import
+    // MARK: - Archive Cover Thumbnail Helper for Runner Staging
 
-    /// Extracts a resized cover JPEG from page 0 of a local CBZ/ZIP, CBR/RAR, CB7/7z, or PDF file
-    /// using bounded-RAM central-directory streaming for ZIP/CBZ so FileProvider extensions stay
-    /// well under their 25 MB memory budget.
-    public static func extractCoverThumbnail(from fileURL: URL, maxPixelSize: Int = 540) -> Data? {
+    /// Extracts a resized cover JPEG from page 0 of a local CB7/7z, CBR/RAR,
+    /// CBZ/ZIP, or PDF archive. Extension targets call `ComicCoverExtractor` directly.
+    public static func extractArchiveCoverThumbnail(from fileURL: URL, maxPixelSize: Int = 540) -> Data? {
         let ext = fileURL.pathExtension.lowercased()
+        let maxDecompressed = ComicCoverExtractor.maxThumbnailDecompressedBytes
         switch ext {
-        case "cbz", "zip":
-            if let page0 = extractFirstZipImageStreaming(from: fileURL) {
-                return resizeImageToJPEG(page0, maxPixelSize: maxPixelSize)
-            }
-            return nil
+        case "cbz", "zip", "pdf":
+            return ComicCoverExtractor.extractCoverThumbnail(from: fileURL, maxPixelSize: maxPixelSize)
 
         case "cb7", "7z":
-            // Inspect 7z header info first to prevent LZMA2 decompression bombs
-            // inside 25 MB extensions before decompressing any entry.
             let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             guard size > 0, size <= 4 * 1024 * 1024,
                   let data = try? Data(contentsOf: fileURL),
@@ -232,13 +265,13 @@ public final class ComicArchiveSession: @unchecked Sendable {
                 let rawSize = info.size ?? 0
                 guard rawSize >= 0 else { return nil }
                 let (next, overflow) = totalDeclared.addingReportingOverflow(UInt64(rawSize))
-                if overflow || next > UInt64(maxThumbnailDecompressedBytes) { return nil }
+                if overflow || next > UInt64(maxDecompressed) { return nil }
                 totalDeclared = next
             }
             guard totalDeclared > 0,
-                  let entries = try? extractSevenZipImages(from: data, maxTotalBytes: maxThumbnailDecompressedBytes),
+                  let entries = try? extractSevenZipImages(from: data, maxTotalBytes: maxDecompressed),
                   let first = entries.first else { return nil }
-            return resizeImageToJPEG(first.data, maxPixelSize: maxPixelSize)
+            return ComicCoverExtractor.resizeImageToJPEG(first.data, maxPixelSize: maxPixelSize)
 
         case "cbr", "rar":
             guard let archive = try? URKArchive(url: fileURL),
@@ -248,202 +281,29 @@ public final class ComicArchiveSession: @unchecked Sendable {
             for info in infos where !info.isDirectory {
                 guard info.uncompressedSize >= 0 else { return nil }
                 let (next, overflow) = totalUncomp.addingReportingOverflow(UInt64(info.uncompressedSize))
-                if overflow || next > UInt64(maxThumbnailDecompressedBytes) { return nil }
+                if overflow || next > UInt64(maxDecompressed) { return nil }
                 totalUncomp = next
             }
             let sorted = infos
-                .filter { !$0.isDirectory && $0.uncompressedSize >= 0 && $0.uncompressedSize <= Int64(maxThumbnailDecompressedBytes) && isSupportedImagePath($0.filename) }
+                .filter {
+                    !$0.isDirectory
+                        && $0.uncompressedSize >= 0
+                        && $0.uncompressedSize <= Int64(maxDecompressed)
+                        && ComicCoverExtractor.isSupportedImagePath($0.filename)
+                }
                 .map(\.filename)
                 .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
             guard let firstName = sorted.first,
                   let data = try? extractRarEntryBounded(
                     archive: archive,
                     filename: firstName,
-                    maxBytes: maxThumbnailDecompressedBytes
+                    maxBytes: maxDecompressed
                   ) else { return nil }
-            return resizeImageToJPEG(data, maxPixelSize: maxPixelSize)
-
-        case "pdf":
-            guard let doc = PDFDocument(url: fileURL),
-                  let firstPage = doc.page(at: 0) else { return nil }
-            return renderPDFPageToJPEG(firstPage, maxPixelDimension: CGFloat(maxPixelSize))
+            return ComicCoverExtractor.resizeImageToJPEG(data, maxPixelSize: maxPixelSize)
 
         default:
             return nil
         }
-    }
-
-    /// Reads only the ZIP End-of-Central-Directory, Central Directory, and the single
-    /// sorted page-0 entry from `fileURL` without buffering the whole archive in RAM.
-    private static func extractFirstZipImageStreaming(from fileURL: URL) -> Data? {
-        guard let handle = try? FileHandle(forReadingFrom: fileURL) else { return nil }
-        defer { try? handle.close() }
-        guard let fileSize = try? handle.seekToEnd(), fileSize >= 22 else { return nil }
-
-        let tailSize = min(fileSize, 65_557)
-        try? handle.seek(toOffset: fileSize - tailSize)
-        guard let tail = try? handle.read(upToCount: Int(tailSize)), tail.count >= 22 else {
-            return nil
-        }
-
-        func u16(_ d: Data, _ o: Int) -> UInt16 {
-            UInt16(d[o]) | (UInt16(d[o + 1]) << 8)
-        }
-        func u32(_ d: Data, _ o: Int) -> UInt32 {
-            UInt32(d[o])
-                | (UInt32(d[o + 1]) << 8)
-                | (UInt32(d[o + 2]) << 16)
-                | (UInt32(d[o + 3]) << 24)
-        }
-
-        // Locate EOCD signature 0x06054b50 from end of tail, validating comment length.
-        var eocdOffset = -1
-        for i in stride(from: tail.count - 22, through: 0, by: -1) {
-            if tail[i] == 0x50 && tail[i + 1] == 0x4b && tail[i + 2] == 0x05 && tail[i + 3] == 0x06 {
-                let commentLen = Int(u16(tail, i + 20))
-                if i + 22 + commentLen == tail.count {
-                    eocdOffset = i
-                    break
-                }
-            }
-        }
-        guard eocdOffset >= 0 else { return nil }
-
-        let cdSize = UInt64(u32(tail, eocdOffset + 12))
-        let cdOffset = UInt64(u32(tail, eocdOffset + 16))
-        guard cdSize > 0, cdSize <= 8 * 1024 * 1024, cdOffset <= fileSize, cdSize <= fileSize - cdOffset else {
-            return nil
-        }
-
-        try? handle.seek(toOffset: cdOffset)
-        guard let cd = try? handle.read(upToCount: Int(cdSize)), cd.count == Int(cdSize) else {
-            return nil
-        }
-
-        struct ZipEntryMeta {
-            let name: String
-            let method: UInt16
-            let compressedSize: UInt64
-            let uncompressedSize: UInt64
-            let localHeaderOffset: UInt64
-        }
-
-        var best: ZipEntryMeta?
-        var pos = 0
-        while pos + 46 <= cd.count {
-            guard u32(cd, pos) == 0x02014b50 else { break }
-            let method = u16(cd, pos + 10)
-            let compSize = UInt64(u32(cd, pos + 20))
-            let uncompSize = UInt64(u32(cd, pos + 24))
-            let nameLen = Int(u16(cd, pos + 28))
-            let extraLen = Int(u16(cd, pos + 30))
-            let commentLen = Int(u16(cd, pos + 32))
-            let localOffset = UInt64(u32(cd, pos + 42))
-            let nextPos = pos + 46 + nameLen + extraLen + commentLen
-            guard nextPos <= cd.count else { break }
-
-            if let name = String(data: cd.subdata(in: (pos + 46)..<(pos + 46 + nameLen)), encoding: .utf8),
-               isSupportedImagePath(name),
-               (method == 0 || method == 8),
-               compSize <= UInt64(maxThumbnailCompressedBytes),
-               uncompSize <= UInt64(maxThumbnailDecompressedBytes) {
-                if let current = best {
-                    if name.localizedStandardCompare(current.name) == .orderedAscending {
-                        best = ZipEntryMeta(
-                            name: name,
-                            method: method,
-                            compressedSize: compSize,
-                            uncompressedSize: uncompSize,
-                            localHeaderOffset: localOffset
-                        )
-                    }
-                } else {
-                    best = ZipEntryMeta(
-                        name: name,
-                        method: method,
-                        compressedSize: compSize,
-                        uncompressedSize: uncompSize,
-                        localHeaderOffset: localOffset
-                    )
-                }
-            }
-            pos = nextPos
-        }
-
-        guard let entry = best,
-              entry.compressedSize <= UInt64(maxThumbnailCompressedBytes),
-              entry.localHeaderOffset <= fileSize - 30 else { return nil }
-        try? handle.seek(toOffset: entry.localHeaderOffset)
-        guard let lfh = try? handle.read(upToCount: 30),
-              lfh.count == 30,
-              u32(lfh, 0) == 0x04034b50 else { return nil }
-        let nameLen = UInt64(u16(lfh, 26))
-        let extraLen = UInt64(u16(lfh, 28))
-        let headerSpan = 30 + nameLen + extraLen
-        guard headerSpan <= fileSize - entry.localHeaderOffset else { return nil }
-        let dataOffset = entry.localHeaderOffset + headerSpan
-        guard entry.compressedSize <= fileSize - dataOffset else { return nil }
-
-        try? handle.seek(toOffset: dataOffset)
-        guard let payload = try? handle.read(upToCount: Int(entry.compressedSize)),
-              payload.count == Int(entry.compressedSize) else { return nil }
-
-        if entry.method == 0 {
-            return payload
-        }
-        return inflateRawBounded(payload, maxBytes: maxThumbnailDecompressedBytes)
-    }
-
-    /// Streams raw DEFLATE inflation via Apple `Compression`, aborting immediately
-    /// if decompressed bytes exceed `maxBytes` (prevents zip-bomb OOMs in 25 MB extensions).
-    private static func inflateRawBounded(_ payload: Data, maxBytes: Int) -> Data? {
-        var stream = compression_stream(
-            dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,
-            dst_size: 0,
-            src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!,
-            src_size: 0,
-            state: nil
-        )
-        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
-            return nil
-        }
-        defer { compression_stream_destroy(&stream) }
-
-        let chunkSize = 64 * 1024
-        var outBuf = [UInt8](repeating: 0, count: chunkSize)
-        var result = Data()
-
-        let ok: Bool = payload.withUnsafeBytes { rawSrc -> Bool in
-            guard let base = rawSrc.bindMemory(to: UInt8.self).baseAddress else { return false }
-            stream.src_ptr = base
-            stream.src_size = rawSrc.count
-
-            while true {
-                let status: compression_status = outBuf.withUnsafeMutableBufferPointer { dst in
-                    stream.dst_ptr = dst.baseAddress!
-                    stream.dst_size = chunkSize
-                    let flags = stream.src_size == 0 ? Int32(COMPRESSION_STREAM_FINALIZE.rawValue) : 0
-                    return compression_stream_process(&stream, flags)
-                }
-                let produced = chunkSize - stream.dst_size
-                if produced > 0 {
-                    if result.count + produced > maxBytes {
-                        return false
-                    }
-                    result.append(outBuf, count: produced)
-                }
-                if status == COMPRESSION_STATUS_END {
-                    return true
-                }
-                if status != COMPRESSION_STATUS_OK {
-                    return false
-                }
-                if produced == 0 && stream.src_size == 0 {
-                    return false
-                }
-            }
-        }
-        return ok ? result : nil
     }
 
     private static func extractRarEntryBounded(
@@ -478,17 +338,6 @@ public final class ComicArchiveSession: @unchecked Sendable {
             throw TamalockError.corruptedContainer("RAR entry exceeds maximum safe size.")
         }
         return out
-    }
-
-    // MARK: - Internal Decoders & Image Utilities
-
-    private static func isSupportedImagePath(_ path: String) -> Bool {
-        let lower = path.lowercased()
-        if lower.contains("__macosx/") { return false }
-        let fileName = URL(fileURLWithPath: path).lastPathComponent
-        if fileName.hasPrefix(".") { return false }
-        let ext = URL(fileURLWithPath: fileName).pathExtension.lowercased()
-        return imageExtensions.contains(ext)
     }
 
     private static func extractSevenZipImages(
@@ -531,7 +380,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
         var out: [(String, Data)] = []
         for entry in container {
             guard entry.info.type == .regular,
-                  isSupportedImagePath(entry.info.name),
+                  ComicCoverExtractor.isSupportedImagePath(entry.info.name),
                   let bytes = entry.data, !bytes.isEmpty else { continue }
             guard bytes.count <= maxPageBytes, runningTotal + bytes.count <= maxTotalBytes else {
                 throw TamalockError.corruptedContainer("7z/CB7 archive exceeded safe memory budget.")
@@ -544,7 +393,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
 
     private static func buildDescriptors(from entries: [(name: String, data: Data)]) -> [ComicPageDescriptor] {
         entries.enumerated().map { idx, entry in
-            let dims = imageDimensions(from: entry.data)
+            let dims = ComicCoverExtractor.imageDimensions(from: entry.data)
             return ComicPageDescriptor(
                 index: idx,
                 name: URL(fileURLWithPath: entry.name).lastPathComponent,
@@ -552,90 +401,6 @@ public final class ComicArchiveSession: @unchecked Sendable {
                 height: dims?.height
             )
         }
-    }
-
-    public static func imageDimensions(from data: Data) -> (width: Double, height: Double)? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let w = props[kCGImagePropertyPixelWidth] as? NSNumber,
-              let h = props[kCGImagePropertyPixelHeight] as? NSNumber else {
-            return nil
-        }
-        let orientation = (props[kCGImagePropertyOrientation] as? NSNumber)?.intValue ?? 1
-        // EXIF orientations 5..8 swap width & height
-        if orientation >= 5 && orientation <= 8 {
-            return (h.doubleValue, w.doubleValue)
-        }
-        return (w.doubleValue, h.doubleValue)
-    }
-
-    private static func resizeImageToJPEG(_ data: Data, maxPixelSize: Int) -> Data? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-        ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-            return nil
-        }
-        return encodeCGImageAsJPEG(cgImage, quality: 0.82)
-    }
-
-    private static func renderPDFPageToJPEG(_ page: PDFPage, maxPixelDimension: CGFloat) -> Data? {
-        let box = page.bounds(for: .mediaBox)
-        guard box.width.isFinite, box.height.isFinite,
-              box.origin.x.isFinite, box.origin.y.isFinite,
-              box.width > 0, box.height > 0 else { return nil }
-        let maxSide = max(box.width, box.height)
-        var scale = min(maxPixelDimension / maxSide, 3.0)
-        let area = box.width * box.height
-        let maxPixels: CGFloat = 16_000_000
-        if !area.isFinite || area * scale * scale > maxPixels {
-            scale = sqrt(maxPixels / max(1, area))
-        }
-        guard scale.isFinite && scale > 0 else { return nil }
-        let pixelW = max(1, min(4096, Int((box.width * scale).rounded())))
-        let pixelH = max(1, min(4096, Int((box.height * scale).rounded())))
-
-        let colorSpace = CGColorSpaceCreateDeviceRGB()
-        guard let ctx = CGContext(
-            data: nil,
-            width: pixelW,
-            height: pixelH,
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: colorSpace,
-            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
-        ) else {
-            return nil
-        }
-
-        ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
-        ctx.fill(CGRect(x: 0, y: 0, width: pixelW, height: pixelH))
-        ctx.scaleBy(x: scale, y: scale)
-        ctx.translateBy(x: -box.origin.x, y: -box.origin.y)
-        page.draw(with: .mediaBox, to: ctx)
-
-        guard let cgImage = ctx.makeImage() else { return nil }
-        return encodeCGImageAsJPEG(cgImage, quality: 0.85)
-    }
-
-    private static func encodeCGImageAsJPEG(_ image: CGImage, quality: CGFloat) -> Data? {
-        let mutableData = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(
-            mutableData as CFMutableData,
-            UTType.jpeg.identifier as CFString,
-            1,
-            nil
-        ) else {
-            return nil
-        }
-        let props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: quality]
-        CGImageDestinationAddImage(dest, image, props as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { return nil }
-        return mutableData as Data
     }
 }
 

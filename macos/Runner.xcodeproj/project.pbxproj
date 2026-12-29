@@ -39,6 +39,8 @@
 		9C08E0A62DF71007CF1CF3E3 /* MacShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A281AE8EBA44EFE873568B39 /* MacShareViewController.swift */; };
 		A5ED6FCEADBC07791AB47707 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 45757900B0529B46566F373D /* Cocoa.framework */; };
 		AA11223344556677889900A1 /* ApplePlatformBridgeMac.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11223344556677889900A2 /* ApplePlatformBridgeMac.swift */; };
+		AA11223344556677889900F2 /* PlatformApis.g.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11223344556677889900F1 /* PlatformApis.g.swift */; };
+		AA11223344556677889900F4 /* AppleMediaApi.g.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11223344556677889900F3 /* AppleMediaApi.g.swift */; };
 		AA11223344556677889900B1 /* MacPrivacyOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA11223344556677889900B2 /* MacPrivacyOverlay.swift */; };
 		AA11223344556677889900D1 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA11223344556677889900D0 /* PrivacyInfo.xcprivacy */; };
 		AA11223344556677889900D2 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = AA11223344556677889900D0 /* PrivacyInfo.xcprivacy */; };
@@ -158,6 +160,8 @@
 		A281AE8EBA44EFE873568B39 /* MacShareViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = MacShareViewController.swift; path = TamalockShareExtension/MacShareViewController.swift; sourceTree = "<group>"; };
 		A85DB89DB6A7F87F0A04BC3E /* TamalockShareExtension.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; name = TamalockShareExtension.entitlements; path = TamalockShareExtension/TamalockShareExtension.entitlements; sourceTree = "<group>"; };
 		AA11223344556677889900A2 /* ApplePlatformBridgeMac.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplePlatformBridgeMac.swift; sourceTree = "<group>"; };
+		AA11223344556677889900F1 /* PlatformApis.g.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformApis.g.swift; sourceTree = "<group>"; };
+		AA11223344556677889900F3 /* AppleMediaApi.g.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMediaApi.g.swift; sourceTree = "<group>"; };
 		AA11223344556677889900B2 /* MacPrivacyOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacPrivacyOverlay.swift; sourceTree = "<group>"; };
 		AA11223344556677889900D0 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		AFAA0B0D805FD5804E6CF00D /* Pods-Runner.release.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.release.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.release.xcconfig"; sourceTree = "<group>"; };
@@ -313,6 +317,8 @@
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				AA11223344556677889900A2 /* ApplePlatformBridgeMac.swift */,
+				AA11223344556677889900F1 /* PlatformApis.g.swift */,
+				AA11223344556677889900F3 /* AppleMediaApi.g.swift */,
 				AA11223344556677889900B2 /* MacPrivacyOverlay.swift */,
 				33E51913231747F40026EE4D /* DebugProfile.entitlements */,
 				33E51914231749380026EE4D /* Release.entitlements */,
@@ -704,6 +710,8 @@
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				AA11223344556677889900A1 /* ApplePlatformBridgeMac.swift in Sources */,
+				AA11223344556677889900F2 /* PlatformApis.g.swift in Sources */,
+				AA11223344556677889900F4 /* AppleMediaApi.g.swift in Sources */,
 				AA11223344556677889900B1 /* MacPrivacyOverlay.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 			);

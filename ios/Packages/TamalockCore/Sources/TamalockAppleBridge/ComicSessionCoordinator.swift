@@ -27,7 +27,7 @@ public final class ComicSessionCoordinator: @unchecked Sendable {
         return _vault
     }
 
-    public func openSession(boxId: String, itemId: String) throws -> Any {
+    public func openSession(boxId: String, itemId: String) throws -> ComicSessionManifest {
         guard let vault = vault(createIfNeeded: true) else {
             throw TamalockError.storageError("Failed to initialize vault manager.")
         }
@@ -35,9 +35,7 @@ public final class ComicSessionCoordinator: @unchecked Sendable {
             throw TamalockError.boxLocked(boxId)
         }
         try vault.ensureUnlockedSession(boxId: boxId, masterKey: key)
-        let manifest = try comicSessions.openSession(vault: vault, boxId: boxId, itemId: itemId)
-        let data = try JSONEncoder().encode(manifest)
-        return try JSONSerialization.jsonObject(with: data)
+        return try comicSessions.openSession(vault: vault, boxId: boxId, itemId: itemId)
     }
 
     public func readPage(sessionId: String, pageIndex: Int) throws -> Data {

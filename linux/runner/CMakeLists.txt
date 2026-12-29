@@ -15,6 +15,7 @@ add_executable(${BINARY_NAME}
   "platform_bridge/linux_drop_target.cc"
   "platform_bridge/linux_privacy_guard.cc"
   "platform_bridge/linux_mpris_bridge.cc"
+  "platform_bridge/platform_apis.g.cc"
   "platform_bridge/linux_platform_bridge.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )

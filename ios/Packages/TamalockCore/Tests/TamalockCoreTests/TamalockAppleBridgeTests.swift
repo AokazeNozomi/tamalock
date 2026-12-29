@@ -122,8 +122,9 @@ final class TamalockAppleBridgeTests: XCTestCase {
 
         let epochBefore = store.currentLockEpoch
         let opened = try store.open(data: pdfData)
-        let sessionId = try XCTUnwrap(opened["sessionId"] as? String)
-        XCTAssertEqual(opened["pageCount"] as? Int, 1)
+        let sessionId = opened.sessionId
+        XCTAssertEqual(opened.pageCount, 1)
+        XCTAssertEqual(opened.pages.count, 1)
         XCTAssertEqual(store.activeSessionCount, 1)
 
         let rendered = try store.renderPage(sessionId: sessionId, pageIndex: 0, maxDim: 256)

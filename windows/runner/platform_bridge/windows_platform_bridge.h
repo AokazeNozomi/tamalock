@@ -11,33 +11,38 @@
 
 #include <flutter/binary_messenger.h>
 #include <flutter/encodable_value.h>
-#include <flutter/method_channel.h>
 
 #include <atomic>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <variant>
+#include <vector>
 
+#include "platform_apis.g.h"
 #include "windows_hello_store.h"
 #include "windows_privacy_guard.h"
 #include "windows_smtc_bridge.h"
 
 namespace tamalock {
 
-// Implements the unified Tamalock native platform channel
-// (`com.aokazenozomi.tamalock/platform`) on Windows, bridging Windows Hello/DPAPI,
-// screen-capture & Win+L session-lock privacy guard, COM file dialogs, WIC/MF
-// media metadata, SMTC Now Playing, and DPAPI-protected box labels/prefs.
-class WindowsPlatformBridge {
+// Implements Tamalock's Pigeon host APIs on Windows, bridging Windows
+// Hello/DPAPI, screen-capture & Win+L session-lock privacy guard, COM file
+// dialogs, WIC/MF media metadata, and SMTC Now Playing.
+class WindowsPlatformBridge : public tamalock_pigeon::VaultEnvironmentApi,
+                              public tamalock_pigeon::BiometricKeystoreApi,
+                              public tamalock_pigeon::MediaImportApi,
+                              public tamalock_pigeon::SystemIntegrationApi {
  public:
   static constexpr UINT kMsgAsyncResultReady = WM_APP + 104;
 
   WindowsPlatformBridge(flutter::BinaryMessenger* messenger,
                         HWND owner_hwnd,
                         WindowsPrivacyGuard* privacy_guard);
-  ~WindowsPlatformBridge();
+  ~WindowsPlatformBridge() override;
 
   WindowsPlatformBridge(const WindowsPlatformBridge&) = delete;
   WindowsPlatformBridge& operator=(const WindowsPlatformBridge&) = delete;
@@ -46,7 +51,7 @@ class WindowsPlatformBridge {
   // remote commands) on the UI thread. Returns true if handled.
   bool HandleWindowMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
-  // Tears down channel handlers, pending async results, and SMTC subscriptions
+  // Tears down Pigeon handlers, pending async results, and SMTC subscriptions
   // before window destroy.
   void Detach();
 
@@ -54,52 +59,161 @@ class WindowsPlatformBridge {
   // |box_id|) or all boxes / OS session lock (empty |box_id|).
   void SetOnSessionLock(std::function<void(const std::string& box_id)> cb);
 
+  // VaultEnvironmentApi
+  void GetEnvironment(
+      std::function<
+          void(tamalock_pigeon::ErrorOr<tamalock_pigeon::HostVaultEnvironment>
+                   reply)> result) override;
+
+  // BiometricKeystoreApi
+  void CreateSeed96(
+      const std::string& account,
+      std::function<
+          void(tamalock_pigeon::ErrorOr<std::vector<uint8_t>> reply)> result)
+      override;
+  void FetchSeed96(
+      const std::string& account,
+      const std::string& reason,
+      std::function<
+          void(tamalock_pigeon::ErrorOr<std::vector<uint8_t>> reply)> result)
+      override;
+  void DeleteSeed96(
+      const std::string& account,
+      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+          result) override;
+
+  // MediaImportApi
+  void PickPhotos(
+      bool delete_originals,
+      std::function<
+          void(tamalock_pigeon::ErrorOr<flutter::EncodableList> reply)> result)
+      override;
+  void CaptureFromCamera(
+      std::function<
+          void(tamalock_pigeon::ErrorOr<flutter::EncodableList> reply)> result)
+      override;
+  void DeletePhotoAssets(
+      const flutter::EncodableList& asset_ids,
+      std::function<void(tamalock_pigeon::ErrorOr<bool> reply)> result)
+      override;
+  void PickFiles(
+      bool allow_multiple,
+      std::function<
+          void(tamalock_pigeon::ErrorOr<flutter::EncodableList> reply)> result)
+      override;
+  void ReadClipboardForImport(
+      std::function<
+          void(tamalock_pigeon::ErrorOr<flutter::EncodableList> reply)> result)
+      override;
+  void PickBundle(
+      std::function<
+          void(tamalock_pigeon::ErrorOr<std::optional<std::string>> reply)>
+          result) override;
+  void PickSyncedFolder(
+      std::function<
+          void(tamalock_pigeon::ErrorOr<std::optional<std::string>> reply)>
+          result) override;
+  void ExportBundle(
+      const std::string& source_path,
+      const std::string& suggested_name,
+      const std::string* authorized_synced_root,
+      std::function<void(tamalock_pigeon::ErrorOr<bool> reply)> result)
+      override;
+  void ShareDecryptedFiles(
+      const flutter::EncodableList& files,
+      std::function<void(tamalock_pigeon::ErrorOr<bool> reply)> result)
+      override;
+  void ShareStagedFiles(
+      const flutter::EncodableList& paths,
+      const std::string& cleanup_dir_path,
+      std::function<void(tamalock_pigeon::ErrorOr<bool> reply)> result)
+      override;
+
+  // SystemIntegrationApi
+  void SyncDomains(
+      const flutter::EncodableList& boxes,
+      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+          result) override;
+  void ListUnlockedSessionBoxIds(
+      std::function<void(
+          tamalock_pigeon::ErrorOr<std::optional<flutter::EncodableList>>
+              reply)> result) override;
+  void SyncSessionUnlock(
+      const std::string& box_id,
+      const std::string& box_name,
+      const std::vector<uint8_t>& master_key_bytes,
+      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+          result) override;
+  void SyncSessionLock(
+      const std::string& box_id,
+      const std::string& box_name,
+      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+          result) override;
+  void SyncSessionLockAll(
+      const flutter::EncodableList& boxes,
+      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+          result) override;
+  void GetBoxLabels(
+      std::function<
+          void(tamalock_pigeon::ErrorOr<flutter::EncodableMap> reply)> result)
+      override;
+  void SetBoxLabel(
+      const std::string& box_id,
+      const std::string& name,
+      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+          result) override;
+  void DeleteBoxLabel(
+      const std::string& box_id,
+      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+          result) override;
+  void SyncHostPreferences(
+      const tamalock_pigeon::HostSyncedPreferences& prefs,
+      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+          result) override;
+  void SetBlockScreenCapture(
+      bool enabled,
+      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+          result) override;
+  void UpdateNowPlaying(
+      const tamalock_pigeon::HostNowPlayingMetadata& metadata,
+      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+          result) override;
+  void ClearNowPlaying(
+      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+          result) override;
+
  private:
   struct AsyncWorkSharedState;
 
-  enum class LoadStatus {
-    kOk,
-    kNotFound,
-    kError,
-  };
+  using PendingAsyncCallback =
+      std::variant<std::function<void(tamalock_pigeon::ErrorOr<bool>)>,
+                   std::function<void(
+                       tamalock_pigeon::ErrorOr<flutter::EncodableList>)>>;
 
-  void HandleMethodCall(
-      const flutter::MethodCall<flutter::EncodableValue>& call,
-      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
-
-  uint64_t RegisterPendingResult(
-      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+  uint64_t RegisterPendingResult(PendingAsyncCallback callback);
   void CompletePendingAsyncResults();
 
-  flutter::EncodableMap BuildEnvironment(bool hello_available) const;
+  tamalock_pigeon::HostVaultEnvironment BuildEnvironment(
+      bool hello_available) const;
   std::string LoadOrCreateDeviceId() const;
-
-  LoadStatus LoadBoxLabels(std::map<std::string, std::string>* out_labels) const;
-  bool SaveBoxLabels(const std::map<std::string, std::string>& labels) const;
-
-  LoadStatus LoadPrefs(flutter::EncodableMap* out_prefs) const;
-  bool SavePrefs(const flutter::EncodableMap& prefs) const;
 
   void EmitOsSessionLocked();
   void EmitRemoteCommand(const SmtcRemoteCommand& cmd);
 
-  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
+  flutter::BinaryMessenger* messenger_ = nullptr;  // Non-owning.
+  std::unique_ptr<tamalock_pigeon::NativeHostEventsApi> events_api_;
   HWND owner_hwnd_ = nullptr;
   WindowsPrivacyGuard* privacy_guard_ = nullptr;  // Non-owning.
   std::shared_ptr<std::atomic<bool>> alive_ =
       std::make_shared<std::atomic<bool>>(true);
   std::shared_ptr<AsyncWorkSharedState> async_state_;
   uint64_t next_request_id_ = 1;
-  std::map<uint64_t,
-           std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>>
-      pending_results_;
+  std::map<uint64_t, PendingAsyncCallback> pending_results_;
 
   std::wstring app_data_root_;
   std::wstring local_boxes_dir_;
   std::wstring keys_dir_;
   std::wstring device_id_path_;
-  std::wstring labels_dpapi_path_;
-  std::wstring prefs_json_path_;
 
   std::shared_ptr<WindowsHelloStore> hello_store_;
   std::unique_ptr<WindowsSmtcBridge> smtc_bridge_;

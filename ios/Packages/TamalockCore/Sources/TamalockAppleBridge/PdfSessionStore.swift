@@ -3,6 +3,32 @@ import Foundation
 import PDFKit
 import TamalockCore
 
+public struct PdfPageDescriptor: Equatable, Sendable {
+    public let index: Int
+    public let name: String
+    public let width: Double
+    public let height: Double
+
+    public init(index: Int, name: String, width: Double, height: Double) {
+        self.index = index
+        self.name = name
+        self.width = width
+        self.height = height
+    }
+}
+
+public struct PdfDocumentDescriptor: Equatable, Sendable {
+    public let sessionId: String
+    public let pageCount: Int
+    public let pages: [PdfPageDescriptor]
+
+    public init(sessionId: String, pageCount: Int, pages: [PdfPageDescriptor]) {
+        self.sessionId = sessionId
+        self.pageCount = pageCount
+        self.pages = pages
+    }
+}
+
 /// In-memory PDFKit session store and bounded `CGContext` page renderer shared
 /// by the iOS and macOS Runner bridges. Automatically invalidates in-flight
 /// opens when `clearAll()` bumps the lock epoch.
@@ -29,7 +55,7 @@ public final class PdfSessionStore: @unchecked Sendable {
         return sessions.count
     }
 
-    public func open(data: Data, expectedEpoch: UInt64? = nil) throws -> [String: Any] {
+    public func open(data: Data, expectedEpoch: UInt64? = nil) throws -> PdfDocumentDescriptor {
         let startEpoch: UInt64
         if let expectedEpoch {
             startEpoch = expectedEpoch
@@ -45,19 +71,16 @@ public final class PdfSessionStore: @unchecked Sendable {
 
         let cappedCount = min(doc.pageCount, Self.maxPageCount)
         let sessionId = "pdf-\(UUID().uuidString.lowercased())"
-        var pages: [[String: Any]] = []
+        var pages: [PdfPageDescriptor] = []
         pages.reserveCapacity(cappedCount)
         for i in 0..<cappedCount {
             let bounds = doc.page(at: i)?.bounds(for: .mediaBox)
                 ?? CGRect(x: 0, y: 0, width: 612, height: 792)
             let w = bounds.width.isFinite && bounds.width > 0 ? Double(bounds.width) : 612.0
             let h = bounds.height.isFinite && bounds.height > 0 ? Double(bounds.height) : 792.0
-            pages.append([
-                "index": i,
-                "name": "Page \(i + 1)",
-                "width": w,
-                "height": h,
-            ])
+            pages.append(
+                PdfPageDescriptor(index: i, name: "Page \(i + 1)", width: w, height: h)
+            )
         }
 
         lock.lock()
@@ -71,11 +94,11 @@ public final class PdfSessionStore: @unchecked Sendable {
         sessions[sessionId] = doc
         lock.unlock()
 
-        return [
-            "sessionId": sessionId,
-            "pageCount": cappedCount,
-            "pages": pages,
-        ]
+        return PdfDocumentDescriptor(
+            sessionId: sessionId,
+            pageCount: cappedCount,
+            pages: pages
+        )
     }
 
     public func renderPage(

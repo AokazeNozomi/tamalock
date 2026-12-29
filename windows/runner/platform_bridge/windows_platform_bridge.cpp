@@ -1,7 +1,5 @@
 #include "windows_platform_bridge.h"
 
-#include <flutter/standard_method_codec.h>
-
 #pragma warning(push)
 #pragma warning(disable : 4201)
 #include <bcrypt.h>
@@ -14,18 +12,17 @@
 #pragma warning(pop)
 
 #include <algorithm>
+#include <any>
 #include <cctype>
-#include <charconv>
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <limits>
 #include <mutex>
 #include <optional>
-#include <system_error>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "../utils.h"
@@ -36,7 +33,6 @@
 namespace tamalock {
 namespace {
 
-constexpr const char* kLabelsDpapiEntropy = "com.aokazenozomi.tamalock.labels.v1";
 constexpr size_t kMaxClipboardFiles = 512;
 constexpr size_t kMaxClipboardImageBytes = 64U * 1024U * 1024U;
 constexpr DWORD kBiAlphaBitfields = 6U;
@@ -403,10 +399,31 @@ void ZeroMemoryFiles(std::vector<MemoryFileToSave>* files) {
   }
 }
 
+using AsyncWorkPayload = std::variant<bool, flutter::EncodableList>;
+
 struct AsyncWorkResult {
   uint64_t request_id = 0;
-  flutter::EncodableValue value;
+  AsyncWorkPayload payload;
 };
+
+tamalock_pigeon::HostStagedImportFile ToHostStagedImportFile(
+    const StagedFileMetadata& meta) {
+  const std::optional<int64_t> width =
+      meta.width.has_value()
+          ? std::optional<int64_t>(static_cast<int64_t>(*meta.width))
+          : std::nullopt;
+  const std::optional<int64_t> height =
+      meta.height.has_value()
+          ? std::optional<int64_t>(static_cast<int64_t>(*meta.height))
+          : std::nullopt;
+  return tamalock_pigeon::HostStagedImportFile(
+      meta.path, meta.name, meta.kind, meta.mime_type,
+      /*asset_id=*/nullptr, width.has_value() ? &(*width) : nullptr,
+      height.has_value() ? &(*height) : nullptr,
+      meta.duration_seconds.has_value() ? &(*meta.duration_seconds) : nullptr,
+      meta.thumbnail_bytes.empty() ? nullptr : &meta.thumbnail_bytes,
+      meta.delete_after_import);
+}
 
 std::wstring JoinPath(const std::wstring& base, const std::wstring& child) {
   if (base.empty()) {
@@ -494,14 +511,6 @@ std::optional<std::wstring> DetectICloudDriveDir() {
   return std::nullopt;
 }
 
-std::string ToLowerAscii(const std::string& input) {
-  std::string out = input;
-  for (char& ch : out) {
-    ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-  }
-  return out;
-}
-
 std::string TrimAscii(const std::string& input) {
   size_t start = 0;
   while (start < input.size() &&
@@ -542,556 +551,6 @@ std::string GenerateUuidV4() {
   return std::string(buf);
 }
 
-// ---------------------------------------------------------------------------
-// Safe Flutter EncodableMap extraction helpers (exception-free)
-// ---------------------------------------------------------------------------
-
-const flutter::EncodableValue* LookupArg(const flutter::EncodableMap* args,
-                                         const char* key) {
-  if (args == nullptr) {
-    return nullptr;
-  }
-  const auto it = args->find(flutter::EncodableValue(key));
-  if (it == args->end()) {
-    return nullptr;
-  }
-  return &it->second;
-}
-
-std::optional<std::string> GetStringArg(const flutter::EncodableMap* args,
-                                        const char* key) {
-  const auto* val = LookupArg(args, key);
-  if (val == nullptr) {
-    return std::nullopt;
-  }
-  if (const auto* s = std::get_if<std::string>(val)) {
-    return *s;
-  }
-  return std::nullopt;
-}
-
-std::optional<bool> GetBoolArg(const flutter::EncodableMap* args,
-                               const char* key) {
-  const auto* val = LookupArg(args, key);
-  if (val == nullptr) {
-    return std::nullopt;
-  }
-  if (const auto* b = std::get_if<bool>(val)) {
-    return *b;
-  }
-  return std::nullopt;
-}
-
-std::optional<double> GetDoubleArg(const flutter::EncodableMap* args,
-                                   const char* key) {
-  const auto* val = LookupArg(args, key);
-  if (val == nullptr) {
-    return std::nullopt;
-  }
-  if (const auto* d = std::get_if<double>(val)) {
-    return *d;
-  }
-  if (const auto* i32 = std::get_if<int32_t>(val)) {
-    return static_cast<double>(*i32);
-  }
-  if (const auto* i64 = std::get_if<int64_t>(val)) {
-    return static_cast<double>(*i64);
-  }
-  return std::nullopt;
-}
-
-// ---------------------------------------------------------------------------
-// Locale-independent, exception-free RFC 8259 JSON serializer & parser
-// ---------------------------------------------------------------------------
-
-void AppendJsonEscapedString(const std::string& input, std::string* out) {
-  out->push_back('"');
-  for (unsigned char ch : input) {
-    switch (ch) {
-      case '"':
-        out->append("\\\"");
-        break;
-      case '\\':
-        out->append("\\\\");
-        break;
-      case '\b':
-        out->append("\\b");
-        break;
-      case '\f':
-        out->append("\\f");
-        break;
-      case '\n':
-        out->append("\\n");
-        break;
-      case '\r':
-        out->append("\\r");
-        break;
-      case '\t':
-        out->append("\\t");
-        break;
-      default:
-        if (ch < 0x20U) {
-          static constexpr char kHex[] = "0123456789abcdef";
-          char esc[6] = {'\\', 'u', '0', '0', kHex[(ch >> 4) & 0xFU],
-                         kHex[ch & 0xFU]};
-          out->append(esc, sizeof(esc));
-        } else {
-          out->push_back(static_cast<char>(ch));
-        }
-        break;
-    }
-  }
-  out->push_back('"');
-}
-
-void SerializeJsonValue(const flutter::EncodableValue& value,
-                        std::string* out,
-                        int depth) {
-  if (depth > 16 || value.IsNull()) {
-    out->append("null");
-    return;
-  }
-  if (const auto* b = std::get_if<bool>(&value)) {
-    out->append(*b ? "true" : "false");
-    return;
-  }
-  if (const auto* i32 = std::get_if<int32_t>(&value)) {
-    char buf[32] = {};
-    const auto res = std::to_chars(buf, buf + sizeof(buf), *i32);
-    if (res.ec == std::errc{}) {
-      out->append(buf, static_cast<size_t>(res.ptr - buf));
-    } else {
-      out->append("0");
-    }
-    return;
-  }
-  if (const auto* i64 = std::get_if<int64_t>(&value)) {
-    char buf[32] = {};
-    const auto res = std::to_chars(buf, buf + sizeof(buf), *i64);
-    if (res.ec == std::errc{}) {
-      out->append(buf, static_cast<size_t>(res.ptr - buf));
-    } else {
-      out->append("0");
-    }
-    return;
-  }
-  if (const auto* d = std::get_if<double>(&value)) {
-    if (!std::isfinite(*d)) {
-      out->append("null");
-      return;
-    }
-    char buf[64] = {};
-    const auto res =
-        std::to_chars(buf, buf + sizeof(buf), *d, std::chars_format::general);
-    if (res.ec != std::errc{}) {
-      out->append("null");
-      return;
-    }
-    const size_t len = static_cast<size_t>(res.ptr - buf);
-    out->append(buf, len);
-    // Preserve double type across round-trips by emitting ".0" for
-    // integer-valued doubles.
-    bool has_float_marker = false;
-    for (size_t i = 0; i < len; ++i) {
-      if (buf[i] == '.' || buf[i] == 'e' || buf[i] == 'E') {
-        has_float_marker = true;
-        break;
-      }
-    }
-    if (!has_float_marker) {
-      out->append(".0");
-    }
-    return;
-  }
-  if (const auto* s = std::get_if<std::string>(&value)) {
-    AppendJsonEscapedString(*s, out);
-    return;
-  }
-  if (const auto* list = std::get_if<flutter::EncodableList>(&value)) {
-    out->push_back('[');
-    bool first = true;
-    for (const auto& item : *list) {
-      if (!first) {
-        out->push_back(',');
-      }
-      first = false;
-      SerializeJsonValue(item, out, depth + 1);
-    }
-    out->push_back(']');
-    return;
-  }
-  if (const auto* map = std::get_if<flutter::EncodableMap>(&value)) {
-    out->push_back('{');
-    bool first = true;
-    for (const auto& entry : *map) {
-      const auto* key_str = std::get_if<std::string>(&entry.first);
-      if (key_str == nullptr) {
-        continue;
-      }
-      if (!first) {
-        out->push_back(',');
-      }
-      first = false;
-      AppendJsonEscapedString(*key_str, out);
-      out->push_back(':');
-      SerializeJsonValue(entry.second, out, depth + 1);
-    }
-    out->push_back('}');
-    return;
-  }
-  out->append("null");
-}
-
-void AppendUtf8CodePoint(uint32_t cp, std::string* out) {
-  if (cp <= 0x7FU) {
-    out->push_back(static_cast<char>(cp));
-  } else if (cp <= 0x7FFU) {
-    out->push_back(static_cast<char>(0xC0U | (cp >> 6)));
-    out->push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
-  } else if (cp <= 0xFFFFU) {
-    out->push_back(static_cast<char>(0xE0U | (cp >> 12)));
-    out->push_back(static_cast<char>(0x80U | ((cp >> 6) & 0x3FU)));
-    out->push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
-  } else if (cp <= 0x10FFFFU) {
-    out->push_back(static_cast<char>(0xF0U | (cp >> 18)));
-    out->push_back(static_cast<char>(0x80U | ((cp >> 12) & 0x3FU)));
-    out->push_back(static_cast<char>(0x80U | ((cp >> 6) & 0x3FU)));
-    out->push_back(static_cast<char>(0x80U | (cp & 0x3FU)));
-  }
-}
-
-class JsonParser {
- public:
-  explicit JsonParser(const std::string& text) : text_(text) {}
-
-  bool ParseRootObject(flutter::EncodableMap* out_map) {
-    SkipWhitespace();
-    if (!ParseObject(out_map, 0)) {
-      return false;
-    }
-    SkipWhitespace();
-    return pos_ == text_.size();
-  }
-
- private:
-  void SkipWhitespace() {
-    while (pos_ < text_.size()) {
-      const char ch = text_[pos_];
-      if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
-        ++pos_;
-      } else {
-        break;
-      }
-    }
-  }
-
-  bool ParseHex4(uint32_t* out_val) {
-    if (pos_ + 4 > text_.size()) {
-      return false;
-    }
-    uint32_t value = 0;
-    for (int i = 0; i < 4; ++i) {
-      const char ch = text_[pos_++];
-      value <<= 4;
-      if (ch >= '0' && ch <= '9') {
-        value |= static_cast<uint32_t>(ch - '0');
-      } else if (ch >= 'a' && ch <= 'f') {
-        value |= static_cast<uint32_t>(ch - 'a' + 10);
-      } else if (ch >= 'A' && ch <= 'F') {
-        value |= static_cast<uint32_t>(ch - 'A' + 10);
-      } else {
-        return false;
-      }
-    }
-    *out_val = value;
-    return true;
-  }
-
-  bool ParseString(std::string* out_str) {
-    if (pos_ >= text_.size() || text_[pos_] != '"') {
-      return false;
-    }
-    ++pos_;
-    out_str->clear();
-    while (pos_ < text_.size()) {
-      const char ch = text_[pos_++];
-      if (ch == '"') {
-        return true;
-      }
-      // RFC 8259 forbids unescaped control characters < 0x20 inside strings.
-      if (static_cast<unsigned char>(ch) < 0x20U) {
-        return false;
-      }
-      if (ch == '\\') {
-        if (pos_ >= text_.size()) {
-          return false;
-        }
-        const char esc = text_[pos_++];
-        switch (esc) {
-          case '"':
-            out_str->push_back('"');
-            break;
-          case '\\':
-            out_str->push_back('\\');
-            break;
-          case '/':
-            out_str->push_back('/');
-            break;
-          case 'b':
-            out_str->push_back('\b');
-            break;
-          case 'f':
-            out_str->push_back('\f');
-            break;
-          case 'n':
-            out_str->push_back('\n');
-            break;
-          case 'r':
-            out_str->push_back('\r');
-            break;
-          case 't':
-            out_str->push_back('\t');
-            break;
-          case 'u': {
-            uint32_t cp = 0;
-            if (!ParseHex4(&cp)) {
-              return false;
-            }
-            // Reject lone low surrogates.
-            if (cp >= 0xDC00U && cp <= 0xDFFFU) {
-              return false;
-            }
-            // High surrogate MUST be followed by a valid low surrogate pair.
-            if (cp >= 0xD800U && cp <= 0xDBFFU) {
-              if (pos_ + 6 > text_.size() || text_[pos_] != '\\' ||
-                  text_[pos_ + 1] != 'u') {
-                return false;
-              }
-              pos_ += 2;
-              uint32_t low = 0;
-              if (!ParseHex4(&low) || low < 0xDC00U || low > 0xDFFFU) {
-                return false;
-              }
-              cp = 0x10000U + (((cp - 0xD800U) << 10) | (low - 0xDC00U));
-            }
-            AppendUtf8CodePoint(cp, out_str);
-            break;
-          }
-          default:
-            return false;
-        }
-      } else {
-        out_str->push_back(ch);
-      }
-    }
-    return false;
-  }
-
-  bool ParseNumber(flutter::EncodableValue* out_val) {
-    const size_t start = pos_;
-    if (pos_ < text_.size() && text_[pos_] == '-') {
-      ++pos_;
-    }
-    if (pos_ >= text_.size() ||
-        std::isdigit(static_cast<unsigned char>(text_[pos_])) == 0) {
-      return false;
-    }
-    if (text_[pos_] == '0') {
-      ++pos_;
-      if (pos_ < text_.size() &&
-          std::isdigit(static_cast<unsigned char>(text_[pos_])) != 0) {
-        return false;
-      }
-    } else {
-      while (pos_ < text_.size() &&
-             std::isdigit(static_cast<unsigned char>(text_[pos_])) != 0) {
-        ++pos_;
-      }
-    }
-
-    bool is_float = false;
-    if (pos_ < text_.size() && text_[pos_] == '.') {
-      is_float = true;
-      ++pos_;
-      if (pos_ >= text_.size() ||
-          std::isdigit(static_cast<unsigned char>(text_[pos_])) == 0) {
-        return false;
-      }
-      while (pos_ < text_.size() &&
-             std::isdigit(static_cast<unsigned char>(text_[pos_])) != 0) {
-        ++pos_;
-      }
-    }
-    if (pos_ < text_.size() && (text_[pos_] == 'e' || text_[pos_] == 'E')) {
-      is_float = true;
-      ++pos_;
-      if (pos_ < text_.size() && (text_[pos_] == '+' || text_[pos_] == '-')) {
-        ++pos_;
-      }
-      if (pos_ >= text_.size() ||
-          std::isdigit(static_cast<unsigned char>(text_[pos_])) == 0) {
-        return false;
-      }
-      while (pos_ < text_.size() &&
-             std::isdigit(static_cast<unsigned char>(text_[pos_])) != 0) {
-        ++pos_;
-      }
-    }
-
-    const char* first = text_.data() + start;
-    const char* last = text_.data() + pos_;
-    if (is_float) {
-      double val = 0.0;
-      const auto res = std::from_chars(first, last, val);
-      if (res.ec != std::errc{} || res.ptr != last || !std::isfinite(val)) {
-        return false;
-      }
-      *out_val = flutter::EncodableValue(val);
-    } else {
-      int64_t val = 0;
-      const auto res = std::from_chars(first, last, val, 10);
-      if (res.ec != std::errc{} || res.ptr != last) {
-        return false;
-      }
-      if (val >= INT32_MIN && val <= INT32_MAX) {
-        *out_val = flutter::EncodableValue(static_cast<int32_t>(val));
-      } else {
-        *out_val = flutter::EncodableValue(val);
-      }
-    }
-    return true;
-  }
-
-  bool ParseArray(flutter::EncodableList* out_list, int depth) {
-    if (depth > 16 || pos_ >= text_.size() || text_[pos_] != '[') {
-      return false;
-    }
-    ++pos_;
-    out_list->clear();
-    SkipWhitespace();
-    if (pos_ < text_.size() && text_[pos_] == ']') {
-      ++pos_;
-      return true;
-    }
-    for (;;) {
-      SkipWhitespace();
-      flutter::EncodableValue item;
-      if (!ParseValue(&item, depth + 1)) {
-        return false;
-      }
-      out_list->push_back(std::move(item));
-      SkipWhitespace();
-      if (pos_ >= text_.size()) {
-        return false;
-      }
-      if (text_[pos_] == ']') {
-        ++pos_;
-        return true;
-      }
-      if (text_[pos_] != ',') {
-        return false;
-      }
-      ++pos_;
-    }
-  }
-
-  bool ParseObject(flutter::EncodableMap* out_map, int depth) {
-    if (depth > 16 || pos_ >= text_.size() || text_[pos_] != '{') {
-      return false;
-    }
-    ++pos_;
-    out_map->clear();
-    SkipWhitespace();
-    if (pos_ < text_.size() && text_[pos_] == '}') {
-      ++pos_;
-      return true;
-    }
-    for (;;) {
-      SkipWhitespace();
-      std::string key;
-      if (!ParseString(&key)) {
-        return false;
-      }
-      SkipWhitespace();
-      if (pos_ >= text_.size() || text_[pos_] != ':') {
-        return false;
-      }
-      ++pos_;
-      SkipWhitespace();
-      flutter::EncodableValue val;
-      if (!ParseValue(&val, depth + 1)) {
-        return false;
-      }
-      (*out_map)[flutter::EncodableValue(std::move(key))] = std::move(val);
-      SkipWhitespace();
-      if (pos_ >= text_.size()) {
-        return false;
-      }
-      if (text_[pos_] == '}') {
-        ++pos_;
-        return true;
-      }
-      if (text_[pos_] != ',') {
-        return false;
-      }
-      ++pos_;
-    }
-  }
-
-  bool ParseValue(flutter::EncodableValue* out_val, int depth) {
-    if (pos_ >= text_.size() || depth > 16) {
-      return false;
-    }
-    const char ch = text_[pos_];
-    if (ch == '"') {
-      std::string str;
-      if (!ParseString(&str)) {
-        return false;
-      }
-      *out_val = flutter::EncodableValue(std::move(str));
-      return true;
-    }
-    if (ch == '{') {
-      flutter::EncodableMap obj;
-      if (!ParseObject(&obj, depth + 1)) {
-        return false;
-      }
-      *out_val = flutter::EncodableValue(std::move(obj));
-      return true;
-    }
-    if (ch == '[') {
-      flutter::EncodableList arr;
-      if (!ParseArray(&arr, depth + 1)) {
-        return false;
-      }
-      *out_val = flutter::EncodableValue(std::move(arr));
-      return true;
-    }
-    if (text_.compare(pos_, 4, "true") == 0) {
-      pos_ += 4;
-      *out_val = flutter::EncodableValue(true);
-      return true;
-    }
-    if (text_.compare(pos_, 5, "false") == 0) {
-      pos_ += 5;
-      *out_val = flutter::EncodableValue(false);
-      return true;
-    }
-    if (text_.compare(pos_, 4, "null") == 0) {
-      pos_ += 4;
-      *out_val = flutter::EncodableValue();
-      return true;
-    }
-    if (ch == '-' || std::isdigit(static_cast<unsigned char>(ch)) != 0) {
-      return ParseNumber(out_val);
-    }
-    return false;
-  }
-
-  const std::string& text_;
-  size_t pos_ = 0;
-};
-
 }  // namespace
 
 struct WindowsPlatformBridge::AsyncWorkSharedState {
@@ -1100,7 +559,7 @@ struct WindowsPlatformBridge::AsyncWorkSharedState {
   HWND hwnd = nullptr;
   std::vector<AsyncWorkResult> completed;
 
-  void PostResult(uint64_t request_id, flutter::EncodableValue value) {
+  void PostResult(uint64_t request_id, AsyncWorkPayload payload) {
     HWND target_hwnd = nullptr;
     {
       std::lock_guard<std::mutex> lock(mutex);
@@ -1109,7 +568,7 @@ struct WindowsPlatformBridge::AsyncWorkSharedState {
       }
       AsyncWorkResult item;
       item.request_id = request_id;
-      item.value = std::move(value);
+      item.payload = std::move(payload);
       completed.push_back(std::move(item));
       target_hwnd = hwnd;
     }
@@ -1134,8 +593,6 @@ WindowsPlatformBridge::WindowsPlatformBridge(
     local_boxes_dir_ = JoinPath(app_data_root_, L"boxes");
     keys_dir_ = JoinPath(app_data_root_, L"keys");
     device_id_path_ = JoinPath(app_data_root_, L"device_id.txt");
-    labels_dpapi_path_ = JoinPath(app_data_root_, L"labels.dpapi");
-    prefs_json_path_ = JoinPath(app_data_root_, L"prefs.json");
 
     EnsureDirectoryExists(app_data_root_);
     EnsureDirectoryExists(local_boxes_dir_);
@@ -1146,13 +603,13 @@ WindowsPlatformBridge::WindowsPlatformBridge(
   smtc_bridge_ = std::make_unique<WindowsSmtcBridge>();
 
   if (messenger != nullptr) {
-    channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
-        messenger, "com.aokazenozomi.tamalock/platform",
-        &flutter::StandardMethodCodec::GetInstance());
-    channel_->SetMethodCallHandler(
-        [this](const flutter::MethodCall<flutter::EncodableValue>& call,
-               std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
-                   result) { HandleMethodCall(call, std::move(result)); });
+    messenger_ = messenger;
+    events_api_ =
+        std::make_unique<tamalock_pigeon::NativeHostEventsApi>(messenger_);
+    tamalock_pigeon::VaultEnvironmentApi::SetUp(messenger_, this);
+    tamalock_pigeon::BiometricKeystoreApi::SetUp(messenger_, this);
+    tamalock_pigeon::MediaImportApi::SetUp(messenger_, this);
+    tamalock_pigeon::SystemIntegrationApi::SetUp(messenger_, this);
   }
 
   if (privacy_guard_ != nullptr) {
@@ -1187,8 +644,13 @@ void WindowsPlatformBridge::Detach() {
     async_state_->completed.clear();
   }
   pending_results_.clear();
-  if (channel_) {
-    channel_->SetMethodCallHandler(nullptr);
+  if (messenger_ != nullptr) {
+    tamalock_pigeon::VaultEnvironmentApi::SetUp(messenger_, nullptr);
+    tamalock_pigeon::BiometricKeystoreApi::SetUp(messenger_, nullptr);
+    tamalock_pigeon::MediaImportApi::SetUp(messenger_, nullptr);
+    tamalock_pigeon::SystemIntegrationApi::SetUp(messenger_, nullptr);
+    events_api_.reset();
+    messenger_ = nullptr;
   }
   if (privacy_guard_ != nullptr) {
     privacy_guard_->SetOnSessionLocked(nullptr);
@@ -1207,9 +669,9 @@ void WindowsPlatformBridge::SetOnSessionLock(
 }
 
 uint64_t WindowsPlatformBridge::RegisterPendingResult(
-    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+    PendingAsyncCallback callback) {
   const uint64_t request_id = next_request_id_++;
-  pending_results_[request_id] = std::move(result);
+  pending_results_[request_id] = std::move(callback);
   return request_id;
 }
 
@@ -1230,11 +692,31 @@ void WindowsPlatformBridge::CompletePendingAsyncResults() {
     if (it == pending_results_.end()) {
       continue;
     }
-    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> pending =
-        std::move(it->second);
+    PendingAsyncCallback callback = std::move(it->second);
     pending_results_.erase(it);
-    if (pending) {
-      pending->Success(item.value);
+    if (auto* bool_cb =
+            std::get_if<std::function<void(tamalock_pigeon::ErrorOr<bool>)>>(
+                &callback)) {
+      if (const auto* bool_val = std::get_if<bool>(&item.payload)) {
+        if (*bool_cb) {
+          (*bool_cb)(*bool_val);
+        }
+      } else if (*bool_cb) {
+        (*bool_cb)(tamalock_pigeon::FlutterError(
+            "internal_error", "Unexpected async result type."));
+      }
+    } else if (auto* list_cb = std::get_if<std::function<void(
+                   tamalock_pigeon::ErrorOr<flutter::EncodableList>)>>(
+                   &callback)) {
+      if (auto* list_val =
+              std::get_if<flutter::EncodableList>(&item.payload)) {
+        if (*list_cb) {
+          (*list_cb)(*list_val);
+        }
+      } else if (*list_cb) {
+        (*list_cb)(tamalock_pigeon::FlutterError(
+            "internal_error", "Unexpected async result type."));
+      }
     }
   }
 }
@@ -1275,7 +757,7 @@ std::string WindowsPlatformBridge::LoadOrCreateDeviceId() const {
   return created;
 }
 
-flutter::EncodableMap WindowsPlatformBridge::BuildEnvironment(
+tamalock_pigeon::HostVaultEnvironment WindowsPlatformBridge::BuildEnvironment(
     bool hello_available) const {
   if (!local_boxes_dir_.empty()) {
     EnsureDirectoryExists(local_boxes_dir_);
@@ -1283,159 +765,29 @@ flutter::EncodableMap WindowsPlatformBridge::BuildEnvironment(
 
   const std::optional<std::wstring> detected_synced_dir =
       DetectICloudDriveDir();
+  const std::string synced_boxes_utf8 =
+      detected_synced_dir.has_value()
+          ? Utf8FromUtf16(detected_synced_dir->c_str())
+          : std::string();
+  const std::string cloud_sync_kind =
+      detected_synced_dir.has_value() ? "synced_folder" : "none";
+  const bool kTrue = true;
+  const bool kFalse = false;
 
-  flutter::EncodableMap env;
-  env[flutter::EncodableValue("biometryKind")] = flutter::EncodableValue(
-      std::string(hello_available ? "windows_hello" : "none"));
-  env[flutter::EncodableValue("isICloudAvailable")] =
-      flutter::EncodableValue(false);
-  env[flutter::EncodableValue("cloudSyncKind")] = flutter::EncodableValue(
-      std::string(detected_synced_dir.has_value() ? "synced_folder" : "none"));
-  env[flutter::EncodableValue("localBoxesPath")] =
-      flutter::EncodableValue(Utf8FromUtf16(local_boxes_dir_.c_str()));
-  if (detected_synced_dir.has_value()) {
-    env[flutter::EncodableValue("syncedBoxesPath")] =
-        flutter::EncodableValue(Utf8FromUtf16(detected_synced_dir->c_str()));
-  }
-  env[flutter::EncodableValue("deviceId")] =
-      flutter::EncodableValue(LoadOrCreateDeviceId());
-  env[flutter::EncodableValue("supportsSyncedFolderConfig")] =
-      flutter::EncodableValue(true);
-  env[flutter::EncodableValue("supportsPhotoLibrary")] =
-      flutter::EncodableValue(false);
-  env[flutter::EncodableValue("supportsDeletePhotoOriginals")] =
-      flutter::EncodableValue(false);
-  env[flutter::EncodableValue("supportsFoldPostures")] =
-      flutter::EncodableValue(false);
-  env[flutter::EncodableValue("supportsScreenCaptureBlock")] =
-      flutter::EncodableValue(true);
-  env[flutter::EncodableValue("supportsVisionOverlay")] =
-      flutter::EncodableValue(false);
-  env[flutter::EncodableValue("supportsNativePageLift")] =
-      flutter::EncodableValue(false);
-  return env;
-}
-
-WindowsPlatformBridge::LoadStatus WindowsPlatformBridge::LoadBoxLabels(
-    std::map<std::string, std::string>* out_labels) const {
-  if (out_labels == nullptr || labels_dpapi_path_.empty()) {
-    return LoadStatus::kError;
-  }
-  out_labels->clear();
-
-  std::vector<uint8_t> sealed;
-  DWORD read_err = ERROR_SUCCESS;
-  if (!WindowsHelloStore::ReadFileBytes(labels_dpapi_path_, &sealed,
-                                        &read_err)) {
-    if (read_err == ERROR_FILE_NOT_FOUND || read_err == ERROR_PATH_NOT_FOUND) {
-      return LoadStatus::kNotFound;
-    }
-    return LoadStatus::kError;
-  }
-  if (sealed.empty()) {
-    return LoadStatus::kError;
-  }
-
-  std::vector<uint8_t> plain;
-  if (!WindowsHelloStore::DpapiUnprotect(sealed, kLabelsDpapiEntropy, &plain) ||
-      plain.empty()) {
-    if (!plain.empty()) {
-      ::SecureZeroMemory(plain.data(), plain.size());
-    }
-    return LoadStatus::kError;
-  }
-
-  std::string json_text(reinterpret_cast<const char*>(plain.data()),
-                        plain.size());
-  ::SecureZeroMemory(plain.data(), plain.size());
-
-  flutter::EncodableMap parsed;
-  JsonParser parser(json_text);
-  const bool parsed_ok = parser.ParseRootObject(&parsed);
-  if (!json_text.empty()) {
-    ::SecureZeroMemory(json_text.data(), json_text.size());
-  }
-  if (!parsed_ok) {
-    return LoadStatus::kError;
-  }
-
-  for (const auto& entry : parsed) {
-    const auto* k = std::get_if<std::string>(&entry.first);
-    const auto* v = std::get_if<std::string>(&entry.second);
-    if (k != nullptr && v != nullptr && !k->empty() && !v->empty()) {
-      (*out_labels)[ToLowerAscii(*k)] = *v;
-    }
-  }
-  return LoadStatus::kOk;
-}
-
-bool WindowsPlatformBridge::SaveBoxLabels(
-    const std::map<std::string, std::string>& labels) const {
-  if (labels_dpapi_path_.empty()) {
-    return false;
-  }
-  flutter::EncodableMap map;
-  for (const auto& entry : labels) {
-    map[flutter::EncodableValue(entry.first)] =
-        flutter::EncodableValue(entry.second);
-  }
-  std::string json_text;
-  SerializeJsonValue(flutter::EncodableValue(map), &json_text, 0);
-
-  std::vector<uint8_t> plain(json_text.begin(), json_text.end());
-  if (!json_text.empty()) {
-    ::SecureZeroMemory(json_text.data(), json_text.size());
-  }
-  std::vector<uint8_t> sealed;
-  const bool protected_ok =
-      WindowsHelloStore::DpapiProtect(plain, kLabelsDpapiEntropy, &sealed);
-  if (!plain.empty()) {
-    ::SecureZeroMemory(plain.data(), plain.size());
-  }
-  if (!protected_ok) {
-    return false;
-  }
-  return WindowsHelloStore::WriteFileAtomic(labels_dpapi_path_, sealed);
-}
-
-WindowsPlatformBridge::LoadStatus WindowsPlatformBridge::LoadPrefs(
-    flutter::EncodableMap* out_prefs) const {
-  if (out_prefs == nullptr || prefs_json_path_.empty()) {
-    return LoadStatus::kError;
-  }
-  out_prefs->clear();
-
-  std::vector<uint8_t> bytes;
-  DWORD read_err = ERROR_SUCCESS;
-  if (!WindowsHelloStore::ReadFileBytes(prefs_json_path_, &bytes, &read_err)) {
-    if (read_err == ERROR_FILE_NOT_FOUND || read_err == ERROR_PATH_NOT_FOUND) {
-      return LoadStatus::kNotFound;
-    }
-    return LoadStatus::kError;
-  }
-  if (bytes.empty()) {
-    return LoadStatus::kError;
-  }
-
-  const std::string json_text(reinterpret_cast<const char*>(bytes.data()),
-                              bytes.size());
-  JsonParser parser(json_text);
-  if (!parser.ParseRootObject(out_prefs)) {
-    out_prefs->clear();
-    return LoadStatus::kError;
-  }
-  return LoadStatus::kOk;
-}
-
-bool WindowsPlatformBridge::SavePrefs(
-    const flutter::EncodableMap& prefs) const {
-  if (prefs_json_path_.empty()) {
-    return false;
-  }
-  std::string json_text;
-  SerializeJsonValue(flutter::EncodableValue(prefs), &json_text, 0);
-  const std::vector<uint8_t> bytes(json_text.begin(), json_text.end());
-  return WindowsHelloStore::WriteFileAtomic(prefs_json_path_, bytes);
+  return tamalock_pigeon::HostVaultEnvironment(
+      hello_available ? "windows_hello" : "none",
+      /*is_i_cloud_available=*/false, Utf8FromUtf16(local_boxes_dir_.c_str()),
+      /*icloud_boxes_path=*/nullptr,
+      detected_synced_dir.has_value() ? &synced_boxes_utf8 : nullptr,
+      LoadOrCreateDeviceId(), &cloud_sync_kind,
+      /*supports_synced_folder_config=*/&kTrue,
+      /*supports_photo_library=*/&kFalse,
+      /*supports_camera=*/&kFalse,
+      /*supports_delete_photo_originals=*/&kFalse,
+      /*supports_fold_postures=*/&kFalse,
+      /*supports_screen_capture_block=*/&kTrue,
+      /*supports_vision_overlay=*/&kFalse,
+      /*supports_native_page_lift=*/&kFalse);
 }
 
 void WindowsPlatformBridge::EmitOsSessionLocked() {
@@ -1443,765 +795,694 @@ void WindowsPlatformBridge::EmitOsSessionLocked() {
   if (smtc_bridge_) {
     smtc_bridge_->ClearNowPlaying();
   }
-  if (channel_) {
-    channel_->InvokeMethod("osSessionLocked",
-                           std::make_unique<flutter::EncodableValue>());
+  if (events_api_) {
+    events_api_->OnOsSessionLocked(
+        []() {}, [](const tamalock_pigeon::FlutterError&) {});
   }
 }
 
 void WindowsPlatformBridge::EmitRemoteCommand(const SmtcRemoteCommand& cmd) {
-  if (!channel_ || cmd.command.empty()) {
+  if (!events_api_ || cmd.command.empty()) {
     return;
   }
-  flutter::EncodableMap args;
-  args[flutter::EncodableValue("command")] =
-      flutter::EncodableValue(cmd.command);
-  if (cmd.position_seconds.has_value()) {
-    args[flutter::EncodableValue("positionSeconds")] =
-        flutter::EncodableValue(*cmd.position_seconds);
-  }
-  channel_->InvokeMethod("remoteCommand",
-                         std::make_unique<flutter::EncodableValue>(args));
+  const double* pos_ptr =
+      cmd.position_seconds.has_value() ? &(*cmd.position_seconds) : nullptr;
+  events_api_->OnRemoteCommand(cmd.command, pos_ptr, []() {},
+                               [](const tamalock_pigeon::FlutterError&) {});
 }
 
-void WindowsPlatformBridge::HandleMethodCall(
-    const flutter::MethodCall<flutter::EncodableValue>& call,
-    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
-  const std::string& method = call.method_name();
-  const auto* args =
-      call.arguments() != nullptr
-          ? std::get_if<flutter::EncodableMap>(call.arguments())
-          : nullptr;
+// ---------------------------------------------------------------------------
+// VaultEnvironmentApi
+// ---------------------------------------------------------------------------
 
-  if (method == "getEnvironment") {
-    const auto alive = alive_;
-    const auto store = hello_store_;
-    const HWND hwnd = owner_hwnd_;
-    const bool hello_available =
-        store && store->IsWindowsHelloAvailable(hwnd);
-    if (!alive || !alive->load(std::memory_order_acquire)) {
-      return;
-    }
-    result->Success(flutter::EncodableValue(BuildEnvironment(hello_available)));
+void WindowsPlatformBridge::GetEnvironment(
+    std::function<
+        void(tamalock_pigeon::ErrorOr<tamalock_pigeon::HostVaultEnvironment>
+                 reply)> result) {
+  const auto alive = alive_;
+  const auto store = hello_store_;
+  const HWND hwnd = owner_hwnd_;
+  const bool hello_available = store && store->IsWindowsHelloAvailable(hwnd);
+  if (!alive || !alive->load(std::memory_order_acquire)) {
     return;
   }
+  result(BuildEnvironment(hello_available));
+}
 
-  if (method == "biometricSeedCreate") {
-    const auto account = GetStringArg(args, "account");
-    if (!account.has_value() || account->empty() || !hello_store_) {
-      result->Error("biometric_key_error", "Missing account identifier.");
-      return;
-    }
-    const auto alive = alive_;
-    const auto store = hello_store_;
-    const HWND hwnd = owner_hwnd_;
-    BiometricSeedResult seed_res = store->CreateBiometricSeed(hwnd, *account);
-    if (!alive || !alive->load(std::memory_order_acquire)) {
-      if (!seed_res.seed.empty()) {
-        ::SecureZeroMemory(seed_res.seed.data(), seed_res.seed.size());
-      }
-      return;
-    }
-    if (!seed_res.ok) {
-      result->Error(seed_res.error_code, seed_res.error_message);
-      return;
-    }
-    flutter::EncodableValue encoded(seed_res.seed);
-    if (!seed_res.seed.empty()) {
-      ::SecureZeroMemory(seed_res.seed.data(), seed_res.seed.size());
-    }
-    result->Success(encoded);
-    if (auto* vec = std::get_if<std::vector<uint8_t>>(&encoded);
-        vec != nullptr && !vec->empty()) {
-      ::SecureZeroMemory(vec->data(), vec->size());
-    }
+// ---------------------------------------------------------------------------
+// BiometricKeystoreApi
+// ---------------------------------------------------------------------------
+
+void WindowsPlatformBridge::CreateSeed96(
+    const std::string& account,
+    std::function<void(tamalock_pigeon::ErrorOr<std::vector<uint8_t>> reply)>
+        result) {
+  if (account.empty() || !hello_store_) {
+    result(tamalock_pigeon::FlutterError("biometric_key_error",
+                                         "Missing account identifier."));
     return;
   }
-
-  if (method == "biometricSeedFetch") {
-    const auto account = GetStringArg(args, "account");
-    if (!account.has_value() || account->empty() || !hello_store_) {
-      result->Error("biometric_key_missing", "Missing account identifier.");
-      return;
-    }
-    const std::string reason =
-        GetStringArg(args, "reason").value_or("Unlock Tamalock");
-    const auto alive = alive_;
-    const auto store = hello_store_;
-    const HWND hwnd = owner_hwnd_;
-    BiometricSeedResult seed_res =
-        store->FetchBiometricSeed(hwnd, *account, reason);
-    if (!alive || !alive->load(std::memory_order_acquire)) {
-      if (!seed_res.seed.empty()) {
-        ::SecureZeroMemory(seed_res.seed.data(), seed_res.seed.size());
-      }
-      return;
-    }
-    if (!seed_res.ok) {
-      result->Error(seed_res.error_code, seed_res.error_message);
-      return;
-    }
-    flutter::EncodableValue encoded(seed_res.seed);
-    if (!seed_res.seed.empty()) {
-      ::SecureZeroMemory(seed_res.seed.data(), seed_res.seed.size());
-    }
-    result->Success(encoded);
-    if (auto* vec = std::get_if<std::vector<uint8_t>>(&encoded);
-        vec != nullptr && !vec->empty()) {
-      ::SecureZeroMemory(vec->data(), vec->size());
-    }
+  const auto alive = alive_;
+  const auto store = hello_store_;
+  const HWND hwnd = owner_hwnd_;
+  BiometricSeedResult seed_res = store->CreateBiometricSeed(hwnd, account);
+  if (!alive || !alive->load(std::memory_order_acquire)) {
+    ZeroizeBytes(&seed_res.seed);
     return;
   }
-
-  if (method == "biometricSeedDelete") {
-    const auto account = GetStringArg(args, "account");
-    if (account.has_value() && !account->empty() && hello_store_) {
-      hello_store_->DeleteBiometricSeed(*account);
-    }
-    result->Success();
+  if (!seed_res.ok) {
+    ZeroizeBytes(&seed_res.seed);
+    result(tamalock_pigeon::FlutterError(seed_res.error_code,
+                                         seed_res.error_message));
     return;
   }
+  std::vector<uint8_t> seed_out(seed_res.seed);
+  ZeroizeBytes(&seed_res.seed);
+  result(seed_out);
+  ZeroizeBytes(&seed_out);
+}
 
-  if (method == "getBoxLabels") {
-    std::map<std::string, std::string> labels;
-    const LoadStatus status = LoadBoxLabels(&labels);
-    if (status == LoadStatus::kError) {
-      result->Error("io_error", "Failed to read or unseal box labels.");
-      return;
-    }
-    flutter::EncodableMap map;
-    for (const auto& entry : labels) {
-      map[flutter::EncodableValue(entry.first)] =
-          flutter::EncodableValue(entry.second);
-    }
-    result->Success(flutter::EncodableValue(std::move(map)));
+void WindowsPlatformBridge::FetchSeed96(
+    const std::string& account,
+    const std::string& reason,
+    std::function<void(tamalock_pigeon::ErrorOr<std::vector<uint8_t>> reply)>
+        result) {
+  if (account.empty() || !hello_store_) {
+    result(tamalock_pigeon::FlutterError("biometric_key_missing",
+                                         "Missing account identifier."));
     return;
   }
-
-  if (method == "setBoxLabel") {
-    const auto box_id = GetStringArg(args, "boxId");
-    const auto name = GetStringArg(args, "name");
-    if (!box_id.has_value() || box_id->empty() || !name.has_value() ||
-        name->empty()) {
-      result->Error("invalid_argument", "Missing boxId or name.");
-      return;
-    }
-    std::map<std::string, std::string> labels;
-    const LoadStatus status = LoadBoxLabels(&labels);
-    if (status == LoadStatus::kError) {
-      result->Error("io_error",
-                    "Failed to load existing box labels; refusing to overwrite.");
-      return;
-    }
-    labels[ToLowerAscii(*box_id)] = *name;
-    if (!SaveBoxLabels(labels)) {
-      result->Error("io_error", "Failed to persist box labels.");
-      return;
-    }
-    result->Success();
+  const std::string effective_reason =
+      reason.empty() ? std::string("Unlock Tamalock") : reason;
+  const auto alive = alive_;
+  const auto store = hello_store_;
+  const HWND hwnd = owner_hwnd_;
+  BiometricSeedResult seed_res =
+      store->FetchBiometricSeed(hwnd, account, effective_reason);
+  if (!alive || !alive->load(std::memory_order_acquire)) {
+    ZeroizeBytes(&seed_res.seed);
     return;
   }
-
-  if (method == "deleteBoxLabel") {
-    const auto box_id = GetStringArg(args, "boxId");
-    if (box_id.has_value() && !box_id->empty()) {
-      std::map<std::string, std::string> labels;
-      const LoadStatus status = LoadBoxLabels(&labels);
-      if (status == LoadStatus::kError) {
-        result->Error(
-            "io_error",
-            "Failed to load existing box labels; refusing to overwrite.");
-        return;
-      }
-      if (status == LoadStatus::kOk) {
-        labels.erase(ToLowerAscii(*box_id));
-        if (!SaveBoxLabels(labels)) {
-          result->Error("io_error", "Failed to persist box labels.");
-          return;
-        }
-      }
-    }
-    result->Success();
+  if (!seed_res.ok) {
+    ZeroizeBytes(&seed_res.seed);
+    result(tamalock_pigeon::FlutterError(seed_res.error_code,
+                                         seed_res.error_message));
     return;
   }
+  std::vector<uint8_t> seed_out(seed_res.seed);
+  ZeroizeBytes(&seed_res.seed);
+  result(seed_out);
+  ZeroizeBytes(&seed_out);
+}
 
-  if (method == "getPrefs") {
-    flutter::EncodableMap prefs;
-    const LoadStatus status = LoadPrefs(&prefs);
-    if (status == LoadStatus::kError) {
-      result->Error("io_error", "Failed to read or parse preferences.");
-      return;
-    }
-    result->Success(flutter::EncodableValue(std::move(prefs)));
+void WindowsPlatformBridge::DeleteSeed96(
+    const std::string& account,
+    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+        result) {
+  if (!account.empty() && hello_store_) {
+    hello_store_->DeleteBiometricSeed(account);
+  }
+  result(std::nullopt);
+}
+
+// ---------------------------------------------------------------------------
+// MediaImportApi
+// ---------------------------------------------------------------------------
+
+void WindowsPlatformBridge::PickPhotos(
+    bool /*delete_originals*/,
+    std::function<void(tamalock_pigeon::ErrorOr<flutter::EncodableList> reply)>
+        result) {
+  result(flutter::EncodableList{});
+}
+
+void WindowsPlatformBridge::CaptureFromCamera(
+    std::function<void(tamalock_pigeon::ErrorOr<flutter::EncodableList> reply)>
+        result) {
+  result(flutter::EncodableList{});
+}
+
+void WindowsPlatformBridge::DeletePhotoAssets(
+    const flutter::EncodableList& /*asset_ids*/,
+    std::function<void(tamalock_pigeon::ErrorOr<bool> reply)> result) {
+  result(false);
+}
+
+void WindowsPlatformBridge::PickFiles(
+    bool allow_multiple,
+    std::function<void(tamalock_pigeon::ErrorOr<flutter::EncodableList> reply)>
+        result) {
+  const auto alive = alive_;
+  const HWND hwnd = owner_hwnd_;
+  std::vector<std::wstring> picked =
+      WindowsFileDialogs::PickFiles(hwnd, allow_multiple);
+  if (!alive || !alive->load(std::memory_order_acquire)) {
     return;
   }
-
-  if (method == "setPref") {
-    const auto key = GetStringArg(args, "key");
-    if (!key.has_value() || key->empty()) {
-      result->Error("invalid_argument", "Missing pref key.");
-      return;
-    }
-    flutter::EncodableMap prefs;
-    const LoadStatus status = LoadPrefs(&prefs);
-    if (status == LoadStatus::kError) {
-      result->Error(
-          "io_error",
-          "Failed to load existing preferences; refusing to overwrite.");
-      return;
-    }
-    const auto* val = LookupArg(args, "value");
-    if (val == nullptr || val->IsNull()) {
-      prefs.erase(flutter::EncodableValue(*key));
-    } else {
-      prefs[flutter::EncodableValue(*key)] = *val;
-    }
-    if (!SavePrefs(prefs)) {
-      result->Error("io_error", "Failed to persist preferences.");
-      return;
-    }
-    result->Success();
+  if (picked.empty() || !async_state_ || owner_hwnd_ == nullptr) {
+    result(flutter::EncodableList{});
     return;
   }
-
-  if (method == "setBlockScreenCapture") {
-    const bool enabled = GetBoolArg(args, "enabled").value_or(true);
-    if (privacy_guard_ != nullptr) {
-      privacy_guard_->SetBlockScreenCapture(enabled);
-    }
-    result->Success();
-    return;
-  }
-
-  if (method == "pickSyncedFolder") {
-    const auto alive = alive_;
-    const HWND hwnd = owner_hwnd_;
-    const auto picked = WindowsFileDialogs::PickSyncedFolder(hwnd);
-    if (!alive || !alive->load(std::memory_order_acquire)) {
-      return;
-    }
-    if (!picked.has_value() || picked->empty()) {
-      result->Success();
-    } else {
-      result->Success(flutter::EncodableValue(Utf8FromUtf16(picked->c_str())));
-    }
-    return;
-  }
-
-  if (method == "pickFiles") {
-    const bool allow_multiple = GetBoolArg(args, "allowMultiple").value_or(true);
-    const auto alive = alive_;
-    const HWND hwnd = owner_hwnd_;
-    std::vector<std::wstring> picked =
-        WindowsFileDialogs::PickFiles(hwnd, allow_multiple);
-    if (!alive || !alive->load(std::memory_order_acquire)) {
-      return;
-    }
-    if (picked.empty() || !async_state_ || owner_hwnd_ == nullptr) {
-      result->Success(flutter::EncodableValue(flutter::EncodableList()));
-      return;
-    }
-    const uint64_t request_id = RegisterPendingResult(std::move(result));
-    std::shared_ptr<AsyncWorkSharedState> state = async_state_;
-    std::thread([work_state = std::move(state), request_id,
-                 work_picked = std::move(picked)]() mutable {
-      ScopedComMtaInit com;
-      flutter::EncodableList encoded_files;
-      encoded_files.reserve(work_picked.size());
-      for (const auto& path : work_picked) {
-        if (!work_state->alive.load(std::memory_order_acquire)) {
-          return;
-        }
-        const StagedFileMetadata meta =
-            WindowsMediaMetadata::InspectFile(path);
-        encoded_files.push_back(flutter::EncodableValue(
-            WindowsMediaMetadata::ToEncodableMap(meta)));
-      }
-      work_state->PostResult(request_id,
-                             flutter::EncodableValue(std::move(encoded_files)));
-    }).detach();
-    return;
-  }
-
-  if (method == "readClipboardForImport") {
-    if (!async_state_ || owner_hwnd_ == nullptr) {
-      result->Success(flutter::EncodableValue(flutter::EncodableList()));
-      return;
-    }
-
-    enum class ClipboardPayloadKind {
-      kNone,
-      kFiles,
-      kPngBytes,
-      kDibBytes,
-    };
-
-    ClipboardPayloadKind kind = ClipboardPayloadKind::kNone;
-    std::vector<std::wstring> clip_paths;
-    std::vector<uint8_t> clip_bytes;
-
-    {
-      ScopedClipboard clipboard(owner_hwnd_);
-      if (clipboard.is_open()) {
-        if (::IsClipboardFormatAvailable(CF_HDROP) != FALSE) {
-          HANDLE raw = ::GetClipboardData(CF_HDROP);
-          if (raw != nullptr) {
-            HDROP hdrop = reinterpret_cast<HDROP>(raw);
-            const UINT count =
-                ::DragQueryFileW(hdrop, 0xFFFFFFFFU, nullptr, 0);
-            for (UINT i = 0; i < count && clip_paths.size() < kMaxClipboardFiles;
-                 ++i) {
-              const UINT len = ::DragQueryFileW(hdrop, i, nullptr, 0);
-              if (len == 0 || len >= 32768U) {
-                continue;
-              }
-              std::wstring path(static_cast<size_t>(len) + 1U, L'\0');
-              const UINT copied =
-                  ::DragQueryFileW(hdrop, i, path.data(), len + 1U);
-              if (copied > 0) {
-                path.resize(static_cast<size_t>(copied));
-                clip_paths.push_back(std::move(path));
-              }
-            }
-            if (!clip_paths.empty()) {
-              kind = ClipboardPayloadKind::kFiles;
-            }
-          }
-        }
-
-        if (kind == ClipboardPayloadKind::kNone) {
-          const UINT png_fmt = ::RegisterClipboardFormatW(L"PNG");
-          if (png_fmt != 0 && ::IsClipboardFormatAvailable(png_fmt) != FALSE &&
-              ReadClipboardHGlobalBytes(png_fmt, 8U, kMaxClipboardImageBytes,
-                                        &clip_bytes)) {
-            if (HasPngSignature(clip_bytes)) {
-              kind = ClipboardPayloadKind::kPngBytes;
-            } else {
-              ZeroizeBytes(&clip_bytes);
-            }
-          }
-        }
-
-        if (kind == ClipboardPayloadKind::kNone) {
-          if (::IsClipboardFormatAvailable(CF_DIBV5) != FALSE &&
-              ReadClipboardHGlobalBytes(CF_DIBV5, sizeof(BITMAPINFOHEADER),
-                                        kMaxClipboardImageBytes, &clip_bytes)) {
-            kind = ClipboardPayloadKind::kDibBytes;
-          } else if (::IsClipboardFormatAvailable(CF_DIB) != FALSE &&
-                     ReadClipboardHGlobalBytes(CF_DIB, sizeof(BITMAPINFOHEADER),
-                                               kMaxClipboardImageBytes,
-                                               &clip_bytes)) {
-            kind = ClipboardPayloadKind::kDibBytes;
-          }
-        }
-      }
-    }
-
-    if (kind == ClipboardPayloadKind::kNone) {
-      ZeroizeBytes(&clip_bytes);
-      result->Success(flutter::EncodableValue(flutter::EncodableList()));
-      return;
-    }
-
-    const uint64_t request_id = RegisterPendingResult(std::move(result));
-    std::shared_ptr<AsyncWorkSharedState> state = async_state_;
-    std::thread([work_state = std::move(state), request_id, kind,
-                 work_paths = std::move(clip_paths),
-                 work_bytes = std::move(clip_bytes)]() mutable {
-      ScopedZeroizeVector zero_work_bytes(&work_bytes);
-      ScopedComMtaInit com;
-      flutter::EncodableList encoded_files;
-
+  const uint64_t request_id = RegisterPendingResult(std::move(result));
+  std::shared_ptr<AsyncWorkSharedState> state = async_state_;
+  std::thread([work_state = std::move(state), request_id,
+               work_picked = std::move(picked)]() mutable {
+    ScopedComMtaInit com;
+    flutter::EncodableList encoded_files;
+    encoded_files.reserve(work_picked.size());
+    for (const auto& path : work_picked) {
       if (!work_state->alive.load(std::memory_order_acquire)) {
         return;
       }
+      const StagedFileMetadata meta = WindowsMediaMetadata::InspectFile(path);
+      encoded_files.push_back(
+          flutter::CustomEncodableValue(ToHostStagedImportFile(meta)));
+    }
+    work_state->PostResult(request_id, std::move(encoded_files));
+  }).detach();
+}
 
-      if (kind == ClipboardPayloadKind::kFiles) {
-        encoded_files.reserve(work_paths.size());
-        for (const auto& path : work_paths) {
+void WindowsPlatformBridge::ReadClipboardForImport(
+    std::function<void(tamalock_pigeon::ErrorOr<flutter::EncodableList> reply)>
+        result) {
+  if (!async_state_ || owner_hwnd_ == nullptr) {
+    result(flutter::EncodableList{});
+    return;
+  }
+
+  enum class ClipboardPayloadKind {
+    kNone,
+    kFiles,
+    kPngBytes,
+    kDibBytes,
+  };
+
+  ClipboardPayloadKind kind = ClipboardPayloadKind::kNone;
+  std::vector<std::wstring> clip_paths;
+  std::vector<uint8_t> clip_bytes;
+
+  {
+    ScopedClipboard clipboard(owner_hwnd_);
+    if (clipboard.is_open()) {
+      if (::IsClipboardFormatAvailable(CF_HDROP) != FALSE) {
+        HANDLE raw = ::GetClipboardData(CF_HDROP);
+        if (raw != nullptr) {
+          HDROP hdrop = reinterpret_cast<HDROP>(raw);
+          const UINT count = ::DragQueryFileW(hdrop, 0xFFFFFFFFU, nullptr, 0);
+          for (UINT i = 0; i < count && clip_paths.size() < kMaxClipboardFiles;
+               ++i) {
+            const UINT len = ::DragQueryFileW(hdrop, i, nullptr, 0);
+            if (len == 0 || len >= 32768U) {
+              continue;
+            }
+            std::wstring path(static_cast<size_t>(len) + 1U, L'\0');
+            const UINT copied =
+                ::DragQueryFileW(hdrop, i, path.data(), len + 1U);
+            if (copied > 0) {
+              path.resize(static_cast<size_t>(copied));
+              clip_paths.push_back(std::move(path));
+            }
+          }
+          if (!clip_paths.empty()) {
+            kind = ClipboardPayloadKind::kFiles;
+          }
+        }
+      }
+
+      if (kind == ClipboardPayloadKind::kNone) {
+        const UINT png_fmt = ::RegisterClipboardFormatW(L"PNG");
+        if (png_fmt != 0 && ::IsClipboardFormatAvailable(png_fmt) != FALSE &&
+            ReadClipboardHGlobalBytes(png_fmt, 8U, kMaxClipboardImageBytes,
+                                      &clip_bytes)) {
+          if (HasPngSignature(clip_bytes)) {
+            kind = ClipboardPayloadKind::kPngBytes;
+          } else {
+            ZeroizeBytes(&clip_bytes);
+          }
+        }
+      }
+
+      if (kind == ClipboardPayloadKind::kNone) {
+        if (::IsClipboardFormatAvailable(CF_DIBV5) != FALSE &&
+            ReadClipboardHGlobalBytes(CF_DIBV5, sizeof(BITMAPINFOHEADER),
+                                      kMaxClipboardImageBytes, &clip_bytes)) {
+          kind = ClipboardPayloadKind::kDibBytes;
+        } else if (::IsClipboardFormatAvailable(CF_DIB) != FALSE &&
+                   ReadClipboardHGlobalBytes(CF_DIB, sizeof(BITMAPINFOHEADER),
+                                             kMaxClipboardImageBytes,
+                                             &clip_bytes)) {
+          kind = ClipboardPayloadKind::kDibBytes;
+        }
+      }
+    }
+  }
+
+  if (kind == ClipboardPayloadKind::kNone) {
+    ZeroizeBytes(&clip_bytes);
+    result(flutter::EncodableList{});
+    return;
+  }
+
+  const uint64_t request_id = RegisterPendingResult(std::move(result));
+  std::shared_ptr<AsyncWorkSharedState> state = async_state_;
+  std::thread([work_state = std::move(state), request_id, kind,
+               work_paths = std::move(clip_paths),
+               work_bytes = std::move(clip_bytes)]() mutable {
+    ScopedZeroizeVector zero_work_bytes(&work_bytes);
+    ScopedComMtaInit com;
+    flutter::EncodableList encoded_files;
+
+    if (!work_state->alive.load(std::memory_order_acquire)) {
+      return;
+    }
+
+    if (kind == ClipboardPayloadKind::kFiles) {
+      encoded_files.reserve(work_paths.size());
+      for (const auto& path : work_paths) {
+        if (!work_state->alive.load(std::memory_order_acquire)) {
+          return;
+        }
+        const DWORD attrs = ::GetFileAttributesW(path.c_str());
+        if (attrs == INVALID_FILE_ATTRIBUTES ||
+            (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+            (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+          continue;
+        }
+        StagedFileMetadata meta = WindowsMediaMetadata::InspectFile(path);
+        meta.delete_after_import = false;
+        encoded_files.push_back(
+            flutter::CustomEncodableValue(ToHostStagedImportFile(meta)));
+      }
+    } else if (kind == ClipboardPayloadKind::kPngBytes) {
+      const std::wstring dir =
+          WindowsFileDialogs::CreatePrivateImportStagingDir();
+      if (!dir.empty()) {
+        const std::wstring path =
+            JoinPath(dir, L"Pasted_" + FormatClipboardTimestamp() + L".png");
+        const bool wrote = WriteFileStrictNewNoReparse(
+            path, work_bytes.data(), work_bytes.size());
+        ZeroizeBytes(&work_bytes);
+        if (wrote) {
           if (!work_state->alive.load(std::memory_order_acquire)) {
+            WindowsFileDialogs::DeleteDirectoryRecursive(dir);
             return;
           }
-          const DWORD attrs = ::GetFileAttributesW(path.c_str());
-          if (attrs == INVALID_FILE_ATTRIBUTES ||
-              (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
-              (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-            continue;
-          }
           StagedFileMetadata meta = WindowsMediaMetadata::InspectFile(path);
-          meta.delete_after_import = false;
-          encoded_files.push_back(flutter::EncodableValue(
-              WindowsMediaMetadata::ToEncodableMap(meta)));
+          meta.delete_after_import = true;
+          encoded_files.push_back(
+              flutter::CustomEncodableValue(ToHostStagedImportFile(meta)));
+        } else {
+          WindowsFileDialogs::DeleteDirectoryRecursive(dir);
         }
-      } else if (kind == ClipboardPayloadKind::kPngBytes) {
+      }
+    } else if (kind == ClipboardPayloadKind::kDibBytes) {
+      std::vector<uint8_t> bmp_bytes;
+      ScopedZeroizeVector zero_bmp(&bmp_bytes);
+      const bool built_bmp = BuildBmpFromDib(work_bytes, &bmp_bytes);
+      ZeroizeBytes(&work_bytes);
+      if (built_bmp) {
         const std::wstring dir =
             WindowsFileDialogs::CreatePrivateImportStagingDir();
         if (!dir.empty()) {
-          const std::wstring path =
-              JoinPath(dir, L"Pasted_" + FormatClipboardTimestamp() + L".png");
-          const bool wrote = WriteFileStrictNewNoReparse(
-              path, work_bytes.data(), work_bytes.size());
-          ZeroizeBytes(&work_bytes);
+          const std::wstring stamp = FormatClipboardTimestamp();
+          std::vector<uint8_t> png_bytes;
+          ScopedZeroizeVector zero_png(&png_bytes);
+          std::wstring out_path;
+          bool wrote = false;
+          if (EncodeBmpStreamToPng(bmp_bytes, &png_bytes) &&
+              !png_bytes.empty() &&
+              png_bytes.size() <= kMaxClipboardImageBytes) {
+            out_path = JoinPath(dir, L"Pasted_" + stamp + L".png");
+            wrote = WriteFileStrictNewNoReparse(out_path, png_bytes.data(),
+                                                png_bytes.size());
+          }
+          ZeroizeBytes(&png_bytes);
+          ZeroizeBytes(&bmp_bytes);
           if (wrote) {
             if (!work_state->alive.load(std::memory_order_acquire)) {
               WindowsFileDialogs::DeleteDirectoryRecursive(dir);
               return;
             }
-            StagedFileMetadata meta = WindowsMediaMetadata::InspectFile(path);
+            StagedFileMetadata meta =
+                WindowsMediaMetadata::InspectFile(out_path);
             meta.delete_after_import = true;
-            encoded_files.push_back(flutter::EncodableValue(
-                WindowsMediaMetadata::ToEncodableMap(meta)));
+            encoded_files.push_back(
+                flutter::CustomEncodableValue(ToHostStagedImportFile(meta)));
           } else {
             WindowsFileDialogs::DeleteDirectoryRecursive(dir);
           }
         }
-      } else if (kind == ClipboardPayloadKind::kDibBytes) {
-        std::vector<uint8_t> bmp_bytes;
-        ScopedZeroizeVector zero_bmp(&bmp_bytes);
-        const bool built_bmp = BuildBmpFromDib(work_bytes, &bmp_bytes);
-        ZeroizeBytes(&work_bytes);
-        if (built_bmp) {
-          const std::wstring dir =
-              WindowsFileDialogs::CreatePrivateImportStagingDir();
-          if (!dir.empty()) {
-            const std::wstring stamp = FormatClipboardTimestamp();
-            std::vector<uint8_t> png_bytes;
-            ScopedZeroizeVector zero_png(&png_bytes);
-            std::wstring out_path;
-            bool wrote = false;
-            if (EncodeBmpStreamToPng(bmp_bytes, &png_bytes) &&
-                !png_bytes.empty() &&
-                png_bytes.size() <= kMaxClipboardImageBytes) {
-              out_path = JoinPath(dir, L"Pasted_" + stamp + L".png");
-              wrote = WriteFileStrictNewNoReparse(out_path, png_bytes.data(),
-                                                  png_bytes.size());
-            }
-            ZeroizeBytes(&png_bytes);
-            ZeroizeBytes(&bmp_bytes);
-            if (wrote) {
-              if (!work_state->alive.load(std::memory_order_acquire)) {
-                WindowsFileDialogs::DeleteDirectoryRecursive(dir);
-                return;
-              }
-              StagedFileMetadata meta =
-                  WindowsMediaMetadata::InspectFile(out_path);
-              meta.delete_after_import = true;
-              encoded_files.push_back(flutter::EncodableValue(
-                  WindowsMediaMetadata::ToEncodableMap(meta)));
-            } else {
-              WindowsFileDialogs::DeleteDirectoryRecursive(dir);
-            }
-          }
-        }
       }
+    }
 
-      work_state->PostResult(request_id,
-                             flutter::EncodableValue(std::move(encoded_files)));
-    }).detach();
+    work_state->PostResult(request_id, std::move(encoded_files));
+  }).detach();
+}
+
+void WindowsPlatformBridge::PickBundle(
+    std::function<
+        void(tamalock_pigeon::ErrorOr<std::optional<std::string>> reply)>
+        result) {
+  const auto alive = alive_;
+  const HWND hwnd = owner_hwnd_;
+  const auto picked = WindowsFileDialogs::PickBundle(hwnd);
+  if (!alive || !alive->load(std::memory_order_acquire)) {
+    return;
+  }
+  if (!picked.has_value() || picked->empty()) {
+    result(std::optional<std::string>{std::nullopt});
+  } else {
+    result(std::optional<std::string>{Utf8FromUtf16(picked->c_str())});
+  }
+}
+
+void WindowsPlatformBridge::PickSyncedFolder(
+    std::function<
+        void(tamalock_pigeon::ErrorOr<std::optional<std::string>> reply)>
+        result) {
+  const auto alive = alive_;
+  const HWND hwnd = owner_hwnd_;
+  const auto picked = WindowsFileDialogs::PickSyncedFolder(hwnd);
+  if (!alive || !alive->load(std::memory_order_acquire)) {
+    return;
+  }
+  if (!picked.has_value() || picked->empty()) {
+    result(std::optional<std::string>{std::nullopt});
+  } else {
+    result(std::optional<std::string>{Utf8FromUtf16(picked->c_str())});
+  }
+}
+
+void WindowsPlatformBridge::ExportBundle(
+    const std::string& source_path,
+    const std::string& suggested_name,
+    const std::string* authorized_synced_root,
+    std::function<void(tamalock_pigeon::ErrorOr<bool> reply)> result) {
+  if (source_path.empty()) {
+    result(false);
+    return;
+  }
+  std::wstring wsource = Utf16FromUtf8(source_path);
+  std::wstring wsuggested =
+      Utf16FromUtf8(suggested_name.empty() ? std::string("Tamalock")
+                                           : suggested_name);
+  std::vector<std::wstring> authorized_roots;
+  if (!local_boxes_dir_.empty()) {
+    authorized_roots.push_back(local_boxes_dir_);
+  }
+  if (const auto icloud_dir = DetectICloudDriveDir(); icloud_dir.has_value()) {
+    authorized_roots.push_back(*icloud_dir);
+  }
+  if (authorized_synced_root != nullptr && !authorized_synced_root->empty()) {
+    authorized_roots.push_back(Utf16FromUtf8(*authorized_synced_root));
+  }
+  const auto alive = alive_;
+  const HWND hwnd = owner_hwnd_;
+  const std::optional<std::wstring> dest_root =
+      WindowsFileDialogs::PickExportBundleDestination(hwnd, wsource,
+                                                      authorized_roots);
+  if (!alive || !alive->load(std::memory_order_acquire)) {
+    return;
+  }
+  if (!dest_root.has_value() || dest_root->empty() || !async_state_ ||
+      owner_hwnd_ == nullptr) {
+    result(false);
+    return;
+  }
+  const uint64_t request_id = RegisterPendingResult(std::move(result));
+  std::shared_ptr<AsyncWorkSharedState> state = async_state_;
+  std::wstring wdest = *dest_root;
+  std::thread([work_state = std::move(state), request_id,
+               work_source = std::move(wsource), work_dest = std::move(wdest),
+               work_suggested = std::move(wsuggested),
+               work_roots = std::move(authorized_roots)]() mutable {
+    ScopedComMtaInit com;
+    const bool ok = WindowsFileDialogs::ExportBundleToDestination(
+        work_source, work_dest, work_suggested, work_roots, &work_state->alive);
+    work_state->PostResult(request_id, ok);
+  }).detach();
+}
+
+void WindowsPlatformBridge::ShareDecryptedFiles(
+    const flutter::EncodableList& files,
+    std::function<void(tamalock_pigeon::ErrorOr<bool> reply)> result) {
+  std::vector<MemoryFileToSave> memory_files;
+  memory_files.reserve(files.size());
+  for (const auto& item : files) {
+    const auto* custom = std::get_if<flutter::CustomEncodableValue>(&item);
+    if (custom == nullptr) {
+      continue;
+    }
+    const std::any& custom_any = *custom;
+    const auto* decoded =
+        std::any_cast<tamalock_pigeon::HostDecryptedFile>(&custom_any);
+    if (decoded == nullptr) {
+      continue;
+    }
+    MemoryFileToSave entry;
+    entry.name = Utf16FromUtf8(decoded->name());
+    entry.bytes = decoded->bytes();
+    memory_files.push_back(std::move(entry));
+  }
+
+  if (memory_files.empty()) {
+    result(false);
     return;
   }
 
-  if (method == "pickBundle") {
-    const auto alive = alive_;
-    const HWND hwnd = owner_hwnd_;
-    const auto picked = WindowsFileDialogs::PickBundle(hwnd);
-    if (!alive || !alive->load(std::memory_order_acquire)) {
-      return;
-    }
-    if (!picked.has_value() || picked->empty()) {
-      result->Success();
-    } else {
-      result->Success(flutter::EncodableValue(Utf8FromUtf16(picked->c_str())));
-    }
+  const auto alive = alive_;
+  const HWND hwnd = owner_hwnd_;
+  const std::optional<ShareDestination> destination =
+      WindowsFileDialogs::PickShareDestinationForMemoryFiles(hwnd,
+                                                             memory_files);
+  if (!alive || !alive->load(std::memory_order_acquire)) {
+    ZeroMemoryFiles(&memory_files);
+    return;
+  }
+  if (!destination.has_value() || destination->path.empty() || !async_state_ ||
+      owner_hwnd_ == nullptr) {
+    ZeroMemoryFiles(&memory_files);
+    result(false);
     return;
   }
 
-  if (method == "exportBundle") {
-    const auto source_path = GetStringArg(args, "sourcePath");
-    const auto suggested_name = GetStringArg(args, "suggestedName");
-    if (!source_path.has_value() || source_path->empty()) {
-      result->Success(flutter::EncodableValue(false));
-      return;
-    }
-    std::wstring wsource = Utf16FromUtf8(*source_path);
-    std::wstring wsuggested = Utf16FromUtf8(suggested_name.value_or("Tamalock"));
-    std::vector<std::wstring> authorized_roots;
-    if (!local_boxes_dir_.empty()) {
-      authorized_roots.push_back(local_boxes_dir_);
-    }
-    if (const auto icloud_dir = DetectICloudDriveDir();
-        icloud_dir.has_value()) {
-      authorized_roots.push_back(*icloud_dir);
-    }
-    flutter::EncodableMap prefs;
-    if (LoadPrefs(&prefs) == LoadStatus::kOk) {
-      if (const auto synced = GetStringArg(&prefs, "pref.syncedFolderPath");
-          synced.has_value() && !synced->empty()) {
-        authorized_roots.push_back(Utf16FromUtf8(*synced));
+  const uint64_t request_id = RegisterPendingResult(std::move(result));
+  std::shared_ptr<AsyncWorkSharedState> state = async_state_;
+  ShareDestination dest = *destination;
+  std::thread([work_state = std::move(state), request_id,
+               work_dest = std::move(dest),
+               work_files = std::move(memory_files)]() mutable {
+    ScopedComMtaInit com;
+    const bool ok = WindowsFileDialogs::WriteDecryptedFilesToDestination(
+        work_dest, work_files, &work_state->alive);
+    ZeroMemoryFiles(&work_files);
+    work_state->PostResult(request_id, ok);
+  }).detach();
+}
+
+void WindowsPlatformBridge::ShareStagedFiles(
+    const flutter::EncodableList& paths,
+    const std::string& cleanup_dir_path,
+    std::function<void(tamalock_pigeon::ErrorOr<bool> reply)> result) {
+  std::vector<std::wstring> staged_paths;
+  staged_paths.reserve(paths.size());
+  for (const auto& item : paths) {
+    if (const auto* s = std::get_if<std::string>(&item)) {
+      if (!s->empty()) {
+        staged_paths.push_back(Utf16FromUtf8(*s));
       }
     }
-    const auto alive = alive_;
-    const HWND hwnd = owner_hwnd_;
-    const std::optional<std::wstring> dest_root =
-        WindowsFileDialogs::PickExportBundleDestination(hwnd, wsource,
-                                                        authorized_roots);
-    if (!alive || !alive->load(std::memory_order_acquire)) {
-      return;
-    }
-    if (!dest_root.has_value() || dest_root->empty() || !async_state_ ||
-        owner_hwnd_ == nullptr) {
-      result->Success(flutter::EncodableValue(false));
+  }
+  std::wstring cleanup_dir = Utf16FromUtf8(cleanup_dir_path);
+
+  if (staged_paths.empty()) {
+    if (cleanup_dir.empty() || !async_state_ || owner_hwnd_ == nullptr) {
+      if (!cleanup_dir.empty()) {
+        WindowsFileDialogs::CleanupShareTempDir(cleanup_dir);
+      }
+      result(false);
       return;
     }
     const uint64_t request_id = RegisterPendingResult(std::move(result));
     std::shared_ptr<AsyncWorkSharedState> state = async_state_;
-    std::wstring wdest = *dest_root;
     std::thread([work_state = std::move(state), request_id,
-                 work_source = std::move(wsource), work_dest = std::move(wdest),
-                 work_suggested = std::move(wsuggested),
-                 work_roots = std::move(authorized_roots)]() mutable {
-      ScopedComMtaInit com;
-      const bool ok = WindowsFileDialogs::ExportBundleToDestination(
-          work_source, work_dest, work_suggested, work_roots,
-          &work_state->alive);
-      work_state->PostResult(request_id, flutter::EncodableValue(ok));
-    }).detach();
-    return;
-  }
-
-  if (method == "shareDecryptedFiles") {
-    std::vector<MemoryFileToSave> files;
-    const auto* raw_files_val = LookupArg(args, "files");
-    if (raw_files_val != nullptr) {
-      if (const auto* raw_list =
-              std::get_if<flutter::EncodableList>(raw_files_val)) {
-        files.reserve(raw_list->size());
-        for (const auto& item : *raw_list) {
-          const auto* item_map = std::get_if<flutter::EncodableMap>(&item);
-          if (item_map == nullptr) {
-            continue;
-          }
-          const auto name = GetStringArg(item_map, "name");
-          const auto* bytes_val = LookupArg(item_map, "bytes");
-          const auto* bytes_vec =
-              bytes_val != nullptr
-                  ? std::get_if<std::vector<uint8_t>>(bytes_val)
-                  : nullptr;
-          if (name.has_value() && bytes_vec != nullptr) {
-            MemoryFileToSave entry;
-            entry.name = Utf16FromUtf8(*name);
-            entry.bytes = *bytes_vec;
-            files.push_back(std::move(entry));
-          }
-        }
-      }
-    }
-
-    if (files.empty()) {
-      result->Success(flutter::EncodableValue(false));
-      return;
-    }
-
-    const auto alive = alive_;
-    const HWND hwnd = owner_hwnd_;
-    const std::optional<ShareDestination> destination =
-        WindowsFileDialogs::PickShareDestinationForMemoryFiles(hwnd, files);
-    if (!alive || !alive->load(std::memory_order_acquire)) {
-      ZeroMemoryFiles(&files);
-      return;
-    }
-    if (!destination.has_value() || destination->path.empty() ||
-        !async_state_ || owner_hwnd_ == nullptr) {
-      ZeroMemoryFiles(&files);
-      result->Success(flutter::EncodableValue(false));
-      return;
-    }
-
-    const uint64_t request_id = RegisterPendingResult(std::move(result));
-    std::shared_ptr<AsyncWorkSharedState> state = async_state_;
-    ShareDestination dest = *destination;
-    std::thread([work_state = std::move(state), request_id,
-                 work_dest = std::move(dest),
-                 work_files = std::move(files)]() mutable {
-      ScopedComMtaInit com;
-      const bool ok = WindowsFileDialogs::WriteDecryptedFilesToDestination(
-          work_dest, work_files, &work_state->alive);
-      ZeroMemoryFiles(&work_files);
-      work_state->PostResult(request_id, flutter::EncodableValue(ok));
-    }).detach();
-    return;
-  }
-
-  if (method == "shareStagedFiles") {
-    std::vector<std::wstring> paths;
-    const auto* raw_paths_val = LookupArg(args, "paths");
-    if (raw_paths_val != nullptr) {
-      if (const auto* raw_list =
-              std::get_if<flutter::EncodableList>(raw_paths_val)) {
-        paths.reserve(raw_list->size());
-        for (const auto& item : *raw_list) {
-          if (const auto* s = std::get_if<std::string>(&item)) {
-            if (!s->empty()) {
-              paths.push_back(Utf16FromUtf8(*s));
-            }
-          }
-        }
-      }
-    }
-    std::wstring cleanup_dir =
-        Utf16FromUtf8(GetStringArg(args, "cleanupDirPath").value_or(""));
-
-    if (paths.empty()) {
-      if (cleanup_dir.empty() || !async_state_ || owner_hwnd_ == nullptr) {
-        if (!cleanup_dir.empty()) {
-          WindowsFileDialogs::CleanupShareTempDir(cleanup_dir);
-        }
-        result->Success(flutter::EncodableValue(false));
-        return;
-      }
-      const uint64_t request_id = RegisterPendingResult(std::move(result));
-      std::shared_ptr<AsyncWorkSharedState> state = async_state_;
-      std::thread([work_state = std::move(state), request_id,
-                   work_cleanup_dir = std::move(cleanup_dir)]() mutable {
-        WindowsFileDialogs::CleanupShareTempDir(work_cleanup_dir);
-        work_state->PostResult(request_id, flutter::EncodableValue(false));
-      }).detach();
-      return;
-    }
-
-    const auto alive = alive_;
-    const HWND hwnd = owner_hwnd_;
-    const std::optional<ShareDestination> destination =
-        WindowsFileDialogs::PickShareDestinationForPaths(hwnd, paths,
-                                                         cleanup_dir);
-    if (!alive || !alive->load(std::memory_order_acquire)) {
-      WindowsFileDialogs::CleanupShareTempDir(cleanup_dir);
-      return;
-    }
-    if (!destination.has_value() || destination->path.empty() ||
-        !async_state_ || owner_hwnd_ == nullptr) {
-      if (cleanup_dir.empty() || !async_state_ || owner_hwnd_ == nullptr) {
-        if (!cleanup_dir.empty()) {
-          WindowsFileDialogs::CleanupShareTempDir(cleanup_dir);
-        }
-        result->Success(flutter::EncodableValue(false));
-        return;
-      }
-      const uint64_t request_id = RegisterPendingResult(std::move(result));
-      std::shared_ptr<AsyncWorkSharedState> state = async_state_;
-      std::thread([work_state = std::move(state), request_id,
-                   work_cleanup_dir = std::move(cleanup_dir)]() mutable {
-        WindowsFileDialogs::CleanupShareTempDir(work_cleanup_dir);
-        work_state->PostResult(request_id, flutter::EncodableValue(false));
-      }).detach();
-      return;
-    }
-
-    const uint64_t request_id = RegisterPendingResult(std::move(result));
-    std::shared_ptr<AsyncWorkSharedState> state = async_state_;
-    ShareDestination dest = *destination;
-    std::thread([work_state = std::move(state), request_id,
-                 work_dest = std::move(dest), work_paths = std::move(paths),
                  work_cleanup_dir = std::move(cleanup_dir)]() mutable {
-      ScopedComMtaInit com;
-      const bool ok = WindowsFileDialogs::CopyStagedFilesToDestination(
-          work_dest, work_paths, work_cleanup_dir, &work_state->alive);
-      work_state->PostResult(request_id, flutter::EncodableValue(ok));
+      WindowsFileDialogs::CleanupShareTempDir(work_cleanup_dir);
+      work_state->PostResult(request_id, false);
     }).detach();
     return;
   }
 
-  if (method == "updateNowPlaying") {
-    NowPlayingInfo info;
-    info.title = GetStringArg(args, "title").value_or("Tamalock");
-    info.artist = GetStringArg(args, "artist").value_or("");
-    info.duration_seconds = GetDoubleArg(args, "durationSeconds").value_or(0.0);
-    info.position_seconds = GetDoubleArg(args, "positionSeconds").value_or(0.0);
-    info.is_playing = GetBoolArg(args, "isPlaying").value_or(false);
-    info.playback_rate = GetDoubleArg(args, "playbackRate").value_or(1.0);
-    const auto* artwork_val = LookupArg(args, "artworkBytes");
-    if (artwork_val != nullptr) {
-      if (const auto* artwork_vec =
-              std::get_if<std::vector<uint8_t>>(artwork_val)) {
-        info.artwork_bytes = *artwork_vec;
+  const auto alive = alive_;
+  const HWND hwnd = owner_hwnd_;
+  const std::optional<ShareDestination> destination =
+      WindowsFileDialogs::PickShareDestinationForPaths(hwnd, staged_paths,
+                                                       cleanup_dir);
+  if (!alive || !alive->load(std::memory_order_acquire)) {
+    WindowsFileDialogs::CleanupShareTempDir(cleanup_dir);
+    return;
+  }
+  if (!destination.has_value() || destination->path.empty() || !async_state_ ||
+      owner_hwnd_ == nullptr) {
+    if (cleanup_dir.empty() || !async_state_ || owner_hwnd_ == nullptr) {
+      if (!cleanup_dir.empty()) {
+        WindowsFileDialogs::CleanupShareTempDir(cleanup_dir);
       }
+      result(false);
+      return;
     }
-    if (smtc_bridge_) {
-      smtc_bridge_->UpdateNowPlaying(info);
-    }
-    result->Success();
+    const uint64_t request_id = RegisterPendingResult(std::move(result));
+    std::shared_ptr<AsyncWorkSharedState> state = async_state_;
+    std::thread([work_state = std::move(state), request_id,
+                 work_cleanup_dir = std::move(cleanup_dir)]() mutable {
+      WindowsFileDialogs::CleanupShareTempDir(work_cleanup_dir);
+      work_state->PostResult(request_id, false);
+    }).detach();
     return;
   }
 
-  if (method == "clearNowPlaying") {
-    if (smtc_bridge_) {
-      smtc_bridge_->ClearNowPlaying();
-    }
-    result->Success();
-    return;
-  }
+  const uint64_t request_id = RegisterPendingResult(std::move(result));
+  std::shared_ptr<AsyncWorkSharedState> state = async_state_;
+  ShareDestination dest = *destination;
+  std::thread([work_state = std::move(state), request_id,
+               work_dest = std::move(dest),
+               work_paths = std::move(staged_paths),
+               work_cleanup_dir = std::move(cleanup_dir)]() mutable {
+    ScopedComMtaInit com;
+    const bool ok = WindowsFileDialogs::CopyStagedFilesToDestination(
+        work_dest, work_paths, work_cleanup_dir, &work_state->alive);
+    work_state->PostResult(request_id, ok);
+  }).detach();
+}
 
-  // Clean no-op / unsupported methods matching TamalockPlatformBridge contract:
-  if (method == "syncDomains" || method == "syncSessionUnlock" ||
-      method == "setPageContextMenus" || method == "visionDismissOverlay" ||
-      method == "pdfClose" || method == "closeComicSession") {
-    result->Success();
-    return;
-  }
+// ---------------------------------------------------------------------------
+// SystemIntegrationApi
+// ---------------------------------------------------------------------------
 
-  if (method == "syncSessionLock" || method == "syncSessionLockAll") {
-    const std::string lock_box_id =
-        (method == "syncSessionLock") ? GetStringArg(args, "boxId").value_or("")
-                                      : "";
-    if (on_session_lock_) {
-      on_session_lock_(lock_box_id);
-    }
-    WindowsFileDialogs::SweepStaleShareTempDirs(
-        /*include_drag_dirs=*/lock_box_id.empty());
-    if (smtc_bridge_) {
-      smtc_bridge_->ClearNowPlaying();
-    }
-    result->Success();
-    return;
-  }
+void WindowsPlatformBridge::SyncDomains(
+    const flutter::EncodableList& /*boxes*/,
+    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+        result) {
+  result(std::nullopt);
+}
 
-  if (method == "listUnlockedSessionBoxIds" || method == "pdfOpenFromBytes" ||
-      method == "pdfRenderPage") {
-    result->Success();
-    return;
-  }
+void WindowsPlatformBridge::ListUnlockedSessionBoxIds(
+    std::function<void(
+        tamalock_pigeon::ErrorOr<std::optional<flutter::EncodableList>> reply)>
+        result) {
+  result(std::optional<flutter::EncodableList>{std::nullopt});
+}
 
-  if (method == "openComicSession" || method == "readComicPage") {
-    result->NotImplemented();
-    return;
-  }
+void WindowsPlatformBridge::SyncSessionUnlock(
+    const std::string& /*box_id*/,
+    const std::string& /*box_name*/,
+    const std::vector<uint8_t>& /*master_key_bytes*/,
+    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+        result) {
+  result(std::nullopt);
+}
 
-  if (method == "pickPhotos") {
-    result->Success(flutter::EncodableValue(flutter::EncodableList()));
-    return;
+void WindowsPlatformBridge::SyncSessionLock(
+    const std::string& box_id,
+    const std::string& /*box_name*/,
+    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+        result) {
+  if (on_session_lock_) {
+    on_session_lock_(box_id);
   }
-
-  if (method == "deletePhotoAssets" || method == "visionIsSupported" ||
-      method == "showDictionaryLookup") {
-    result->Success(flutter::EncodableValue(false));
-    return;
+  WindowsFileDialogs::SweepStaleShareTempDirs(
+      /*include_drag_dirs=*/box_id.empty());
+  if (smtc_bridge_) {
+    smtc_bridge_->ClearNowPlaying();
   }
+  result(std::nullopt);
+}
 
-  if (method == "visionPresentOverlay") {
-    result->Success(flutter::EncodableValue(std::string("unsupported")));
-    return;
+void WindowsPlatformBridge::SyncSessionLockAll(
+    const flutter::EncodableList& /*boxes*/,
+    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+        result) {
+  if (on_session_lock_) {
+    on_session_lock_("");
   }
-
-  if (method == "visionDetectCapabilities") {
-    flutter::EncodableMap caps;
-    caps[flutter::EncodableValue("hasSubject")] =
-        flutter::EncodableValue(false);
-    caps[flutter::EncodableValue("hasText")] = flutter::EncodableValue(false);
-    result->Success(flutter::EncodableValue(std::move(caps)));
-    return;
+  WindowsFileDialogs::SweepStaleShareTempDirs(/*include_drag_dirs=*/true);
+  if (smtc_bridge_) {
+    smtc_bridge_->ClearNowPlaying();
   }
+  result(std::nullopt);
+}
 
-  result->NotImplemented();
+void WindowsPlatformBridge::GetBoxLabels(
+    std::function<void(tamalock_pigeon::ErrorOr<flutter::EncodableMap> reply)>
+        result) {
+  result(flutter::EncodableMap{});
+}
+
+void WindowsPlatformBridge::SetBoxLabel(
+    const std::string& /*box_id*/,
+    const std::string& /*name*/,
+    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+        result) {
+  result(std::nullopt);
+}
+
+void WindowsPlatformBridge::DeleteBoxLabel(
+    const std::string& /*box_id*/,
+    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+        result) {
+  result(std::nullopt);
+}
+
+void WindowsPlatformBridge::SyncHostPreferences(
+    const tamalock_pigeon::HostSyncedPreferences& prefs,
+    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+        result) {
+  if (prefs.block_screen_capture() != nullptr && privacy_guard_ != nullptr) {
+    privacy_guard_->SetBlockScreenCapture(*prefs.block_screen_capture());
+  }
+  result(std::nullopt);
+}
+
+void WindowsPlatformBridge::SetBlockScreenCapture(
+    bool enabled,
+    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+        result) {
+  if (privacy_guard_ != nullptr) {
+    privacy_guard_->SetBlockScreenCapture(enabled);
+  }
+  result(std::nullopt);
+}
+
+void WindowsPlatformBridge::UpdateNowPlaying(
+    const tamalock_pigeon::HostNowPlayingMetadata& metadata,
+    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+        result) {
+  NowPlayingInfo info;
+  info.title =
+      metadata.title().empty() ? std::string("Tamalock") : metadata.title();
+  if (metadata.artist() != nullptr) {
+    info.artist = *metadata.artist();
+  }
+  info.duration_seconds = metadata.duration_seconds();
+  info.position_seconds = metadata.position_seconds();
+  info.is_playing = metadata.is_playing();
+  info.playback_rate = metadata.playback_rate();
+  if (metadata.artwork_bytes() != nullptr) {
+    info.artwork_bytes = *metadata.artwork_bytes();
+  }
+  if (smtc_bridge_) {
+    smtc_bridge_->UpdateNowPlaying(info);
+  }
+  result(std::nullopt);
+}
+
+void WindowsPlatformBridge::ClearNowPlaying(
+    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
+        result) {
+  if (smtc_bridge_) {
+    smtc_bridge_->ClearNowPlaying();
+  }
+  result(std::nullopt);
 }
 
 }  // namespace tamalock
