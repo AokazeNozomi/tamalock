@@ -178,7 +178,7 @@ class VaultCapabilities with VaultCapabilitiesMappable {
   final bool supportsNativePageLift;
 
   bool get hasSyncedStorage =>
-      cloudSyncKind == CloudSyncKind.icloud ||
+      (cloudSyncKind == CloudSyncKind.icloud && isICloudAvailable) ||
       (cloudSyncKind == CloudSyncKind.syncedFolder &&
           syncedFolderPath != null &&
           syncedFolderPath!.isNotEmpty);

@@ -104,6 +104,8 @@ class PlatformVaultEnvironment {
     final CloudSyncKind resolvedCloudKind;
     if (explicitClear) {
       resolvedCloudKind = CloudSyncKind.none;
+    } else if (cloudSyncKind == CloudSyncKind.icloud && !isICloudAvailable) {
+      resolvedCloudKind = CloudSyncKind.none;
     } else if (cloudSyncKind == CloudSyncKind.none &&
         !isICloudAvailable &&
         canUseSyncedFolder &&

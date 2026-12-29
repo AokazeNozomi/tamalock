@@ -147,6 +147,20 @@ final class TamalockAppleBridgeTests: XCTestCase {
         }
     }
 
+    func testResolveEnvironmentMatchesCloudSyncKindToICloudAvailability() throws {
+        let suiteName = "com.aokazenozomi.tamalock.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let env = try AppleVaultEnvironmentResolver.resolveEnvironment(
+            biometricStore: InMemoryBiometricKeyStore(simulatedBiometry: .faceID),
+            appGroupId: suiteName,
+            defaults: defaults,
+            allowTempFallback: true
+        )
+        XCTAssertEqual(env.cloudSyncKind, env.isICloudAvailable ? "icloud" : "none")
+    }
+
     private func makeOnePagePdfData() -> Data {
         let mutable = NSMutableData()
         var mediaBox = CGRect(x: 0, y: 0, width: 200, height: 300)

@@ -287,6 +287,28 @@ void main() {
       expect(restartedCaps.syncedFolderPath, isNull);
       expect(restartedCaps.cloudSyncKind, CloudSyncKind.none);
     });
+
+    test('forces cloudSyncKind.none and hasSyncedStorage.false when iCloud is unavailable', () {
+      final env = PlatformVaultEnvironment(
+        biometryKind: BiometryKind.faceID,
+        isICloudAvailable: false,
+        localBoxesDir: Directory('/tmp/local'),
+        deviceId: 'ios-sim',
+        cloudSyncKind: CloudSyncKind.icloud,
+        supportsSyncedFolderConfig: false,
+      );
+
+      final caps = env.toCapabilities();
+      expect(caps.cloudSyncKind, CloudSyncKind.none);
+      expect(caps.hasSyncedStorage, isFalse);
+
+      const directCaps = VaultCapabilities(
+        biometryKind: BiometryKind.faceID,
+        isICloudAvailable: false,
+        cloudSyncKind: CloudSyncKind.icloud,
+      );
+      expect(directCaps.hasSyncedStorage, isFalse);
+    });
   });
 
   group('Typed Pigeon Clients', () {
