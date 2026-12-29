@@ -1,7 +1,9 @@
 package com.aokazenozomi.tamalock
 
 import android.app.Activity
+import android.content.ClipboardManager
 import android.content.ContentResolver
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Point
@@ -485,6 +487,7 @@ class AndroidPlatformBridge(
             "captureFromCamera" -> handleCaptureFromCamera(safeResult)
             "deletePhotoAssets" -> handleDeletePhotoAssets(call, safeResult)
             "pickFiles" -> handlePickFiles(call, safeResult)
+            "readClipboardForImport" -> handleReadClipboardForImport(safeResult)
             "pickBundle" -> handlePickBundle(safeResult)
             "exportBundle" -> handleExportBundle(call, safeResult)
             "shareDecryptedFiles" -> handleShareDecryptedFiles(call, safeResult)
@@ -957,6 +960,33 @@ class AndroidPlatformBridge(
             },
             onLaunchError = { code, msg -> result.error(code, msg, null) },
         )
+    }
+
+    private fun handleReadClipboardForImport(result: SafeResult) {
+        activity.runOnUiThread {
+            val cm = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = try {
+                cm?.primaryClip
+            } catch (_: SecurityException) {
+                null
+            }
+            if (clip == null || clip.itemCount == 0) {
+                result.success(emptyList<Map<String, Any?>>())
+                return@runOnUiThread
+            }
+            val uris = ArrayList<Uri>()
+            for (i in 0 until clip.itemCount) {
+                if (uris.size >= 512) break
+                // Ignore plain text clipboard items to prevent accidental password paste leaks.
+                val uri = clip.getItemAt(i)?.uri ?: continue
+                uris.add(uri)
+            }
+            if (uris.isEmpty()) {
+                result.success(emptyList<Map<String, Any?>>())
+                return@runOnUiThread
+            }
+            stageUrisAsync(uris, includeAssetId = false, result = result)
+        }
     }
 
     private fun handlePickBundle(result: SafeResult) {

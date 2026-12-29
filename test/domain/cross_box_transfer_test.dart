@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/data/services/vault_external_drag_exporter.dart';
@@ -59,7 +60,8 @@ void main() {
       );
       expect(moved, 1);
       expect((await repo.listItems(boxId: src.id)).isEmpty, isTrue);
-      expect((await repo.listItems(boxId: dst.id)).length, 2);
+      // Moving identical content already present in dst deduplicates cleanly.
+      expect((await repo.listItems(boxId: dst.id)).length, 1);
 
       await repo.lockBox(dst.id);
       transfer.abortForBox(dst.id);
@@ -271,6 +273,124 @@ void main() {
       );
       expect(ok, isFalse);
       expect(Directory('${tempDir.path}/cycle_export').existsSync(), isFalse);
+    });
+
+    test('moveItems merges missing trickplay and deduped subtitles on duplicate destination item', () async {
+      final ctx = await createFastTestRepo(prefix: 'tamalock_xfer_dup_merge_');
+      final repo = ctx.repo;
+
+      final src = await repo.createBox(
+        name: 'Source',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw1',
+      );
+      final dst = await repo.createBox(
+        name: 'Dest',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw2',
+      );
+
+      final videoBytes = Uint8List.fromList(List.generate(2048, (i) => i & 0xFF));
+      final srcVideoFile = File('${ctx.root.path}/src_clip.mp4')
+        ..writeAsBytesSync(videoBytes);
+      final dstVideoFile = File('${ctx.root.path}/dst_clip.mp4')
+        ..writeAsBytesSync(videoBytes);
+
+      final srcVideo = await repo.importStagedFile(
+        boxId: src.id,
+        file: StagedImportFile(
+          path: srcVideoFile.path,
+          name: 'clip.mp4',
+          kind: VaultItemKind.video,
+          mimeType: 'video/mp4',
+          durationSeconds: 30,
+        ),
+      );
+      final dstVideo = await repo.importStagedFile(
+        boxId: dst.id,
+        file: StagedImportFile(
+          path: dstVideoFile.path,
+          name: 'clip.mp4',
+          kind: VaultItemKind.video,
+          mimeType: 'video/mp4',
+          durationSeconds: 30,
+        ),
+      );
+
+      final trickplayBytes = Uint8List.fromList([0x54, 0x50, 0x01, 0x02, 0x03]);
+      final enSrt = Uint8List.fromList(
+        utf8.encode('1\n00:00:01,000 --> 00:00:03,000\nHello world\n'),
+      );
+      final jaSrt = Uint8List.fromList(
+        utf8.encode('1\n00:00:01,000 --> 00:00:03,000\nこんにちは世界\n'),
+      );
+
+      await repo.saveTrickplay(
+        boxId: src.id,
+        itemId: srcVideo.id,
+        trickplayBytes: trickplayBytes,
+      );
+      await repo.attachSubtitleBytes(
+        boxId: src.id,
+        itemId: srcVideo.id,
+        subtitleBytes: enSrt,
+        label: 'English',
+        languageCode: 'en',
+        format: 'srt',
+      );
+      await repo.attachSubtitleBytes(
+        boxId: src.id,
+        itemId: srcVideo.id,
+        subtitleBytes: jaSrt,
+        label: 'Japanese',
+        languageCode: 'ja',
+        format: 'srt',
+      );
+      await repo.attachSubtitleBytes(
+        boxId: dst.id,
+        itemId: dstVideo.id,
+        subtitleBytes: enSrt,
+        label: 'English',
+        languageCode: 'en',
+        format: 'srt',
+      );
+
+      final transfer = CrossBoxTransferUseCase(vaultRepository: repo);
+      addTearDown(transfer.dispose);
+
+      // Copy first: must not duplicate existing English subtitle, should merge trickplay + Japanese.
+      final copied = await transfer.copyItems(
+        sourceBoxId: src.id,
+        destinationBoxId: dst.id,
+        itemIds: [srcVideo.id],
+      );
+      expect(copied, 1);
+
+      var dstItems = await repo.listItems(boxId: dst.id);
+      expect(dstItems, hasLength(1));
+      var dstTracks = repo.subtitleTracksForItem(dst.id, dstItems.single.id);
+      expect(dstTracks, hasLength(2));
+      expect(dstTracks.map((t) => t.languageCode).toSet(), {'en', 'ja'});
+      expect(dstItems.single.hasTrickplay, isTrue);
+      expect(await repo.loadTrickplay(dst.id, dstItems.single.id), trickplayBytes);
+      expect(await repo.listItems(boxId: src.id), hasLength(1));
+
+      // Move next: still 1 video, 2 unique subtitles, trickplay intact, and source deleted.
+      final moved = await transfer.moveItems(
+        sourceBoxId: src.id,
+        destinationBoxId: dst.id,
+        itemIds: [srcVideo.id],
+      );
+      expect(moved, 1);
+
+      dstItems = await repo.listItems(boxId: dst.id);
+      expect(dstItems, hasLength(1));
+      dstTracks = repo.subtitleTracksForItem(dst.id, dstItems.single.id);
+      expect(dstTracks, hasLength(2));
+      expect(dstTracks.map((t) => t.languageCode).toSet(), {'en', 'ja'});
+      expect(dstItems.single.hasTrickplay, isTrue);
+      expect(await repo.loadTrickplay(dst.id, dstItems.single.id), trickplayBytes);
+      expect(await repo.listItems(boxId: src.id), isEmpty);
     });
   });
 }

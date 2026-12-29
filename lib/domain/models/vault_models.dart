@@ -313,6 +313,7 @@ class VaultItem {
     this.mediaProgress,
     this.lastOpenedAtMilliseconds,
     this.attachedToItemId,
+    this.contentSha256,
     this.exif = const {},
   });
 
@@ -332,6 +333,7 @@ class VaultItem {
   final MediaPlaybackProgress? mediaProgress;
   final int? lastOpenedAtMilliseconds;
   final String? attachedToItemId;
+  final String? contentSha256;
   final Map<String, dynamic> exif;
 
   bool get isFolder => kind == VaultItemKind.folder;
@@ -407,6 +409,7 @@ class VaultItem {
       lastOpenedAtMilliseconds:
           lastOpenedAtMilliseconds ?? this.lastOpenedAtMilliseconds,
       attachedToItemId: attachedToItemId,
+      contentSha256: contentSha256,
       exif: exif,
     );
   }
@@ -474,11 +477,13 @@ class ImportResult {
     required this.importedItems,
     required this.originalsDeleted,
     required this.skippedCount,
+    this.duplicateCount = 0,
   });
 
   final List<VaultItem> importedItems;
   final bool originalsDeleted;
   final int skippedCount;
+  final int duplicateCount;
 }
 
 @immutable

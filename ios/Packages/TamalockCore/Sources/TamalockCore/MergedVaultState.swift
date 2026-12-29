@@ -72,6 +72,47 @@ public struct MergedVaultState: Sendable {
         return file
     }
 
+    /// Finds a deterministic active non-sidecar item whose encrypted
+    /// `contentSha256` matches `sha256` (case-insensitive lowercase hex).
+    /// Picks oldest `createdAt`, then lexicographical `id`.
+    public func activeItem(matchingContentSha256 sha256: String) -> VaultItem? {
+        let normalized = sha256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return nil }
+        var best: VaultItem?
+        for item in files.activeValues where item.attachedToItemId == nil {
+            guard item.contentSha256?.lowercased() == normalized else { continue }
+            if let currentBest = best {
+                if item.createdAt < currentBest.createdAt
+                    || (item.createdAt == currentBest.createdAt && item.id < currentBest.id)
+                {
+                    best = item
+                }
+            } else {
+                best = item
+            }
+        }
+        if var found = best, let prog = progress.value(for: found.id) {
+            found.comicProgress = prog
+            return found
+        }
+        return best
+    }
+
+    /// Returns active non-sidecar legacy items missing `contentSha256` that match
+    /// `sizeBytes`, sorted deterministically by `createdAt` then `id`.
+    public func activeLegacyItems(matchingSizeBytes sizeBytes: Int64) -> [VaultItem] {
+        files.activeValues
+            .filter {
+                $0.attachedToItemId == nil
+                    && $0.contentSha256 == nil
+                    && $0.sizeBytes == sizeBytes
+            }
+            .sorted { a, b in
+                if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+                return a.id < b.id
+            }
+    }
+
     /// Incrementally applies a single strongly-typed CRDT operation in RAM.
     public mutating func apply(_ op: VaultMetaOp) {
         switch op.body {
@@ -109,7 +150,10 @@ public struct MergedVaultState: Sendable {
                     height: p.height,
                     durationSeconds: p.durationSeconds,
                     hasThumbnail: p.hasThumbnail ?? false,
-                    attachedToItemId: p.attachedToItemId
+                    hasTrickplay: p.hasTrickplay ?? false,
+                    attachedToItemId: p.attachedToItemId,
+                    contentSha256: p.contentSha256?.lowercased(),
+                    exif: p.exif
                 )
             )
         case .deleteItem:

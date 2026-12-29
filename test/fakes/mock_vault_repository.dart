@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
@@ -65,7 +66,9 @@ class MockVaultRepository extends VaultRepository {
   final Map<int, Completer<void>> pageGates = {};
   final Set<String> failDecryptBeforeCommitIds = {};
   final List<String> deletedItemIds = [];
+  final List<String> deletedPhotoAssetIds = [];
   final Map<String, int> thumbnailLoadCounts = {};
+  Future<List<StagedImportFile>> Function(bool deleteOriginals)? onPickPhotos;
   Uint8List? defaultThumbnailBytes;
   Uint8List? defaultTrickplayBytes;
   bool copyBytesOnRead = false;
@@ -103,6 +106,8 @@ class MockVaultRepository extends VaultRepository {
   int pickPhotosCalls = 0;
   int captureCameraCalls = 0;
   int pickFilesCalls = 0;
+  int readClipboardCalls = 0;
+  Future<List<StagedImportFile>> Function()? onReadClipboard;
   int _importCallCount = 0;
 
   void resetImportCounter() => _importCallCount = 0;
@@ -1128,6 +1133,7 @@ class MockVaultRepository extends VaultRepository {
     required bool deleteOriginals,
   }) async {
     pickPhotosCalls++;
+    if (onPickPhotos != null) return onPickPhotos!(deleteOriginals);
     if (returnEmptyPickerResults) return const [];
     return [
       StagedImportFile(
@@ -1164,41 +1170,90 @@ class MockVaultRepository extends VaultRepository {
   }
 
   @override
-  Future<VaultItem> importStagedFile({
+  Future<List<StagedImportFile>> readClipboardForImport() async {
+    readClipboardCalls++;
+    if (onReadClipboard != null) return onReadClipboard!();
+    return const [];
+  }
+
+  @override
+  Future<({VaultItem item, bool isDuplicate})> importStagedFileDetailed({
     required String boxId,
     required StagedImportFile file,
     String? parentFolderId,
     bool deferRefresh = false,
   }) async {
     final idx = _importCallCount++;
-    if (onBeforeImport != null) {
-      await onBeforeImport!(idx);
+    final source = File(file.path);
+    try {
+      if (onBeforeImport != null) {
+        await onBeforeImport!(idx);
+      }
+      String? contentSha256;
+      if (source.existsSync()) {
+        final bytes = source.readAsBytesSync();
+        final digest = Sha256().toSync().hashSync(bytes);
+        contentSha256 = [
+          for (final b in digest.bytes) b.toRadixString(16).padLeft(2, '0'),
+        ].join();
+        final existingList = _itemsByBox[boxId] ?? const [];
+        for (final existing in existingList) {
+          if (existing.attachedToItemId == null &&
+              existing.contentSha256 != null &&
+              existing.contentSha256!.toLowerCase() ==
+                  contentSha256.toLowerCase()) {
+            return (item: existing, isDuplicate: true);
+          }
+        }
+      }
+      final item = VaultItem(
+        id: _nextId('item'),
+        parentFolderId: parentFolderId,
+        kind: file.kind,
+        name: file.name,
+        mimeType: file.mimeType,
+        sizeBytes: 2_400_000,
+        width: file.width,
+        height: file.height,
+        durationSeconds: file.durationSeconds,
+        createdAt: DateTime.now(),
+        hasThumbnail: false,
+        contentSha256: contentSha256,
+      );
+      _itemsByBox.putIfAbsent(boxId, () => []).insert(0, item);
+      _updateCount(boxId);
+      _bumpMetadataRevision(boxId);
+      if (!deferRefresh) {
+        notifyListeners();
+      }
+      return (item: item, isDuplicate: false);
+    } finally {
+      if (file.deleteStagingFileAfterImport && source.existsSync()) {
+        try {
+          source.deleteSync();
+        } catch (_) {}
+      }
     }
-    final item = VaultItem(
-      id: _nextId('item'),
-      parentFolderId: parentFolderId,
-      kind: file.kind,
-      name: file.name,
-      mimeType: file.mimeType,
-      sizeBytes: 2_400_000,
-      width: file.width,
-      height: file.height,
-      durationSeconds: file.durationSeconds,
-      createdAt: DateTime.now(),
-      hasThumbnail: false,
-    );
-    _itemsByBox.putIfAbsent(boxId, () => []).insert(0, item);
-    _updateCount(boxId);
-    _bumpMetadataRevision(boxId);
-    if (!deferRefresh) {
-      notifyListeners();
-    }
-    return item;
   }
 
   @override
-  Future<bool> deletePhotoAssets(List<String> assetIds) async =>
-      assetIds.isNotEmpty;
+  Future<VaultItem> importStagedFile({
+    required String boxId,
+    required StagedImportFile file,
+    String? parentFolderId,
+    bool deferRefresh = false,
+  }) async => (await importStagedFileDetailed(
+    boxId: boxId,
+    file: file,
+    parentFolderId: parentFolderId,
+    deferRefresh: deferRefresh,
+  )).item;
+
+  @override
+  Future<bool> deletePhotoAssets(List<String> assetIds) async {
+    deletedPhotoAssetIds.addAll(assetIds);
+    return assetIds.isNotEmpty;
+  }
 
   @override
   Future<bool> shareItems({

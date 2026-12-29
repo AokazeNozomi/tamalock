@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -139,7 +141,123 @@ void main() {
       expect(find.text('Drop to Encrypt in Manga Library'), findsNothing);
       final items = await deps.vaultRepository.listItems(boxId: 'box-manga');
       expect(items.any((i) => i.name == 'Dropped_Chapter.cbz'), isTrue);
+      expect(find.text('Save to Tamalock'), findsNothing);
     });
+
+    testWidgets('Locked-box direct drop opens Save to Tamalock sheet fallback', (
+      WidgetTester tester,
+    ) async {
+      final deps = createMockAppDependencies(seeded: true);
+      await deps.initialize();
+      addTearDown(deps.dispose);
+      await deps.lockVaultUseCase.lockBox('box-manga');
+
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(TamalockApp(dependencies: deps));
+      await tester.pumpAndSettle();
+      expect(deps.desktopDropService.hasActiveBrowserDropTarget, isFalse);
+
+      deps.desktopDropService.emitDroppedFiles(const [
+        StagedImportFile(
+          path: '/mock/locked_drop.jpg',
+          name: 'locked_drop.jpg',
+          kind: VaultItemKind.photo,
+          mimeType: 'image/jpeg',
+        ),
+      ]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Save to Tamalock'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'Obscured WorkspaceView ignores direct drop and cleans up staged files',
+      (WidgetTester tester) async {
+        final (stageDir, stagedFile) = (await tester.runAsync(() async {
+          final dir = await Directory.systemTemp.createTemp('tamalock_stage_');
+          final file = File('${dir.path}/obscured_drop.png');
+          await file.writeAsString('secret-plaintext');
+          return (dir, file);
+        }))!;
+        addTearDown(() async {
+          if (stageDir.existsSync()) {
+            stageDir.deleteSync(recursive: true);
+          }
+        });
+
+        final deps = createMockAppDependencies(seeded: true);
+        await deps.initialize();
+        addTearDown(deps.dispose);
+
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final navKey = GlobalKey<NavigatorState>();
+        await tester.pumpWidget(
+          GlassTheme(
+            data: const GlassThemeData(),
+            child: MaterialApp(
+              navigatorKey: navKey,
+              theme: AppTheme.darkTheme(),
+              home: WorkspaceView(dependencies: deps),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(deps.desktopDropService.hasActiveBrowserDropTarget, isTrue);
+
+        final beforeItems = await deps.vaultRepository.listItems(
+          boxId: 'box-manga',
+        );
+
+        navKey.currentState!.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('Pushed Viewer')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Pushed Viewer'), findsOneWidget);
+        expect(deps.desktopDropService.hasActiveBrowserDropTarget, isFalse);
+
+        deps.desktopDropService.emitDroppedFiles([
+          StagedImportFile(
+            path: stagedFile.path,
+            name: 'obscured_drop.png',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/png',
+            deleteStagingFileAfterImport: true,
+          ),
+        ]);
+        for (var i = 0; i < 40 && stageDir.existsSync(); i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
+        await tester.pumpAndSettle();
+
+        expect(find.text('Save to Tamalock'), findsNothing);
+        final afterItems = await deps.vaultRepository.listItems(
+          boxId: 'box-manga',
+        );
+        expect(afterItems.length, beforeItems.length);
+        expect(afterItems.any((i) => i.name == 'obscured_drop.png'), isFalse);
+        expect(stagedFile.existsSync(), isFalse);
+        expect(stageDir.existsSync(), isFalse);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('WorkspaceView shows AudioMiniPlayerBar during playback and removes it on box lock', (
       tester,

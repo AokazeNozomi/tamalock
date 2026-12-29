@@ -311,6 +311,30 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         )
       }
 
+    case "readClipboardForImport":
+      DispatchQueue.main.async {
+        let pb = NSPasteboard.general
+        if let urls = pb.readObjects(
+          forClasses: [NSURL.self],
+          options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL], !urls.isEmpty {
+          self.workQueue.async {
+            let staged = Self.stageUrlsForImport(urls, deleteAfterImport: false)
+            DispatchQueue.main.async { result(staged) }
+          }
+          return
+        }
+        let payloads = Self.extractPasteboardImagePayloads(from: pb)
+        guard !payloads.isEmpty else {
+          result([[String: Any]]())
+          return
+        }
+        self.workQueue.async {
+          let staged = Self.stageImagePayloadsForImport(payloads, namePrefix: "Pasted")
+          DispatchQueue.main.async { result(staged) }
+        }
+      }
+
     case "pickBundle":
       DispatchQueue.main.async {
         self.presentBundlePicker(result: result)
@@ -873,12 +897,15 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
   }
 
+  static let maxImportBatchCount = 512
+  static let maxPasteboardImageBytes = 64 * 1024 * 1024
+
   /// Recursively expands Finder-dropped or NSOpenPanel-picked URLs into
   /// `StagedImportFile` dictionaries using shared `MediaMetadataExtractor`.
-  static func stageUrlsForImport(_ urls: [URL]) -> [[String: Any]] {
+  static func stageUrlsForImport(_ urls: [URL], deleteAfterImport: Bool = false) -> [[String: Any]] {
     let fm = FileManager.default
     var fileUrls: [URL] = []
-    let maxFiles = 512
+    let maxFiles = maxImportBatchCount
     let maxDepth = 32
 
     for url in urls {
@@ -922,7 +949,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         "name": url.lastPathComponent,
         "kind": kind.rawValue,
         "mimeType": mimeType,
-        "deleteAfterImport": false,
+        "deleteAfterImport": deleteAfterImport,
       ]
       if let w = meta.width { map["width"] = w }
       if let h = meta.height { map["height"] = h }
@@ -930,6 +957,127 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
       if let t = meta.thumbnail { map["thumbnailBytes"] = FlutterStandardTypedData(bytes: t) }
       return map
     }
+  }
+
+  /// Extracts raw image payloads from `NSPasteboard` (preferring lossless/native
+  /// image types, converting TIFF-only payloads to PNG). Never reads plain text
+  /// strings or bare URLs.
+  static func extractPasteboardImagePayloads(
+    from pasteboard: NSPasteboard
+  ) -> [(data: Data, ext: String, mime: String, suggestedName: String?)] {
+    guard let items = pasteboard.pasteboardItems, !items.isEmpty else {
+      return []
+    }
+    let preferredTypes: [(type: NSPasteboard.PasteboardType, ext: String, mime: String)] = [
+      (NSPasteboard.PasteboardType(UTType.heic.identifier), "heic", "image/heic"),
+      (NSPasteboard.PasteboardType(UTType.png.identifier), "png", "image/png"),
+      (NSPasteboard.PasteboardType(UTType.jpeg.identifier), "jpg", "image/jpeg"),
+      (NSPasteboard.PasteboardType(UTType.webP.identifier), "webp", "image/webp"),
+      (NSPasteboard.PasteboardType(UTType.gif.identifier), "gif", "image/gif"),
+    ]
+    let tiffType = NSPasteboard.PasteboardType(UTType.tiff.identifier)
+
+    var payloads: [(data: Data, ext: String, mime: String, suggestedName: String?)] = []
+    for item in items.prefix(maxImportBatchCount) {
+      var matched = false
+      for candidate in preferredTypes {
+        if let data = item.data(forType: candidate.type),
+           !data.isEmpty,
+           data.count <= maxPasteboardImageBytes {
+          payloads.append((data: data, ext: candidate.ext, mime: candidate.mime, suggestedName: nil))
+          matched = true
+          break
+        }
+      }
+      if !matched,
+         let tiffData = item.data(forType: tiffType),
+         !tiffData.isEmpty,
+         tiffData.count <= maxPasteboardImageBytes {
+        let converted: Data? = autoreleasepool {
+          NSBitmapImageRep(data: tiffData)?.representation(using: .png, properties: [:])
+        }
+        if let pngData = converted,
+           !pngData.isEmpty,
+           pngData.count <= maxPasteboardImageBytes {
+          payloads.append((data: pngData, ext: "png", mime: "image/png", suggestedName: nil))
+        }
+      }
+    }
+    return payloads
+  }
+
+  /// Writes raw pasteboard/drop image payloads into a private `0700` staging
+  /// directory and extracts metadata via shared `MediaMetadataExtractor`.
+  static func stageImagePayloadsForImport(
+    _ payloads: [(data: Data, ext: String, mime: String, suggestedName: String?)],
+    namePrefix: String = "Pasted"
+  ) -> [[String: Any]] {
+    let capped = Array(payloads.prefix(maxImportBatchCount))
+    guard !capped.isEmpty else { return [] }
+
+    let fm = FileManager.default
+    let stageDir = fm.temporaryDirectory
+      .appendingPathComponent("tamalock_stage_\(UUID().uuidString)", isDirectory: true)
+    try? fm.createDirectory(
+      at: stageDir,
+      withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700]
+    )
+    var stageRv = URLResourceValues()
+    stageRv.isExcludedFromBackup = true
+    var mutableStageDir = stageDir
+    try? mutableStageDir.setResourceValues(stageRv)
+
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "yyyyMMdd_HHmmss"
+    let stamp = formatter.string(from: Date())
+
+    var staged: [[String: Any]] = []
+    for (index, payload) in capped.enumerated() {
+      guard !payload.data.isEmpty, payload.data.count <= maxPasteboardImageBytes else { continue }
+      let cleanExt = payload.ext.lowercased().filter { $0.isLetter || $0.isNumber }
+      let ext = cleanExt.isEmpty ? "png" : cleanExt
+      let fileUrl = stageDir.appendingPathComponent("\(UUID().uuidString).\(ext)")
+      do {
+        try payload.data.write(to: fileUrl, options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileUrl.path)
+        let fallbackName = capped.count > 1
+          ? "\(namePrefix)_\(stamp)_\(index + 1).\(ext)"
+          : "\(namePrefix)_\(stamp).\(ext)"
+        let rawName = payload.suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let sanitizedBase = (rawName?.isEmpty == false)
+          ? BundlePaths.sanitizeExportFilename(rawName!, fallback: fallbackName)
+          : fallbackName
+        let displayName = (sanitizedBase as NSString).pathExtension.isEmpty
+          ? "\(sanitizedBase).\(ext)"
+          : sanitizedBase
+        let meta = MediaMetadataExtractor.extract(
+          url: fileUrl,
+          kind: .photo,
+          maxThumbnailPixelSize: 720
+        )
+        var map: [String: Any] = [
+          "path": fileUrl.path,
+          "name": displayName,
+          "kind": VaultItemKind.photo.rawValue,
+          "mimeType": payload.mime,
+          "deleteAfterImport": true,
+        ]
+        if let w = meta.width { map["width"] = w }
+        if let h = meta.height { map["height"] = h }
+        if let d = meta.duration { map["durationSeconds"] = d }
+        if let t = meta.thumbnail { map["thumbnailBytes"] = FlutterStandardTypedData(bytes: t) }
+        staged.append(map)
+      } catch {
+        try? fm.removeItem(at: fileUrl)
+      }
+    }
+
+    if staged.isEmpty {
+      try? fm.removeItem(at: stageDir)
+    }
+    return staged
   }
 
   // MARK: - Native macOS VisionKit (Subject Lift / Live Text) & Dictionary Look Up

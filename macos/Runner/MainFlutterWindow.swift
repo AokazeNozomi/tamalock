@@ -58,7 +58,20 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFi
     drop.setMethodCallHandler { [weak self] call, result in
       self?.handleDropMethodCall(call, result: result)
     }
-    self.registerForDraggedTypes([.fileURL, Self.vaultItemsPasteboardType])
+    var draggedTypes: [NSPasteboard.PasteboardType] = [
+      .fileURL,
+      Self.vaultItemsPasteboardType,
+      .png,
+      .tiff,
+      NSPasteboard.PasteboardType(UTType.jpeg.identifier),
+      NSPasteboard.PasteboardType(UTType.heic.identifier),
+      NSPasteboard.PasteboardType(UTType.webP.identifier),
+      NSPasteboard.PasteboardType(UTType.gif.identifier),
+    ]
+    draggedTypes.append(
+      contentsOf: NSFilePromiseReceiver.readableDraggedTypes.map { NSPasteboard.PasteboardType($0) }
+    )
+    self.registerForDraggedTypes(draggedTypes)
 
     mouseMonitor = NSEvent.addLocalMonitorForEvents(
       matching: [.leftMouseDown, .leftMouseDragged]
@@ -370,47 +383,152 @@ class MainFlutterWindow: NSWindow, NSDraggingDestination, NSDraggingSource, NSFi
     ]
   }
 
+  private static let supportedImagePasteboardTypes: [NSPasteboard.PasteboardType] = [
+    NSPasteboard.PasteboardType(UTType.heic.identifier),
+    .png,
+    NSPasteboard.PasteboardType(UTType.jpeg.identifier),
+    NSPasteboard.PasteboardType(UTType.webP.identifier),
+    NSPasteboard.PasteboardType(UTType.gif.identifier),
+    .tiff,
+  ]
+
+  private func isSelfOriginatedDrag(_ info: NSDraggingInfo) -> Bool {
+    (info.draggingSource as AnyObject?) === self
+  }
+
+  private func canAcceptExternalDrop(_ info: NSDraggingInfo) -> Bool {
+    if hasFileUrls(info) { return true }
+    if info.draggingPasteboard.canReadObject(forClasses: [NSFilePromiseReceiver.self], options: nil) {
+      return true
+    }
+    return info.draggingPasteboard.availableType(from: Self.supportedImagePasteboardTypes) != nil
+  }
+
+  private static func emitFilesDropped(
+    _ staged: [[String: Any]],
+    coords: [String: Double],
+    on channel: FlutterMethodChannel?
+  ) {
+    guard !staged.isEmpty else { return }
+    var payload: [String: Any] = ["files": staged]
+    if let x = coords["x"], let y = coords["y"] {
+      payload["x"] = x
+      payload["y"] = y
+    }
+    DispatchQueue.main.async {
+      channel?.invokeMethod("filesDropped", arguments: payload)
+    }
+  }
+
   func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    guard hasFileUrls(sender) else { return [] }
+    guard !isSelfOriginatedDrag(sender), canAcceptExternalDrop(sender) else { return [] }
     dropChannel?.invokeMethod("dragEntered", arguments: flutterCoordinates(from: sender))
     return .copy
   }
 
   func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    guard hasFileUrls(sender) else { return [] }
+    guard !isSelfOriginatedDrag(sender), canAcceptExternalDrop(sender) else { return [] }
     dropChannel?.invokeMethod("dragUpdated", arguments: flutterCoordinates(from: sender))
     return .copy
   }
 
   func draggingExited(_ sender: NSDraggingInfo?) {
+    if let sender, isSelfOriginatedDrag(sender) { return }
     dropChannel?.invokeMethod("dragExited", arguments: nil)
   }
 
   func draggingEnded(_ sender: NSDraggingInfo) {
+    if isSelfOriginatedDrag(sender) { return }
     dropChannel?.invokeMethod("dragExited", arguments: nil)
   }
 
   func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    hasFileUrls(sender)
+    !isSelfOriginatedDrag(sender) && canAcceptExternalDrop(sender)
   }
 
   func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+    guard !isSelfOriginatedDrag(sender) else { return false }
     let coords = flutterCoordinates(from: sender)
     dropChannel?.invokeMethod("dragExited", arguments: nil)
-    let urls = extractFileUrls(sender)
-    guard !urls.isEmpty else { return false }
-
     let channel = self.dropChannel
+
+    let urls = extractFileUrls(sender)
+    if !urls.isEmpty {
+      DispatchQueue.global(qos: .userInitiated).async {
+        let staged = ApplePlatformBridgeMac.stageUrlsForImport(urls, deleteAfterImport: false)
+        Self.emitFilesDropped(staged, coords: coords, on: channel)
+      }
+      return true
+    }
+
+    if let receivers = sender.draggingPasteboard.readObjects(
+      forClasses: [NSFilePromiseReceiver.self],
+      options: nil
+    ) as? [NSFilePromiseReceiver], !receivers.isEmpty {
+      let capped = Array(receivers.prefix(ApplePlatformBridgeMac.maxImportBatchCount))
+      let stageDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("tamalock_stage_\(UUID().uuidString)", isDirectory: true)
+      do {
+        try FileManager.default.createDirectory(
+          at: stageDir,
+          withIntermediateDirectories: true,
+          attributes: [.posixPermissions: 0o700]
+        )
+        var rv = URLResourceValues()
+        rv.isExcludedFromBackup = true
+        var mutableDir = stageDir
+        try? mutableDir.setResourceValues(rv)
+      } catch {
+        return false
+      }
+
+      let group = DispatchGroup()
+      let lock = NSLock()
+      var receivedUrls: [URL] = []
+
+      for receiver in capped {
+        group.enter()
+        receiver.receivePromisedFiles(
+          atDestination: stageDir,
+          options: [:],
+          operationQueue: filePromiseQueue
+        ) { fileUrl, error in
+          defer { group.leave() }
+          guard error == nil else { return }
+          lock.lock()
+          receivedUrls.append(fileUrl)
+          lock.unlock()
+        }
+      }
+
+      group.notify(queue: .global(qos: .userInitiated)) {
+        lock.lock()
+        let finalUrls = receivedUrls
+        lock.unlock()
+        guard !finalUrls.isEmpty else {
+          try? FileManager.default.removeItem(at: stageDir)
+          return
+        }
+        let staged = ApplePlatformBridgeMac.stageUrlsForImport(finalUrls, deleteAfterImport: true)
+        if staged.isEmpty {
+          try? FileManager.default.removeItem(at: stageDir)
+          return
+        }
+        Self.emitFilesDropped(staged, coords: coords, on: channel)
+      }
+      return true
+    }
+
+    let payloads = ApplePlatformBridgeMac.extractPasteboardImagePayloads(
+      from: sender.draggingPasteboard
+    )
+    guard !payloads.isEmpty else { return false }
     DispatchQueue.global(qos: .userInitiated).async {
-      let staged = ApplePlatformBridgeMac.stageUrlsForImport(urls)
-      var payload: [String: Any] = ["files": staged]
-      if let x = coords["x"], let y = coords["y"] {
-        payload["x"] = x
-        payload["y"] = y
-      }
-      DispatchQueue.main.async {
-        channel?.invokeMethod("filesDropped", arguments: payload)
-      }
+      let staged = ApplePlatformBridgeMac.stageImagePayloadsForImport(
+        payloads,
+        namePrefix: "Dropped"
+      )
+      Self.emitFilesDropped(staged, coords: coords, on: channel)
     }
     return true
   }

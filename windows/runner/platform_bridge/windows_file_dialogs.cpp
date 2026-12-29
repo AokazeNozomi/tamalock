@@ -1204,6 +1204,7 @@ void WindowsFileDialogs::SweepStaleShareTempDirs(bool include_drag_dirs) {
   std::vector<const wchar_t*> prefixes = {
       L"tamalock_share_",
       L"tamalock_transfer_",
+      L"tamalock_stage_",
   };
   if (include_drag_dirs) {
     prefixes.push_back(L"tamalock_drag_");
@@ -1405,7 +1406,12 @@ std::wstring WindowsFileDialogs::DeduplicateExportFileName(
   return clean;
 }
 
-std::wstring WindowsFileDialogs::CreatePrivateDragStagingDir() {
+namespace {
+
+std::wstring CreatePrivateTempStagingDir(const wchar_t* prefix) {
+  if (prefix == nullptr || prefix[0] == L'\0') {
+    return std::wstring();
+  }
   const std::wstring temp_raw = GetTempDirPath();
   if (temp_raw.empty()) {
     return std::wstring();
@@ -1429,15 +1435,14 @@ std::wstring WindowsFileDialogs::CreatePrivateDragStagingDir() {
 
   std::wstring created;
   for (int attempt = 0; attempt < 8; ++attempt) {
-    wchar_t hex[48] = {};
-    if (::swprintf_s(hex, sizeof(hex) / sizeof(hex[0]),
-                     L"tamalock_drag_%016llx%016llx",
+    wchar_t hex[40] = {};
+    if (::swprintf_s(hex, sizeof(hex) / sizeof(hex[0]), L"%016llx%016llx",
                      static_cast<unsigned long long>(GenerateRandomNonce64()),
                      static_cast<unsigned long long>(GenerateRandomNonce64())) <
         0) {
       break;
     }
-    const std::wstring candidate = JoinPath(temp_raw, hex);
+    const std::wstring candidate = JoinPath(temp_raw, std::wstring(prefix) + hex);
     if (::CreateDirectoryW(candidate.c_str(), &sa) != FALSE) {
       const DWORD attrs = ::GetFileAttributesW(candidate.c_str());
       if (attrs != INVALID_FILE_ATTRIBUTES &&
@@ -1456,6 +1461,16 @@ std::wstring WindowsFileDialogs::CreatePrivateDragStagingDir() {
 
   ::LocalFree(sd);
   return created;
+}
+
+}  // namespace
+
+std::wstring WindowsFileDialogs::CreatePrivateDragStagingDir() {
+  return CreatePrivateTempStagingDir(L"tamalock_drag_");
+}
+
+std::wstring WindowsFileDialogs::CreatePrivateImportStagingDir() {
+  return CreatePrivateTempStagingDir(L"tamalock_stage_");
 }
 
 void WindowsFileDialogs::CleanupDragTempDir(const std::wstring& dir_path) {

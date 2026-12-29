@@ -56,6 +56,41 @@ final class VaultBlobRepository {
     );
   }
 
+  Future<({ChunkedHeaderV2 header, String contentSha256})>
+  writeItemFileWithHash({
+    required Directory bundleDir,
+    required Uint8List masterKey,
+    required String itemId,
+    required File sourceFile,
+    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
+    void Function()? assertActive,
+  }) async {
+    final safeId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
+    return ChunkedCipherV2.encryptFileWithHash(
+      sourceFile: sourceFile,
+      destFile: paths.itemFile(bundleDir, safeId),
+      masterKey: masterKey,
+      itemUuid: safeId,
+      chunkSize: chunkSize,
+      assertActive: assertActive,
+    );
+  }
+
+  Future<String> computeItemSha256({
+    required Directory bundleDir,
+    required Uint8List masterKey,
+    required String itemId,
+    void Function()? assertActive,
+  }) async {
+    final safeId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
+    return ChunkedCipherV2.computeEncryptedFileSha256(
+      encryptedFile: paths.itemFile(bundleDir, safeId),
+      masterKey: masterKey,
+      expectedItemUuid: safeId,
+      assertActive: assertActive,
+    );
+  }
+
   Future<Uint8List> readItemBytes({
     required Directory bundleDir,
     required Uint8List masterKey,

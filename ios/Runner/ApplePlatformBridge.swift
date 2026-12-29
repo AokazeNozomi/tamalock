@@ -42,13 +42,13 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
     private var activeDocDelegate: DocumentBridgeDelegate?
     private var methodChannel: FlutterMethodChannel?
     private var dropChannel: FlutterMethodChannel?
-    private var iosDragRegions: [IosDragRegion] = []
-    private var iosDragInteraction: UIDragInteraction?
-    private weak var iosDragHostView: UIView?
-    private let dragLock = NSLock()
-    private var dragLockEpoch: UInt64 = 0
+    private var iosDropInteraction: UIDropInteraction?
+    private weak var iosDropHostView: UIView?
+    private var didBecomeActiveObserver: NSObjectProtocol?
+    private let sessionStateLock = NSLock()
     private var lastKnownActiveBoxIds: Set<String> = []
-    private var ephemeralDragDirs: [URL] = []
+    private static let maxImportBatchCount = 512
+    private static let maxClipboardImageBytes = 64 * 1024 * 1024
     private var remoteCommandsConfigured = false
     private var pageContextMenus: [PageContextMenuRegion] = []
     private var contextMenuInteraction: UIContextMenuInteraction?
@@ -59,6 +59,23 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
     private var visionInteraction: ImageAnalysisInteraction?
     private var visionAnalysisTask: Task<Void, Never>?
 #endif
+
+    deinit {
+        if let observer = didBecomeActiveObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        let host = iosDropHostView
+        let interaction = iosDropInteraction
+        if let host, let interaction {
+            if Thread.isMainThread {
+                host.removeInteraction(interaction)
+            } else {
+                DispatchQueue.main.async {
+                    host.removeInteraction(interaction)
+                }
+            }
+        }
+    }
 
     static func register(with registrar: FlutterPluginRegistrar) {
         let channel = FlutterMethodChannel(
@@ -75,6 +92,13 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
         dropChannel.setMethodCallHandler { [weak instance] call, result in
             instance?.handleDropChannelCall(call, result: result)
         }
+        instance.didBecomeActiveObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak instance] _ in
+            instance?.ensureDropInteractionInstalled()
+        }
         instanceLock.lock()
         activeInstance = instance
         instanceLock.unlock()
@@ -87,6 +111,9 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
             }
         }
         registrar.addMethodCallDelegate(instance, channel: channel)
+        DispatchQueue.main.async { [weak instance] in
+            instance?.ensureDropInteractionInstalled()
+        }
     }
 
     /// Thread-safe hook invoked when iOS signals device lock / protected data
@@ -104,16 +131,14 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
     }
 
     private func handleOsSessionLocked() {
-        dragLock.lock()
+        sessionStateLock.lock()
         lastKnownActiveBoxIds.removeAll()
-        dragLock.unlock()
-        bumpDragLockEpochAndPurge()
+        sessionStateLock.unlock()
         pdfStore.clearAll()
         comicCoordinator.closeAndLockAll()
         Self.purgeAllTempStaging()
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.clearIosDragRegionsOnMain()
             self.handleClearNowPlaying()
             self.updatePageContextMenus(rawRegions: [])
             Task { @MainActor [weak self] in
@@ -126,24 +151,19 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
     private func reconcileRevokedNativeSessions() {
         let active = sessionStore.activeUnlockedBoxIds()
         let activeLower = Set(active.map { $0.lowercased() })
-        dragLock.lock()
+        sessionStateLock.lock()
         let revoked = lastKnownActiveBoxIds.subtracting(activeLower)
         lastKnownActiveBoxIds = activeLower
-        dragLock.unlock()
+        sessionStateLock.unlock()
         comicCoordinator.reconcileRevoked(activeBoxIdsLowercased: activeLower)
-        DispatchQueue.main.async { [weak self] in
-            self?.clearIosDragRegionsOnMain(keepingBoxIds: activeLower)
-        }
         if !revoked.isEmpty {
-            bumpDragLockEpochAndPurge()
             pdfStore.clearAll()
         }
         if active.isEmpty {
-            bumpDragLockEpochAndPurge()
             pdfStore.clearAll()
             comicCoordinator.closeAndLockAll()
-            DispatchQueue.main.async {
-                self.handleClearNowPlaying()
+            DispatchQueue.main.async { [weak self] in
+                self?.handleClearNowPlaying()
             }
             Task { @MainActor in self.dismissVisionOverlay() }
             Self.purgeAllTempStaging()
@@ -209,9 +229,9 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                     boxName: boxName,
                     masterKeyData: keyData
                 )
-                self.dragLock.lock()
+                self.sessionStateLock.lock()
                 self.lastKnownActiveBoxIds.insert(boxId.lowercased())
-                self.dragLock.unlock()
+                self.sessionStateLock.unlock()
                 return nil
             }
 
@@ -227,14 +247,12 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
             }
             let boxName = (args["boxName"] as? String) ?? "Box"
             runAsync(result) {
-                self.dragLock.lock()
+                self.sessionStateLock.lock()
                 self.lastKnownActiveBoxIds.remove(boxId.lowercased())
-                self.dragLock.unlock()
-                self.bumpDragLockEpochAndPurge()
+                self.sessionStateLock.unlock()
                 self.pdfStore.clearAll()
                 self.comicCoordinator.closeAndLock(boxId: boxId)
                 DispatchQueue.main.async { [weak self] in
-                    self?.clearIosDragRegionsOnMain(boxId: boxId)
                     self?.handleClearNowPlaying()
                 }
                 Task { @MainActor in self.dismissVisionOverlay() }
@@ -252,14 +270,12 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                 return (id: id, name: name)
             }
             runAsync(result) {
-                self.dragLock.lock()
+                self.sessionStateLock.lock()
                 self.lastKnownActiveBoxIds.removeAll()
-                self.dragLock.unlock()
-                self.bumpDragLockEpochAndPurge()
+                self.sessionStateLock.unlock()
                 self.pdfStore.clearAll()
                 self.comicCoordinator.closeAndLockAll()
                 DispatchQueue.main.async { [weak self] in
-                    self?.clearIosDragRegionsOnMain()
                     self?.handleClearNowPlaying()
                 }
                 Task { @MainActor in self.dismissVisionOverlay() }
@@ -319,6 +335,9 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
         case "pickFiles":
             let allowMultiple = (args["allowMultiple"] as? Bool) ?? true
             handlePickFiles(allowMultiple: allowMultiple, result: result)
+
+        case "readClipboardForImport":
+            handleReadClipboardForImport(result: result)
 
         case "pickBundle":
             handlePickBundle(result: result)
@@ -1491,280 +1510,436 @@ private final class DocumentBridgeDelegate: NSObject, UIDocumentPickerDelegate, 
     }
 }
 
-// MARK: - iOS / iPadOS Lazy External Drag-Out (UIDragInteraction)
+// MARK: - iOS / iPadOS Incoming Drop & Clipboard File/Image Import
 
-private struct IosDragRegion {
-    let boxId: String
-    let itemId: String
-    let name: String
-    let isFolder: Bool
-    let rect: CGRect
-}
-
-extension ApplePlatformBridge: UIDragInteractionDelegate {
+extension ApplePlatformBridge: UIDropInteractionDelegate {
     private func handleDropChannelCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-        guard call.method == "setIosDragRegions" else {
-            result(FlutterMethodNotImplemented)
-            return
-        }
-        let args = call.arguments as? [String: Any] ?? [:]
-        let rawRegions = args["regions"] as? [[String: Any]] ?? []
-        DispatchQueue.main.async {
-            self.updateIosDragRegions(rawRegions)
+        switch call.method {
+        case "setIosDragRegions":
+            // In-app drag/drop is owned by Flutter on iOS/iPadOS; ignore stale calls.
             result(nil)
+        case "enableIosDropTarget":
+            DispatchQueue.main.async { [weak self] in
+                self?.ensureDropInteractionInstalled()
+                result(nil)
+            }
+        default:
+            result(FlutterMethodNotImplemented)
         }
     }
 
-    @MainActor
-    private func updateIosDragRegions(_ rawRegions: [[String: Any]]) {
-        let activeBoxes = Set(sessionStore.activeUnlockedBoxIds().map { $0.lowercased() })
-        iosDragRegions = rawRegions.compactMap { raw in
-            guard let boxId = raw["boxId"] as? String,
-                  activeBoxes.contains(boxId.lowercased()),
-                  let itemId = raw["itemId"] as? String,
-                  let name = raw["name"] as? String,
-                  let x = (raw["x"] as? NSNumber)?.doubleValue,
-                  let y = (raw["y"] as? NSNumber)?.doubleValue,
-                  let w = (raw["width"] as? NSNumber)?.doubleValue,
-                  let h = (raw["height"] as? NSNumber)?.doubleValue,
-                  w > 1, h > 1 else { return nil }
-            let kind = (raw["kind"] as? String) ?? "file"
-            return IosDragRegion(
-                boxId: boxId,
-                itemId: itemId,
-                name: BundlePaths.sanitizeExportFilename(name),
-                isFolder: kind == "folder",
-                rect: CGRect(x: x, y: y, width: w, height: h)
-            )
+    private func ensureDropInteractionInstalled() {
+        assert(Thread.isMainThread)
+        guard let rootView = PrivacyOverlay.activeKeyWindow()?.rootViewController?.view else { return }
+        if iosDropHostView === rootView, iosDropInteraction != nil { return }
+        if let oldHost = iosDropHostView, let oldInteraction = iosDropInteraction {
+            oldHost.removeInteraction(oldInteraction)
         }
+        let interaction = UIDropInteraction(delegate: self)
+        rootView.addInteraction(interaction)
+        iosDropInteraction = interaction
+        iosDropHostView = rootView
+    }
 
-        if iosDragRegions.isEmpty {
-            if let host = iosDragHostView, let interaction = iosDragInteraction {
-                host.removeInteraction(interaction)
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
+        if session.localDragSession != nil {
+            return false
+        }
+        return session.items.contains {
+            Self.chooseImportTypeIdentifier(for: $0.itemProvider, isDrop: true) != nil
+                || $0.itemProvider.canLoadObject(ofClass: UIImage.self)
+        }
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: UIDropSession) {
+        guard session.localDragSession == nil, let view = interaction.view else { return }
+        let loc = session.location(in: view)
+        dropChannel?.invokeMethod("dragEntered", arguments: ["x": Double(loc.x), "y": Double(loc.y)])
+    }
+
+    func dropInteraction(
+        _ interaction: UIDropInteraction,
+        sessionDidUpdate session: UIDropSession
+    ) -> UIDropProposal {
+        if session.localDragSession != nil {
+            return UIDropProposal(operation: .cancel)
+        }
+        if let view = interaction.view {
+            let loc = session.location(in: view)
+            dropChannel?.invokeMethod("dragUpdated", arguments: ["x": Double(loc.x), "y": Double(loc.y)])
+        }
+        return UIDropProposal(operation: .copy)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: UIDropSession) {
+        dropChannel?.invokeMethod("dragExited", arguments: nil)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: UIDropSession) {
+        dropChannel?.invokeMethod("dragExited", arguments: nil)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
+        let loc = interaction.view.map { session.location(in: $0) }
+        dropChannel?.invokeMethod("dragExited", arguments: nil)
+        guard session.localDragSession == nil else { return }
+        let providers = session.items.map(\.itemProvider)
+        guard !providers.isEmpty else { return }
+        stageItemProviders(providers, isDrop: true) { [weak self] staged in
+            guard let self, !staged.isEmpty else { return }
+            var args: [String: Any] = ["files": staged]
+            if let loc {
+                args["x"] = Double(loc.x)
+                args["y"] = Double(loc.y)
             }
-            iosDragInteraction = nil
-            iosDragHostView = nil
+            self.dropChannel?.invokeMethod("filesDropped", arguments: args)
+        }
+    }
+
+    private func handleReadClipboardForImport(result: @escaping FlutterResult) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else {
+                result([[String: Any]]())
+                return
+            }
+            let pasteboard = UIPasteboard.general
+            let providers = pasteboard.itemProviders
+            if !providers.isEmpty {
+                self.stageItemProviders(providers, isDrop: false) { [weak self] staged in
+                    guard let self else {
+                        result([[String: Any]]())
+                        return
+                    }
+                    if !staged.isEmpty {
+                        result(staged)
+                        return
+                    }
+                    self.stagePasteboardFallbackImageIfPresent(result: result)
+                }
+                return
+            }
+            self.stagePasteboardFallbackImageIfPresent(result: result)
+        }
+    }
+
+    private func stagePasteboardFallbackImageIfPresent(result: @escaping FlutterResult) {
+        assert(Thread.isMainThread)
+        let pasteboard = UIPasteboard.general
+        guard pasteboard.hasImages, let image = pasteboard.image else {
+            result([[String: Any]]())
             return
         }
-
-        guard let rootView = Self.topViewController()?.view else { return }
-        if iosDragHostView !== rootView || iosDragInteraction == nil {
-            if let oldHost = iosDragHostView, let oldInteraction = iosDragInteraction {
-                oldHost.removeInteraction(oldInteraction)
-            }
-            let interaction = UIDragInteraction(delegate: self)
-            interaction.isEnabled = true
-            rootView.addInteraction(interaction)
-            iosDragInteraction = interaction
-            iosDragHostView = rootView
-        }
-    }
-
-    private func currentDragLockEpoch() -> UInt64 {
-        dragLock.lock()
-        defer { dragLock.unlock() }
-        return dragLockEpoch
-    }
-
-    private func registerEphemeralDragDir(_ dir: URL, expectedEpoch: UInt64) -> Bool {
-        dragLock.lock()
-        defer { dragLock.unlock() }
-        guard dragLockEpoch == expectedEpoch else { return false }
-        ephemeralDragDirs.append(dir)
-        return true
-    }
-
-    private func removeAndDeleteEphemeralDragDir(_ dir: URL) {
-        dragLock.lock()
-        ephemeralDragDirs.removeAll { $0 == dir }
-        dragLock.unlock()
-        try? FileManager.default.removeItem(at: dir)
-    }
-
-    private func bumpDragLockEpochAndPurge() {
-        dragLock.lock()
-        dragLockEpoch &+= 1
-        let dirs = ephemeralDragDirs
-        ephemeralDragDirs.removeAll()
-        dragLock.unlock()
-        let fm = FileManager.default
-        for dir in dirs {
-            try? fm.removeItem(at: dir)
-        }
-    }
-
-    private func clearIosDragRegionsOnMain(boxId: String? = nil, keepingBoxIds: Set<String>? = nil) {
-        let apply: () -> Void = { [weak self] in
-            guard let self else { return }
-            if let keepingBoxIds {
-                self.iosDragRegions.removeAll { !keepingBoxIds.contains($0.boxId.lowercased()) }
-            } else if let boxId {
-                let target = boxId.lowercased()
-                self.iosDragRegions.removeAll { $0.boxId.lowercased() == target }
-            } else {
-                self.iosDragRegions.removeAll()
-            }
-            if self.iosDragRegions.isEmpty {
-                if let host = self.iosDragHostView, let interaction = self.iosDragInteraction {
-                    host.removeInteraction(interaction)
+        workQueue.async {
+            let stagedEntry: [String: Any]? = autoreleasepool {
+                guard let data = image.pngData(),
+                      !data.isEmpty,
+                      data.count <= Self.maxClipboardImageBytes else {
+                    return nil
                 }
-                self.iosDragInteraction = nil
-                self.iosDragHostView = nil
-            }
-        }
-        if Thread.isMainThread {
-            apply()
-        } else {
-            DispatchQueue.main.async(execute: apply)
-        }
-    }
-
-    func dragInteraction(
-        _ interaction: UIDragInteraction,
-        itemsForBeginning session: UIDragSession
-    ) -> [UIDragItem] {
-        guard let view = interaction.view else { return [] }
-        let location = session.location(in: view)
-        guard let region = iosDragRegions.first(where: { $0.rect.contains(location) }) else {
-            return []
-        }
-        let boxKey = region.boxId.lowercased()
-        guard sessionStore.activeUnlockedBoxIds().contains(boxKey) else {
-            return []
-        }
-
-        let safeName = BundlePaths.sanitizeExportFilename(region.name)
-        let ext = (safeName as NSString).pathExtension
-        let utType: UTType = region.isFolder
-            ? .folder
-            : (UTType(filenameExtension: ext) ?? .data)
-        let provider = NSItemProvider()
-        provider.suggestedName = safeName
-        provider.registerFileRepresentation(
-            forTypeIdentifier: utType.identifier,
-            fileOptions: [],
-            visibility: .all
-        ) { [weak self] completion in
-            let progress = Progress(totalUnitCount: 100)
-            guard let self, let channel = self.dropChannel else {
-                completion(nil, false, CocoaError(.userCancelled))
-                return progress
-            }
-
-            let startEpoch = self.currentDragLockEpoch()
-            DispatchQueue.main.async {
-                guard self.currentDragLockEpoch() == startEpoch,
-                      self.sessionStore.activeUnlockedBoxIds().contains(boxKey) else {
-                    completion(nil, false, CocoaError(.userCancelled))
-                    return
-                }
-                channel.invokeMethod(
-                    "beginExternalDragSession",
-                    arguments: [
-                        "boxId": region.boxId,
-                        "itemIds": [region.itemId],
+                let stageDir = Self.createProtectedStageDirectory()
+                let stamp = Self.makeImportTimestamp()
+                let copyURL = stageDir.appendingPathComponent("\(UUID().uuidString).png")
+                do {
+                    try data.write(to: copyURL, options: [.atomic, .completeFileProtection])
+                    BundlePaths.applyFileProtection(to: copyURL)
+                    let meta = MediaMetadataExtractor.extract(
+                        url: copyURL,
+                        kind: .photo,
+                        maxThumbnailPixelSize: 720
+                    )
+                    var entry: [String: Any] = [
+                        "path": copyURL.path,
+                        "name": "Pasted_\(stamp).png",
+                        "kind": VaultItemKind.photo.rawValue,
+                        "mimeType": "image/png",
+                        "deleteAfterImport": true
                     ]
-                ) { rawDragId in
-                    guard let dragId = rawDragId as? String, !dragId.isEmpty else {
-                        completion(nil, false, CocoaError(.userCancelled))
-                        return
-                    }
-                    guard self.currentDragLockEpoch() == startEpoch,
-                          self.sessionStore.activeUnlockedBoxIds().contains(boxKey) else {
-                        channel.invokeMethod(
-                            "cancelExternalDragSession",
-                            arguments: ["dragId": dragId]
-                        )
-                        completion(nil, false, CocoaError(.userCancelled))
-                        return
-                    }
-                    let tempDir = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("tamalock_drag_\(UUID().uuidString)", isDirectory: true)
-                    do {
-                        try FileManager.default.createDirectory(
-                            at: tempDir,
-                            withIntermediateDirectories: true,
-                            attributes: [.posixPermissions: 0o700]
-                        )
-                    } catch {
-                        channel.invokeMethod(
-                            "cancelExternalDragSession",
-                            arguments: ["dragId": dragId]
-                        )
-                        completion(nil, false, CocoaError(.fileWriteUnknown))
-                        return
-                    }
-                    guard self.registerEphemeralDragDir(tempDir, expectedEpoch: startEpoch) else {
-                        try? FileManager.default.removeItem(at: tempDir)
-                        channel.invokeMethod(
-                            "cancelExternalDragSession",
-                            arguments: ["dragId": dragId]
-                        )
-                        completion(nil, false, CocoaError(.userCancelled))
-                        return
-                    }
-                    let destURL = tempDir.appendingPathComponent(safeName, isDirectory: region.isFolder)
-                    channel.invokeMethod(
-                        "fulfillExternalDragItem",
-                        arguments: [
-                            "dragId": dragId,
-                            "itemId": region.itemId,
-                            "destinationPath": destURL.path,
-                        ]
-                    ) { response in
-                        if let ok = response as? Bool, ok {
-                            channel.invokeMethod(
-                                "commitExternalDragItem",
-                                arguments: [
-                                    "dragId": dragId,
-                                    "itemId": region.itemId,
-                                    "destinationPath": destURL.path,
-                                ]
-                            )
-                            channel.invokeMethod(
-                                "cancelExternalDragSession",
-                                arguments: ["dragId": dragId]
-                            )
-                            if self.currentDragLockEpoch() == startEpoch,
-                               self.sessionStore.activeUnlockedBoxIds().contains(boxKey) {
-                                progress.completedUnitCount = 100
-                                completion(destURL, false, nil)
-                                // UIKit copies synchronously when isInPlace == false.
-                                self.removeAndDeleteEphemeralDragDir(tempDir)
-                            } else {
-                                self.removeAndDeleteEphemeralDragDir(tempDir)
-                                completion(nil, false, CocoaError(.userCancelled))
-                            }
+                    if let w = meta.width { entry["width"] = w }
+                    if let h = meta.height { entry["height"] = h }
+                    if let d = meta.duration { entry["durationSeconds"] = d }
+                    if let t = meta.thumbnail { entry["thumbnailBytes"] = FlutterStandardTypedData(bytes: t) }
+                    return entry
+                } catch {
+                    try? FileManager.default.removeItem(at: stageDir)
+                    return nil
+                }
+            }
+            DispatchQueue.main.async {
+                if let entry = stagedEntry {
+                    result([entry])
+                } else {
+                    result([[String: Any]]())
+                }
+            }
+        }
+    }
+
+    private func stageItemProviders(
+        _ providers: [NSItemProvider],
+        isDrop: Bool,
+        completion: @escaping ([[String: Any]]) -> Void
+    ) {
+        let capped = Array(providers.prefix(Self.maxImportBatchCount))
+        guard !capped.isEmpty else {
+            DispatchQueue.main.async { completion([]) }
+            return
+        }
+        let prefix = isDrop ? "Dropped" : "Pasted"
+        let stamp = Self.makeImportTimestamp()
+
+        workQueue.async {
+            let stageDir = Self.createProtectedStageDirectory()
+            let group = DispatchGroup()
+            let lock = NSLock()
+            var staged: [[String: Any]] = []
+
+            let stageImageFallback: (NSItemProvider) -> Void = { provider in
+                provider.loadObject(ofClass: UIImage.self) { object, _ in
+                    defer { group.leave() }
+                    guard let image = object as? UIImage else { return }
+                    let entry: [String: Any]? = autoreleasepool {
+                        let encoded: (data: Data, ext: String, mime: String)?
+                        if let png = image.pngData() {
+                            encoded = (png, "png", "image/png")
+                        } else if let jpg = image.jpegData(compressionQuality: 0.92) {
+                            encoded = (jpg, "jpg", "image/jpeg")
                         } else {
-                            channel.invokeMethod(
-                                "cancelExternalDragSession",
-                                arguments: ["dragId": dragId]
+                            encoded = nil
+                        }
+                        guard let encoded,
+                              !encoded.data.isEmpty,
+                              encoded.data.count <= Self.maxClipboardImageBytes else {
+                            return nil
+                        }
+                        let copyURL = stageDir.appendingPathComponent("\(UUID().uuidString).\(encoded.ext)")
+                        do {
+                            try encoded.data.write(to: copyURL, options: [.atomic, .completeFileProtection])
+                            BundlePaths.applyFileProtection(to: copyURL)
+                            let meta = MediaMetadataExtractor.extract(
+                                url: copyURL,
+                                kind: .photo,
+                                maxThumbnailPixelSize: 720
                             )
-                            self.removeAndDeleteEphemeralDragDir(tempDir)
-                            completion(nil, false, CocoaError(.userCancelled))
+                            let finalName = Self.makeSanitizedImportName(
+                                suggestedName: provider.suggestedName,
+                                sourceFileName: nil,
+                                ext: encoded.ext,
+                                prefix: prefix,
+                                stamp: stamp
+                            )
+                            var item: [String: Any] = [
+                                "path": copyURL.path,
+                                "name": finalName,
+                                "kind": VaultItemKind.photo.rawValue,
+                                "mimeType": encoded.mime,
+                                "deleteAfterImport": true
+                            ]
+                            if let w = meta.width { item["width"] = w }
+                            if let h = meta.height { item["height"] = h }
+                            if let d = meta.duration { item["durationSeconds"] = d }
+                            if let t = meta.thumbnail { item["thumbnailBytes"] = FlutterStandardTypedData(bytes: t) }
+                            return item
+                        } catch {
+                            try? FileManager.default.removeItem(at: copyURL)
+                            return nil
                         }
                     }
+                    if let entry {
+                        lock.lock()
+                        staged.append(entry)
+                        lock.unlock()
+                    }
                 }
             }
-            return progress
-        }
 
-        let dragItem = UIDragItem(itemProvider: provider)
-        dragItem.localObject = [
-            "boxId": region.boxId,
-            "itemId": region.itemId,
-            "name": safeName,
-        ]
-        return [dragItem]
+            for provider in capped {
+                if let chosenType = Self.chooseImportTypeIdentifier(for: provider, isDrop: isDrop) {
+                    group.enter()
+                    provider.loadFileRepresentation(forTypeIdentifier: chosenType) { tempURL, error in
+                        if let tempURL, error == nil {
+                            let vals = try? tempURL.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+                            if vals?.isSymbolicLink != true, vals?.isRegularFile == true {
+                                let utExt = UTType(chosenType)?.preferredFilenameExtension
+                                let rawExt = tempURL.pathExtension.isEmpty ? (utExt ?? "bin") : tempURL.pathExtension
+                                let ext = Self.sanitizeExtension(rawExt, fallback: "bin")
+                                let copyURL = stageDir.appendingPathComponent("\(UUID().uuidString).\(ext)")
+                                do {
+                                    try FileManager.default.copyItem(at: tempURL, to: copyURL)
+                                    BundlePaths.applyFileProtection(to: copyURL)
+                                    let (kind, mime) = MediaMetadataExtractor.inferKindAndMime(
+                                        for: copyURL,
+                                        typeIdentifier: chosenType
+                                    )
+                                    let meta = MediaMetadataExtractor.extract(
+                                        url: copyURL,
+                                        kind: kind,
+                                        maxThumbnailPixelSize: kind == .comic ? 540 : 720
+                                    )
+                                    let finalName = Self.makeSanitizedImportName(
+                                        suggestedName: provider.suggestedName,
+                                        sourceFileName: tempURL.lastPathComponent,
+                                        ext: ext,
+                                        prefix: prefix,
+                                        stamp: stamp
+                                    )
+                                    var entry: [String: Any] = [
+                                        "path": copyURL.path,
+                                        "name": finalName,
+                                        "kind": kind.rawValue,
+                                        "mimeType": mime,
+                                        "deleteAfterImport": true
+                                    ]
+                                    if let w = meta.width { entry["width"] = w }
+                                    if let h = meta.height { entry["height"] = h }
+                                    if let d = meta.duration { entry["durationSeconds"] = d }
+                                    if let t = meta.thumbnail { entry["thumbnailBytes"] = FlutterStandardTypedData(bytes: t) }
+                                    lock.lock()
+                                    staged.append(entry)
+                                    lock.unlock()
+                                    group.leave()
+                                    return
+                                } catch {
+                                    try? FileManager.default.removeItem(at: copyURL)
+                                }
+                            }
+                        }
+                        if provider.canLoadObject(ofClass: UIImage.self) {
+                            stageImageFallback(provider)
+                        } else {
+                            group.leave()
+                        }
+                    }
+                } else if provider.canLoadObject(ofClass: UIImage.self) {
+                    group.enter()
+                    stageImageFallback(provider)
+                }
+            }
+
+            group.notify(queue: .main) {
+                lock.lock()
+                let finalStaged = staged
+                lock.unlock()
+                if finalStaged.isEmpty {
+                    try? FileManager.default.removeItem(at: stageDir)
+                }
+                completion(finalStaged)
+            }
+        }
     }
 
-    func dragInteraction(
-        _ interaction: UIDragInteraction,
-        session: UIDragSession,
-        didEndWith operation: UIDropOperation
-    ) {
-        if operation == .cancel {
-            bumpDragLockEpochAndPurge()
+    private static func chooseImportTypeIdentifier(for provider: NSItemProvider, isDrop: Bool) -> String? {
+        let registered = provider.registeredTypeIdentifiers
+        let hasFileURL = provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+        let hasWebURL = provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) && !hasFileURL
+        let hasSuggestedName = !(provider.suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+        let allowTextFile = hasFileURL || (isDrop && hasSuggestedName && !hasWebURL)
+
+        let preferredNonUrlTypes: [String] = [
+            "public.heic",
+            "public.png",
+            "public.jpeg",
+            "org.webmproject.webp",
+            "com.compuserve.gif",
+            "public.tiff",
+            "public.image",
+            "public.mpeg-4",
+            "com.apple.quicktime-movie",
+            "public.movie",
+            "public.audio",
+            "com.adobe.pdf",
+            "public.zip-archive",
+        ]
+
+        for preferredId in preferredNonUrlTypes {
+            if let preferredUT = UTType(preferredId),
+               let concrete = registered.first(where: { UTType($0)?.conforms(to: preferredUT) == true }) {
+                return concrete
+            }
+            if provider.hasItemConformingToTypeIdentifier(preferredId) {
+                return preferredId
+            }
         }
+
+        for id in registered {
+            guard let ut = UTType(id),
+                  ut.conforms(to: .data) || ut.conforms(to: .item),
+                  !ut.conforms(to: .url),
+                  !isTextOrUrlType(ut) else {
+                continue
+            }
+            return id
+        }
+
+        if allowTextFile {
+            for id in registered {
+                guard let ut = UTType(id),
+                      ut.conforms(to: .data) || ut.conforms(to: .item),
+                      !ut.conforms(to: .url) else {
+                    continue
+                }
+                return id
+            }
+        }
+
+        return nil
+    }
+
+    private static func isTextOrUrlType(_ utType: UTType) -> Bool {
+        utType.conforms(to: .text)
+            || utType.conforms(to: .url)
+            || utType.conforms(to: .html)
+            || utType.conforms(to: .rtf)
+            || utType.conforms(to: .rtfd)
+    }
+
+    private static func createProtectedStageDirectory() -> URL {
+        let stageDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("tamalock_stage_\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(
+            at: stageDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        var rv = URLResourceValues()
+        rv.isExcludedFromBackup = true
+        var mutableDir = stageDir
+        try? mutableDir.setResourceValues(rv)
+        return stageDir
+    }
+
+    private static func makeImportTimestamp() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd_HHmmss"
+        return formatter.string(from: Date())
+    }
+
+    private static func sanitizeExtension(_ raw: String, fallback: String) -> String {
+        let cleaned = raw.lowercased().filter { $0.isLetter || $0.isNumber }
+        return cleaned.isEmpty ? fallback : cleaned
+    }
+
+    private static func makeSanitizedImportName(
+        suggestedName: String?,
+        sourceFileName: String?,
+        ext: String,
+        prefix: String,
+        stamp: String
+    ) -> String {
+        let fallback = "\(prefix)_\(stamp).\(ext)"
+        let cleanSuggested = suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate: String?
+        if let cleanSuggested, !cleanSuggested.isEmpty {
+            candidate = cleanSuggested
+        } else if let sourceFileName, !sourceFileName.isEmpty {
+            candidate = sourceFileName
+        } else {
+            candidate = nil
+        }
+        let sanitized = candidate.map { BundlePaths.sanitizeExportFilename($0, fallback: fallback) } ?? fallback
+        if (sanitized as NSString).pathExtension.isEmpty {
+            return "\(sanitized).\(ext)"
+        }
+        return sanitized
     }
 }

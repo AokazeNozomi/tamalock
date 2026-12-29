@@ -42,6 +42,7 @@ class BrowserTopBar extends StatelessWidget {
     required this.onImportFiles,
     required this.onCreateFolder,
     required this.onClearSelection,
+    this.onPasteFromClipboard,
     this.supportsPhotoLibrary = true,
     this.supportsCamera = false,
     this.onImportFromCamera,
@@ -74,6 +75,7 @@ class BrowserTopBar extends StatelessWidget {
   final VoidCallback onImportPhotos;
   final VoidCallback? onImportFromCamera;
   final VoidCallback onImportFiles;
+  final VoidCallback? onPasteFromClipboard;
   final VoidCallback onCreateFolder;
   final VoidCallback onClearSelection;
 
@@ -181,6 +183,7 @@ class BrowserTopBar extends StatelessWidget {
                     onImportPhotos: onImportPhotos,
                     onImportFromCamera: onImportFromCamera,
                     onImportFiles: onImportFiles,
+                    onPasteFromClipboard: onPasteFromClipboard,
                     onCreateFolder: onCreateFolder,
                   ),
                 ],
@@ -345,6 +348,7 @@ class _ImportMenuButton extends StatelessWidget {
     required this.onImportPhotos,
     this.onImportFromCamera,
     required this.onImportFiles,
+    this.onPasteFromClipboard,
     required this.onCreateFolder,
   });
 
@@ -353,6 +357,7 @@ class _ImportMenuButton extends StatelessWidget {
   final VoidCallback onImportPhotos;
   final VoidCallback? onImportFromCamera;
   final VoidCallback onImportFiles;
+  final VoidCallback? onPasteFromClipboard;
   final VoidCallback onCreateFolder;
 
   @override
@@ -387,6 +392,16 @@ class _ImportMenuButton extends StatelessWidget {
           icon: GlassIcon.document(size: 17, color: labelPrimary),
           onTap: onImportFiles,
         ),
+        if (onPasteFromClipboard != null)
+          GlassMenuItem(
+            title: 'Paste',
+            icon: Icon(
+              Icons.content_paste_rounded,
+              size: 17,
+              color: labelPrimary,
+            ),
+            onTap: onPasteFromClipboard!,
+          ),
         GlassMenuItem(
           title: 'New Folder',
           icon: GlassIcon.folder(size: 17, color: labelPrimary),

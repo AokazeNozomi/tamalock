@@ -1,9 +1,14 @@
 #include "platform_bridge/linux_platform_bridge.h"
 
+#include <cerrno>
+#include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <fcntl.h>
 #include <iterator>
 #include <map>
 #include <thread>
+#include <unistd.h>
 #include <utility>
 
 #include "platform_bridge/linux_mpris_bridge.h"
@@ -15,6 +20,8 @@ namespace {
 constexpr const char* kPlatformChannel = "com.aokazenozomi.tamalock/platform";
 constexpr const char* kShareTargetChannel =
     "com.aokazenozomi.tamalock/share_target";
+constexpr size_t kMaxClipboardFiles = 512;
+constexpr size_t kMaxClipboardImageBytes = 64U * 1024U * 1024U;
 
 void RespondSuccess(FlMethodCall* call, FlValue* value) {
   g_autoptr(GError) error = nullptr;
@@ -186,6 +193,213 @@ gboolean DeliverVoidOnMainLoop(gpointer user_data) {
   }
   g_object_unref(d->call);
   return G_SOURCE_REMOVE;
+}
+
+std::string FormatClipboardTimestamp() {
+  struct timespec ts {};
+  clock_gettime(CLOCK_REALTIME, &ts);
+  struct tm local_tm {};
+  localtime_r(&ts.tv_sec, &local_tm);
+  char date_buf[32] = {};
+  strftime(date_buf, sizeof(date_buf), "%Y%m%d_%H%M%S", &local_tm);
+  char full_buf[48] = {};
+  snprintf(full_buf, sizeof(full_buf), "%s_%03ld", date_buf,
+           static_cast<long>(ts.tv_nsec / 1000000L));
+  return std::string(full_buf);
+}
+
+bool WriteFileStrictNewNoFollow(const std::string& path,
+                                const uint8_t* data,
+                                size_t len) {
+  if (path.empty() || data == nullptr || len == 0) {
+    return false;
+  }
+  const int fd = open(path.c_str(),
+                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                      0600);
+  if (fd < 0) {
+    return false;
+  }
+  size_t written_total = 0;
+  bool ok = true;
+  while (written_total < len) {
+    const ssize_t n = write(fd, data + written_total, len - written_total);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      ok = false;
+      break;
+    }
+    if (n == 0) {
+      ok = false;
+      break;
+    }
+    written_total += static_cast<size_t>(n);
+  }
+  if (close(fd) != 0) {
+    ok = false;
+  }
+  if (!ok) {
+    unlink(path.c_str());
+  }
+  return ok;
+}
+
+constexpr uint64_t kMaxClipboardImagePixels = 40000000ULL;
+
+struct StagedImportDispatch {
+  FlMethodCall* call = nullptr;
+  std::shared_ptr<std::atomic<bool>> alive;
+  std::vector<StagedFileInfo> files;
+};
+
+gboolean DeliverStagedImportOnMainLoop(gpointer user_data) {
+  std::unique_ptr<StagedImportDispatch> d(
+      static_cast<StagedImportDispatch*>(user_data));
+  if (d->alive && d->alive->load()) {
+    g_autoptr(FlValue) list = StagedFilesToFlValue(d->files);
+    RespondSuccess(d->call, list);
+  }
+  g_object_unref(d->call);
+  return G_SOURCE_REMOVE;
+}
+
+struct ClipboardRequestCtx {
+  std::shared_ptr<std::atomic<bool>> alive;
+  FlMethodCall* call = nullptr;
+};
+
+void OnClipboardImageReceived(GtkClipboard* /*clip*/,
+                              GdkPixbuf* pixbuf,
+                              gpointer user_data) {
+  std::unique_ptr<ClipboardRequestCtx> ctx(
+      static_cast<ClipboardRequestCtx*>(user_data));
+  if (!ctx->alive || !ctx->alive->load()) {
+    g_object_unref(ctx->call);
+    return;
+  }
+  if (pixbuf == nullptr) {
+    g_autoptr(FlValue) empty = fl_value_new_list();
+    RespondSuccess(ctx->call, empty);
+    g_object_unref(ctx->call);
+    return;
+  }
+  const int w = gdk_pixbuf_get_width(pixbuf);
+  const int h = gdk_pixbuf_get_height(pixbuf);
+  if (w <= 0 || h <= 0 ||
+      static_cast<uint64_t>(w) >
+          kMaxClipboardImagePixels / static_cast<uint64_t>(h)) {
+    g_autoptr(FlValue) empty = fl_value_new_list();
+    RespondSuccess(ctx->call, empty);
+    g_object_unref(ctx->call);
+    return;
+  }
+
+  // GTK owns the callback pixbuf argument; take our own ref for the worker.
+  GdkPixbuf* owned = GDK_PIXBUF(g_object_ref(pixbuf));
+  FlMethodCall* call_ref = ctx->call;
+  ctx->call = nullptr;
+  std::shared_ptr<std::atomic<bool>> alive = std::move(ctx->alive);
+  std::thread([call_ref, alive = std::move(alive), owned]() {
+    g_autoptr(GdkPixbuf) owned_pixbuf = owned;
+    auto* d = new StagedImportDispatch();
+    d->call = call_ref;
+    d->alive = alive;
+
+    if (alive->load()) {
+      gchar* png_buf = nullptr;
+      gsize png_len = 0;
+      g_autoptr(GError) err = nullptr;
+      const gboolean encoded = gdk_pixbuf_save_to_buffer(
+          owned_pixbuf, &png_buf, &png_len, "png", &err,
+          static_cast<const char*>(nullptr));
+      if (encoded && png_buf != nullptr && png_len > 0 &&
+          png_len <= kMaxClipboardImageBytes) {
+        const std::string dir =
+            LinuxFilePortals::CreatePrivateImportStagingDir();
+        if (!dir.empty()) {
+          const std::string path =
+              dir + "/Pasted_" + FormatClipboardTimestamp() + ".png";
+          const bool wrote = WriteFileStrictNewNoFollow(
+              path, reinterpret_cast<const uint8_t*>(png_buf), png_len);
+          SecureZeroize(png_buf, png_len);
+          g_free(png_buf);
+          png_buf = nullptr;
+
+          if (wrote) {
+            if (alive->load()) {
+              StagedFileInfo info = ExtractStagedFileInfo(path);
+              info.delete_after_import = true;
+              d->files.push_back(std::move(info));
+            } else {
+              unlink(path.c_str());
+              rmdir(dir.c_str());
+            }
+          } else {
+            rmdir(dir.c_str());
+          }
+        }
+      }
+      if (png_buf != nullptr) {
+        if (png_len > 0) {
+          SecureZeroize(png_buf, png_len);
+        }
+        g_free(png_buf);
+      }
+    }
+    g_idle_add(DeliverStagedImportOnMainLoop, d);
+  }).detach();
+}
+
+void OnClipboardUrisReceived(GtkClipboard* clip,
+                             gchar** uris,
+                             gpointer user_data) {
+  std::unique_ptr<ClipboardRequestCtx> ctx(
+      static_cast<ClipboardRequestCtx*>(user_data));
+  if (!ctx->alive || !ctx->alive->load()) {
+    g_object_unref(ctx->call);
+    return;
+  }
+
+  // GTK owns `uris` in GtkClipboardURIReceivedFunc — do NOT call g_strfreev.
+  std::vector<std::string> paths;
+  if (uris != nullptr) {
+    for (size_t i = 0; uris[i] != nullptr && paths.size() < kMaxClipboardFiles;
+         ++i) {
+      gchar* filename = g_filename_from_uri(uris[i], nullptr, nullptr);
+      if (filename != nullptr) {
+        if (filename[0] != '\0') {
+          paths.emplace_back(filename);
+        }
+        g_free(filename);
+      }
+    }
+  }
+
+  if (!paths.empty()) {
+    FlMethodCall* call_ref = ctx->call;
+    ctx->call = nullptr;
+    std::shared_ptr<std::atomic<bool>> alive = std::move(ctx->alive);
+    std::thread([call_ref, alive = std::move(alive),
+                 paths = std::move(paths)]() {
+      auto* d = new StagedImportDispatch();
+      d->call = call_ref;
+      d->alive = alive;
+      if (alive->load()) {
+        d->files = StagePathsForImport(paths);
+      }
+      g_idle_add(DeliverStagedImportOnMainLoop, d);
+    }).detach();
+    return;
+  }
+
+  if (clip != nullptr) {
+    gtk_clipboard_request_image(clip, OnClipboardImageReceived, ctx.release());
+    return;
+  }
+
+  g_autoptr(FlValue) empty = fl_value_new_list();
+  RespondSuccess(ctx->call, empty);
+  g_object_unref(ctx->call);
 }
 
 struct SharedFilesDispatch {
@@ -413,6 +627,23 @@ void LinuxPlatformBridge::HandlePlatformMethodCall(FlMethodCall* method_call) {
   if (std::strcmp(method, "pickFiles") == 0) {
     const bool allow_multiple = LookupBoolArg(args, "allowMultiple", true);
     file_portals_->PickFiles(window_, allow_multiple, method_call);
+    return;
+  }
+  if (std::strcmp(method, "readClipboardForImport") == 0) {
+    GtkClipboard* clip = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+    if (clip == nullptr) {
+      g_autoptr(FlValue) empty = fl_value_new_list();
+      RespondSuccess(method_call, empty);
+      return;
+    }
+
+    // Async request avoids spinning a nested GMainLoop (no UAF on window close
+    // and no re-entrancy into HandlePlatformMethodCall).
+    auto* ctx = new ClipboardRequestCtx{
+        alive_,
+        FL_METHOD_CALL(g_object_ref(method_call)),
+    };
+    gtk_clipboard_request_uris(clip, OnClipboardUrisReceived, ctx);
     return;
   }
   if (std::strcmp(method, "pickBundle") == 0) {

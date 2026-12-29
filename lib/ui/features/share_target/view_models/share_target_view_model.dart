@@ -199,21 +199,24 @@ class ShareTargetViewModel extends ChangeNotifier {
     _error = null;
     _safeNotify();
     var importedAny = false;
-    var allSucceeded = false;
+    var refreshed = false;
     try {
       for (var i = 0; i < files.length; i++) {
-        await vaultRepository.importStagedFile(
+        final outcome = await vaultRepository.importStagedFileDetailed(
           boxId: box.id,
           file: files[i],
           parentFolderId: _selectedFolderId,
-          deferRefresh: i < files.length - 1,
+          deferRefresh: true,
         );
-        importedAny = true;
+        if (!outcome.isDuplicate) importedAny = true;
         if (_disposed) return false;
         _savedCount = i + 1;
         _safeNotify();
       }
-      allSucceeded = true;
+      if (importedAny) {
+        await vaultRepository.refreshBoxes();
+        refreshed = true;
+      }
       return true;
     } catch (e) {
       if (_disposed) return false;
@@ -222,7 +225,7 @@ class ShareTargetViewModel extends ChangeNotifier {
       _safeNotify();
       return false;
     } finally {
-      if (importedAny && !allSucceeded) {
+      if (importedAny && !refreshed) {
         unawaited(vaultRepository.refreshBoxes().catchError((_) {}));
       }
     }

@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../data/services/desktop_drop_service.dart';
 import '../../../../data/services/import_staging_cleaner.dart';
 import '../../../../domain/models/vault_models.dart';
 import '../../../core/app_dependencies.dart';
@@ -42,6 +44,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
   late WorkspaceViewModel _vm;
   final ValueNotifier<int> _searchTrigger = ValueNotifier<int>(0);
   StreamSubscription<List<StagedImportFile>>? _shareTargetSub;
+  StreamSubscription<DesktopFileDropEvent>? _dropSub;
   final Queue<List<StagedImportFile>> _pendingShareBatches =
       Queue<List<StagedImportFile>>();
   bool _shareSheetOpen = false;
@@ -56,9 +59,19 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     );
     _shareTargetSub = widget.dependencies.shareTargetService.incomingFiles
         .listen(_handleIncomingSharedFiles);
+    _bindDropService();
     widget.dependencies.platformBridge?.setUnlockBoxRequestedHandler(
       _handleUnlockBoxRequested,
     );
+  }
+
+  void _bindDropService() {
+    _dropSub?.cancel();
+    final dropService = widget.dependencies.desktopDropService;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      unawaited(dropService.enableIosDropTarget());
+    }
+    _dropSub = dropService.droppedEvents.listen(_handleIncomingDroppedFiles);
   }
 
   @override
@@ -79,6 +92,10 @@ class _WorkspaceViewState extends State<WorkspaceView> {
       _shareTargetSub?.cancel();
       _shareTargetSub = widget.dependencies.shareTargetService.incomingFiles
           .listen(_handleIncomingSharedFiles);
+    }
+    if (oldWidget.dependencies.desktopDropService !=
+        widget.dependencies.desktopDropService) {
+      _bindDropService();
     }
     if (oldWidget.dependencies.platformBridge !=
         widget.dependencies.platformBridge) {
@@ -171,9 +188,39 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     }
   }
 
+  Future<void> _handleIncomingDroppedFiles(DesktopFileDropEvent event) async {
+    if (event.files.isEmpty) return;
+    if (!mounted) {
+      await ImportStagingCleaner.cleanupRemainingStagedFiles(event.files);
+      return;
+    }
+    if (widget.dependencies.desktopDropService.hasActiveBrowserDropTarget) {
+      return;
+    }
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+      await ImportStagingCleaner.cleanupRemainingStagedFiles(event.files);
+      return;
+    }
+    if (widget.dependencies.vaultRepository.boxes.isEmpty) {
+      await ImportStagingCleaner.cleanupRemainingStagedFiles(event.files);
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('Create a box first to import files.'),
+            ),
+          );
+      }
+      return;
+    }
+    await _handleIncomingSharedFiles(event.files);
+  }
+
   @override
   void dispose() {
     widget.dependencies.platformBridge?.setUnlockBoxRequestedHandler(null);
+    _dropSub?.cancel();
     _shareTargetSub?.cancel();
     if (_pendingShareBatches.isNotEmpty) {
       final remaining = _pendingShareBatches.toList();

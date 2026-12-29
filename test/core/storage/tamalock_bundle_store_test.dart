@@ -12,6 +12,7 @@ import 'package:tamalock/core/storage/biometric_seed_store.dart';
 import 'package:tamalock/core/storage/bundle_paths.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/core/storage/vault_blob_repository.dart';
+import 'package:tamalock/core/vault/metadata_log.dart';
 import 'package:tamalock/core/vault/vault_index.dart';
 import 'package:tamalock/data/repositories/local_vault_repository.dart';
 import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
@@ -1288,6 +1289,438 @@ void main() {
           ),
         );
       }
+    });
+  });
+
+  group('TamalockBundleStore Content Deduplication (SHA-256)', () {
+    Future<int> countFilesWithExtension(Directory dir, String ext) async {
+      if (!await dir.exists()) return 0;
+      var count = 0;
+      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+        if (entity is File && entity.path.endsWith(ext)) count++;
+      }
+      return count;
+    }
+
+    test('importFileChecked and importBytesChecked skip duplicates across folders/names and keep 1 .tmi/.tmt', () async {
+      final ctx = await createFastTestStore(
+        prefix: 'tml2_dedup_basic_',
+        deviceId: 'dedup-basic-dev',
+      );
+      final store = ctx.store;
+      final session = await store.createBox(
+        name: 'Dedup Vault',
+        password: 'dedup-password',
+      );
+      final folderA = await store.createFolder(boxId: session.boxId, name: 'A');
+      final folderB = await store.createFolder(boxId: session.boxId, name: 'B');
+
+      // Use > 64 KiB payload to exercise multi-chunk streaming hash.
+      final payload = Uint8List.fromList(
+        List.generate(140 * 1024 + 19, (i) => (i * 31 + 7) & 0xFF),
+      );
+      final file1 = File('${ctx.root.path}/first.bin')..writeAsBytesSync(payload);
+      final file2 = File('${ctx.root.path}/second_copy.bin')..writeAsBytesSync(payload);
+      final thumb = Uint8List.fromList([1, 2, 3, 4, 5]);
+
+      final first = await store.importFileChecked(
+        boxId: session.boxId,
+        sourceFile: file1,
+        name: 'first.bin',
+        kind: 'photo',
+        mimeType: 'application/octet-stream',
+        parentFolderId: folderA.id,
+        thumbnailBytes: thumb,
+      );
+      expect(first.isDuplicate, isFalse);
+      expect(first.record.contentSha256, isNotNull);
+      expect(first.record.contentSha256!.length, 64);
+      expect(
+        first.record.contentSha256,
+        await ChunkedCipherV2.computeBytesSha256(payload),
+      );
+
+      final second = await store.importFileChecked(
+        boxId: session.boxId,
+        sourceFile: file2,
+        name: 'renamed_copy.bin',
+        kind: 'photo',
+        mimeType: 'application/octet-stream',
+        parentFolderId: folderB.id,
+        thumbnailBytes: Uint8List.fromList([9, 9, 9]),
+      );
+      expect(second.isDuplicate, isTrue);
+      expect(second.record.id, first.record.id);
+
+      final third = await store.importBytesChecked(
+        boxId: session.boxId,
+        bytes: payload,
+        name: 'from_bytes.bin',
+        kind: 'photo',
+        mimeType: 'application/octet-stream',
+        parentFolderId: folderB.id,
+        thumbnailBytes: Uint8List.fromList([8, 8, 8]),
+      );
+      expect(third.isDuplicate, isTrue);
+      expect(third.record.id, first.record.id);
+
+      expect(session.index.allItems.length, 1);
+      expect(await countFilesWithExtension(session.bundleDir, '.tmi'), 1);
+      expect(await countFilesWithExtension(session.bundleDir, '.tmt'), 1);
+
+      // Verify zero plaintext digest leak is irrelevant (hash is encrypted inside .tmm),
+      // confirm digest never appears in manifest.tml or filenames.
+      final digest = first.record.contentSha256!;
+      final manifestText = await store.paths.manifestFile(session.bundleDir).readAsString();
+      expect(manifestText.contains(digest), isFalse);
+      await for (final entity in session.bundleDir.list(recursive: true)) {
+        expect(entity.path.contains(digest), isFalse);
+      }
+    });
+
+    test('lazily backfills matching same-size legacy item without touching unrelated legacy items', () async {
+      final ctx = await createFastTestStore(
+        prefix: 'tml2_dedup_legacy_',
+        deviceId: 'dedup-legacy-dev',
+      );
+      final store = ctx.store;
+      final session = await store.createBox(
+        name: 'Legacy Vault',
+        password: 'legacy-password',
+      );
+
+      final matchBytes = Uint8List.fromList(List.generate(4096, (i) => (i + 3) & 0xFF));
+      final diffSizeBytes = Uint8List.fromList(List.generate(2048, (i) => (i + 9) & 0xFF));
+
+      // Seed two legacy items directly via blobs + UpsertItemOp with contentSha256 == null.
+      final legacyMatchId = VaultUuid.generateV4();
+      final legacyDiffId = VaultUuid.generateV4();
+      await store.blobs.writeItemBytes(
+        bundleDir: session.bundleDir,
+        masterKey: session.masterKey,
+        itemId: legacyMatchId,
+        plaintext: matchBytes,
+      );
+      await store.blobs.writeItemBytes(
+        bundleDir: session.bundleDir,
+        masterKey: session.masterKey,
+        itemId: legacyDiffId,
+        plaintext: diffSizeBytes,
+      );
+      // Corrupt the different-size legacy blob on disk to prove dedup never reads/hashes it.
+      await store.paths.itemFile(session.bundleDir, legacyDiffId).delete();
+
+      final ts1 = session.clock.tick();
+      final ts2 = session.clock.tick();
+      final seededOps = [
+        UpsertItemOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: ts1,
+          targetId: legacyMatchId,
+          itemKind: 'file',
+          name: 'legacy_match.bin',
+          mimeType: 'application/octet-stream',
+          sizeBytes: matchBytes.length,
+          createdAtMs: ts1.wallMs,
+        ),
+        UpsertItemOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: ts2,
+          targetId: legacyDiffId,
+          itemKind: 'file',
+          name: 'legacy_diff.bin',
+          mimeType: 'application/octet-stream',
+          sizeBytes: diffSizeBytes.length,
+          createdAtMs: ts2.wallMs,
+        ),
+      ];
+      session.localOps = await store.metadataStore.commitOps(
+        bundleDir: session.bundleDir,
+        boxId: session.boxId,
+        masterKey: session.masterKey,
+        localOps: session.localOps,
+        index: session.index,
+        ops: seededOps,
+      );
+      expect(session.index.itemById(legacyMatchId)?.contentSha256, isNull);
+      expect(session.index.itemById(legacyDiffId)?.contentSha256, isNull);
+
+      final reimport = await store.importBytesChecked(
+        boxId: session.boxId,
+        bytes: matchBytes,
+        name: 'new_name.bin',
+        kind: 'file',
+        mimeType: 'application/octet-stream',
+      );
+      expect(reimport.isDuplicate, isTrue);
+      expect(reimport.record.id, legacyMatchId);
+      final expectedHash = await ChunkedCipherV2.computeBytesSha256(matchBytes);
+      expect(reimport.record.contentSha256, expectedHash);
+      expect(session.index.itemById(legacyDiffId)?.contentSha256, isNull);
+
+      // Lock and re-open to verify backfill was persisted inside encrypted .tmm.
+      store.lockBox(session.boxId);
+      final reopened = await store.unlockWithPassword(
+        boxId: session.boxId,
+        password: 'legacy-password',
+      );
+      expect(reopened.index.itemById(legacyMatchId)?.contentSha256, expectedHash);
+      expect(reopened.index.itemById(legacyDiffId)?.contentSha256, isNull);
+    });
+
+    test('deleting an item allows re-importing identical bytes with a new item ID', () async {
+      final ctx = await createFastTestStore(
+        prefix: 'tml2_dedup_reimport_',
+        deviceId: 'dedup-reimport-dev',
+      );
+      final store = ctx.store;
+      final session = await store.createBox(
+        name: 'Reimport Vault',
+        password: 'pw',
+      );
+      final bytes = Uint8List.fromList(utf8.encode('SAME_CONTENT_REIMPORT_TEST'));
+
+      final first = await store.importBytesChecked(
+        boxId: session.boxId,
+        bytes: bytes,
+        name: 'one.txt',
+        kind: 'file',
+        mimeType: 'text/plain',
+      );
+      expect(first.isDuplicate, isFalse);
+
+      await store.deleteItems(boxId: session.boxId, itemIds: [first.record.id]);
+      expect(session.index.itemById(first.record.id), isNull);
+
+      final second = await store.importBytesChecked(
+        boxId: session.boxId,
+        bytes: bytes,
+        name: 'two.txt',
+        kind: 'file',
+        mimeType: 'text/plain',
+      );
+      expect(second.isDuplicate, isFalse);
+      expect(second.record.id, isNot(first.record.id));
+    });
+
+    test('renameOrMoveItem, moveItems, and writeTrickplay preserve contentSha256', () async {
+      final ctx = await createFastTestStore(
+        prefix: 'tml2_dedup_preserve_',
+        deviceId: 'dedup-preserve-dev',
+      );
+      final store = ctx.store;
+      final session = await store.createBox(
+        name: 'Preserve Vault',
+        password: 'pw',
+      );
+      final f1 = await store.createFolder(boxId: session.boxId, name: 'F1');
+      final f2 = await store.createFolder(boxId: session.boxId, name: 'F2');
+      final bytes = Uint8List.fromList(utf8.encode('PRESERVE_HASH_CONTENT'));
+
+      final imported = await store.importBytesChecked(
+        boxId: session.boxId,
+        bytes: bytes,
+        name: 'orig.mp4',
+        kind: 'video',
+        mimeType: 'video/mp4',
+      );
+      final digest = imported.record.contentSha256!;
+
+      final renamed = await store.renameOrMoveItem(
+        boxId: session.boxId,
+        itemId: imported.record.id,
+        newName: 'renamed.mp4',
+        newParentFolderId: f1.id,
+        updateParent: true,
+      );
+      expect(renamed.contentSha256, digest);
+
+      await store.moveItems(
+        boxId: session.boxId,
+        itemIds: [imported.record.id],
+        newParentFolderId: f2.id,
+      );
+      expect(session.index.itemById(imported.record.id)?.contentSha256, digest);
+
+      await store.writeTrickplay(
+        boxId: session.boxId,
+        itemId: imported.record.id,
+        trickplayBytes: Uint8List.fromList([1, 2, 3, 4]),
+      );
+      expect(session.index.itemById(imported.record.id)?.contentSha256, digest);
+      expect(session.index.itemById(imported.record.id)?.hasTrickplay, isTrue);
+
+      final dup = await store.importBytesChecked(
+        boxId: session.boxId,
+        bytes: bytes,
+        name: 'again.mp4',
+        kind: 'video',
+        mimeType: 'video/mp4',
+      );
+      expect(dup.isDuplicate, isTrue);
+      expect(dup.record.id, imported.record.id);
+    });
+
+    test('concurrent importFileChecked calls commit only 1 item with zero orphan .tmi/.tmt files', () async {
+      final ctx = await createFastTestStore(
+        prefix: 'tml2_dedup_race_',
+        deviceId: 'dedup-race-dev',
+      );
+      final store = ctx.store;
+      final session = await store.createBox(
+        name: 'Race Dedup Vault',
+        password: 'pw',
+      );
+      final payload = Uint8List.fromList(
+        List.generate(128 * 1024 + 13, (i) => (i * 17 + 5) & 0xFF),
+      );
+      final fileA = File('${ctx.root.path}/race_a.bin')..writeAsBytesSync(payload);
+      final fileB = File('${ctx.root.path}/race_b.bin')..writeAsBytesSync(payload);
+      final thumb = Uint8List.fromList([7, 7, 7, 7]);
+
+      final results = await Future.wait([
+        store.importFileChecked(
+          boxId: session.boxId,
+          sourceFile: fileA,
+          name: 'race_a.bin',
+          kind: 'photo',
+          mimeType: 'application/octet-stream',
+          thumbnailBytes: thumb,
+        ),
+        store.importFileChecked(
+          boxId: session.boxId,
+          sourceFile: fileB,
+          name: 'race_b.bin',
+          kind: 'photo',
+          mimeType: 'application/octet-stream',
+          thumbnailBytes: thumb,
+        ),
+      ]);
+
+      final createdCount = results.where((r) => !r.isDuplicate).length;
+      final dupCount = results.where((r) => r.isDuplicate).length;
+      expect(createdCount, 1);
+      expect(dupCount, 1);
+      expect(results[0].record.id, results[1].record.id);
+      expect(session.index.allItems.length, 1);
+      expect(await countFilesWithExtension(session.bundleDir, '.tmi'), 1);
+      expect(await countFilesWithExtension(session.bundleDir, '.tmt'), 1);
+    });
+
+    test('empty file dedup works and sidecars do not block main item import', () async {
+      final ctx = await createFastTestStore(
+        prefix: 'tml2_dedup_empty_sidecar_',
+        deviceId: 'dedup-empty-dev',
+      );
+      final store = ctx.store;
+      final session = await store.createBox(
+        name: 'Empty Sidecar Vault',
+        password: 'pw',
+      );
+      final emptyFile = File('${ctx.root.path}/empty.bin')..writeAsBytesSync(Uint8List(0));
+
+      final e1 = await store.importFileChecked(
+        boxId: session.boxId,
+        sourceFile: emptyFile,
+        name: 'empty1.bin',
+        kind: 'file',
+        mimeType: 'application/octet-stream',
+      );
+      final e2 = await store.importFileChecked(
+        boxId: session.boxId,
+        sourceFile: emptyFile,
+        name: 'empty2.bin',
+        kind: 'file',
+        mimeType: 'application/octet-stream',
+      );
+      expect(e1.isDuplicate, isFalse);
+      expect(e2.isDuplicate, isTrue);
+      expect(e2.record.id, e1.record.id);
+      expect(
+        e1.record.contentSha256,
+        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+      );
+
+      final sidecarBytes = Uint8List.fromList(utf8.encode('SIDE_OR_MAIN_BYTES'));
+      final sidecar = await store.importBytesChecked(
+        boxId: session.boxId,
+        bytes: sidecarBytes,
+        name: 'sidecar.vtt',
+        kind: 'file',
+        mimeType: 'text/vtt',
+        attachedToItemId: e1.record.id,
+      );
+      expect(sidecar.isDuplicate, isFalse);
+
+      final mainItem = await store.importBytesChecked(
+        boxId: session.boxId,
+        bytes: sidecarBytes,
+        name: 'main.txt',
+        kind: 'file',
+        mimeType: 'text/plain',
+      );
+      expect(mainItem.isDuplicate, isFalse);
+      expect(mainItem.record.id, isNot(sidecar.record.id));
+    });
+
+    test('importFileChecked deletes orphan .tmi blob when TOCTOU drift backfill throws', () async {
+      final ctx = await createFastTestStore(
+        prefix: 'tml2_toctou_leak_',
+        deviceId: 'toctou-leak-dev',
+      );
+      final store = ctx.store;
+      final session = await store.createBox(
+        name: 'TOCTOU Leak Vault',
+        password: 'pw',
+      );
+
+      final initialBytes = Uint8List.fromList(utf8.encode('SMALL'));
+      final driftedBytes = Uint8List.fromList(utf8.encode('DRIFTED_SIZE_DATA'));
+      expect(initialBytes.length, isNot(driftedBytes.length));
+
+      // Seed a legacy item (contentSha256: null) whose sizeBytes matches driftedBytes
+      // but whose .tmi blob is missing/corrupted so _findOrBackfillDuplicate throws.
+      final legacyId = VaultUuid.generateV4();
+      final ts = session.clock.tick();
+      session.localOps = await store.metadataStore.commitOps(
+        bundleDir: session.bundleDir,
+        boxId: session.boxId,
+        masterKey: session.masterKey,
+        localOps: session.localOps,
+        index: session.index,
+        ops: [
+          UpsertItemOp(
+            opId: VaultUuid.generateV4(),
+            timestamp: ts,
+            targetId: legacyId,
+            itemKind: 'file',
+            name: 'legacy_corrupt.bin',
+            mimeType: 'application/octet-stream',
+            sizeBytes: driftedBytes.length,
+            createdAtMs: ts.wallMs,
+          ),
+        ],
+      );
+      expect(await countFilesWithExtension(session.bundleDir, '.tmi'), 0);
+
+      final sourceFile = File('${ctx.root.path}/mutating.bin')
+        ..writeAsBytesSync(initialBytes, flush: true);
+      store.debugBeforeEncrypt = (file) async {
+        file.writeAsBytesSync(driftedBytes, flush: true);
+      };
+      addTearDown(() => store.debugBeforeEncrypt = null);
+
+      await expectLater(
+        store.importFileChecked(
+          boxId: session.boxId,
+          sourceFile: sourceFile,
+          name: 'mutating.bin',
+          kind: 'file',
+          mimeType: 'application/octet-stream',
+        ),
+        throwsA(isA<VaultCryptoException>()),
+      );
+      expect(await countFilesWithExtension(session.bundleDir, '.tmi'), 0);
     });
   });
 }

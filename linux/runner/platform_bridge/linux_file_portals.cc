@@ -1315,9 +1315,8 @@ std::string ValidateDragCleanupDir(const std::string& raw_path) {
   return canonical;
 }
 
-}  // namespace
-
-std::string LinuxFilePortals::CreatePrivateDragStagingDir() {
+std::string CreatePrivateTempStagingDir(const char* prefix) {
+  if (!prefix || prefix[0] == '\0') return "";
   const char* tmp_dir = g_get_tmp_dir();
   if (!tmp_dir || tmp_dir[0] == '\0') return "";
   std::string root(tmp_dir);
@@ -1326,7 +1325,7 @@ std::string LinuxFilePortals::CreatePrivateDragStagingDir() {
   for (int attempt = 0; attempt < 8; ++attempt) {
     const std::string token = RandomHexToken(16);
     if (token.empty()) return "";
-    const std::string candidate = root + "tamalock_drag_" + token;
+    const std::string candidate = root + prefix + token;
     if (mkdir(candidate.c_str(), 0700) == 0) {
       struct stat st {};
       if (lstat(candidate.c_str(), &st) == 0 && !S_ISLNK(st.st_mode) &&
@@ -1340,6 +1339,16 @@ std::string LinuxFilePortals::CreatePrivateDragStagingDir() {
     if (errno != EEXIST) return "";
   }
   return "";
+}
+
+}  // namespace
+
+std::string LinuxFilePortals::CreatePrivateDragStagingDir() {
+  return CreatePrivateTempStagingDir("tamalock_drag_");
+}
+
+std::string LinuxFilePortals::CreatePrivateImportStagingDir() {
+  return CreatePrivateTempStagingDir("tamalock_stage_");
 }
 
 void LinuxFilePortals::CleanupDragTempDir(const std::string& dir_path) {

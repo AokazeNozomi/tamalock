@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -556,7 +559,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('Empty Box'), findsOneWidget);
-        expect(find.text('Drag and drop files here'), findsOneWidget);
+        expect(find.text('Drop or paste files here'), findsOneWidget);
         expect(
           find.descendant(
             of: find.byType(GlassEmptyState),
@@ -1402,6 +1405,777 @@ void main() {
 
         expect(find.bySemanticsLabel('Back'), findsNothing);
         expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Duplicate Import Feedback', () {
+    testWidgets(
+      're-importing an already-present photo shows duplicate SnackBar notices',
+      (tester) async {
+        tester.view.physicalSize = const Size(900, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final tmp = Directory.systemTemp.createTempSync('tamalock_ui_dup_');
+        addTearDown(() {
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        final photoBytes = <int>[10, 20, 30, 40, 50];
+        final otherBytes = <int>[60, 70, 80, 90, 100];
+        final initialFile = File('${tmp.path}/initial.jpg')
+          ..writeAsBytesSync(photoBytes);
+        final dupOnlyFile = File('${tmp.path}/dup_only.jpg')
+          ..writeAsBytesSync(photoBytes);
+        final dupMixedFile = File('${tmp.path}/dup_mixed.jpg')
+          ..writeAsBytesSync(photoBytes);
+        final newMixedFile = File('${tmp.path}/new_mixed.jpg')
+          ..writeAsBytesSync(otherBytes);
+
+        final repo = MockVaultRepository(
+          seeded: false,
+          capabilities: const VaultCapabilities(
+            biometryKind: BiometryKind.faceID,
+            isICloudAvailable: true,
+            supportsPhotoLibrary: true,
+            supportsCamera: false,
+          ),
+        );
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final box = await repo.createBox(
+          name: 'Dup UI',
+          unlockPolicy: UnlockPolicy.passwordOnly,
+          password: 'pw',
+        );
+        await repo.importStagedFileDetailed(
+          boxId: box.id,
+          file: StagedImportFile(
+            path: initialFile.path,
+            name: 'initial.jpg',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/jpeg',
+          ),
+        );
+
+        var pickRound = 0;
+        repo.onPickPhotos = (_) async {
+          pickRound++;
+          if (pickRound == 1) {
+            return [
+              StagedImportFile(
+                path: dupOnlyFile.path,
+                name: 'dup_only.jpg',
+                kind: VaultItemKind.photo,
+                mimeType: 'image/jpeg',
+                deleteStagingFileAfterImport: true,
+              ),
+            ];
+          }
+          return [
+            StagedImportFile(
+              path: newMixedFile.path,
+              name: 'new_mixed.jpg',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/jpeg',
+              deleteStagingFileAfterImport: true,
+            ),
+            StagedImportFile(
+              path: dupMixedFile.path,
+              name: 'dup_mixed.jpg',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/jpeg',
+              deleteStagingFileAfterImport: true,
+            ),
+          ];
+        };
+
+        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final batch = BatchImportUseCase(vaultRepository: repo);
+        addTearDown(batch.dispose);
+
+        await tester.pumpWidget(
+          wrapApp(
+            BoxBrowserView(
+              vaultRepository: repo,
+              preferencesRepository: prefs,
+              batchImportUseCase: batch,
+              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+                vaultRepository: repo,
+              ),
+              boxId: box.id,
+              onOpenItem: (_, _) {},
+              onOpenBoxSettings: () {},
+              onLockBox: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.bySemanticsLabel('Import or New Folder'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(GlassMenuItem),
+            matching: find.text('Photo Library'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Already in this box.'), findsOneWidget);
+
+        await tester.tap(find.bySemanticsLabel('Import or New Folder'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(GlassMenuItem),
+            matching: find.text('Photo Library'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Imported 1 · 1 duplicate skipped.'),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'suppresses duplicate SnackBar if box changes or locks before import finishes',
+      (tester) async {
+        tester.view.physicalSize = const Size(900, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final tmp = Directory.systemTemp.createTempSync('tamalock_ui_dup_race_');
+        addTearDown(() {
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        final photoBytes = <int>[11, 22, 33, 44, 55];
+        final seedFile = File('${tmp.path}/seed.jpg')
+          ..writeAsBytesSync(photoBytes);
+        final dupFile1 = File('${tmp.path}/dup1.jpg')
+          ..writeAsBytesSync(photoBytes);
+        final dupFile2 = File('${tmp.path}/dup2.jpg')
+          ..writeAsBytesSync(photoBytes);
+
+        final repo = MockVaultRepository(
+          seeded: true,
+          capabilities: const VaultCapabilities(
+            biometryKind: BiometryKind.faceID,
+            isICloudAvailable: true,
+            supportsPhotoLibrary: true,
+            supportsCamera: false,
+          ),
+        );
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final otherBox = await repo.createBox(
+          name: 'Other Unlocked',
+          unlockPolicy: UnlockPolicy.passwordOnly,
+          password: 'pw',
+        );
+        await repo.importStagedFileDetailed(
+          boxId: 'box-manga',
+          file: StagedImportFile(
+            path: seedFile.path,
+            name: 'seed.jpg',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/jpeg',
+          ),
+        );
+
+        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final batch = BatchImportUseCase(vaultRepository: repo);
+        addTearDown(batch.dispose);
+
+        // Case (a): switch to another unlocked box before import completes.
+        final pickCompleterA = Completer<List<StagedImportFile>>();
+        repo.onPickPhotos = (_) => pickCompleterA.future;
+
+        Widget buildForBox(String boxId) => wrapApp(
+          BoxBrowserView(
+            vaultRepository: repo,
+            preferencesRepository: prefs,
+            batchImportUseCase: batch,
+            moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+              vaultRepository: repo,
+            ),
+            boxId: boxId,
+            onOpenItem: (_, _) {},
+            onOpenBoxSettings: () {},
+            onLockBox: () {},
+          ),
+        );
+
+        await tester.pumpWidget(buildForBox('box-manga'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.bySemanticsLabel('Import or New Folder'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(GlassMenuItem),
+            matching: find.text('Photo Library'),
+          ),
+        );
+        await tester.pump();
+
+        // Switch widget to otherBox before resolving.
+        await tester.pumpWidget(buildForBox(otherBox.id));
+        await tester.pumpAndSettle();
+
+        pickCompleterA.complete([
+          StagedImportFile(
+            path: dupFile1.path,
+            name: 'dup1.jpg',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/jpeg',
+          ),
+        ]);
+        await tester.pumpAndSettle();
+        expect(find.text('Already in this box.'), findsNothing);
+
+        // Case (b): lock box-manga before import completes.
+        final pickCompleterB = Completer<List<StagedImportFile>>();
+        repo.onPickPhotos = (_) => pickCompleterB.future;
+
+        await tester.pumpWidget(buildForBox('box-manga'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.bySemanticsLabel('Import or New Folder'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(GlassMenuItem),
+            matching: find.text('Photo Library'),
+          ),
+        );
+        await tester.pump();
+
+        await repo.lockBox('box-manga');
+        await tester.pump();
+
+        pickCompleterB.complete([
+          StagedImportFile(
+            path: dupFile2.path,
+            name: 'dup2.jpg',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/jpeg',
+          ),
+        ]);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(find.text('Already in this box.'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
+
+  group('Drag-to-subfolder & Clipboard Paste', () {
+    testWidgets(
+      'iOS long-press drag lifts a bounded centered card and moves photo into subfolder',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+        try {
+          tester.view.physicalSize = const Size(1024, 800);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          final repo = MockVaultRepository(seeded: true);
+          addTearDown(repo.dispose);
+          await repo.initialize();
+          final prefs = PreferencesRepository(
+            service: InMemoryPreferencesService(),
+          );
+          addTearDown(prefs.dispose);
+          await prefs.load();
+          final batch = BatchImportUseCase(vaultRepository: repo);
+          addTearDown(batch.dispose);
+
+          await tester.pumpWidget(
+            wrapApp(
+              BoxBrowserView(
+                vaultRepository: repo,
+                preferencesRepository: prefs,
+                batchImportUseCase: batch,
+                moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+                  vaultRepository: repo,
+                ),
+                boxId: 'box-manga',
+                onOpenItem: (_, _) {},
+                onOpenBoxSettings: () {},
+                onLockBox: () {},
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final tiles = tester
+              .widgetList<BrowserDraggableTile>(
+                find.byType(BrowserDraggableTile),
+              )
+              .toList();
+          final photoTile = tiles.firstWhere(
+            (t) => t.item.id == 'item-photo-1',
+          );
+          final folderTile = tiles.firstWhere((t) => t.item.isFolder);
+
+          final photoCenter = tester.getCenter(find.byWidget(photoTile));
+          final folderCenter = tester.getCenter(find.byWidget(folderTile));
+
+          final gesture = await tester.startGesture(photoCenter);
+          await tester.pump(const Duration(milliseconds: 600));
+          await gesture.moveTo(
+            Offset(
+              (photoCenter.dx + folderCenter.dx) / 2,
+              (photoCenter.dy + folderCenter.dy) / 2,
+            ),
+          );
+          await tester.pump();
+
+          final feedbackFinder = find.descendant(
+            of: find.byType(FractionalTranslation),
+            matching: find.byType(Transform),
+          );
+          expect(feedbackFinder, findsWidgets);
+          final feedbackSize = tester.getSize(feedbackFinder.first);
+          expect(feedbackSize.width, greaterThan(20));
+          expect(feedbackSize.height, greaterThan(20));
+          expect(feedbackSize.width, lessThan(1024 / 2));
+          expect(feedbackSize.height, lessThan(800 / 2));
+
+          await gesture.moveTo(folderCenter);
+          await tester.pump(const Duration(milliseconds: 40));
+          await gesture.up();
+          await tester.pumpAndSettle();
+
+          final rootItems = await repo.listItems(boxId: 'box-manga');
+          final folderItems = await repo.listItems(
+            boxId: 'box-manga',
+            parentFolderId: folderTile.item.id,
+          );
+          expect(rootItems.any((i) => i.id == 'item-photo-1'), isFalse);
+          expect(folderItems.any((i) => i.id == 'item-photo-1'), isTrue);
+          expect(tester.takeException(), isNull);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      },
+    );
+
+    testWidgets(
+      'macOS click-drag moves photo into subfolder',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+        try {
+          tester.view.physicalSize = const Size(1024, 800);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          final repo = MockVaultRepository(seeded: true);
+          addTearDown(repo.dispose);
+          await repo.initialize();
+          final prefs = PreferencesRepository(
+            service: InMemoryPreferencesService(),
+          );
+          addTearDown(prefs.dispose);
+          await prefs.load();
+          final batch = BatchImportUseCase(vaultRepository: repo);
+          addTearDown(batch.dispose);
+
+          await tester.pumpWidget(
+            wrapApp(
+              BoxBrowserView(
+                vaultRepository: repo,
+                preferencesRepository: prefs,
+                batchImportUseCase: batch,
+                moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+                  vaultRepository: repo,
+                ),
+                boxId: 'box-manga',
+                onOpenItem: (_, _) {},
+                onOpenBoxSettings: () {},
+                onLockBox: () {},
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final tiles = tester
+              .widgetList<BrowserDraggableTile>(
+                find.byType(BrowserDraggableTile),
+              )
+              .toList();
+          final photoTile = tiles.firstWhere(
+            (t) => t.item.id == 'item-photo-1',
+          );
+          final folderTile = tiles.firstWhere((t) => t.item.isFolder);
+
+          final photoCenter = tester.getCenter(find.byWidget(photoTile));
+          final folderCenter = tester.getCenter(find.byWidget(folderTile));
+
+          final gesture = await tester.startGesture(photoCenter);
+          await tester.pump(const Duration(milliseconds: 20));
+          await gesture.moveTo(folderCenter);
+          await tester.pump(const Duration(milliseconds: 40));
+          await gesture.up();
+          await tester.pumpAndSettle();
+
+          final rootItems = await repo.listItems(boxId: 'box-manga');
+          final folderItems = await repo.listItems(
+            boxId: 'box-manga',
+            parentFolderId: folderTile.item.id,
+          );
+          expect(rootItems.any((i) => i.id == 'item-photo-1'), isFalse);
+          expect(folderItems.any((i) => i.id == 'item-photo-1'), isTrue);
+          expect(tester.takeException(), isNull);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      },
+    );
+
+    testWidgets(
+      'Import menu Paste imports clipboard image, detects duplicate, and handles empty clipboard',
+      (tester) async {
+        tester.view.physicalSize = const Size(900, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final tmp = Directory.systemTemp.createTempSync('tamalock_paste_');
+        addTearDown(() {
+          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+        });
+        final clipBytes = <int>[1, 2, 3, 4, 5, 6, 7];
+        final clipFile1 = File('${tmp.path}/clip1.png')
+          ..writeAsBytesSync(clipBytes);
+        final clipFile2 = File('${tmp.path}/clip2.png')
+          ..writeAsBytesSync(clipBytes);
+
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        var round = 0;
+        repo.onReadClipboard = () async {
+          round++;
+          if (round == 1) {
+            return [
+              StagedImportFile(
+                path: clipFile1.path,
+                name: 'Pasted_1.png',
+                kind: VaultItemKind.photo,
+                mimeType: 'image/png',
+                deleteStagingFileAfterImport: true,
+              ),
+            ];
+          }
+          if (round == 2) {
+            return [
+              StagedImportFile(
+                path: clipFile2.path,
+                name: 'Pasted_2.png',
+                kind: VaultItemKind.photo,
+                mimeType: 'image/png',
+                deleteStagingFileAfterImport: true,
+              ),
+            ];
+          }
+          return const [];
+        };
+
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final batch = BatchImportUseCase(vaultRepository: repo);
+        addTearDown(batch.dispose);
+
+        await tester.pumpWidget(
+          wrapApp(
+            BoxBrowserView(
+              vaultRepository: repo,
+              preferencesRepository: prefs,
+              batchImportUseCase: batch,
+              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+                vaultRepository: repo,
+              ),
+              boxId: 'box-manga',
+              onOpenItem: (_, _) {},
+              onOpenBoxSettings: () {},
+              onLockBox: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        Future<void> tapPasteMenuItem() async {
+          await tester.tap(find.bySemanticsLabel('Import or New Folder'));
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.descendant(
+              of: find.byType(GlassMenuItem),
+              matching: find.text('Paste'),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        // First paste imports the image.
+        await tapPasteMenuItem();
+        expect(repo.readClipboardCalls, 1);
+        var items = await repo.listItems(boxId: 'box-manga');
+        expect(items.any((i) => i.name == 'Pasted_1.png'), isTrue);
+
+        // Second paste of identical bytes reports duplicate.
+        await tapPasteMenuItem();
+        expect(repo.readClipboardCalls, 2);
+        expect(find.text('Already in this box.'), findsOneWidget);
+
+        // Third paste with empty clipboard shows notice.
+        await tapPasteMenuItem();
+        expect(repo.readClipboardCalls, 3);
+        expect(find.text('No image or file on clipboard.'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Cmd+V pastes on macOS when browsing and is ignored while search is expanded',
+      (tester) async {
+        tester.view.physicalSize = const Size(1024, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        repo.onReadClipboard = () async => const [
+          StagedImportFile(
+            path: '/mock/cmd_v.png',
+            name: 'CmdV.png',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/png',
+          ),
+        ];
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final batch = BatchImportUseCase(vaultRepository: repo);
+        addTearDown(batch.dispose);
+
+        await tester.pumpWidget(
+          wrapApp(
+            BoxBrowserView(
+              vaultRepository: repo,
+              preferencesRepository: prefs,
+              batchImportUseCase: batch,
+              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+                vaultRepository: repo,
+              ),
+              boxId: 'box-manga',
+              onOpenItem: (_, _) {},
+              onOpenBoxSettings: () {},
+              onLockBox: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+
+        expect(repo.readClipboardCalls, 1);
+        final items = await repo.listItems(boxId: 'box-manga');
+        expect(items.any((i) => i.name == 'CmdV.png'), isTrue);
+
+        // Expand search and verify Cmd+V does not trigger vault paste.
+        await tester.tap(find.bySemanticsLabel('Search'));
+        await tester.pumpAndSettle();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+        await tester.pumpAndSettle();
+
+        expect(repo.readClipboardCalls, 1);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets(
+      'Ctrl+V pastes on Linux when browsing and is ignored while search is expanded',
+      (tester) async {
+        tester.view.physicalSize = const Size(1024, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        repo.onReadClipboard = () async => const [
+          StagedImportFile(
+            path: '/mock/ctrl_v.png',
+            name: 'CtrlV.png',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/png',
+          ),
+        ];
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final batch = BatchImportUseCase(vaultRepository: repo);
+        addTearDown(batch.dispose);
+
+        await tester.pumpWidget(
+          wrapApp(
+            BoxBrowserView(
+              vaultRepository: repo,
+              preferencesRepository: prefs,
+              batchImportUseCase: batch,
+              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+                vaultRepository: repo,
+              ),
+              boxId: 'box-manga',
+              onOpenItem: (_, _) {},
+              onOpenBoxSettings: () {},
+              onLockBox: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+
+        expect(repo.readClipboardCalls, 1);
+        final items = await repo.listItems(boxId: 'box-manga');
+        expect(items.any((i) => i.name == 'CtrlV.png'), isTrue);
+
+        // Expand search and verify Ctrl+V does not trigger vault paste.
+        await tester.tap(find.bySemanticsLabel('Search'));
+        await tester.pumpAndSettle();
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pumpAndSettle();
+
+        expect(repo.readClipboardCalls, 1);
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.linux),
+    );
+
+    testWidgets(
+      'unregisters browser drop target and ignores drops when obscured by a pushed route',
+      (tester) async {
+        tester.view.physicalSize = const Size(1024, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final batch = BatchImportUseCase(vaultRepository: repo);
+        addTearDown(batch.dispose);
+        final dropService = DesktopDropService(bindChannel: false);
+        addTearDown(dropService.dispose);
+
+        final navKey = GlobalKey<NavigatorState>();
+        await tester.pumpWidget(
+          GlassTheme(
+            data: const GlassThemeData(),
+            child: MaterialApp(
+              navigatorKey: navKey,
+              theme: AppTheme.darkTheme(),
+              home: Scaffold(
+                body: BoxBrowserView(
+                  vaultRepository: repo,
+                  preferencesRepository: prefs,
+                  batchImportUseCase: batch,
+                  moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+                    vaultRepository: repo,
+                  ),
+                  desktopDropService: dropService,
+                  boxId: 'box-manga',
+                  onOpenItem: (_, _) {},
+                  onOpenBoxSettings: () {},
+                  onLockBox: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(dropService.hasActiveBrowserDropTarget, isTrue);
+
+        final folderFinder = find.byWidgetPredicate(
+          (w) => w is BrowserDraggableTile && w.item.isFolder,
+        );
+        final folderCenter = tester.getCenter(folderFinder.first);
+
+        // Push an obscuring route on top of BoxBrowserView.
+        navKey.currentState!.push<void>(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Text('Obscuring Route')),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Obscuring Route'), findsOneWidget);
+        expect(dropService.hasActiveBrowserDropTarget, isFalse);
+
+        final beforeCount = (await repo.listItems(boxId: 'box-manga')).length;
+        dropService.emitDroppedFiles(
+          const [
+            StagedImportFile(
+              path: '/mock/obscured_drop.png',
+              name: 'ObscuredDrop.png',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/png',
+            ),
+          ],
+          position: folderCenter,
+        );
+        await tester.pumpAndSettle();
+
+        final afterCount = (await repo.listItems(boxId: 'box-manga')).length;
+        expect(afterCount, beforeCount);
+        final inFolder = await repo.listItems(
+          boxId: 'box-manga',
+          parentFolderId: 'folder-trips',
+        );
+        expect(inFolder.any((i) => i.name == 'ObscuredDrop.png'), isFalse);
+
+        // Popping the route re-registers BoxBrowserView as the active drop target.
+        navKey.currentState!.pop();
+        await tester.pumpAndSettle();
+        expect(dropService.hasActiveBrowserDropTarget, isTrue);
       },
     );
   });

@@ -421,6 +421,20 @@ class TamalockPlatformBridge {
         .toList();
   }
 
+  Future<List<StagedImportFile>> readClipboardForImport() async {
+    try {
+      final list = await channel.invokeListMethod<dynamic>(
+        'readClipboardForImport',
+      );
+      return (list ?? const [])
+          .whereType<Map<dynamic, dynamic>>()
+          .map(StagedImportFile.fromMap)
+          .toList();
+    } on MissingPluginException {
+      return const [];
+    }
+  }
+
   Future<String?> pickBundle() async {
     return channel.invokeMethod<String>('pickBundle');
   }

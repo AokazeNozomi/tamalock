@@ -79,6 +79,7 @@ class BatchImportUseCase {
     final imported = <VaultItem>[];
     final verifiedPhotoAssetIds = <String>[];
     var skipped = 0;
+    var duplicateCount = 0;
 
     // Abort immediately if the box locks externally (e.g., via Files/Finder
     // Darwin notification or TTL revocation) without going through LockVaultUseCase.
@@ -98,7 +99,7 @@ class BatchImportUseCase {
         }
         final staged = files[i];
         try {
-          final item = await vaultRepository.importStagedFile(
+          final outcome = await vaultRepository.importStagedFileDetailed(
             boxId: boxId,
             file: staged,
             parentFolderId: parentFolderId,
@@ -108,9 +109,13 @@ class BatchImportUseCase {
             await _cleanupRemainingStaging(files.sublist(i + 1));
             break;
           }
-          imported.add(item);
-          if (staged.assetId != null) {
-            verifiedPhotoAssetIds.add(staged.assetId!);
+          if (outcome.isDuplicate) {
+            duplicateCount++;
+          } else {
+            imported.add(outcome.item);
+            if (staged.assetId != null) {
+              verifiedPhotoAssetIds.add(staged.assetId!);
+            }
           }
         } catch (_) {
           skipped++;
@@ -142,6 +147,7 @@ class BatchImportUseCase {
         importedItems: imported,
         originalsDeleted: deletedOriginals,
         skippedCount: skipped,
+        duplicateCount: duplicateCount,
       );
     } finally {
       vaultRepository.removeListener(onVaultLockWatch);

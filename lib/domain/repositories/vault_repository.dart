@@ -281,12 +281,27 @@ abstract class VaultRepository extends ChangeNotifier {
   });
   Future<List<StagedImportFile>> captureFromCameraForImport();
   Future<List<StagedImportFile>> pickFilesForImport();
+  Future<List<StagedImportFile>> readClipboardForImport() async => const [];
   Future<VaultItem> importStagedFile({
     required String boxId,
     required StagedImportFile file,
     String? parentFolderId,
     bool deferRefresh = false,
   });
+  Future<({VaultItem item, bool isDuplicate})> importStagedFileDetailed({
+    required String boxId,
+    required StagedImportFile file,
+    String? parentFolderId,
+    bool deferRefresh = false,
+  }) async => (
+    item: await importStagedFile(
+      boxId: boxId,
+      file: file,
+      parentFolderId: parentFolderId,
+      deferRefresh: deferRefresh,
+    ),
+    isDuplicate: false,
+  );
   Future<bool> deletePhotoAssets(List<String> assetIds);
   Future<bool> shareItems({
     required String boxId,

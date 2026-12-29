@@ -193,6 +193,7 @@ sealed class VaultMetaOp {
         hasTrickplay: (p['hasTrickplay'] as bool?) ?? false,
         attachedToItemId: p['attachedToItemId'] as String?,
         exif: Map<String, dynamic>.from((p['exif'] as Map?) ?? const {}),
+        contentSha256: p['contentSha256'] as String?,
       ),
       VaultMetaOpKind.deleteItem => DeleteItemOp(
         opId: opId,
@@ -360,6 +361,7 @@ final class UpsertItemOp extends VaultMetaOp {
     this.hasTrickplay = false,
     this.attachedToItemId,
     this.exif = const {},
+    this.contentSha256,
   });
 
   final String itemKind;
@@ -375,6 +377,7 @@ final class UpsertItemOp extends VaultMetaOp {
   final bool hasTrickplay;
   final String? attachedToItemId;
   final Map<String, dynamic> exif;
+  final String? contentSha256;
 
   @override
   VaultMetaOpKind get kind => VaultMetaOpKind.upsertItem;
@@ -395,6 +398,7 @@ final class UpsertItemOp extends VaultMetaOp {
     'hasTrickplay': hasTrickplay,
     'attachedToItemId': attachedToItemId,
     'exif': exif,
+    if (contentSha256 != null) 'contentSha256': contentSha256,
   };
 }
 

@@ -571,37 +571,69 @@ public final class VaultManager: @unchecked Sendable {
         durationSeconds: Double? = nil,
         attachedToItemId: String? = nil
     ) throws -> VaultItem {
-        try withLock {
-            let session = try requireSessionLocked(boxId: boxId)
-            let itemId = UUID().uuidString.lowercased()
-            let fileUUID = UUID(uuidString: itemId) ?? UUID()
-            let blobURL = try paths.itemBlobURL(boxDir: session.boxDir, itemId: itemId)
+        let (session, boxDir, masterKey) = try withLock { () -> (UnlockedSession, URL, SymmetricKey) in
+            let s = try requireSessionLocked(boxId: boxId)
+            return (s, s.boxDir, s.masterKey)
+        }
 
-            let header = try ChunkedCipher.encryptFile(
-                from: sourceURL,
-                to: blobURL,
-                masterKey: session.masterKey,
-                fileId: fileUUID
-            )
-            let verified = try ChunkedCipher.readHeader(at: blobURL)
-            guard verified == header else {
+        let isSidecar = attachedToItemId != nil
+        if !isSidecar {
+            let sourceDigest = try ChunkedCipher.computeFileSHA256(at: sourceURL)
+            if let existing = try findDuplicateAndBackfillLegacy(
+                session: session,
+                masterKey: masterKey,
+                sha256: sourceDigest.sha256,
+                sizeBytes: sourceDigest.sizeBytes
+            ) {
+                return existing
+            }
+        }
+
+        let itemId = UUID().uuidString.lowercased()
+        let fileUUID = UUID(uuidString: itemId) ?? UUID()
+        let blobURL = try paths.itemBlobURL(boxDir: boxDir, itemId: itemId)
+        let thumbURL = try paths.thumbURL(boxDir: boxDir, itemId: itemId)
+        var committed = false
+        var wroteThumb = false
+        defer {
+            if !committed {
                 try? fileManager.removeItem(at: blobURL)
-                throw TamalockError.corruptedContainer("Post-encryption verification failed.")
+                if wroteThumb {
+                    try? fileManager.removeItem(at: thumbURL)
+                }
             }
+        }
 
-            var hasThumb = false
-            if let thumb = thumbnailData, !thumb.isEmpty {
-                let thumbKey = CryptoPrimitives.deriveThumbKey(masterKey: session.masterKey, itemUuid: itemId)
-                let sealedThumb = try CryptoPrimitives.sealBlob(
-                    plaintext: thumb,
-                    key: thumbKey,
-                    aad: Data("tamalock.v2.thumb:\(itemId)".utf8)
-                )
-                try paths.writeAtomically(sealedThumb, to: try paths.thumbURL(boxDir: session.boxDir, itemId: itemId))
-                hasThumb = true
+        let (header, actualSha256) = try ChunkedCipher.encryptFileWithDigest(
+            from: sourceURL,
+            to: blobURL,
+            masterKey: masterKey,
+            fileId: fileUUID
+        )
+        let verified = try ChunkedCipher.readHeader(at: blobURL)
+        guard verified == header else {
+            throw TamalockError.corruptedContainer("Post-encryption verification failed.")
+        }
+
+        var hasThumb = false
+        if let thumb = thumbnailData, !thumb.isEmpty {
+            let thumbKey = CryptoPrimitives.deriveThumbKey(masterKey: masterKey, itemUuid: itemId)
+            let sealedThumb = try CryptoPrimitives.sealBlob(
+                plaintext: thumb,
+                key: thumbKey,
+                aad: Data("tamalock.v2.thumb:\(itemId)".utf8)
+            )
+            try paths.writeAtomically(sealedThumb, to: thumbURL)
+            wroteThumb = true
+            hasThumb = true
+        }
+
+        return try withLock {
+            let active = try requireActiveSessionLocked(session)
+            if !isSidecar, let winner = active.state.activeItem(matchingContentSha256: actualSha256) {
+                return winner
             }
-
-            let ts = session.clock.tick()
+            let ts = active.clock.tick()
             try commitOpsLocked([
                 VaultMetaOp(
                     ts: ts,
@@ -618,16 +650,79 @@ public final class VaultManager: @unchecked Sendable {
                             height: height,
                             durationSeconds: durationSeconds,
                             hasThumbnail: hasThumb,
-                            attachedToItemId: attachedToItemId
+                            attachedToItemId: attachedToItemId,
+                            contentSha256: isSidecar ? nil : actualSha256
                         )
                     )
                 )
-            ], session: session)
-            guard let item = session.state.item(byId: itemId) else {
+            ], session: active)
+            guard let item = active.state.item(byId: itemId) else {
                 throw TamalockError.itemNotFound(itemId)
             }
+            committed = true
             return item
         }
+    }
+
+    private func findDuplicateAndBackfillLegacy(
+        session: UnlockedSession,
+        masterKey: SymmetricKey,
+        sha256: String,
+        sizeBytes: UInt64
+    ) throws -> VaultItem? {
+        let lookup = try withLock { () -> (existing: VaultItem?, legacy: [VaultItem]) in
+            let active = try requireActiveSessionLocked(session)
+            if let hit = active.state.activeItem(matchingContentSha256: sha256) {
+                return (hit, [])
+            }
+            guard let sizeInt64 = Int64(exactly: sizeBytes) else {
+                return (nil, [])
+            }
+            return (nil, active.state.activeLegacyItems(matchingSizeBytes: sizeInt64))
+        }
+        if let existing = lookup.existing {
+            return existing
+        }
+
+        for candidate in lookup.legacy {
+            let blobURL = try withLock { () -> URL in
+                let active = try requireActiveSessionLocked(session)
+                return try paths.itemBlobURL(boxDir: active.boxDir, itemId: candidate.id)
+            }
+            guard let candidateUUID = UUID(uuidString: candidate.id),
+                  !BundlePaths.isSymbolicLink(blobURL),
+                  fileManager.fileExists(atPath: blobURL.path) else {
+                continue
+            }
+            let computed = try ChunkedCipher.computeEncryptedFileSHA256(
+                at: blobURL,
+                masterKey: masterKey,
+                expectedFileId: candidateUUID
+            )
+            let backfilled: VaultItem? = try withLock {
+                let active = try requireActiveSessionLocked(session)
+                guard let current = active.state.item(byId: candidate.id),
+                      current.attachedToItemId == nil else {
+                    return nil
+                }
+                if current.contentSha256 == nil && current.sizeBytes == candidate.sizeBytes {
+                    try commitOpsLocked([
+                        VaultMetaOp(
+                            ts: active.clock.tick(),
+                            targetId: current.id,
+                            body: .upsertItem(
+                                makeUpsertItemPayload(from: current, contentSha256: computed)
+                            )
+                        )
+                    ], session: active)
+                }
+                return active.state.item(byId: candidate.id)
+            }
+            if let backfilled, backfilled.attachedToItemId == nil, computed == sha256 {
+                return backfilled
+            }
+        }
+        return nil
     }
 
     private static func requireItemUUID(_ itemId: String) throws -> UUID {
@@ -755,6 +850,29 @@ public final class VaultManager: @unchecked Sendable {
         return dest
     }
 
+    private func makeUpsertItemPayload(
+        from item: VaultItem,
+        name: String? = nil,
+        contentSha256: String? = nil
+    ) -> UpsertItemPayload {
+        UpsertItemPayload(
+            kind: item.kind.rawValue,
+            name: name ?? item.name,
+            mimeType: item.mimeType,
+            sizeBytes: item.sizeBytes,
+            createdAtMs: Int64((item.createdAt.timeIntervalSince1970 * 1000.0).rounded()),
+            parentFolderId: item.parentFolderId,
+            width: item.width,
+            height: item.height,
+            durationSeconds: item.durationSeconds,
+            hasThumbnail: item.hasThumbnail,
+            hasTrickplay: item.hasTrickplay,
+            attachedToItemId: item.attachedToItemId,
+            contentSha256: contentSha256 ?? item.contentSha256,
+            exif: item.exif
+        )
+    }
+
     public func renameItem(boxId: String, itemId: String, newName: String) throws -> VaultItem {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -765,30 +883,15 @@ public final class VaultManager: @unchecked Sendable {
             guard let existing = session.state.item(byId: itemId) else {
                 throw TamalockError.itemNotFound(itemId)
             }
-            let createdMs = Int64(existing.createdAt.timeIntervalSince1970 * 1000.0)
             let body: VaultMetaOpPayload = existing.kind == .folder
                 ? .upsertFolder(
                     UpsertFolderPayload(
                         name: trimmed,
                         parentFolderId: existing.parentFolderId,
-                        createdAtMs: createdMs
+                        createdAtMs: Int64((existing.createdAt.timeIntervalSince1970 * 1000.0).rounded())
                     )
                 )
-                : .upsertItem(
-                    UpsertItemPayload(
-                        kind: existing.kind.rawValue,
-                        name: trimmed,
-                        mimeType: existing.mimeType,
-                        sizeBytes: existing.sizeBytes,
-                        createdAtMs: createdMs,
-                        parentFolderId: existing.parentFolderId,
-                        width: existing.width,
-                        height: existing.height,
-                        durationSeconds: existing.durationSeconds,
-                        hasThumbnail: existing.hasThumbnail,
-                        attachedToItemId: existing.attachedToItemId
-                    )
-                )
+                : .upsertItem(makeUpsertItemPayload(from: existing, name: trimmed))
             try commitOpsLocked([
                 VaultMetaOp(ts: session.clock.tick(), targetId: itemId, body: body)
             ], session: session)
@@ -949,6 +1052,13 @@ public final class VaultManager: @unchecked Sendable {
         let id = try BundlePaths.requireSafeId(boxId, fieldName: "boxId")
         guard let session = sessions[id] else { throw TamalockError.boxLocked(id) }
         return session
+    }
+
+    private func requireActiveSessionLocked(_ expected: UnlockedSession) throws -> UnlockedSession {
+        guard let current = sessions[expected.boxId], current === expected else {
+            throw TamalockError.boxLocked(expected.boxId)
+        }
+        return current
     }
 
     private func makeSummary(

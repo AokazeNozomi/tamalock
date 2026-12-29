@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart';
+
 import 'crypto_worker.dart';
 import 'pq_crypto.dart';
 import 'vault_uuid.dart';
@@ -195,6 +197,159 @@ final class ItemCipherContext {
 abstract final class ChunkedCipherV2 {
   static const int _fileEncryptBatchTargetBytes = 256 * 1024; // 256 KiB
   static const int _fileDecryptBatchTargetBytes = 1024 * 1024; // 1 MiB
+  static const int _hashStreamChunkBytes = ChunkedHeaderV2.defaultChunkSize; // 64 KiB
+
+  static String _bytesToHex(List<int> bytes) {
+    final out = StringBuffer();
+    for (final b in bytes) {
+      out.write(b.toRadixString(16).padLeft(2, '0'));
+    }
+    return out.toString();
+  }
+
+  /// Streams [sourceFile] in 64 KiB chunks into a streaming O(1)-RAM SHA-256
+  /// sink via `AtomicFileIo.openRegularFileReadOnly`, zeroizing every chunk.
+  static Future<({String sha256, int sizeBytes})> computeFileSha256(
+    File sourceFile, {
+    void Function()? assertActive,
+  }) async {
+    assertActive?.call();
+    final RegularFileReader reader;
+    try {
+      reader = await AtomicFileIo.openRegularFileReadOnly(sourceFile);
+    } on BoundedFileReadException catch (e) {
+      throw VaultCryptoException(
+        'corrupted_container',
+        'Refusing to hash symlinked, missing, or non-regular file: ${e.message}',
+      );
+    }
+    try {
+      // Uses toSync().newHashSink() so SHA-256 streams in O(1) RAM (64-byte
+      // block buffer) instead of buffering the entire file in BytesBuilder.
+      final sink = Sha256().toSync().newHashSink();
+      var totalBytes = 0;
+      while (true) {
+        assertActive?.call();
+        final chunk = await reader.read(_hashStreamChunkBytes);
+        if (chunk.isEmpty) break;
+        try {
+          sink.add(chunk);
+          totalBytes += chunk.length;
+        } finally {
+          PqCrypto.zeroize(chunk);
+        }
+      }
+      sink.close();
+      final digest = await sink.hash();
+      return (sha256: _bytesToHex(digest.bytes), sizeBytes: totalBytes);
+    } finally {
+      await reader.close();
+    }
+  }
+
+  /// Computes lowercase hex SHA-256 for an in-memory [plaintext] buffer.
+  static Future<String> computeBytesSha256(Uint8List plaintext) async {
+    final digest = await Sha256().hash(plaintext);
+    return _bytesToHex(digest.bytes);
+  }
+
+  /// Streams decryption of [encryptedFile] in bounded 256 KiB batches into an
+  /// O(1)-RAM SHA-256 sink, rejecting symlinks and zeroizing every plaintext
+  /// batch immediately after hashing.
+  static Future<String> computeEncryptedFileSha256({
+    required File encryptedFile,
+    required Uint8List masterKey,
+    required String expectedItemUuid,
+    void Function()? assertActive,
+  }) async {
+    assertActive?.call();
+    if (await FileSystemEntity.isLink(encryptedFile.path)) {
+      throw const VaultCryptoException(
+        'corrupted_container',
+        'Refusing to hash symlinked item blob.',
+      );
+    }
+    final RegularFileReader reader;
+    try {
+      reader = await AtomicFileIo.openRegularFileReadOnly(encryptedFile);
+    } on BoundedFileReadException catch (e) {
+      throw VaultCryptoException(
+        'corrupted_container',
+        'Refusing to read symlinked, missing, or non-regular item blob: ${e.message}',
+      );
+    }
+    ItemCipherContext? ctx;
+    try {
+      final fileLen = await reader.length();
+      await reader.setPosition(0);
+      final header = ChunkedHeaderV2.deserialize(
+        await reader.read(ChunkedHeaderV2.headerSize),
+      );
+      if (header.itemUuid.toLowerCase() != expectedItemUuid.toLowerCase()) {
+        throw const VaultCryptoException(
+          'authentication_failed',
+          'Encrypted blob UUID does not match requested item.',
+        );
+      }
+      if (fileLen != header.expectedEncryptedSize) {
+        throw const VaultCryptoException(
+          'corrupted_container',
+          'Encrypted file length mismatch.',
+        );
+      }
+      ctx = await ItemCipherContext.derive(
+        masterKey: masterKey,
+        itemUuid: header.itemUuid,
+      );
+      final sink = Sha256().toSync().newHashSink();
+      if (header.plaintextSize == 0) {
+        assertActive?.call();
+        await readRangeFromRegularFile(
+          reader: reader,
+          fileLength: fileLen,
+          cachedContext: ctx,
+          offset: 0,
+          length: 0,
+          cachedHeader: header,
+          expectedItemUuid: expectedItemUuid,
+        );
+      } else {
+        var offset = 0;
+        const batchBytes = _fileEncryptBatchTargetBytes;
+        while (offset < header.plaintextSize) {
+          assertActive?.call();
+          final len = math.min(batchBytes, header.plaintextSize - offset);
+          final slice = await readRangeFromRegularFile(
+            reader: reader,
+            fileLength: fileLen,
+            cachedContext: ctx,
+            offset: offset,
+            length: len,
+            cachedHeader: header,
+            expectedItemUuid: expectedItemUuid,
+          );
+          if (slice.isEmpty) {
+            throw const VaultCryptoException(
+              'corrupted_container',
+              'Unexpected empty decrypted slice before EOF.',
+            );
+          }
+          try {
+            sink.add(slice);
+          } finally {
+            PqCrypto.zeroize(slice);
+          }
+          offset += slice.length;
+        }
+      }
+      sink.close();
+      final digest = await sink.hash();
+      return _bytesToHex(digest.bytes);
+    } finally {
+      ctx?.dispose();
+      await reader.close();
+    }
+  }
 
   /// Encrypts [plaintext] into an `TML2` container in memory via [CryptoWorker].
   static Future<Uint8List> encryptBytes({
@@ -297,6 +452,51 @@ abstract final class ChunkedCipherV2 {
     required String itemUuid,
     int chunkSize = ChunkedHeaderV2.defaultChunkSize,
     void Function()? assertActive,
+  }) => _encryptFileInternal(
+    sourceFile: sourceFile,
+    destFile: destFile,
+    masterKey: masterKey,
+    itemUuid: itemUuid,
+    chunkSize: chunkSize,
+    assertActive: assertActive,
+  );
+
+  /// Streams [sourceFile] into [destFile] while computing the lowercase hex
+  /// SHA-256 digest of the exact plaintext bytes encrypted in a single pass.
+  static Future<({ChunkedHeaderV2 header, String contentSha256})>
+  encryptFileWithHash({
+    required File sourceFile,
+    required File destFile,
+    required Uint8List masterKey,
+    required String itemUuid,
+    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
+    void Function()? assertActive,
+  }) async {
+    // Uses toSync().newHashSink() for O(1) streaming RAM usage and synchronous
+    // consumption before each plaintext batch is zeroized.
+    final sink = Sha256().toSync().newHashSink();
+    final header = await _encryptFileInternal(
+      sourceFile: sourceFile,
+      destFile: destFile,
+      masterKey: masterKey,
+      itemUuid: itemUuid,
+      chunkSize: chunkSize,
+      assertActive: assertActive,
+      plaintextHashSink: sink,
+    );
+    sink.close();
+    final digest = await sink.hash();
+    return (header: header, contentSha256: _bytesToHex(digest.bytes));
+  }
+
+  static Future<ChunkedHeaderV2> _encryptFileInternal({
+    required File sourceFile,
+    required File destFile,
+    required Uint8List masterKey,
+    required String itemUuid,
+    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
+    void Function()? assertActive,
+    Sink<List<int>>? plaintextHashSink,
   }) async {
     assertActive?.call();
     final canonical = itemUuid.toLowerCase();
@@ -366,6 +566,7 @@ abstract final class ChunkedCipherV2 {
                 'Unexpected EOF while encrypting file.',
               );
             }
+            plaintextHashSink?.add(batch);
             final encryptedBatch = await CryptoWorker.instance.encryptChunks(
               fileKey: ctx.fileKey,
               noncePrefix: ctx.noncePrefix,

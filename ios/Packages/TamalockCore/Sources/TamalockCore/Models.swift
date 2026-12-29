@@ -85,9 +85,14 @@ public struct VaultItem: Codable, Equatable, Sendable {
     public var height: Int?
     public var durationSeconds: Double?
     public var hasThumbnail: Bool
+    public var hasTrickplay: Bool
     public var comicProgress: ComicReadingProgress?
     /// Optional parent item ID when this encrypted file is an attached sidecar (e.g. imported subtitle).
     public var attachedToItemId: String?
+    /// Optional lowercase 64-char hex SHA-256 of the plaintext bytes (encrypted inside `.tmm`).
+    public var contentSha256: String?
+    /// Optional encrypted EXIF metadata dictionary round-tripped losslessly through `.tmm`.
+    public var exif: [String: MetadataJsonValue]?
 
     public init(
         id: String,
@@ -101,8 +106,11 @@ public struct VaultItem: Codable, Equatable, Sendable {
         height: Int? = nil,
         durationSeconds: Double? = nil,
         hasThumbnail: Bool = false,
+        hasTrickplay: Bool = false,
         comicProgress: ComicReadingProgress? = nil,
-        attachedToItemId: String? = nil
+        attachedToItemId: String? = nil,
+        contentSha256: String? = nil,
+        exif: [String: MetadataJsonValue]? = nil
     ) {
         self.id = id
         self.parentFolderId = parentFolderId
@@ -115,8 +123,11 @@ public struct VaultItem: Codable, Equatable, Sendable {
         self.height = height
         self.durationSeconds = durationSeconds
         self.hasThumbnail = hasThumbnail
+        self.hasTrickplay = hasTrickplay
         self.comicProgress = comicProgress
         self.attachedToItemId = attachedToItemId
+        self.contentSha256 = contentSha256
+        self.exif = exif
     }
 }
 

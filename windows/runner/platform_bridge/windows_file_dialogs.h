@@ -117,6 +117,11 @@ class WindowsFileDialogs {
   // for OLE external drag-out, failing closed on DACL or reparse-point errors.
   static std::wstring CreatePrivateDragStagingDir();
 
+  // Creates an owner-only DACL staging directory at %TEMP%\tamalock_stage_<hex>
+  // for ephemeral imports (such as clipboard images), failing closed on DACL or
+  // reparse-point errors.
+  static std::wstring CreatePrivateImportStagingDir();
+
   // Validates |dir_path| as a non-reparse %TEMP%\tamalock_drag_* leaf directory
   // and recursively deletes it without following reparse points.
   static void CleanupDragTempDir(const std::wstring& dir_path);

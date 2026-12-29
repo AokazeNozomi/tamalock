@@ -90,6 +90,8 @@ public struct UpsertItemPayload: Codable, Equatable, Sendable {
     public let hasThumbnail: Bool?
     public let hasTrickplay: Bool?
     public let attachedToItemId: String?
+    public let contentSha256: String?
+    public let exif: [String: MetadataJsonValue]?
 
     public init(
         kind: String,
@@ -103,7 +105,9 @@ public struct UpsertItemPayload: Codable, Equatable, Sendable {
         durationSeconds: Double? = nil,
         hasThumbnail: Bool? = nil,
         hasTrickplay: Bool? = nil,
-        attachedToItemId: String? = nil
+        attachedToItemId: String? = nil,
+        contentSha256: String? = nil,
+        exif: [String: MetadataJsonValue]? = nil
     ) {
         self.kind = kind
         self.name = name
@@ -117,6 +121,8 @@ public struct UpsertItemPayload: Codable, Equatable, Sendable {
         self.hasThumbnail = hasThumbnail
         self.hasTrickplay = hasTrickplay
         self.attachedToItemId = attachedToItemId
+        self.contentSha256 = contentSha256
+        self.exif = exif
     }
 }
 

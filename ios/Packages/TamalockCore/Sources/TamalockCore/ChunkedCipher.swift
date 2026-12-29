@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// 48-byte big-endian binary header for `.tmi` v2 chunked encrypted blobs.
@@ -244,12 +245,24 @@ public enum ChunkedCipher {
         fileId: UUID = UUID(),
         chunkSize: UInt32 = ChunkedHeader.defaultChunkSize
     ) throws -> ChunkedHeader {
-        guard !BundlePaths.isSymbolicLink(sourceURL) else {
-            throw TamalockError.invalidArgument("Refusing to encrypt symbolic link.")
-        }
-        let reader = try FileHandle(forReadingFrom: sourceURL)
+        try encryptFileWithDigest(
+            from: sourceURL,
+            to: destURL,
+            masterKey: masterKey,
+            fileId: fileId,
+            chunkSize: chunkSize
+        ).header
+    }
+
+    public static func encryptFileWithDigest(
+        from sourceURL: URL,
+        to destURL: URL,
+        masterKey: SymmetricKey,
+        fileId: UUID = UUID(),
+        chunkSize: UInt32 = ChunkedHeader.defaultChunkSize
+    ) throws -> (header: ChunkedHeader, contentSha256: String) {
+        let (reader, fileSize) = try openRegularReadOnlyHandle(at: sourceURL)
         defer { try? reader.close() }
-        let fileSize = try regularFileSize(of: reader)
         let header = ChunkedHeader(chunkSize: chunkSize, plaintextSize: fileSize, fileId: fileId)
         let ctx = ItemCipherContext(masterKey: masterKey, fileId: fileId)
 
@@ -271,19 +284,23 @@ public enum ChunkedCipher {
         let cs = Int(chunkSize)
         let totalChunks = header.chunkCount
         var totalRead: UInt64 = 0
+        var hasher = SHA256()
 
         if fileSize == 0 {
             let sealed = try ctx.sealChunk(Data(), index: 0, isFinal: true)
             try writer.write(contentsOf: sealed.tag)
         } else {
             for chunkIndex in 0..<totalChunks {
-                let expectedLen = Int(min(UInt64(cs), fileSize - chunkIndex * UInt64(cs)))
-                var chunk = try readExact(from: reader, count: expectedLen)
-                defer { CryptoPrimitives.secureZero(&chunk) }
-                totalRead += UInt64(chunk.count)
-                let sealed = try ctx.sealChunk(chunk, index: chunkIndex, isFinal: chunkIndex == totalChunks - 1)
-                try writer.write(contentsOf: sealed.ciphertext)
-                try writer.write(contentsOf: sealed.tag)
+                try autoreleasepool {
+                    let expectedLen = Int(min(UInt64(cs), fileSize - chunkIndex * UInt64(cs)))
+                    var chunk = try readExact(from: reader, count: expectedLen)
+                    defer { CryptoPrimitives.secureZero(&chunk) }
+                    hasher.update(data: chunk)
+                    totalRead += UInt64(chunk.count)
+                    let sealed = try ctx.sealChunk(chunk, index: chunkIndex, isFinal: chunkIndex == totalChunks - 1)
+                    try writer.write(contentsOf: sealed.ciphertext)
+                    try writer.write(contentsOf: sealed.tag)
+                }
             }
         }
 
@@ -299,21 +316,93 @@ public enum ChunkedCipher {
             try FileManager.default.moveItem(at: tempURL, to: destURL)
         }
         BundlePaths.applyFileProtection(to: destURL)
-        return header
+        return (header: header, contentSha256: hexString(from: hasher.finalize()))
+    }
+
+    /// Streams a regular, non-symlink file in a single zeroized 64 KiB buffer
+    /// (zero `Data` allocations / Swift COW plaintext retention) to compute its
+    /// lowercase 64-char hex SHA-256 and total byte count.
+    public static func computeFileSHA256(at url: URL) throws -> (sha256: String, sizeBytes: UInt64) {
+        let (fd, _) = try openRegularReadOnlyFD(at: url)
+        defer { _ = Darwin.close(fd) }
+
+        let chunkSize = Int(ChunkedHeader.defaultChunkSize)
+        var buffer = [UInt8](repeating: 0, count: chunkSize)
+        defer { CryptoPrimitives.secureZero(&buffer) }
+
+        var hasher = SHA256()
+        var totalBytes: UInt64 = 0
+
+        try buffer.withUnsafeMutableBytes { rawBuf in
+            guard let base = rawBuf.baseAddress else { return }
+            while true {
+                let n = Darwin.read(fd, base, chunkSize)
+                if n > 0 {
+                    hasher.update(bufferPointer: UnsafeRawBufferPointer(start: base, count: n))
+                    totalBytes += UInt64(n)
+                } else if n == 0 {
+                    break
+                } else {
+                    let err = errno
+                    if err == EINTR { continue }
+                    let message = String(cString: Darwin.strerror(err))
+                    throw TamalockError.storageError("Failed reading file at \(url.path): \(message) (\(err)).")
+                }
+            }
+        }
+        return (sha256: hexString(from: hasher.finalize()), sizeBytes: totalBytes)
+    }
+
+    /// Streams and authenticates an encrypted `.tmi` file in bounded
+    /// `autoreleasepool` chunks to compute the plaintext lowercase 64-char hex
+    /// SHA-256 without loading the entire file into memory.
+    public static func computeEncryptedFileSHA256(
+        at url: URL,
+        masterKey: SymmetricKey,
+        expectedFileId: UUID
+    ) throws -> String {
+        let (reader, actualSize) = try openRegularReadOnlyHandle(at: url)
+        defer { try? reader.close() }
+        let header = try readHeader(from: reader, expectedFileId: expectedFileId)
+        guard actualSize == header.expectedEncryptedFileSize else {
+            throw TamalockError.corruptedContainer("Encrypted file size mismatch.")
+        }
+
+        let ctx = ItemCipherContext(masterKey: masterKey, fileId: header.fileId)
+        var hasher = SHA256()
+        if header.plaintextSize == 0 {
+            let tag = try readExact(from: reader, count: ChunkedHeader.tagSize)
+            _ = try ctx.openChunk(ciphertext: Data(), tag: tag, index: 0, isFinal: true)
+            return hexString(from: hasher.finalize())
+        }
+
+        let cs = UInt64(header.chunkSize)
+        let totalChunks = header.chunkCount
+        for index in 0..<totalChunks {
+            try autoreleasepool {
+                let plainLen = Int(min(cs, header.plaintextSize - index * cs))
+                let block = try readExact(from: reader, count: plainLen + ChunkedHeader.tagSize)
+                var decrypted = try ctx.openChunk(
+                    ciphertext: block.prefix(plainLen),
+                    tag: block.suffix(ChunkedHeader.tagSize),
+                    index: index,
+                    isFinal: index == totalChunks - 1
+                )
+                defer { CryptoPrimitives.secureZero(&decrypted) }
+                hasher.update(data: decrypted)
+            }
+        }
+        return hexString(from: hasher.finalize())
+    }
+
+    private static func hexString(from digest: SHA256Digest) -> String {
+        digest.map { String(format: "%02x", $0) }.joined()
     }
 
     public static func readHeader(at url: URL, expectedFileId: UUID? = nil) throws -> ChunkedHeader {
-        let handle = try FileHandle(forReadingFrom: url)
+        let (handle, _) = try openRegularReadOnlyHandle(at: url)
         defer { try? handle.close() }
-        guard let data = try handle.read(upToCount: ChunkedHeader.headerSize),
-              data.count == ChunkedHeader.headerSize else {
-            throw TamalockError.corruptedContainer("File shorter than header.")
-        }
-        let header = try ChunkedHeader.deserialize(data)
-        if let expected = expectedFileId, header.fileId != expected {
-            throw TamalockError.authenticationFailed
-        }
-        return header
+        return try readHeader(from: handle, expectedFileId: expectedFileId)
     }
 
     public static func decryptFile(
@@ -321,9 +410,9 @@ public enum ChunkedCipher {
         masterKey: SymmetricKey,
         expectedFileId: UUID? = nil
     ) throws -> Data {
-        let reader = try FileHandle(forReadingFrom: url)
+        let (reader, actualSize) = try openRegularReadOnlyHandle(at: url)
         defer { try? reader.close() }
-        let (header, actualSize) = try readHeaderAndSize(from: reader, expectedFileId: expectedFileId)
+        let header = try readHeader(from: reader, expectedFileId: expectedFileId)
         guard actualSize == header.expectedEncryptedFileSize else {
             throw TamalockError.corruptedContainer("Encrypted file size mismatch.")
         }
@@ -360,9 +449,9 @@ public enum ChunkedCipher {
         masterKey: SymmetricKey,
         expectedFileId: UUID? = nil
     ) throws {
-        let reader = try FileHandle(forReadingFrom: encryptedURL)
+        let (reader, actualSize) = try openRegularReadOnlyHandle(at: encryptedURL)
         defer { try? reader.close() }
-        let (header, actualSize) = try readHeaderAndSize(from: reader, expectedFileId: expectedFileId)
+        let header = try readHeader(from: reader, expectedFileId: expectedFileId)
         guard actualSize == header.expectedEncryptedFileSize else {
             throw TamalockError.corruptedContainer("Encrypted file size mismatch.")
         }
@@ -448,9 +537,9 @@ public enum ChunkedCipher {
         guard length >= 0 else {
             throw TamalockError.invalidArgument("Negative read length.")
         }
-        let reader = try FileHandle(forReadingFrom: url)
+        let (reader, actualSize) = try openRegularReadOnlyHandle(at: url)
         defer { try? reader.close() }
-        let (header, actualSize) = try readHeaderAndSize(from: reader, expectedFileId: expectedFileId)
+        let header = try readHeader(from: reader, expectedFileId: expectedFileId)
         guard actualSize == header.expectedEncryptedFileSize else {
             throw TamalockError.corruptedContainer("Encrypted file size mismatch.")
         }
@@ -498,11 +587,10 @@ public enum ChunkedCipher {
         return result
     }
 
-    private static func readHeaderAndSize(
+    private static func readHeader(
         from handle: FileHandle,
         expectedFileId: UUID?
-    ) throws -> (ChunkedHeader, UInt64) {
-        let actualSize = try regularFileSize(of: handle)
+    ) throws -> ChunkedHeader {
         guard let data = try handle.read(upToCount: ChunkedHeader.headerSize),
               data.count == ChunkedHeader.headerSize else {
             throw TamalockError.corruptedContainer("File shorter than header.")
@@ -511,18 +599,41 @@ public enum ChunkedCipher {
         if let expected = expectedFileId, header.fileId != expected {
             throw TamalockError.authenticationFailed
         }
-        return (header, actualSize)
+        return header
     }
 
-    private static func regularFileSize(of handle: FileHandle) throws -> UInt64 {
-        var st = stat()
-        guard fstat(handle.fileDescriptor, &st) == 0 else {
-            throw TamalockError.storageError("Failed to stat open file descriptor.")
+    private static func openRegularReadOnlyFD(at url: URL) throws -> (fd: Int32, size: UInt64) {
+        let fd: Int32 = url.withUnsafeFileSystemRepresentation { cPath in
+            guard let cPath else { return -1 }
+            return Darwin.open(cPath, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         }
-        guard (st.st_mode & S_IFMT) == S_IFREG, st.st_size >= 0 else {
+        guard fd >= 0 else {
+            let err = errno
+            if err == ELOOP {
+                throw TamalockError.invalidArgument("Refusing to open symbolic link.")
+            }
+            let message = String(cString: Darwin.strerror(err))
+            throw TamalockError.storageError("Failed to open file at \(url.path): \(message) (\(err)).")
+        }
+
+        var st = stat()
+        guard Darwin.fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size >= 0 else {
+            _ = Darwin.close(fd)
             throw TamalockError.invalidArgument("Target is not a regular file.")
         }
-        return UInt64(st.st_size)
+
+        let flags = Darwin.fcntl(fd, F_GETFL)
+        if flags >= 0, (flags & O_NONBLOCK) != 0 {
+            _ = Darwin.fcntl(fd, F_SETFL, flags & ~O_NONBLOCK)
+        }
+        return (fd: fd, size: UInt64(st.st_size))
+    }
+
+    private static func openRegularReadOnlyHandle(at url: URL) throws -> (handle: FileHandle, size: UInt64) {
+        let (fd, size) = try openRegularReadOnlyFD(at: url)
+        return (handle: FileHandle(fileDescriptor: fd, closeOnDealloc: true), size: size)
     }
 
     private static func protectedFileAttributes() -> [FileAttributeKey: Any] {

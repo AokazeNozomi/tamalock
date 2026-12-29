@@ -3,6 +3,14 @@
 All notable changes to **Tamalock** are documented in this file.
 Release descriptions in GitHub Releases are generated automatically from matching sections here via `.github/scripts/generate_release_body.py`.
 
+## [0.5.3]
+
+- Added whole-box SHA-256 duplicate import prevention across Dart and Swift `TamalockCore`, with lazy legacy hash backfill, duplicate skip SnackBar notices, sidecar/subtitle preservation on cross-box moves, and zero-plaintext storage
+- Fixed iOS/iPadOS single-image drags lifting the entire screen and blocking drag-to-subfolder moves by removing the root-view `UIDragInteraction` hijack and centering bounded drag card previews
+- Added direct external file/image drop-in on iOS/iPadOS (`UIDropInteraction`), upgraded macOS drop-in for `NSFilePromiseReceiver` (Photos.app) and raw images, and added locked-box drop fallback to **Save to Tamalock** (with obscured-route drop suppression and ephemeral staging cleanup)
+- Added cross-platform clipboard paste (**Paste** in the import menu and `Cmd+V` / `Ctrl+V`) across iOS/iPadOS, macOS, Android, Windows, and Linux for copied files and images (strictly ignoring plain clipboard text)
+- Sped up CI and Release pipelines via a shared reusable `_platform-pipeline.yml`, parallel Linux/Android jobs, a single `macos-latest` runner, dependency caching, and Node 24 pinned actions
+
 ## [0.5.2]
 
 - Fixed black flashes during photo open Hero animations by sharing a canonical `720px` `VaultThumbnailImageProvider` across masonry tiles, Hero shuttles, and `PhotoViewerView`, keeping a single `gaplessPlayback` `Image` element across thumbnail-to-full-resolution handoffs, and matching `BoxFit.cover` during Hero flight

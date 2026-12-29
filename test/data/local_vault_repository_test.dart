@@ -146,7 +146,12 @@ void main() {
 
       Future<VaultItem> importComic(String name, String folderId) async {
         final f = File('${ctx.root.path}/$name')
-          ..writeAsBytesSync(buildMinimalTestZip({'001.png': kTestPng1x1}));
+          ..writeAsBytesSync(
+            buildMinimalTestZip({
+              '001.png': kTestPng1x1,
+              'id.txt': Uint8List.fromList(utf8.encode(name)),
+            }),
+          );
         await Future<void>.delayed(const Duration(milliseconds: 2));
         return repo.importStagedFile(
           boxId: box.id,
@@ -633,5 +638,59 @@ void main() {
       final items = await destCtx.repo.listItems(boxId: imported.id);
       expect(items.single.name, 'doc.txt');
     });
+
+    test(
+      'importStagedFileDetailed deduplicates across box, propagates contentSha256, cleans staging files, and skips revision/count bumps',
+      () async {
+        final ctx = await createFastTestRepo(prefix: 'tamalock_repo_dup_');
+        final repo = ctx.repo;
+
+        final box = await repo.createBox(
+          name: 'Dedup Vault',
+          unlockPolicy: UnlockPolicy.passwordOnly,
+          password: 'pw',
+        );
+        final payload = List<int>.generate(128, (i) => i);
+        final stagedA = File('${ctx.root.path}/photo_a.bin')
+          ..writeAsBytesSync(payload);
+        final stagedB = File('${ctx.root.path}/photo_b.bin')
+          ..writeAsBytesSync(payload);
+
+        final first = await repo.importStagedFileDetailed(
+          boxId: box.id,
+          file: StagedImportFile(
+            path: stagedA.path,
+            name: 'photo_a.bin',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/jpeg',
+            deleteStagingFileAfterImport: true,
+          ),
+        );
+        expect(first.isDuplicate, isFalse);
+        expect(first.item.contentSha256, isNotNull);
+        expect(first.item.contentSha256, hasLength(64));
+        expect(stagedA.existsSync(), isFalse);
+
+        final countAfterFirst = repo.findBox(box.id)?.itemCount;
+        final revAfterFirst = repo.metadataRevision(box.id);
+
+        final second = await repo.importStagedFileDetailed(
+          boxId: box.id,
+          file: StagedImportFile(
+            path: stagedB.path,
+            name: 'photo_b.bin',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/jpeg',
+            deleteStagingFileAfterImport: true,
+          ),
+        );
+        expect(second.isDuplicate, isTrue);
+        expect(second.item.id, first.item.id);
+        expect(second.item.contentSha256, first.item.contentSha256);
+        expect(stagedB.existsSync(), isFalse);
+        expect(repo.findBox(box.id)?.itemCount, countAfterFirst);
+        expect(repo.metadataRevision(box.id), revAfterFirst);
+      },
+    );
   });
 }

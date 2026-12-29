@@ -74,12 +74,10 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   late BoxBrowserViewModel _vm;
   final FolderDropRegionRegistry _folderDropRegions =
       FolderDropRegionRegistry();
-  final Map<String, GlobalKey> _mediaDragKeys = {};
+  DesktopDropService? _registeredDropService;
   StreamSubscription<DesktopFileDropEvent>? _dropSub;
-  Timer? _iosDragSyncDebounce;
-  bool _iosDragRegionsActive = false;
-  List<String>? _lastSyncedItemIds;
-  Set<String>? _lastSyncedSelectedIds;
+  bool _isDropTargetRegistered = false;
+  bool _isRouteCurrent = true;
   int? _columnOverride;
   String? _hoveredExternalFolderId;
   String? _lastRenderedFolderId;
@@ -93,8 +91,39 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     widget.searchTrigger?.addListener(_onExternalSearchTrigger);
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _isRouteCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    _syncBrowserDropTargetRegistration();
+  }
+
+  void _syncBrowserDropTargetRegistration() {
+    final shouldRegister =
+        mounted && widget.desktopDropService != null && _isRouteCurrent;
+    if (_registeredDropService != widget.desktopDropService) {
+      if (_isDropTargetRegistered) {
+        _registeredDropService?.unregisterBrowserDropTarget();
+        _isDropTargetRegistered = false;
+      }
+      _registeredDropService?.dragPosition.removeListener(
+        _onExternalDragPositionChanged,
+      );
+      _registeredDropService = widget.desktopDropService;
+    }
+    if (shouldRegister && !_isDropTargetRegistered) {
+      _registeredDropService?.registerBrowserDropTarget();
+      _isDropTargetRegistered = true;
+    } else if (!shouldRegister && _isDropTargetRegistered) {
+      _registeredDropService?.unregisterBrowserDropTarget();
+      _isDropTargetRegistered = false;
+      _hoveredExternalFolderId = null;
+    }
+  }
+
   void _bindDropService() {
     _dropSub?.cancel();
+    _syncBrowserDropTargetRegistration();
     widget.desktopDropService?.dragPosition.removeListener(
       _onExternalDragPositionChanged,
     );
@@ -102,17 +131,26 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
       _onExternalDragPositionChanged,
     );
     _dropSub = widget.desktopDropService?.droppedEvents.listen((event) {
-      if (!mounted || event.files.isEmpty) return;
+      if (!mounted || !_isDropTargetRegistered || event.files.isEmpty) return;
+      final targetBoxId = widget.boxId;
       final targetFolderId = event.position != null
           ? _folderDropRegions.hitTest(event.position!)
           : null;
       if (targetFolderId != null) {
-        _vm.importStagedFilesToFolder(
-          event.files,
-          parentFolderId: targetFolderId,
+        unawaited(
+          _vm
+              .importStagedFilesToFolder(
+                event.files,
+                parentFolderId: targetFolderId,
+              )
+              .then((res) => _showImportFeedback(res, targetBoxId: targetBoxId)),
         );
       } else {
-        _vm.importStagedFiles(event.files);
+        unawaited(
+          _vm
+              .importStagedFiles(event.files)
+              .then((res) => _showImportFeedback(res, targetBoxId: targetBoxId)),
+        );
       }
       if (_hoveredExternalFolderId != null) {
         setState(() => _hoveredExternalFolderId = null);
@@ -121,7 +159,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
   }
 
   void _onExternalDragPositionChanged() {
-    if (!mounted) return;
+    if (!mounted || !_isRouteCurrent) return;
     final pos = widget.desktopDropService?.dragPosition.value;
     final next = pos != null ? _folderDropRegions.hitTest(pos) : null;
     if (next != _hoveredExternalFolderId) {
@@ -146,9 +184,6 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.boxId != widget.boxId) {
       _folderDropRegions.clear();
-      _mediaDragKeys.clear();
-      _lastSyncedItemIds = null;
-      _lastSyncedSelectedIds = null;
       _hoveredExternalFolderId = null;
       _lastRenderedFolderId = null;
       _folderTransitionSeq = 0;
@@ -156,9 +191,6 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
       _vm = _createViewModel();
     }
     if (oldWidget.desktopDropService != widget.desktopDropService) {
-      oldWidget.desktopDropService?.dragPosition.removeListener(
-        _onExternalDragPositionChanged,
-      );
       _bindDropService();
     }
     if (oldWidget.searchTrigger != widget.searchTrigger) {
@@ -169,20 +201,86 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
 
   @override
   void dispose() {
-    _iosDragSyncDebounce?.cancel();
-    widget.desktopDropService?.dragPosition.removeListener(
+    _registeredDropService?.dragPosition.removeListener(
       _onExternalDragPositionChanged,
     );
+    if (_isDropTargetRegistered) {
+      _registeredDropService?.unregisterBrowserDropTarget();
+      _isDropTargetRegistered = false;
+    }
+    _registeredDropService = null;
     _dropSub?.cancel();
     widget.searchTrigger?.removeListener(_onExternalSearchTrigger);
     _folderDropRegions.clear();
-    _mediaDragKeys.clear();
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
-      _iosDragRegionsActive = false;
-      unawaited(widget.desktopDropService?.setIosDragRegions(const []));
-    }
     _vm.dispose();
     super.dispose();
+  }
+
+  void _showImportFeedback(ImportResult? res, {required String targetBoxId}) {
+    if (!mounted ||
+        res == null ||
+        res.duplicateCount <= 0 ||
+        widget.boxId != targetBoxId ||
+        widget.vaultRepository.findBox(targetBoxId)?.isUnlocked != true) {
+      return;
+    }
+    final message = res.importedItems.isEmpty
+        ? (res.duplicateCount == 1
+              ? 'Already in this box.'
+              : '${res.duplicateCount} duplicates skipped.')
+        : 'Imported ${res.importedItems.length} · ${res.duplicateCount} ${res.duplicateCount == 1 ? 'duplicate' : 'duplicates'} skipped.';
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _handleImportPhotos() {
+    final targetBoxId = widget.boxId;
+    unawaited(
+      _vm
+          .importPhotos()
+          .then((res) => _showImportFeedback(res, targetBoxId: targetBoxId)),
+    );
+  }
+
+  void _handleImportFromCamera() {
+    final targetBoxId = widget.boxId;
+    unawaited(
+      _vm
+          .importFromCamera()
+          .then((res) => _showImportFeedback(res, targetBoxId: targetBoxId)),
+    );
+  }
+
+  void _handleImportFiles() {
+    final targetBoxId = widget.boxId;
+    unawaited(
+      _vm
+          .importFiles()
+          .then((res) => _showImportFeedback(res, targetBoxId: targetBoxId)),
+    );
+  }
+
+  void _handlePasteFromClipboard() {
+    final targetBoxId = widget.boxId;
+    unawaited(
+      _vm.pasteFromClipboard().then((res) {
+        if (!mounted ||
+            widget.boxId != targetBoxId ||
+            widget.vaultRepository.findBox(targetBoxId)?.isUnlocked != true) {
+          return;
+        }
+        if (res == null) {
+          ScaffoldMessenger.maybeOf(context)
+            ?..hideCurrentSnackBar()
+            ..showSnackBar(
+              const SnackBar(content: Text('No image or file on clipboard.')),
+            );
+          return;
+        }
+        _showImportFeedback(res, targetBoxId: targetBoxId);
+      }),
+    );
   }
 
   Future<void> _showItemInfoPopover(VaultItem item) => showVaultItemInfoDialog(
@@ -437,74 +535,6 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
     }
   }
 
-  void _scheduleIosDragRegionsSync({bool immediate = false}) {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
-    _iosDragSyncDebounce?.cancel();
-    if (immediate) {
-      _syncIosDragRegions(_vm.visibleItems, _vm.state.selectedIds);
-      return;
-    }
-    _iosDragSyncDebounce = Timer(const Duration(milliseconds: 120), () {
-      if (mounted) {
-        _syncIosDragRegions(_vm.visibleItems, _vm.state.selectedIds);
-      }
-    });
-  }
-
-  void _syncIosDragRegions(List<VaultItem> items, Set<String> selectedIds) {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
-    final dropService = widget.desktopDropService;
-    if (dropService == null) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final isCurrentRoute =
-          (ModalRoute.of(context)?.isCurrent ?? true) &&
-          TickerMode.valuesOf(context).enabled;
-      final isUnlocked =
-          widget.vaultRepository.findBox(widget.boxId)?.isUnlocked == true;
-      if (!isCurrentRoute || !isUnlocked) {
-        if (_iosDragRegionsActive) {
-          _iosDragRegionsActive = false;
-          unawaited(dropService.setIosDragRegions(const []));
-        }
-        return;
-      }
-
-      final mq = MediaQuery.of(context);
-      final topChromeH = AppTheme.topChromeSafeInset(context) + 68.0;
-      final bottomInset = mq.padding.bottom + widget.bottomChromeClearance;
-      final visibleHeight = (mq.size.height - topChromeH - bottomInset).clamp(
-        0.0,
-        mq.size.height,
-      );
-      final viewport = Rect.fromLTWH(0, topChromeH, mq.size.width, visibleHeight);
-
-      final regions = <Map<String, dynamic>>[];
-      for (final item in items) {
-        final key = item.isFolder
-            ? _folderDropRegions.keyFor(item.id)
-            : _mediaDragKeys[item.id];
-        final render = key?.currentContext?.findRenderObject();
-        if (render is! RenderBox || !render.hasSize) continue;
-        final origin = render.localToGlobal(Offset.zero);
-        final rect = (origin & render.size).intersect(viewport);
-        if (rect.isEmpty || rect.width <= 1 || rect.height <= 1) continue;
-        regions.add({
-          'itemId': item.id,
-          'boxId': widget.boxId,
-          'name': item.name,
-          'kind': item.kind.wireValue,
-          'x': rect.left,
-          'y': rect.top,
-          'width': rect.width,
-          'height': rect.height,
-        });
-      }
-      _iosDragRegionsActive = regions.isNotEmpty;
-      unawaited(dropService.setIosDragRegions(regions));
-    });
-  }
-
   Future<void> _confirmDeleteSelected() async {
     final count = _vm.state.selectedIds.length;
     if (count == 0) return;
@@ -571,9 +601,6 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
           _lastRenderedFolderId = s.currentFolderId;
           _folderTransitionSeq++;
           _folderDropRegions.clear();
-          _mediaDragKeys.clear();
-          _lastSyncedItemIds = null;
-          _lastSyncedSelectedIds = null;
           _hoveredExternalFolderId = null;
         }
         final items = _vm.visibleItems;
@@ -582,18 +609,6 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
             if (item.isFolder) item.id,
         };
         _folderDropRegions.prune(activeFolderIds);
-        final activeMediaIds = {
-          for (final item in items)
-            if (!item.isFolder) item.id,
-        };
-        _mediaDragKeys.removeWhere((id, _) => !activeMediaIds.contains(id));
-        final itemIds = [for (final item in items) item.id];
-        if (!listEquals(itemIds, _lastSyncedItemIds) ||
-            !setEquals(s.selectedIds, _lastSyncedSelectedIds)) {
-          _lastSyncedItemIds = itemIds;
-          _lastSyncedSelectedIds = Set<String>.from(s.selectedIds);
-          _syncIosDragRegions(items, s.selectedIds);
-        }
 
         return LayoutBuilder(
           builder: (context, constraints) {
@@ -635,6 +650,16 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                 control: !isApple,
               ): () {
                 if (!isEditingText()) _vm.selectAll();
+              },
+              SingleActivator(
+                LogicalKeyboardKey.keyV,
+                meta: isApple,
+                control: !isApple,
+              ): () {
+                if (!isEditingText() &&
+                    (ModalRoute.of(context)?.isCurrent ?? true)) {
+                  _handlePasteFromClipboard();
+                }
               },
               SingleActivator(
                 LogicalKeyboardKey.equal,
@@ -723,9 +748,9 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                                     .vaultRepository
                                     .capabilities
                                     .supportsCamera,
-                                onImportPhotos: _vm.importPhotos,
-                                onImportFromCamera: _vm.importFromCamera,
-                                onImportFiles: _vm.importFiles,
+                                onImportPhotos: _handleImportPhotos,
+                                onImportFromCamera: _handleImportFromCamera,
+                                onImportFiles: _handleImportFiles,
                                 onCreateFolder: _promptCreateFolder,
                               ),
                             ),
@@ -736,19 +761,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                               fadeTop: true,
                               fadeBottom: widget.bottomChromeClearance > 0,
                               topFadeHeight: topSafe + 72,
-                              child: NotificationListener<ScrollNotification>(
-                                onNotification: (notification) {
-                                  if (notification is ScrollEndNotification) {
-                                    _scheduleIosDragRegionsSync(
-                                      immediate: true,
-                                    );
-                                  } else if (notification
-                                      is ScrollUpdateNotification) {
-                                    _scheduleIosDragRegionsSync();
-                                  }
-                                  return false;
-                                },
-                                child: MinimalistMasonryGrid(
+                              child: MinimalistMasonryGrid(
                                   key: PageStorageKey<String>(
                                     'vault-grid-${widget.boxId}-${s.currentFolderId ?? '__root__'}',
                                   ),
@@ -868,10 +881,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                                           _hoveredExternalFolderId == item.id,
                                       folderRegionKey: item.isFolder
                                           ? _folderDropRegions.keyFor(item.id)
-                                          : _mediaDragKeys.putIfAbsent(
-                                              item.id,
-                                              GlobalKey.new,
-                                            ),
+                                          : null,
                                       onMoveIntoFolder:
                                           _handleDropPayloadToFolder,
                                       onSpringLoadFolder: _vm.openFolder,
@@ -890,8 +900,7 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                                   },
                                 ),
                               ),
-                            ),
-                          );
+                            );
                         }
 
                         return ClipRect(
@@ -975,9 +984,10 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                         onSearchChanged: _vm.setSearchQuery,
                         onOpenBoxSettings: widget.onOpenBoxSettings,
                         onLockBox: widget.onLockBox,
-                        onImportPhotos: _vm.importPhotos,
-                        onImportFromCamera: _vm.importFromCamera,
-                        onImportFiles: _vm.importFiles,
+                        onImportPhotos: _handleImportPhotos,
+                        onImportFromCamera: _handleImportFromCamera,
+                        onImportFiles: _handleImportFiles,
+                        onPasteFromClipboard: _handlePasteFromClipboard,
                         onCreateFolder: _promptCreateFolder,
                         onClearSelection: _vm.clearSelection,
                       ),
@@ -1017,7 +1027,9 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                       ValueListenableBuilder<bool>(
                         valueListenable: widget.desktopDropService!.isDragging,
                         builder: (ctx, dragging, _) {
-                          if (!dragging || _hoveredExternalFolderId != null) {
+                          if (!dragging ||
+                              !_isRouteCurrent ||
+                              _hoveredExternalFolderId != null) {
                             return const SizedBox.shrink();
                           }
                           final boxName = _vm.box?.name ?? 'Box';
@@ -1182,7 +1194,7 @@ class _EmptyBoxContent extends StatelessWidget {
           ? GlassIcon.folder(size: 32, color: colors.labelPrimary)
           : GlassIcon.photoLibrary(size: 32, color: colors.labelPrimary),
       title: isFolder ? 'Empty Folder' : 'Empty Box',
-      subtitle: isDesktop ? 'Drag and drop files here' : null,
+      subtitle: isDesktop ? 'Drop or paste files here' : null,
       action: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 320),
         child: GlassLayer(

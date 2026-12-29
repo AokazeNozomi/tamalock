@@ -39,6 +39,7 @@ final class VaultItemRecord {
     this.hasTrickplay = false,
     this.attachedToItemId,
     this.exif = const {},
+    this.contentSha256,
   });
 
   final String id;
@@ -56,6 +57,7 @@ final class VaultItemRecord {
   final bool hasTrickplay;
   final String? attachedToItemId;
   final Map<String, dynamic> exif;
+  final String? contentSha256;
 }
 
 /// User-created collection materialized strictly in RAM while unlocked.
@@ -362,6 +364,7 @@ final class VaultIndexInMemory {
             hasTrickplay: op.hasTrickplay,
             attachedToItemId: op.attachedToItemId,
             exif: op.exif,
+            contentSha256: op.contentSha256?.toLowerCase(),
           ),
         );
       case DeleteItemOp():
@@ -481,6 +484,44 @@ final class VaultIndexInMemory {
 
   VaultFolderRecord? folderById(String id) => _folders.get(id);
   VaultItemRecord? itemById(String id) => _items.get(id);
+
+  /// Finds a deterministic active non-sidecar item whose encrypted
+  /// `contentSha256` matches [sha256] (case-insensitive lowercase hex).
+  /// If multiple exist (e.g. concurrent offline CRDT merge), picks oldest
+  /// `createdAtMs` then lexicographical `id`.
+  VaultItemRecord? findActiveByContentSha256(String sha256) {
+    final normalized = sha256.trim().toLowerCase();
+    if (normalized.isEmpty) return null;
+    VaultItemRecord? best;
+    for (final item in _items.activeValues) {
+      if (item.attachedToItemId != null) continue;
+      if (item.contentSha256?.toLowerCase() != normalized) continue;
+      if (best == null ||
+          item.createdAtMs < best.createdAtMs ||
+          (item.createdAtMs == best.createdAtMs &&
+              item.id.compareTo(best.id) < 0)) {
+        best = item;
+      }
+    }
+    return best;
+  }
+
+  /// Returns active non-sidecar legacy items missing `contentSha256` that match
+  /// [sizeBytes], ordered deterministically by `createdAtMs` then `id`.
+  List<VaultItemRecord> activeLegacyItemsBySize(int sizeBytes) =>
+      _items.activeValues
+          .where(
+            (i) =>
+                i.attachedToItemId == null &&
+                i.contentSha256 == null &&
+                i.sizeBytes == sizeBytes,
+          )
+          .toList()
+        ..sort((a, b) {
+          final byTime = a.createdAtMs.compareTo(b.createdAtMs);
+          if (byTime != 0) return byTime;
+          return a.id.compareTo(b.id);
+        });
 
   List<VaultFolderRecord> childFolders(String? parentFolderId) =>
       _folders.activeValues

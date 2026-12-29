@@ -14,7 +14,9 @@ abstract final class ImportStagingCleaner {
       .toList();
 
   static bool _isStagingDirName(String name) =>
-      name == 'import_staging' || name.startsWith('tamalock_share_');
+      name == 'import_staging' ||
+      name.startsWith('tamalock_share_') ||
+      name.startsWith('tamalock_stage_');
 
   static Future<bool> _isVerifiedStagingDir(
     Directory dir, {

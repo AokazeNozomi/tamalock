@@ -84,6 +84,10 @@ class LinuxFilePortals {
   // `<tmp_dir>/tamalock_drag_<32-hex>`, verifying !S_ISLNK and st_uid == euid.
   static std::string CreatePrivateDragStagingDir();
 
+  // Creates an owner-only (0700) staging directory at
+  // `<tmp_dir>/tamalock_stage_<32-hex>`, verifying !S_ISLNK and st_uid == euid.
+  static std::string CreatePrivateImportStagingDir();
+
   // Recursively deletes |dir_path| without following symlinks, verifying it is
   // an owner-owned non-symlink `tamalock_drag_*` leaf inside `g_get_tmp_dir()`.
   static void CleanupDragTempDir(const std::string& dir_path);

@@ -940,7 +940,11 @@ class LocalVaultRepository extends VaultRepository {
   Future<List<StagedImportFile>> pickFilesForImport() => _bridge.pickFiles();
 
   @override
-  Future<VaultItem> importStagedFile({
+  Future<List<StagedImportFile>> readClipboardForImport() =>
+      _bridge.readClipboardForImport();
+
+  @override
+  Future<({VaultItem item, bool isDuplicate})> importStagedFileDetailed({
     required String boxId,
     required StagedImportFile file,
     String? parentFolderId,
@@ -953,7 +957,7 @@ class LocalVaultRepository extends VaultRepository {
         file: file,
         source: source,
       );
-      final record = await _requireStore.importFile(
+      final result = await _requireStore.importFileChecked(
         boxId: boxId,
         sourceFile: source,
         name: file.name,
@@ -967,11 +971,16 @@ class LocalVaultRepository extends VaultRepository {
         exif: enriched.exif,
       );
       final session = _requireStore.requireUnlocked(boxId);
-      _metaSync.bumpMetadataRevision(boxId);
-      if (!deferRefresh) {
-        await refreshBoxes();
+      if (!result.isDuplicate) {
+        _metaSync.bumpMetadataRevision(boxId);
+        if (!deferRefresh) {
+          await refreshBoxes();
+        }
       }
-      return _itemFromRecord(record, session.index);
+      return (
+        item: _itemFromRecord(result.record, session.index),
+        isDuplicate: result.isDuplicate,
+      );
     } finally {
       enriched?.dispose();
       if (file.deleteStagingFileAfterImport && await source.exists()) {
@@ -981,6 +990,19 @@ class LocalVaultRepository extends VaultRepository {
       }
     }
   }
+
+  @override
+  Future<VaultItem> importStagedFile({
+    required String boxId,
+    required StagedImportFile file,
+    String? parentFolderId,
+    bool deferRefresh = false,
+  }) async => (await importStagedFileDetailed(
+    boxId: boxId,
+    file: file,
+    parentFolderId: parentFolderId,
+    deferRefresh: deferRefresh,
+  )).item;
 
   @override
   Future<bool> deletePhotoAssets(List<String> assetIds) =>
@@ -1529,6 +1551,7 @@ class LocalVaultRepository extends VaultRepository {
       durationSeconds: rec.durationSeconds,
       hasThumbnail: rec.hasThumbnail,
       hasTrickplay: rec.hasTrickplay,
+      contentSha256: rec.contentSha256,
       exif: rec.exif,
       comicProgress: prog == null
           ? null

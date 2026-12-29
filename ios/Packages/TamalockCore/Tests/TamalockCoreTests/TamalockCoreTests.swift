@@ -1,5 +1,6 @@
 import CArgon2
 import CryptoKit
+import Darwin
 import Foundation
 import XCTest
 @testable import TamalockCore
@@ -921,5 +922,512 @@ final class TamalockCoreTests: XCTestCase {
         let compactKeys = Set(roundTripped.ops.map(\.compactionKey))
         XCTAssertTrue(compactKeys.contains("media_progress:vid-1"))
         XCTAssertTrue(compactKeys.contains("unknown:future_sync_marker_v9:vid-1:future-1"))
+    }
+
+    // MARK: - 6. Content SHA-256 Wire Parity, Dedup, Legacy Backfill & Lifecycle
+
+    func testUpsertItemPayloadContentSha256RoundTripAndLegacyDecode() throws {
+        let digest = String(repeating: "a1b2c3d4", count: 8)
+        let withHash = UpsertItemPayload(
+            kind: "photo",
+            name: "hash.png",
+            mimeType: "image/png",
+            sizeBytes: 42,
+            createdAtMs: 1_700_000_000_000,
+            contentSha256: digest
+        )
+        let encoded = try JSONEncoder().encode(withHash)
+        let jsonObject = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(jsonObject["contentSha256"] as? String, digest)
+        let decoded = try JSONDecoder().decode(UpsertItemPayload.self, from: encoded)
+        XCTAssertEqual(decoded.contentSha256, digest)
+
+        let legacyJSON = Data("""
+        {
+          "kind": "file",
+          "name": "legacy.bin",
+          "mimeType": "application/octet-stream",
+          "sizeBytes": 12
+        }
+        """.utf8)
+        let decodedLegacy = try JSONDecoder().decode(UpsertItemPayload.self, from: legacyJSON)
+        XCTAssertNil(decodedLegacy.contentSha256)
+        let reencodedLegacy = try JSONEncoder().encode(decodedLegacy)
+        let legacyObj = try XCTUnwrap(JSONSerialization.jsonObject(with: reencodedLegacy) as? [String: Any])
+        XCTAssertNil(legacyObj["contentSha256"])
+    }
+
+    func testImportFileDeduplicatesAcrossNameAndParentFolder() throws {
+        let localRoot = tempRoot.appendingPathComponent("dedup_vault", isDirectory: true)
+        let vault = try VaultManager(
+            localRoot: localRoot,
+            icloudRootProvider: { nil },
+            biometricStore: InMemoryBiometricKeyStore(),
+            argon2Params: .testing,
+            deviceId: "dedup-test"
+        )
+        let box = try vault.createBox(
+            name: "Dedup Box",
+            unlockPolicy: .passwordOnly,
+            password: "pw"
+        )
+        let folderA = try vault.createFolder(boxId: box.id, name: "Folder A")
+        let folderB = try vault.createFolder(boxId: box.id, name: "Folder B")
+
+        let payload = Data("identical-secret-content-bytes".utf8)
+        let expectedSha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        let src1 = tempRoot.appendingPathComponent("first.bin")
+        let src2 = tempRoot.appendingPathComponent("second.bin")
+        try payload.write(to: src1)
+        try payload.write(to: src2)
+
+        let first = try vault.importFile(
+            into: box.id,
+            sourceURL: src1,
+            originalName: "first.bin",
+            kind: .file,
+            mimeType: "application/octet-stream",
+            parentFolderId: folderA.id
+        )
+        XCTAssertEqual(first.contentSha256, expectedSha)
+
+        let second = try vault.importFile(
+            into: box.id,
+            sourceURL: src2,
+            originalName: "renamed-copy.bin",
+            kind: .file,
+            mimeType: "application/octet-stream",
+            parentFolderId: folderB.id
+        )
+        XCTAssertEqual(second.id, first.id)
+        XCTAssertEqual(second.name, first.name)
+        XCTAssertEqual(second.parentFolderId, folderA.id)
+
+        let itemsDir = localRoot.appendingPathComponent("\(box.id).tamalock/items", isDirectory: true)
+        let blobs = try FileManager.default.contentsOfDirectory(at: itemsDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "tmi" }
+        XCTAssertEqual(blobs.count, 1)
+
+        // Sidecars with identical bytes must NOT deduplicate against parent items
+        let sidecar = try vault.importFile(
+            into: box.id,
+            sourceURL: src2,
+            originalName: "sidecar.vtt",
+            kind: .file,
+            mimeType: "text/vtt",
+            attachedToItemId: first.id
+        )
+        XCTAssertNotEqual(sidecar.id, first.id)
+        XCTAssertNil(sidecar.contentSha256)
+        let blobsAfterSidecar = try FileManager.default.contentsOfDirectory(at: itemsDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "tmi" }
+        XCTAssertEqual(blobsAfterSidecar.count, 2)
+    }
+
+    func testImportFileBackfillsLegacyItemWithoutContentSha256() throws {
+        let localRoot = tempRoot.appendingPathComponent("legacy_vault", isDirectory: true)
+        let paths = BundlePaths(localBoxesRoot: localRoot, icloudBoxesRootProvider: { nil })
+        let vault = try VaultManager(
+            localRoot: localRoot,
+            icloudRootProvider: { nil },
+            biometricStore: InMemoryBiometricKeyStore(),
+            argon2Params: .testing,
+            deviceId: "legacy-writer"
+        )
+        let box = try vault.createBox(
+            name: "Legacy Box",
+            unlockPolicy: .passwordOnly,
+            password: "pw"
+        )
+        let masterKey = try XCTUnwrap(vault.activeMasterKey(boxId: box.id))
+        let (boxDir, _) = try paths.locateBundle(boxId: box.id)
+
+        let diffPayload = Data("legacy-diff-0001".utf8)
+        let matchPayload = Data("legacy-match-002".utf8)
+        XCTAssertEqual(diffPayload.count, matchPayload.count)
+        let expectedMatchSha = SHA256.hash(data: matchPayload).map { String(format: "%02x", $0) }.joined()
+
+        let diffId = UUID().uuidString.lowercased()
+        let matchId = UUID().uuidString.lowercased()
+        let diffSrc = tempRoot.appendingPathComponent("diff.bin")
+        let matchSrc = tempRoot.appendingPathComponent("match.bin")
+        try diffPayload.write(to: diffSrc)
+        try matchPayload.write(to: matchSrc)
+
+        _ = try ChunkedCipher.encryptFile(
+            from: diffSrc,
+            to: try paths.itemBlobURL(boxDir: boxDir, itemId: diffId),
+            masterKey: masterKey,
+            fileId: try XCTUnwrap(UUID(uuidString: diffId))
+        )
+        _ = try ChunkedCipher.encryptFile(
+            from: matchSrc,
+            to: try paths.itemBlobURL(boxDir: boxDir, itemId: matchId),
+            masterKey: masterKey,
+            fileId: try XCTUnwrap(UUID(uuidString: matchId))
+        )
+
+        let legacyLog = EncryptedMetadataLog(
+            deviceId: "legacy-other-device",
+            ops: [
+                VaultMetaOp(
+                    ts: HlcTimestamp(wallMs: 1_700_000_001_000, counter: 0, deviceId: "legacy-other-device"),
+                    targetId: diffId,
+                    body: .upsertItem(
+                        UpsertItemPayload(
+                            kind: "file",
+                            name: "diff.bin",
+                            mimeType: "application/octet-stream",
+                            sizeBytes: Int64(diffPayload.count),
+                            createdAtMs: 1_700_000_001_000
+                        )
+                    )
+                ),
+                VaultMetaOp(
+                    ts: HlcTimestamp(wallMs: 1_700_000_002_000, counter: 0, deviceId: "legacy-other-device"),
+                    targetId: matchId,
+                    body: .upsertItem(
+                        UpsertItemPayload(
+                            kind: "file",
+                            name: "match.bin",
+                            mimeType: "application/octet-stream",
+                            sizeBytes: Int64(matchPayload.count),
+                            createdAtMs: 1_700_000_002_000
+                        )
+                    )
+                )
+            ]
+        )
+        let sealedLog = try legacyLog.seal(masterKey: masterKey, boxId: box.id)
+        try paths.writeAtomically(sealedLog, to: try paths.metaLogURL(boxDir: boxDir, deviceId: "legacy-other-device"))
+
+        vault.lockBox(boxId: box.id)
+        _ = try vault.unlockBox(boxId: box.id, password: "pw")
+        XCTAssertNil(try vault.getItem(boxId: box.id, itemId: matchId).contentSha256)
+        XCTAssertNil(try vault.getItem(boxId: box.id, itemId: diffId).contentSha256)
+
+        let reimported = try vault.importFile(
+            into: box.id,
+            sourceURL: matchSrc,
+            originalName: "reimported-match.bin",
+            kind: .file,
+            mimeType: "application/octet-stream"
+        )
+        XCTAssertEqual(reimported.id, matchId)
+        XCTAssertEqual(reimported.contentSha256, expectedMatchSha)
+
+        let itemsDir = boxDir.appendingPathComponent("items", isDirectory: true)
+        let blobs = try FileManager.default.contentsOfDirectory(at: itemsDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "tmi" }
+        XCTAssertEqual(blobs.count, 2)
+
+        // Confirm backfill persisted on disk across lock/unlock
+        vault.lockBox(boxId: box.id)
+        _ = try vault.unlockBox(boxId: box.id, password: "pw")
+        XCTAssertEqual(try vault.getItem(boxId: box.id, itemId: matchId).contentSha256, expectedMatchSha)
+        XCTAssertNotNil(try vault.getItem(boxId: box.id, itemId: diffId).contentSha256)
+    }
+
+    func testRenameItemPreservesContentSha256AndDeleteAllowsReimport() throws {
+        let localRoot = tempRoot.appendingPathComponent("rename_del_vault", isDirectory: true)
+        let vault = try VaultManager(
+            localRoot: localRoot,
+            icloudRootProvider: { nil },
+            biometricStore: InMemoryBiometricKeyStore(),
+            argon2Params: .testing,
+            deviceId: "rename-del-test"
+        )
+        let box = try vault.createBox(
+            name: "Rename Delete Box",
+            unlockPolicy: .passwordOnly,
+            password: "pw"
+        )
+        let payload = Data("unique-content-for-rename-and-delete".utf8)
+        let expectedSha = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        let src = tempRoot.appendingPathComponent("orig.txt")
+        try payload.write(to: src)
+
+        let imported = try vault.importFile(
+            into: box.id,
+            sourceURL: src,
+            originalName: "orig.txt",
+            kind: .file,
+            mimeType: "text/plain"
+        )
+        XCTAssertEqual(imported.contentSha256, expectedSha)
+
+        let renamed = try vault.renameItem(boxId: box.id, itemId: imported.id, newName: "renamed.txt")
+        XCTAssertEqual(renamed.contentSha256, expectedSha)
+        XCTAssertEqual(renamed.name, "renamed.txt")
+
+        vault.lockBox(boxId: box.id)
+        _ = try vault.unlockBox(boxId: box.id, password: "pw")
+        XCTAssertEqual(try vault.getItem(boxId: box.id, itemId: imported.id).contentSha256, expectedSha)
+
+        try vault.deleteItem(boxId: box.id, itemId: imported.id)
+        let reimported = try vault.importFile(
+            into: box.id,
+            sourceURL: src,
+            originalName: "orig.txt",
+            kind: .file,
+            mimeType: "text/plain"
+        )
+        XCTAssertNotEqual(reimported.id, imported.id)
+        XCTAssertEqual(reimported.contentSha256, expectedSha)
+
+        let itemsDir = localRoot.appendingPathComponent("\(box.id).tamalock/items", isDirectory: true)
+        let blobs = try FileManager.default.contentsOfDirectory(at: itemsDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "tmi" }
+        XCTAssertEqual(blobs.count, 1)
+    }
+
+    func testComputeFileAndEncryptedFileSHA256AndSymlinkRejection() throws {
+        let regularURL = tempRoot.appendingPathComponent("sample.bin")
+        let payload = Data(repeating: 0x5A, count: 150_000) // spans > 2 chunks (64 KiB)
+        try payload.write(to: regularURL)
+        let expectedHex = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+
+        let fileDigest = try ChunkedCipher.computeFileSHA256(at: regularURL)
+        XCTAssertEqual(fileDigest.sha256, expectedHex)
+        XCTAssertEqual(fileDigest.sizeBytes, UInt64(payload.count))
+
+        let mk = SymmetricKey(size: .bits256)
+        let fileId = UUID()
+        let encURL = tempRoot.appendingPathComponent("sample.tmi")
+        _ = try ChunkedCipher.encryptFile(from: regularURL, to: encURL, masterKey: mk, fileId: fileId)
+        XCTAssertEqual(
+            try ChunkedCipher.computeEncryptedFileSHA256(at: encURL, masterKey: mk, expectedFileId: fileId),
+            expectedHex
+        )
+
+        // Empty file SHA-256
+        let emptyURL = tempRoot.appendingPathComponent("empty.bin")
+        try Data().write(to: emptyURL)
+        let emptyExpected = SHA256.hash(data: Data()).map { String(format: "%02x", $0) }.joined()
+        let emptyDigest = try ChunkedCipher.computeFileSHA256(at: emptyURL)
+        XCTAssertEqual(emptyDigest.sha256, emptyExpected)
+        XCTAssertEqual(emptyDigest.sizeBytes, 0)
+        let emptyEncURL = tempRoot.appendingPathComponent("empty.tmi")
+        _ = try ChunkedCipher.encryptFile(from: emptyURL, to: emptyEncURL, masterKey: mk, fileId: fileId)
+        XCTAssertEqual(
+            try ChunkedCipher.computeEncryptedFileSHA256(at: emptyEncURL, masterKey: mk, expectedFileId: fileId),
+            emptyExpected
+        )
+
+        // Symlinks must be rejected
+        let symlinkPlain = tempRoot.appendingPathComponent("link.bin")
+        let symlinkEnc = tempRoot.appendingPathComponent("link.tmi")
+        try FileManager.default.createSymbolicLink(at: symlinkPlain, withDestinationURL: regularURL)
+        try FileManager.default.createSymbolicLink(at: symlinkEnc, withDestinationURL: encURL)
+        XCTAssertThrowsError(try ChunkedCipher.computeFileSHA256(at: symlinkPlain))
+        XCTAssertThrowsError(try ChunkedCipher.computeEncryptedFileSHA256(at: symlinkEnc, masterKey: mk, expectedFileId: fileId))
+    }
+
+    // MARK: - 7. Pass 1 Review Regression Tests (Trickplay/Exif Preservation & Atomic Open)
+
+    func testBackfillAndRenamePreserveHasTrickplayAndExif() throws {
+        let localRoot = tempRoot.appendingPathComponent("exif_vault", isDirectory: true)
+        let paths = BundlePaths(localBoxesRoot: localRoot, icloudBoxesRootProvider: { nil })
+        let deviceId = "exif-writer"
+        let vault = try VaultManager(
+            localRoot: localRoot,
+            icloudRootProvider: { nil },
+            biometricStore: InMemoryBiometricKeyStore(),
+            argon2Params: .testing,
+            deviceId: deviceId
+        )
+        let box = try vault.createBox(
+            name: "Exif Box",
+            unlockPolicy: .passwordOnly,
+            password: "pw"
+        )
+        let masterKey = try XCTUnwrap(vault.activeMasterKey(boxId: box.id))
+        let (boxDir, _) = try paths.locateBundle(boxId: box.id)
+
+        let payload = Data("legacy-trickplay-exif-payload".utf8)
+        let itemId = UUID().uuidString.lowercased()
+        let srcURL = tempRoot.appendingPathComponent("fuji.mp4")
+        try payload.write(to: srcURL)
+        _ = try ChunkedCipher.encryptFile(
+            from: srcURL,
+            to: try paths.itemBlobURL(boxDir: boxDir, itemId: itemId),
+            masterKey: masterKey,
+            fileId: try XCTUnwrap(UUID(uuidString: itemId))
+        )
+
+        let legacyDeviceId = "legacy-exif-device"
+        let expectedExif: [String: MetadataJsonValue] = [
+            "Make": .string("Fujifilm"),
+            "ISO": .number(400)
+        ]
+        let legacyLog = EncryptedMetadataLog(
+            deviceId: legacyDeviceId,
+            ops: [
+                VaultMetaOp(
+                    opId: "legacy-op-1",
+                    ts: HlcTimestamp(wallMs: 1_700_000_001_000, counter: 0, deviceId: legacyDeviceId),
+                    targetId: itemId,
+                    body: .upsertItem(
+                        UpsertItemPayload(
+                            kind: "video",
+                            name: "fuji.mp4",
+                            mimeType: "video/mp4",
+                            sizeBytes: Int64(payload.count),
+                            createdAtMs: 1_700_000_001_000,
+                            hasThumbnail: true,
+                            hasTrickplay: true,
+                            contentSha256: nil,
+                            exif: expectedExif
+                        )
+                    )
+                )
+            ]
+        )
+        let sealedLegacy = try legacyLog.seal(masterKey: masterKey, boxId: box.id)
+        try paths.writeAtomically(
+            sealedLegacy,
+            to: try paths.metaLogURL(boxDir: boxDir, deviceId: legacyDeviceId)
+        )
+
+        // Unlock so legacy op is loaded, trigger legacy backfill via duplicate import, then rename.
+        vault.lockBox(boxId: box.id)
+        _ = try vault.unlockBox(boxId: box.id, password: "pw")
+
+        let reimported = try vault.importFile(
+            into: box.id,
+            sourceURL: srcURL,
+            originalName: "fuji-dup.mp4",
+            kind: .video,
+            mimeType: "video/mp4"
+        )
+        XCTAssertEqual(reimported.id, itemId)
+        XCTAssertTrue(reimported.hasTrickplay)
+        XCTAssertEqual(reimported.exif, expectedExif)
+
+        let renamed = try vault.renameItem(boxId: box.id, itemId: itemId, newName: "fuji-renamed.mp4")
+        XCTAssertEqual(renamed.name, "fuji-renamed.mp4")
+        XCTAssertTrue(renamed.hasTrickplay)
+        XCTAssertEqual(renamed.exif, expectedExif)
+
+        vault.lockBox(boxId: box.id)
+        _ = try vault.unlockBox(boxId: box.id, password: "pw")
+        let reloaded = try vault.getItem(boxId: box.id, itemId: itemId)
+        XCTAssertEqual(reloaded.name, "fuji-renamed.mp4")
+        XCTAssertTrue(reloaded.hasTrickplay)
+        XCTAssertEqual(reloaded.exif, expectedExif)
+
+        // Verify raw persisted writer log retains both hasTrickplay and exif on latest upsert_item ops.
+        let writerSealed = try Data(contentsOf: try paths.metaLogURL(boxDir: boxDir, deviceId: deviceId))
+        let writerPlain = try CryptoPrimitives.openBlob(
+            sealedBlob: writerSealed,
+            key: CryptoPrimitives.deriveMetaKey(masterKey: masterKey, deviceUuid: deviceId),
+            aad: EncryptedMetadataLog.metaAad(boxId: box.id, deviceId: deviceId)
+        )
+        let writerJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: writerPlain) as? [String: Any])
+        let writerOps = try XCTUnwrap(writerJSON["ops"] as? [[String: Any]])
+        let itemOps = writerOps.filter { ($0["kind"] as? String) == "upsert_item" && ($0["targetId"] as? String) == itemId }
+        XCTAssertEqual(itemOps.count, 2, "Expected backfill op + rename op")
+        for (idx, op) in itemOps.enumerated() {
+            let p = try XCTUnwrap(op["payload"] as? [String: Any])
+            XCTAssertEqual(p["hasTrickplay"] as? Bool, true, "op[\(idx)] dropped hasTrickplay")
+            let exif = p["exif"] as? [String: Any]
+            XCTAssertEqual(exif?["Make"] as? String, "Fujifilm", "op[\(idx)] dropped exif.Make")
+            XCTAssertEqual((exif?["ISO"] as? NSNumber)?.doubleValue, 400, "op[\(idx)] dropped exif.ISO")
+        }
+    }
+
+    func testChunkedCipherRejectsSymlinksAndFifoWithoutHanging() throws {
+        let regularURL = tempRoot.appendingPathComponent("reg.bin")
+        let encURL = tempRoot.appendingPathComponent("reg.tmi")
+        let encOutURL = tempRoot.appendingPathComponent("enc_out.tmi")
+        let decOutURL = tempRoot.appendingPathComponent("dec_out.bin")
+        let symlinkPlain = tempRoot.appendingPathComponent("sym_plain.bin")
+        let symlinkEnc = tempRoot.appendingPathComponent("sym_enc.tmi")
+        let fifoURL = tempRoot.appendingPathComponent("pipe.fifo")
+        defer {
+            for u in [regularURL, encURL, encOutURL, decOutURL, symlinkPlain, symlinkEnc, fifoURL] {
+                try? FileManager.default.removeItem(at: u)
+            }
+        }
+
+        let mk = SymmetricKey(size: .bits256)
+        let fileId = UUID()
+        try Data("atomic-open-test-data".utf8).write(to: regularURL)
+        _ = try ChunkedCipher.encryptFile(from: regularURL, to: encURL, masterKey: mk, fileId: fileId)
+        try FileManager.default.createSymbolicLink(at: symlinkPlain, withDestinationURL: regularURL)
+        try FileManager.default.createSymbolicLink(at: symlinkEnc, withDestinationURL: encURL)
+        XCTAssertEqual(mkfifo(fifoURL.path, 0o600), 0, "mkfifo failed with errno \(errno)")
+
+        func assertRejectsWithoutHanging(
+            _ label: String,
+            fifoToUnblock: URL? = nil,
+            file: StaticString = #filePath,
+            line: UInt = #line,
+            _ work: @escaping () throws -> Void
+        ) {
+            let done = DispatchSemaphore(value: 0)
+            final class Box: @unchecked Sendable { var threw = false }
+            let result = Box()
+            DispatchQueue.global(qos: .userInitiated).async {
+                do {
+                    try work()
+                } catch {
+                    result.threw = true
+                }
+                done.signal()
+            }
+            if done.wait(timeout: .now() + 1.5) == .timedOut {
+                if let fifo = fifoToUnblock {
+                    let wfd = Darwin.open(fifo.path, O_WRONLY | O_NONBLOCK)
+                    if wfd >= 0 { _ = Darwin.close(wfd) }
+                }
+                XCTFail("\(label) hung instead of rejecting immediately", file: file, line: line)
+                return
+            }
+            XCTAssertTrue(result.threw, "\(label) unexpectedly succeeded", file: file, line: line)
+        }
+
+        assertRejectsWithoutHanging("computeFileSHA256(symlinkPlain)") {
+            _ = try ChunkedCipher.computeFileSHA256(at: symlinkPlain)
+        }
+        assertRejectsWithoutHanging("computeFileSHA256(fifo)", fifoToUnblock: fifoURL) {
+            _ = try ChunkedCipher.computeFileSHA256(at: fifoURL)
+        }
+        assertRejectsWithoutHanging("encryptFileWithDigest(symlinkPlain)") {
+            _ = try ChunkedCipher.encryptFileWithDigest(from: symlinkPlain, to: encOutURL, masterKey: mk, fileId: fileId)
+        }
+        assertRejectsWithoutHanging("encryptFileWithDigest(fifo)", fifoToUnblock: fifoURL) {
+            _ = try ChunkedCipher.encryptFileWithDigest(from: fifoURL, to: encOutURL, masterKey: mk, fileId: fileId)
+        }
+        assertRejectsWithoutHanging("computeEncryptedFileSHA256(symlinkEnc)") {
+            _ = try ChunkedCipher.computeEncryptedFileSHA256(at: symlinkEnc, masterKey: mk, expectedFileId: fileId)
+        }
+        assertRejectsWithoutHanging("computeEncryptedFileSHA256(fifo)", fifoToUnblock: fifoURL) {
+            _ = try ChunkedCipher.computeEncryptedFileSHA256(at: fifoURL, masterKey: mk, expectedFileId: fileId)
+        }
+        assertRejectsWithoutHanging("readHeader(symlinkEnc)") {
+            _ = try ChunkedCipher.readHeader(at: symlinkEnc, expectedFileId: fileId)
+        }
+        assertRejectsWithoutHanging("readHeader(fifo)", fifoToUnblock: fifoURL) {
+            _ = try ChunkedCipher.readHeader(at: fifoURL, expectedFileId: fileId)
+        }
+        assertRejectsWithoutHanging("decryptFile(symlinkEnc)") {
+            _ = try ChunkedCipher.decryptFile(at: symlinkEnc, masterKey: mk, expectedFileId: fileId)
+        }
+        assertRejectsWithoutHanging("decryptFile(fifo)", fifoToUnblock: fifoURL) {
+            _ = try ChunkedCipher.decryptFile(at: fifoURL, masterKey: mk, expectedFileId: fileId)
+        }
+        assertRejectsWithoutHanging("decryptFileToURL(symlinkEnc)") {
+            try ChunkedCipher.decryptFileToURL(from: symlinkEnc, to: decOutURL, masterKey: mk, expectedFileId: fileId)
+        }
+        assertRejectsWithoutHanging("decryptFileToURL(fifo)", fifoToUnblock: fifoURL) {
+            try ChunkedCipher.decryptFileToURL(from: fifoURL, to: decOutURL, masterKey: mk, expectedFileId: fileId)
+        }
+        assertRejectsWithoutHanging("readRange(symlinkEnc)") {
+            _ = try ChunkedCipher.readRange(at: symlinkEnc, masterKey: mk, offset: 0, length: 4, expectedFileId: fileId)
+        }
+        assertRejectsWithoutHanging("readRange(fifo)", fifoToUnblock: fifoURL) {
+            _ = try ChunkedCipher.readRange(at: fifoURL, masterKey: mk, offset: 0, length: 4, expectedFileId: fileId)
+        }
     }
 }

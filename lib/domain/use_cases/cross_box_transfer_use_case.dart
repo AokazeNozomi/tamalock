@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/crypto/chunked_cipher_v2.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/storage/atomic_file_io.dart';
 import '../models/vault_models.dart';
@@ -399,7 +400,7 @@ class CrossBoxTransferUseCase {
       }
       if (!isActive()) return false;
 
-      final imported = await vaultRepository.importStagedFile(
+      final outcome = await vaultRepository.importStagedFileDetailed(
         boxId: destinationBoxId,
         file: StagedImportFile(
           path: tempFile.path,
@@ -416,40 +417,76 @@ class CrossBoxTransferUseCase {
         deferRefresh: true,
       );
 
-      if (trickplayBytes != null && trickplayBytes.isNotEmpty && isActive()) {
-        await vaultRepository.saveTrickplay(
-          boxId: destinationBoxId,
-          itemId: imported.id,
-          trickplayBytes: trickplayBytes,
-        );
+      final target = outcome.item;
+
+      if (trickplayBytes != null && trickplayBytes.isNotEmpty) {
+        if (!isActive()) return false;
+        if (!outcome.isDuplicate || !target.hasTrickplay) {
+          await vaultRepository.saveTrickplay(
+            boxId: destinationBoxId,
+            itemId: target.id,
+            trickplayBytes: trickplayBytes,
+          );
+        }
       }
 
       final subtitles = vaultRepository.subtitleTracksForItem(
         sourceBoxId,
         sourceItem.id,
       );
-      for (final track in subtitles) {
-        if (!isActive()) break;
-        final subtitleBytes = await vaultRepository.readSubtitleBytes(
-          boxId: sourceBoxId,
-          subId: track.subId,
-        );
-        if (subtitleBytes.isEmpty) continue;
-        try {
-          await vaultRepository.attachSubtitleBytes(
-            boxId: destinationBoxId,
-            itemId: imported.id,
-            subtitleBytes: subtitleBytes,
-            label: track.label,
-            languageCode: track.languageCode,
-            format: track.format,
-            source: track.source,
+      if (subtitles.isNotEmpty) {
+        final existingHashes = <String>{};
+        if (outcome.isDuplicate) {
+          for (final existing in vaultRepository.subtitleTracksForItem(
+            destinationBoxId,
+            target.id,
+          )) {
+            if (!isActive()) return false;
+            final existingBytes = await vaultRepository.readSubtitleBytes(
+              boxId: destinationBoxId,
+              subId: existing.subId,
+            );
+            try {
+              if (existingBytes.isNotEmpty) {
+                existingHashes.add(
+                  await ChunkedCipherV2.computeBytesSha256(existingBytes),
+                );
+              }
+            } finally {
+              PqCrypto.zeroize(existingBytes);
+            }
+          }
+        }
+        for (final track in subtitles) {
+          if (!isActive()) return false;
+          final subtitleBytes = await vaultRepository.readSubtitleBytes(
+            boxId: sourceBoxId,
+            subId: track.subId,
           );
-        } finally {
-          PqCrypto.zeroize(subtitleBytes);
+          try {
+            if (subtitleBytes.isEmpty) continue;
+            if (outcome.isDuplicate) {
+              final hash = await ChunkedCipherV2.computeBytesSha256(
+                subtitleBytes,
+              );
+              if (!existingHashes.add(hash)) continue;
+            }
+            if (!isActive()) return false;
+            await vaultRepository.attachSubtitleBytes(
+              boxId: destinationBoxId,
+              itemId: target.id,
+              subtitleBytes: subtitleBytes,
+              label: track.label,
+              languageCode: track.languageCode,
+              format: track.format,
+              source: track.source,
+            );
+          } finally {
+            PqCrypto.zeroize(subtitleBytes);
+          }
         }
       }
-      return true;
+      return isActive();
     } finally {
       if (thumbnailBytes != null) PqCrypto.zeroize(thumbnailBytes);
       if (trickplayBytes != null) PqCrypto.zeroize(trickplayBytes);

@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import '../crypto/chunked_cipher_v2.dart';
 import '../crypto/pq_crypto.dart';
 import '../crypto/vault_manifest.dart';
@@ -14,6 +16,9 @@ import 'bundle_paths.dart';
 import 'vault_blob_repository.dart';
 import 'vault_key_slot_manager.dart';
 import 'vault_metadata_store.dart';
+
+/// Outcome of a deduplication-checked import into a `.tamalock` v2 box.
+typedef ImportedItemResult = ({VaultItemRecord record, bool isDuplicate});
 
 /// Unlocked in-memory session for a single `.tamalock` v2 box.
 final class UnlockedBoxSession {
@@ -233,6 +238,9 @@ final class TamalockBundleStore {
   final BiometricPqSeedStore biometricStore;
   final Argon2idParams defaultArgon2Params;
   final int thumbCacheMaxBytes;
+
+  @visibleForTesting
+  Future<void> Function(File sourceFile)? debugBeforeEncrypt;
 
   final Map<String, UnlockedBoxSession> _unlocked = {};
   final Map<String, Future<void>> _boxLocks = {};
@@ -884,10 +892,58 @@ final class TamalockBundleStore {
     int? height,
     double? durationSeconds,
     Uint8List? thumbnailBytes,
+    String? attachedToItemId,
+    Map<String, dynamic> exif = const {},
+    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
+  }) async {
+    final result = await importBytesChecked(
+      boxId: boxId,
+      bytes: bytes,
+      name: name,
+      kind: kind,
+      mimeType: mimeType,
+      parentFolderId: parentFolderId,
+      width: width,
+      height: height,
+      durationSeconds: durationSeconds,
+      thumbnailBytes: thumbnailBytes,
+      attachedToItemId: attachedToItemId,
+      exif: exif,
+      chunkSize: chunkSize,
+    );
+    return result.record;
+  }
+
+  /// Imports [bytes] while skipping exact-content duplicates across the entire
+  /// unlocked box (unless [attachedToItemId] marks this item as a sidecar).
+  Future<ImportedItemResult> importBytesChecked({
+    required String boxId,
+    required Uint8List bytes,
+    required String name,
+    required String kind,
+    required String mimeType,
+    String? parentFolderId,
+    int? width,
+    int? height,
+    double? durationSeconds,
+    Uint8List? thumbnailBytes,
+    String? attachedToItemId,
     Map<String, dynamic> exif = const {},
     int chunkSize = ChunkedHeaderV2.defaultChunkSize,
   }) async {
     final session = requireUnlocked(boxId);
+    _requireActiveSession(session);
+    final contentSha256 = await ChunkedCipherV2.computeBytesSha256(bytes);
+    if (attachedToItemId == null) {
+      final existing = await _findOrBackfillDuplicate(
+        session: session,
+        sha256: contentSha256,
+        sizeBytes: bytes.length,
+      );
+      if (existing != null) {
+        return (record: existing, isDuplicate: true);
+      }
+    }
     _requireActiveSession(session);
     final bundleDir = session.bundleDir;
     final itemId = VaultUuid.generateV4();
@@ -911,7 +967,7 @@ final class TamalockBundleStore {
       await _safeDeleteItemBlobs(bundleDir, session.thumbCache, itemId);
       throw VaultCryptoException('box_locked', 'Box ${session.boxId} is locked.');
     }
-    return _finalizeImportedItem(
+    return _finalizeImportedItemChecked(
       session: session,
       bundleDir: bundleDir,
       itemId: itemId,
@@ -924,7 +980,9 @@ final class TamalockBundleStore {
       height: height,
       durationSeconds: durationSeconds,
       thumbnailBytes: thumbnailBytes,
+      attachedToItemId: attachedToItemId,
       exif: exif,
+      contentSha256: contentSha256,
     );
   }
 
@@ -939,17 +997,73 @@ final class TamalockBundleStore {
     int? height,
     double? durationSeconds,
     Uint8List? thumbnailBytes,
+    String? attachedToItemId,
+    Map<String, dynamic> exif = const {},
+    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
+  }) async {
+    final result = await importFileChecked(
+      boxId: boxId,
+      sourceFile: sourceFile,
+      name: name,
+      kind: kind,
+      mimeType: mimeType,
+      parentFolderId: parentFolderId,
+      width: width,
+      height: height,
+      durationSeconds: durationSeconds,
+      thumbnailBytes: thumbnailBytes,
+      attachedToItemId: attachedToItemId,
+      exif: exif,
+      chunkSize: chunkSize,
+    );
+    return result.record;
+  }
+
+  /// Streams and imports [sourceFile] while skipping exact-content duplicates
+  /// across the entire unlocked box (unless [attachedToItemId] marks this item
+  /// as a sidecar). Uses a single-pass encrypt+hash commit to prevent TOCTOU
+  /// drift between pre-check and encryption.
+  Future<ImportedItemResult> importFileChecked({
+    required String boxId,
+    required File sourceFile,
+    required String name,
+    required String kind,
+    required String mimeType,
+    String? parentFolderId,
+    int? width,
+    int? height,
+    double? durationSeconds,
+    Uint8List? thumbnailBytes,
+    String? attachedToItemId,
     Map<String, dynamic> exif = const {},
     int chunkSize = ChunkedHeaderV2.defaultChunkSize,
   }) async {
     final session = requireUnlocked(boxId);
     _requireActiveSession(session);
+    final precheck = await ChunkedCipherV2.computeFileSha256(
+      sourceFile,
+      assertActive: () => _requireActiveSession(session),
+    );
+    if (attachedToItemId == null) {
+      final existing = await _findOrBackfillDuplicate(
+        session: session,
+        sha256: precheck.sha256,
+        sizeBytes: precheck.sizeBytes,
+      );
+      if (existing != null) {
+        return (record: existing, isDuplicate: true);
+      }
+    }
+    _requireActiveSession(session);
     final bundleDir = session.bundleDir;
     final itemId = VaultUuid.generateV4();
+    if (debugBeforeEncrypt != null) {
+      await debugBeforeEncrypt!(sourceFile);
+    }
     final keyCopy = Uint8List.fromList(session.masterKey);
-    final ChunkedHeaderV2 header;
+    final ({ChunkedHeaderV2 header, String contentSha256}) encrypted;
     try {
-      header = await blobs.writeItemFile(
+      encrypted = await blobs.writeItemFileWithHash(
         bundleDir: bundleDir,
         masterKey: keyCopy,
         itemId: itemId,
@@ -967,11 +1081,31 @@ final class TamalockBundleStore {
       await _safeDeleteItemBlobs(bundleDir, session.thumbCache, itemId);
       throw VaultCryptoException('box_locked', 'Box ${session.boxId} is locked.');
     }
-    return _finalizeImportedItem(
+    final actualSha256 = encrypted.contentSha256;
+    final actualSize = encrypted.header.plaintextSize;
+    if (attachedToItemId == null &&
+        (actualSha256 != precheck.sha256 || actualSize != precheck.sizeBytes)) {
+      final VaultItemRecord? existing;
+      try {
+        existing = await _findOrBackfillDuplicate(
+          session: session,
+          sha256: actualSha256,
+          sizeBytes: actualSize,
+        );
+      } catch (_) {
+        await _safeDeleteItemBlobs(bundleDir, session.thumbCache, itemId);
+        rethrow;
+      }
+      if (existing != null) {
+        await _safeDeleteItemBlobs(bundleDir, session.thumbCache, itemId);
+        return (record: existing, isDuplicate: true);
+      }
+    }
+    return _finalizeImportedItemChecked(
       session: session,
       bundleDir: bundleDir,
       itemId: itemId,
-      sizeBytes: header.plaintextSize,
+      sizeBytes: actualSize,
       name: name,
       kind: kind,
       mimeType: mimeType,
@@ -980,7 +1114,9 @@ final class TamalockBundleStore {
       height: height,
       durationSeconds: durationSeconds,
       thumbnailBytes: thumbnailBytes,
+      attachedToItemId: attachedToItemId,
       exif: exif,
+      contentSha256: actualSha256,
     );
   }
 
@@ -1018,6 +1154,7 @@ final class TamalockBundleStore {
           hasTrickplay: existing.hasTrickplay,
           attachedToItemId: existing.attachedToItemId,
           exif: existing.exif,
+          contentSha256: existing.contentSha256,
         ),
       ]);
       return session.index.itemById(itemId)!;
@@ -1226,6 +1363,7 @@ final class TamalockBundleStore {
             hasTrickplay: existing.hasTrickplay,
             attachedToItemId: existing.attachedToItemId,
             exif: existing.exif,
+            contentSha256: existing.contentSha256,
           ),
         );
       }
@@ -1571,6 +1709,7 @@ final class TamalockBundleStore {
           hasTrickplay: true,
           attachedToItemId: existing.attachedToItemId,
           exif: existing.exif,
+          contentSha256: existing.contentSha256,
         ),
       ]);
     });
@@ -2029,7 +2168,73 @@ final class TamalockBundleStore {
     }
   }
 
-  Future<VaultItemRecord> _finalizeImportedItem({
+  Future<VaultItemRecord?> _findOrBackfillDuplicate({
+    required UnlockedBoxSession session,
+    required String sha256,
+    required int sizeBytes,
+  }) async {
+    _requireActiveSession(session);
+    final normalized = sha256.trim().toLowerCase();
+    final existing = session.index.findActiveByContentSha256(normalized);
+    if (existing != null) return existing;
+
+    final candidates = session.index.activeLegacyItemsBySize(sizeBytes);
+    for (final candidate in candidates) {
+      _requireActiveSession(session);
+      final keyCopy = Uint8List.fromList(session.masterKey);
+      final String computed;
+      try {
+        computed = await blobs.computeItemSha256(
+          bundleDir: session.bundleDir,
+          masterKey: keyCopy,
+          itemId: candidate.id,
+          assertActive: () => _requireActiveSession(session),
+        );
+      } finally {
+        PqCrypto.zeroize(keyCopy);
+      }
+      final backfilled = await _withBoxLock(session.boxId, () async {
+        _requireActiveSession(session);
+        final current = session.index.itemById(candidate.id);
+        if (current == null || current.attachedToItemId != null) {
+          return null;
+        }
+        if (current.contentSha256 == null &&
+            current.sizeBytes == candidate.sizeBytes) {
+          await _commitOpsUnlocked(session, [
+            UpsertItemOp(
+              opId: VaultUuid.generateV4(),
+              timestamp: session.clock.tick(),
+              targetId: current.id,
+              itemKind: current.kind,
+              name: current.name,
+              mimeType: current.mimeType,
+              sizeBytes: current.sizeBytes,
+              createdAtMs: current.createdAtMs,
+              parentFolderId: current.parentFolderId,
+              width: current.width,
+              height: current.height,
+              durationSeconds: current.durationSeconds,
+              hasThumbnail: current.hasThumbnail,
+              hasTrickplay: current.hasTrickplay,
+              attachedToItemId: current.attachedToItemId,
+              exif: current.exif,
+              contentSha256: computed,
+            ),
+          ]);
+        }
+        return session.index.itemById(candidate.id);
+      });
+      if (backfilled != null &&
+          backfilled.attachedToItemId == null &&
+          computed == normalized) {
+        return backfilled;
+      }
+    }
+    return null;
+  }
+
+  Future<ImportedItemResult> _finalizeImportedItemChecked({
     required UnlockedBoxSession session,
     required Directory bundleDir,
     required String itemId,
@@ -2042,7 +2247,9 @@ final class TamalockBundleStore {
     int? height,
     double? durationSeconds,
     Uint8List? thumbnailBytes,
+    String? attachedToItemId,
     Map<String, dynamic> exif = const {},
+    required String contentSha256,
   }) async {
     var committed = false;
     try {
@@ -2064,9 +2271,18 @@ final class TamalockBundleStore {
         }
         _requireActiveSession(session);
       }
-      final record = await _commitLocked(
+      final result = await _commitLocked<ImportedItemResult>(
         session.boxId,
         (active) {
+          if (attachedToItemId == null) {
+            final winner = active.index.findActiveByContentSha256(contentSha256);
+            if (winner != null) {
+              return (
+                const <VaultMetaOp>[],
+                () => (record: winner, isDuplicate: true),
+              );
+            }
+          }
           final ts = active.clock.tick();
           return (
             [
@@ -2084,17 +2300,22 @@ final class TamalockBundleStore {
                 height: height,
                 durationSeconds: durationSeconds,
                 hasThumbnail: hasThumb,
+                attachedToItemId: attachedToItemId,
                 exif: exif,
+                contentSha256: contentSha256.toLowerCase(),
               ),
             ],
-            () => active.index.itemById(itemId)!,
+            () => (record: active.index.itemById(itemId)!, isDuplicate: false),
           );
         },
         expectedSession: session,
         expectedBundleDir: bundleDir,
       );
       committed = true;
-      return record;
+      if (result.isDuplicate) {
+        await _safeDeleteItemBlobs(bundleDir, session.thumbCache, itemId);
+      }
+      return result;
     } catch (_) {
       if (!committed) {
         await _safeDeleteItemBlobs(bundleDir, session.thumbCache, itemId);
@@ -2125,8 +2346,10 @@ final class TamalockBundleStore {
         );
       }
       final (ops, resolveResult) = build(session);
-      await _commitOpsUnlocked(session, ops);
-      _requireActiveSession(session);
+      if (ops.isNotEmpty) {
+        await _commitOpsUnlocked(session, ops);
+        _requireActiveSession(session);
+      }
       return resolveResult();
     });
   }

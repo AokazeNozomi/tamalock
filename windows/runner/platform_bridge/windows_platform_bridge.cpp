@@ -7,7 +7,10 @@
 #include <bcrypt.h>
 #include <knownfolders.h>
 #include <objbase.h>
+#include <objidl.h>
+#include <shellapi.h>
 #include <shlobj.h>
+#include <wincodec.h>
 #pragma warning(pop)
 
 #include <algorithm>
@@ -16,6 +19,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <system_error>
@@ -24,6 +29,7 @@
 #include <vector>
 
 #include "../utils.h"
+#include "windows_com_helpers.h"
 #include "windows_file_dialogs.h"
 #include "windows_media_metadata.h"
 
@@ -31,6 +37,339 @@ namespace tamalock {
 namespace {
 
 constexpr const char* kLabelsDpapiEntropy = "com.aokazenozomi.tamalock.labels.v1";
+constexpr size_t kMaxClipboardFiles = 512;
+constexpr size_t kMaxClipboardImageBytes = 64U * 1024U * 1024U;
+constexpr DWORD kBiAlphaBitfields = 6U;
+
+class ScopedClipboard {
+ public:
+  explicit ScopedClipboard(HWND owner)
+      : open_(::OpenClipboard(owner) != FALSE) {}
+  ~ScopedClipboard() {
+    if (open_) {
+      ::CloseClipboard();
+    }
+  }
+
+  ScopedClipboard(const ScopedClipboard&) = delete;
+  ScopedClipboard& operator=(const ScopedClipboard&) = delete;
+
+  bool is_open() const { return open_; }
+
+ private:
+  bool open_ = false;
+};
+
+class ScopedGlobalLock {
+ public:
+  explicit ScopedGlobalLock(HGLOBAL handle)
+      : handle_(handle),
+        data_(handle != nullptr ? ::GlobalLock(handle) : nullptr) {}
+  ~ScopedGlobalLock() {
+    if (data_ != nullptr) {
+      ::GlobalUnlock(handle_);
+    }
+  }
+
+  ScopedGlobalLock(const ScopedGlobalLock&) = delete;
+  ScopedGlobalLock& operator=(const ScopedGlobalLock&) = delete;
+
+  const void* data() const { return data_; }
+
+ private:
+  HGLOBAL handle_ = nullptr;
+  void* data_ = nullptr;
+};
+
+void ZeroizeBytes(std::vector<uint8_t>* buf) {
+  if (buf != nullptr && !buf->empty()) {
+    ::SecureZeroMemory(buf->data(), buf->size());
+    buf->clear();
+  }
+}
+
+class ScopedZeroizeVector {
+ public:
+  explicit ScopedZeroizeVector(std::vector<uint8_t>* vec) : vec_(vec) {}
+  ~ScopedZeroizeVector() { ZeroizeBytes(vec_); }
+
+  ScopedZeroizeVector(const ScopedZeroizeVector&) = delete;
+  ScopedZeroizeVector& operator=(const ScopedZeroizeVector&) = delete;
+
+ private:
+  std::vector<uint8_t>* vec_ = nullptr;
+};
+
+std::wstring FormatClipboardTimestamp() {
+  SYSTEMTIME st{};
+  ::GetLocalTime(&st);
+  wchar_t buf[32] = {};
+  ::swprintf_s(buf, sizeof(buf) / sizeof(buf[0]),
+               L"%04u%02u%02u_%02u%02u%02u_%03u", st.wYear, st.wMonth, st.wDay,
+               st.wHour, st.wMinute, st.wSecond, st.wMilliseconds);
+  return std::wstring(buf);
+}
+
+bool ReadClipboardHGlobalBytes(UINT format,
+                               size_t min_bytes,
+                               size_t max_bytes,
+                               std::vector<uint8_t>* out_bytes) {
+  if (out_bytes == nullptr) {
+    return false;
+  }
+  out_bytes->clear();
+  HANDLE raw = ::GetClipboardData(format);
+  if (raw == nullptr) {
+    return false;
+  }
+  HGLOBAL hglobal = static_cast<HGLOBAL>(raw);
+  const SIZE_T raw_size = ::GlobalSize(hglobal);
+  if (raw_size == 0 || raw_size < min_bytes || raw_size > max_bytes) {
+    return false;
+  }
+  ScopedGlobalLock lock(hglobal);
+  if (lock.data() == nullptr) {
+    return false;
+  }
+  const size_t byte_count = static_cast<size_t>(raw_size);
+  out_bytes->resize(byte_count);
+  std::memcpy(out_bytes->data(), lock.data(), byte_count);
+  return true;
+}
+
+bool BuildBmpFromDib(const std::vector<uint8_t>& dib,
+                     std::vector<uint8_t>* out_bmp) {
+  if (out_bmp == nullptr || dib.size() < sizeof(BITMAPINFOHEADER) ||
+      dib.size() > kMaxClipboardImageBytes) {
+    return false;
+  }
+  ZeroizeBytes(out_bmp);
+
+  BITMAPINFOHEADER bih{};
+  std::memcpy(&bih, dib.data(), sizeof(bih));
+  if (bih.biSize < sizeof(BITMAPINFOHEADER) || bih.biSize > dib.size()) {
+    return false;
+  }
+
+  size_t extra_masks_bytes = 0;
+  // BITMAPV4HEADER (108) and BITMAPV5HEADER (124) already include bitfield
+  // masks inside biSize; only plain BITMAPINFOHEADER (40) appends them.
+  if (bih.biSize == sizeof(BITMAPINFOHEADER)) {
+    if (bih.biCompression == BI_BITFIELDS) {
+      extra_masks_bytes = 3U * sizeof(DWORD);
+    } else if (bih.biCompression == kBiAlphaBitfields) {
+      extra_masks_bytes = 4U * sizeof(DWORD);
+    }
+  }
+  if (extra_masks_bytes > dib.size() - bih.biSize) {
+    return false;
+  }
+
+  const size_t remaining_after_header =
+      dib.size() - bih.biSize - extra_masks_bytes;
+  size_t color_table_bytes = 0;
+  if (bih.biClrUsed > 0) {
+    if (static_cast<size_t>(bih.biClrUsed) >
+        remaining_after_header / sizeof(RGBQUAD)) {
+      return false;
+    }
+    color_table_bytes = static_cast<size_t>(bih.biClrUsed) * sizeof(RGBQUAD);
+  } else if (bih.biBitCount > 0 && bih.biBitCount <= 8) {
+    const size_t entries = static_cast<size_t>(1U) << bih.biBitCount;
+    if (entries > remaining_after_header / sizeof(RGBQUAD)) {
+      return false;
+    }
+    color_table_bytes = entries * sizeof(RGBQUAD);
+  }
+
+  const size_t header_and_table =
+      bih.biSize + extra_masks_bytes + color_table_bytes;
+  constexpr size_t kFileHeaderSize = sizeof(BITMAPFILEHEADER);
+  if (dib.size() > static_cast<size_t>(std::numeric_limits<DWORD>::max()) -
+                       kFileHeaderSize) {
+    return false;
+  }
+
+  BITMAPFILEHEADER bfh{};
+  bfh.bfType = 0x4D42;  // 'BM'
+  bfh.bfSize = static_cast<DWORD>(kFileHeaderSize + dib.size());
+  bfh.bfReserved1 = 0;
+  bfh.bfReserved2 = 0;
+  bfh.bfOffBits = static_cast<DWORD>(kFileHeaderSize + header_and_table);
+
+  out_bmp->resize(kFileHeaderSize + dib.size());
+  std::memcpy(out_bmp->data(), &bfh, kFileHeaderSize);
+  std::memcpy(out_bmp->data() + kFileHeaderSize, dib.data(), dib.size());
+  return true;
+}
+
+constexpr uint64_t kMaxWicDecodePixels = 40000000ULL;
+
+bool HasPngSignature(const std::vector<uint8_t>& bytes) {
+  static constexpr uint8_t kPngSig[8] = {0x89, 0x50, 0x4E, 0x47,
+                                         0x0D, 0x0A, 0x1A, 0x0A};
+  return bytes.size() >= sizeof(kPngSig) &&
+         std::memcmp(bytes.data(), kPngSig, sizeof(kPngSig)) == 0;
+}
+
+bool EncodeBmpStreamToPng(const std::vector<uint8_t>& bmp_bytes,
+                          std::vector<uint8_t>* out_png) {
+  if (out_png == nullptr || bmp_bytes.empty() ||
+      bmp_bytes.size() > static_cast<size_t>(std::numeric_limits<DWORD>::max())) {
+    return false;
+  }
+  ZeroizeBytes(out_png);
+
+  ComPtr<IWICImagingFactory> factory;
+  if (FAILED(::CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                                CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(factory.Put())))) {
+    return false;
+  }
+
+  ComPtr<IWICStream> in_stream;
+  if (FAILED(factory->CreateStream(in_stream.Put())) ||
+      FAILED(in_stream->InitializeFromMemory(
+          const_cast<WICInProcPointer>(bmp_bytes.data()),
+          static_cast<DWORD>(bmp_bytes.size())))) {
+    return false;
+  }
+
+  ComPtr<IWICBitmapDecoder> decoder;
+  if (FAILED(factory->CreateDecoderFromStream(
+          in_stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand,
+          decoder.Put()))) {
+    return false;
+  }
+
+  ComPtr<IWICBitmapFrameDecode> frame;
+  if (FAILED(decoder->GetFrame(0, frame.Put()))) {
+    return false;
+  }
+
+  UINT width = 0;
+  UINT height = 0;
+  if (FAILED(frame->GetSize(&width, &height)) || width == 0 || height == 0 ||
+      static_cast<uint64_t>(width) >
+          kMaxWicDecodePixels / static_cast<uint64_t>(height)) {
+    return false;
+  }
+
+  ComPtr<IWICFormatConverter> converter;
+  if (FAILED(factory->CreateFormatConverter(converter.Put())) ||
+      FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA,
+                                   WICBitmapDitherTypeNone, nullptr, 0.0,
+                                   WICBitmapPaletteTypeCustom))) {
+    return false;
+  }
+
+  ComPtr<IStream> out_stream;
+  if (FAILED(::CreateStreamOnHGlobal(nullptr, TRUE, out_stream.Put()))) {
+    return false;
+  }
+
+  struct ScopedZeroHGlobal {
+    IStream* stream = nullptr;
+    ~ScopedZeroHGlobal() {
+      if (stream == nullptr) return;
+      HGLOBAL hg = nullptr;
+      if (SUCCEEDED(::GetHGlobalFromStream(stream, &hg)) && hg != nullptr) {
+        const SIZE_T sz = ::GlobalSize(hg);
+        if (sz > 0) {
+          if (void* ptr = ::GlobalLock(hg)) {
+            ::SecureZeroMemory(ptr, sz);
+            ::GlobalUnlock(hg);
+          }
+        }
+      }
+    }
+  } zero_out_stream{out_stream.Get()};
+
+  ComPtr<IWICBitmapEncoder> encoder;
+  if (FAILED(::CoCreateInstance(CLSID_WICPngEncoder, nullptr,
+                                CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(encoder.Put()))) ||
+      FAILED(encoder->Initialize(out_stream.Get(), WICBitmapEncoderNoCache))) {
+    return false;
+  }
+
+  ComPtr<IWICBitmapFrameEncode> frame_encode;
+  if (FAILED(encoder->CreateNewFrame(frame_encode.Put(), nullptr)) ||
+      FAILED(frame_encode->Initialize(nullptr)) ||
+      FAILED(frame_encode->SetSize(width, height))) {
+    return false;
+  }
+
+  WICPixelFormatGUID pixel_format = GUID_WICPixelFormat32bppBGRA;
+  if (FAILED(frame_encode->SetPixelFormat(&pixel_format)) ||
+      FAILED(frame_encode->WriteSource(converter.Get(), nullptr)) ||
+      FAILED(frame_encode->Commit()) || FAILED(encoder->Commit())) {
+    return false;
+  }
+
+  STATSTG stat{};
+  if (FAILED(out_stream->Stat(&stat, STATFLAG_NONAME))) {
+    return false;
+  }
+  const ULONGLONG byte_count = stat.cbSize.QuadPart;
+  if (byte_count == 0 || byte_count > kMaxClipboardImageBytes) {
+    return false;
+  }
+
+  LARGE_INTEGER zero{};
+  if (FAILED(out_stream->Seek(zero, STREAM_SEEK_SET, nullptr))) {
+    return false;
+  }
+
+  out_png->resize(static_cast<size_t>(byte_count));
+  size_t total_read = 0;
+  while (total_read < out_png->size()) {
+    const ULONG chunk = static_cast<ULONG>(
+        std::min<size_t>(out_png->size() - total_read, 1U << 24));
+    ULONG read_now = 0;
+    if (FAILED(out_stream->Read(out_png->data() + total_read, chunk,
+                                &read_now)) ||
+        read_now == 0) {
+      ZeroizeBytes(out_png);
+      return false;
+    }
+    total_read += static_cast<size_t>(read_now);
+  }
+  return true;
+}
+
+bool WriteFileStrictNewNoReparse(const std::wstring& path,
+                                 const uint8_t* data,
+                                 size_t size) {
+  if (path.empty() || data == nullptr || size == 0) {
+    return false;
+  }
+  HANDLE handle = ::CreateFileW(
+      path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  size_t written_total = 0;
+  bool ok = true;
+  while (written_total < size) {
+    const DWORD chunk =
+        static_cast<DWORD>(std::min<size_t>(size - written_total, 1U << 24));
+    DWORD written_now = 0;
+    if (::WriteFile(handle, data + written_total, chunk, &written_now,
+                    nullptr) == FALSE ||
+        written_now == 0) {
+      ok = false;
+      break;
+    }
+    written_total += static_cast<size_t>(written_now);
+  }
+  ::CloseHandle(handle);
+  if (!ok) {
+    ::DeleteFileW(path.c_str());
+  }
+  return ok;
+}
 
 // RAII guard for COM multi-threaded apartment initialization on worker threads
 // that invoke WIC or Media Foundation APIs.
@@ -1378,6 +1717,184 @@ void WindowsPlatformBridge::HandleMethodCall(
         encoded_files.push_back(flutter::EncodableValue(
             WindowsMediaMetadata::ToEncodableMap(meta)));
       }
+      work_state->PostResult(request_id,
+                             flutter::EncodableValue(std::move(encoded_files)));
+    }).detach();
+    return;
+  }
+
+  if (method == "readClipboardForImport") {
+    if (!async_state_ || owner_hwnd_ == nullptr) {
+      result->Success(flutter::EncodableValue(flutter::EncodableList()));
+      return;
+    }
+
+    enum class ClipboardPayloadKind {
+      kNone,
+      kFiles,
+      kPngBytes,
+      kDibBytes,
+    };
+
+    ClipboardPayloadKind kind = ClipboardPayloadKind::kNone;
+    std::vector<std::wstring> clip_paths;
+    std::vector<uint8_t> clip_bytes;
+
+    {
+      ScopedClipboard clipboard(owner_hwnd_);
+      if (clipboard.is_open()) {
+        if (::IsClipboardFormatAvailable(CF_HDROP) != FALSE) {
+          HANDLE raw = ::GetClipboardData(CF_HDROP);
+          if (raw != nullptr) {
+            HDROP hdrop = reinterpret_cast<HDROP>(raw);
+            const UINT count =
+                ::DragQueryFileW(hdrop, 0xFFFFFFFFU, nullptr, 0);
+            for (UINT i = 0; i < count && clip_paths.size() < kMaxClipboardFiles;
+                 ++i) {
+              const UINT len = ::DragQueryFileW(hdrop, i, nullptr, 0);
+              if (len == 0 || len >= 32768U) {
+                continue;
+              }
+              std::wstring path(static_cast<size_t>(len) + 1U, L'\0');
+              const UINT copied =
+                  ::DragQueryFileW(hdrop, i, path.data(), len + 1U);
+              if (copied > 0) {
+                path.resize(static_cast<size_t>(copied));
+                clip_paths.push_back(std::move(path));
+              }
+            }
+            if (!clip_paths.empty()) {
+              kind = ClipboardPayloadKind::kFiles;
+            }
+          }
+        }
+
+        if (kind == ClipboardPayloadKind::kNone) {
+          const UINT png_fmt = ::RegisterClipboardFormatW(L"PNG");
+          if (png_fmt != 0 && ::IsClipboardFormatAvailable(png_fmt) != FALSE &&
+              ReadClipboardHGlobalBytes(png_fmt, 8U, kMaxClipboardImageBytes,
+                                        &clip_bytes)) {
+            if (HasPngSignature(clip_bytes)) {
+              kind = ClipboardPayloadKind::kPngBytes;
+            } else {
+              ZeroizeBytes(&clip_bytes);
+            }
+          }
+        }
+
+        if (kind == ClipboardPayloadKind::kNone) {
+          if (::IsClipboardFormatAvailable(CF_DIBV5) != FALSE &&
+              ReadClipboardHGlobalBytes(CF_DIBV5, sizeof(BITMAPINFOHEADER),
+                                        kMaxClipboardImageBytes, &clip_bytes)) {
+            kind = ClipboardPayloadKind::kDibBytes;
+          } else if (::IsClipboardFormatAvailable(CF_DIB) != FALSE &&
+                     ReadClipboardHGlobalBytes(CF_DIB, sizeof(BITMAPINFOHEADER),
+                                               kMaxClipboardImageBytes,
+                                               &clip_bytes)) {
+            kind = ClipboardPayloadKind::kDibBytes;
+          }
+        }
+      }
+    }
+
+    if (kind == ClipboardPayloadKind::kNone) {
+      ZeroizeBytes(&clip_bytes);
+      result->Success(flutter::EncodableValue(flutter::EncodableList()));
+      return;
+    }
+
+    const uint64_t request_id = RegisterPendingResult(std::move(result));
+    std::shared_ptr<AsyncWorkSharedState> state = async_state_;
+    std::thread([work_state = std::move(state), request_id, kind,
+                 work_paths = std::move(clip_paths),
+                 work_bytes = std::move(clip_bytes)]() mutable {
+      ScopedZeroizeVector zero_work_bytes(&work_bytes);
+      ScopedComMtaInit com;
+      flutter::EncodableList encoded_files;
+
+      if (!work_state->alive.load(std::memory_order_acquire)) {
+        return;
+      }
+
+      if (kind == ClipboardPayloadKind::kFiles) {
+        encoded_files.reserve(work_paths.size());
+        for (const auto& path : work_paths) {
+          if (!work_state->alive.load(std::memory_order_acquire)) {
+            return;
+          }
+          const DWORD attrs = ::GetFileAttributesW(path.c_str());
+          if (attrs == INVALID_FILE_ATTRIBUTES ||
+              (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+              (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            continue;
+          }
+          StagedFileMetadata meta = WindowsMediaMetadata::InspectFile(path);
+          meta.delete_after_import = false;
+          encoded_files.push_back(flutter::EncodableValue(
+              WindowsMediaMetadata::ToEncodableMap(meta)));
+        }
+      } else if (kind == ClipboardPayloadKind::kPngBytes) {
+        const std::wstring dir =
+            WindowsFileDialogs::CreatePrivateImportStagingDir();
+        if (!dir.empty()) {
+          const std::wstring path =
+              JoinPath(dir, L"Pasted_" + FormatClipboardTimestamp() + L".png");
+          const bool wrote = WriteFileStrictNewNoReparse(
+              path, work_bytes.data(), work_bytes.size());
+          ZeroizeBytes(&work_bytes);
+          if (wrote) {
+            if (!work_state->alive.load(std::memory_order_acquire)) {
+              WindowsFileDialogs::DeleteDirectoryRecursive(dir);
+              return;
+            }
+            StagedFileMetadata meta = WindowsMediaMetadata::InspectFile(path);
+            meta.delete_after_import = true;
+            encoded_files.push_back(flutter::EncodableValue(
+                WindowsMediaMetadata::ToEncodableMap(meta)));
+          } else {
+            WindowsFileDialogs::DeleteDirectoryRecursive(dir);
+          }
+        }
+      } else if (kind == ClipboardPayloadKind::kDibBytes) {
+        std::vector<uint8_t> bmp_bytes;
+        ScopedZeroizeVector zero_bmp(&bmp_bytes);
+        const bool built_bmp = BuildBmpFromDib(work_bytes, &bmp_bytes);
+        ZeroizeBytes(&work_bytes);
+        if (built_bmp) {
+          const std::wstring dir =
+              WindowsFileDialogs::CreatePrivateImportStagingDir();
+          if (!dir.empty()) {
+            const std::wstring stamp = FormatClipboardTimestamp();
+            std::vector<uint8_t> png_bytes;
+            ScopedZeroizeVector zero_png(&png_bytes);
+            std::wstring out_path;
+            bool wrote = false;
+            if (EncodeBmpStreamToPng(bmp_bytes, &png_bytes) &&
+                !png_bytes.empty() &&
+                png_bytes.size() <= kMaxClipboardImageBytes) {
+              out_path = JoinPath(dir, L"Pasted_" + stamp + L".png");
+              wrote = WriteFileStrictNewNoReparse(out_path, png_bytes.data(),
+                                                  png_bytes.size());
+            }
+            ZeroizeBytes(&png_bytes);
+            ZeroizeBytes(&bmp_bytes);
+            if (wrote) {
+              if (!work_state->alive.load(std::memory_order_acquire)) {
+                WindowsFileDialogs::DeleteDirectoryRecursive(dir);
+                return;
+              }
+              StagedFileMetadata meta =
+                  WindowsMediaMetadata::InspectFile(out_path);
+              meta.delete_after_import = true;
+              encoded_files.push_back(flutter::EncodableValue(
+                  WindowsMediaMetadata::ToEncodableMap(meta)));
+            } else {
+              WindowsFileDialogs::DeleteDirectoryRecursive(dir);
+            }
+          }
+        }
+      }
+
       work_state->PostResult(request_id,
                              flutter::EncodableValue(std::move(encoded_files)));
     }).detach();

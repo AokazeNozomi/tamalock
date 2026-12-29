@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cwctype>
+#include <limits>
 #include <utility>
 
 #include "../utils.h"
@@ -216,10 +217,17 @@ void ExtractPhotoMetadataWic(const std::wstring& file_path,
   UINT width = 0;
   UINT height = 0;
   if (SUCCEEDED(frame->GetSize(&width, &height)) && width > 0 && height > 0) {
-    meta->width = static_cast<int32_t>(width);
-    meta->height = static_cast<int32_t>(height);
-    EncodeWicSourceToJpeg(factory.Get(), frame.Get(), width, height,
-                          &meta->thumbnail_bytes);
+    constexpr uint64_t kMaxWicDecodePixels = 40000000ULL;
+    if (width <= static_cast<UINT>(std::numeric_limits<int32_t>::max()) &&
+        height <= static_cast<UINT>(std::numeric_limits<int32_t>::max())) {
+      meta->width = static_cast<int32_t>(width);
+      meta->height = static_cast<int32_t>(height);
+    }
+    if (static_cast<uint64_t>(width) <=
+        kMaxWicDecodePixels / static_cast<uint64_t>(height)) {
+      EncodeWicSourceToJpeg(factory.Get(), frame.Get(), width, height,
+                            &meta->thumbnail_bytes);
+    }
   }
 }
 

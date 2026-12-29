@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
@@ -78,6 +80,64 @@ void main() {
       expect(vm.selectedFolderId, isNull);
       expect(vm.selectedFolderLabel, 'Root');
       expect(vm.folderTree, isEmpty);
+    });
+
+    test('saveItems refreshes once when last item is duplicate and skips refresh for duplicate-only batch', () async {
+      final tmp = Directory.systemTemp.createTempSync('tamalock_share_dup_');
+      addTearDown(() {
+        if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+      });
+      final contentA = <int>[1, 2, 3, 4, 5, 6];
+      final fileA1 = File('${tmp.path}/a1.jpg')..writeAsBytesSync(contentA);
+      final fileA2 = File('${tmp.path}/a2.jpg')..writeAsBytesSync(contentA);
+
+      final repo = MockVaultRepository(seeded: true);
+      addTearDown(repo.dispose);
+      await repo.initialize();
+
+      final vmMixed = ShareTargetViewModel(
+        vaultRepository: repo,
+        files: [
+          StagedImportFile(
+            path: fileA1.path,
+            name: 'a1.jpg',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/jpeg',
+          ),
+          StagedImportFile(
+            path: fileA2.path,
+            name: 'a2.jpg',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/jpeg',
+          ),
+        ],
+        initialBoxId: 'box-manga',
+      );
+      addTearDown(vmMixed.dispose);
+
+      expect(await vmMixed.saveItems(), isTrue);
+      expect(vmMixed.savedCount, 2);
+      expect(repo.refreshBoxesCalls, 1);
+
+      // Duplicate-only batch after fileA1 is already in box-manga.
+      final vmDupOnly = ShareTargetViewModel(
+        vaultRepository: repo,
+        files: [
+          StagedImportFile(
+            path: fileA2.path,
+            name: 'a2_again.jpg',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/jpeg',
+          ),
+        ],
+        initialBoxId: 'box-manga',
+      );
+      addTearDown(vmDupOnly.dispose);
+
+      repo.refreshBoxesCalls = 0;
+      expect(await vmDupOnly.saveItems(), isTrue);
+      expect(vmDupOnly.savedCount, 1);
+      expect(repo.refreshBoxesCalls, 0);
     });
   });
 

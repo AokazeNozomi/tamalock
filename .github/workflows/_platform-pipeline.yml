@@ -1,0 +1,355 @@
+name: Shared 6-Platform Pipeline
+
+on:
+  workflow_call:
+    inputs:
+      package_release:
+        description: "Package and upload release artifacts"
+        required: false
+        type: boolean
+        default: false
+      tag:
+        description: "Git ref/tag to build (defaults to triggering ref)"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.50.3"
+
+jobs:
+  linux:
+    name: Linux (Analyze + Full Tests + Build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Install Linux desktop & media/archive dependencies
+        env:
+          PACKAGE_RELEASE: ${{ inputs.package_release }}
+        run: |
+          sudo apt-get update
+          PACKAGES=(
+            clang cmake make ninja-build pkg-config
+            libgtk-3-dev liblzma-dev libstdc++-12-dev
+            libmpv-dev mpv
+            libsecret-1-dev libarchive-dev libheif-dev
+          )
+          if [ "${PACKAGE_RELEASE}" = "true" ]; then
+            PACKAGES+=(imagemagick)
+          fi
+          sudo apt-get install -y "${PACKAGES[@]}"
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Cache Pub packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.pub-cache
+          key: pub-linux-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-linux-
+
+      - name: Resolve tag version
+        if: inputs.package_release
+        id: meta
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Analyze workspace
+        run: flutter analyze
+
+      - name: Run Dart & Flutter test suites
+        run: flutter test
+
+      - name: Run Native FFI tests
+        working-directory: packages/tamalock_native_ffi
+        run: dart test
+
+      - name: Test release body generator
+        run: python3 .github/scripts/test_generate_release_body.py
+
+      - name: Build Linux release
+        run: flutter build linux --release
+
+      - name: Package Linux AppImage & portable tarball
+        if: inputs.package_release
+        env:
+          VER: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p dist
+
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" -o /tmp/appimagetool
+          chmod +x /tmp/appimagetool
+          printf '#!/usr/bin/env bash\nexec /tmp/appimagetool --appimage-extract-and-run "$@"\n' > /tmp/appimagetool-wrapper
+          chmod +x /tmp/appimagetool-wrapper
+          sudo mv /tmp/appimagetool-wrapper /usr/local/bin/appimagetool
+
+          ./linux/packaging/build_appimage.sh --skip-build --version "${VER}"
+          cp "build/linux/appimage/Tamalock-${VER}-x86_64.AppImage" dist/
+
+          tar -C build/linux/x64/release -czf "dist/Tamalock-${VER}-linux-x86_64.tar.gz" bundle
+          ls -lh dist/
+
+      - name: Upload Linux release artifacts
+        if: inputs.package_release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-linux
+          path: dist/*
+
+  android:
+    name: Android (APK + Kotlin Unit Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Cache Pub packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.pub-cache
+          key: pub-linux-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-linux-
+
+      - name: Resolve tag version
+        if: inputs.package_release
+        id: meta
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Android release APK
+        run: |
+          for attempt in 1 2 3; do
+            if flutter build apk --release; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Android build failed (attempt $attempt/3); retrying in 20s..."
+            sleep 20
+          done
+
+      - name: Run Android Kotlin unit tests
+        working-directory: android
+        run: ./gradlew :app:testDebugUnitTest --console=plain
+
+      - name: Package Android release APK
+        if: inputs.package_release
+        env:
+          VER: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/Tamalock-${VER}-android.apk"
+          ls -lh dist/
+
+      - name: Upload Android release artifacts
+        if: inputs.package_release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-android
+          path: dist/*
+
+  apple:
+    name: Apple (iOS + macOS + Swift TamalockCore)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Cache Pub packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.pub-cache
+          key: pub-macos-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-macos-
+
+      - name: Cache SwiftPM TamalockCore build
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ios/Packages/TamalockCore/.build
+          key: spm-macos-${{ hashFiles('ios/Packages/TamalockCore/Package.swift', 'ios/Packages/TamalockCore/Sources/**') }}
+          restore-keys: spm-macos-
+
+      - name: Cache CocoaPods downloads
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: pods-macos-${{ hashFiles('ios/Podfile.lock', 'macos/Podfile.lock') }}
+          restore-keys: pods-macos-
+
+      - name: Resolve tag version
+        if: inputs.package_release
+        id: meta
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VER="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run Swift TamalockCore PQ golden parity tests
+        working-directory: ios/Packages/TamalockCore
+        run: swift test
+
+      - name: Run Native FFI tests
+        working-directory: packages/tamalock_native_ffi
+        run: dart test
+
+      - name: Run macOS/iOS storage tests
+        run: |
+          flutter test \
+            test/core/storage/tamalock_bundle_store_test.dart \
+            test/core/storage/atomic_file_io_test.dart
+
+      - name: Build macOS release
+        run: flutter build macos --release
+
+      - name: Build iOS release (no-codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package Apple release artifacts
+        if: inputs.package_release
+        env:
+          VER: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p dist
+
+          MAC_APP="$(find build/macos/Build/Products/Release -maxdepth 1 -name '*.app' -print -quit)"
+          test -n "${MAC_APP}"
+          ditto -c -k --sequesterRsrc --keepParent "${MAC_APP}" "dist/Tamalock-${VER}-macos-arm64.zip"
+
+          mkdir -p build/ios/ipa-stage/Payload
+          cp -a build/ios/iphoneos/Runner.app build/ios/ipa-stage/Payload/Tamalock.app
+          (cd build/ios/ipa-stage && zip -qry "${GITHUB_WORKSPACE}/dist/Tamalock-${VER}-ios-unsigned.ipa" Payload)
+
+          ls -lh dist/
+
+      - name: Upload Apple release artifacts
+        if: inputs.package_release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-apple
+          path: dist/*
+
+  windows:
+    name: Windows (Tests + Win32 Atomic I/O + Windows Release)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc # v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Cache Pub packages
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/AppData/Local/Pub/Cache
+          key: pub-windows-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-windows-
+
+      - name: Resolve tag version
+        if: inputs.package_release
+        id: meta
+        shell: pwsh
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $tag = $env:TAG
+          $ver = $tag -replace '^v', ''
+          $core = ($ver -split '-')[0]
+          $parts = $core.Split('.')
+          while ($parts.Count -lt 4) { $parts += '0' }
+          $msixVer = ($parts[0..3] -join '.')
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "msix_version=$msixVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run Native FFI tests on Windows
+        working-directory: packages/tamalock_native_ffi
+        run: dart test
+
+      - name: Run Windows storage, media server & drag export tests
+        run: |
+          flutter test `
+            test/core/storage/atomic_file_io_test.dart `
+            test/core/storage/tamalock_bundle_store_test.dart `
+            test/data/encrypted_media_server_test.dart `
+            test/data/external_drag_exporter_test.dart
+
+      - name: Build Windows release
+        run: flutter build windows --release
+
+      - name: Package Windows portable ZIP & MSIX
+        if: inputs.package_release
+        shell: powershell
+        run: |
+          .\windows\packaging\build_msix_and_zip.ps1 `
+            -Version "${{ steps.meta.outputs.msix_version }}" `
+            -SkipFlutterBuild `
+            -OutputDir "$env:GITHUB_WORKSPACE\dist"
+          Get-ChildItem "$env:GITHUB_WORKSPACE\dist"
+
+      - name: Upload Windows release artifacts
+        if: inputs.package_release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-windows
+          path: |
+            dist/*.zip
+            dist/*.msix

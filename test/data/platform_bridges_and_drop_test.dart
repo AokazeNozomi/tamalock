@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/data/services/desktop_drop_service.dart';
+import 'package:tamalock/data/services/import_staging_cleaner.dart';
 import 'package:tamalock/data/services/share_target_service.dart';
 import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
@@ -148,6 +149,44 @@ void main() {
       await deps.preferencesRepository.setBlockScreenCapture(false);
       expect(recorded, [true, false]);
     });
+
+    test('readClipboardForImport round-trips staged files and returns [] on MissingPluginException', () async {
+      const channel = MethodChannel('com.aokazenozomi.tamalock/test_clipboard');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'readClipboardForImport') {
+              return [
+                {
+                  'path': '/tmp/import_staging/clip.png',
+                  'name': 'clip.png',
+                  'kind': 'photo',
+                  'mimeType': 'image/png',
+                  'deleteAfterImport': true,
+                },
+              ];
+            }
+            return null;
+          });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null);
+      });
+
+      final bridge = TamalockPlatformBridge(channel: channel);
+      final files = await bridge.readClipboardForImport();
+      expect(files, hasLength(1));
+      expect(files.single.path, '/tmp/import_staging/clip.png');
+      expect(files.single.name, 'clip.png');
+      expect(files.single.kind, VaultItemKind.photo);
+      expect(files.single.mimeType, 'image/png');
+      expect(files.single.deleteStagingFileAfterImport, isTrue);
+
+      const missingChannel = MethodChannel(
+        'com.aokazenozomi.tamalock/test_clipboard_missing',
+      );
+      final missingBridge = TamalockPlatformBridge(channel: missingChannel);
+      expect(await missingBridge.readClipboardForImport(), isEmpty);
+    });
   });
 
   group('ShareTargetService', () {
@@ -252,6 +291,108 @@ void main() {
       await send('dragExited', null);
       expect(service.isDragging.value, isFalse);
       expect(service.dragPosition.value, isNull);
+    });
+
+    test('ref-counts active browser drop targets safely', () {
+      final service = DesktopDropService(bindChannel: false);
+      addTearDown(service.dispose);
+
+      expect(service.hasActiveBrowserDropTarget, isFalse);
+      service.unregisterBrowserDropTarget();
+      expect(service.hasActiveBrowserDropTarget, isFalse);
+
+      service.registerBrowserDropTarget();
+      expect(service.hasActiveBrowserDropTarget, isTrue);
+
+      service.registerBrowserDropTarget();
+      expect(service.hasActiveBrowserDropTarget, isTrue);
+
+      service.unregisterBrowserDropTarget();
+      expect(service.hasActiveBrowserDropTarget, isTrue);
+
+      service.unregisterBrowserDropTarget();
+      expect(service.hasActiveBrowserDropTarget, isFalse);
+
+      service.unregisterBrowserDropTarget();
+      expect(service.hasActiveBrowserDropTarget, isFalse);
+    });
+  });
+
+  group('ImportStagingCleaner', () {
+    test('cleans tamalock_stage_ files and prunes empty staging dir safely', () async {
+      final stageDir = await Directory.systemTemp.createTemp('tamalock_stage_');
+      final stagedFile = File('${stageDir.path}/pasted.png');
+      await stagedFile.writeAsString('secret-image');
+
+      final unrelatedDir = await Directory.systemTemp.createTemp('user_dir_');
+      final unrelatedFile = File('${unrelatedDir.path}/keep.png');
+      await unrelatedFile.writeAsString('keep-me');
+      final linkPath = '${stageDir.path}/escape_link.png';
+      final symlink = Link(linkPath);
+      await symlink.create(unrelatedFile.path);
+
+      addTearDown(() async {
+        if (await unrelatedDir.exists()) {
+          await unrelatedDir.delete(recursive: true);
+        }
+        if (await stageDir.exists()) {
+          await stageDir.delete(recursive: true);
+        }
+      });
+
+      await ImportStagingCleaner.cleanupRemainingStagedFiles([
+        StagedImportFile(
+          path: stagedFile.path,
+          name: 'pasted.png',
+          kind: VaultItemKind.photo,
+          mimeType: 'image/png',
+          deleteStagingFileAfterImport: true,
+        ),
+        StagedImportFile(
+          path: linkPath,
+          name: 'escape_link.png',
+          kind: VaultItemKind.photo,
+          mimeType: 'image/png',
+          deleteStagingFileAfterImport: true,
+        ),
+        StagedImportFile(
+          path: unrelatedFile.path,
+          name: 'keep.png',
+          kind: VaultItemKind.photo,
+          mimeType: 'image/png',
+          deleteStagingFileAfterImport: true,
+        ),
+      ]);
+
+      expect(await stagedFile.exists(), isFalse);
+      expect(await unrelatedFile.exists(), isTrue);
+      // Symlink was refused and kept intact inside stageDir, so stageDir is non-empty.
+      expect(await Link(linkPath).exists(), isTrue);
+      await symlink.delete();
+
+      // Now verify empty tamalock_stage_ directory is pruned when all real files are removed.
+      final emptyStageDir = await Directory.systemTemp.createTemp(
+        'tamalock_stage_',
+      );
+      final onlyFile = File('${emptyStageDir.path}/only.png');
+      await onlyFile.writeAsString('temp');
+      addTearDown(() async {
+        if (await emptyStageDir.exists()) {
+          await emptyStageDir.delete(recursive: true);
+        }
+      });
+
+      await ImportStagingCleaner.cleanupRemainingStagedFiles([
+        StagedImportFile(
+          path: onlyFile.path,
+          name: 'only.png',
+          kind: VaultItemKind.photo,
+          mimeType: 'image/png',
+          deleteStagingFileAfterImport: true,
+        ),
+      ]);
+      expect(await onlyFile.exists(), isFalse);
+      expect(await emptyStageDir.exists(), isFalse);
     });
   });
 }

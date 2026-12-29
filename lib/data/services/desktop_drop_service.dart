@@ -72,6 +72,13 @@ class DesktopDropService {
   ValueListenable<Offset?> get dragPosition => _dragPosition;
   Stream<DesktopFileDropEvent> get droppedEvents => _droppedEvents.stream;
 
+  int _activeBrowserDropTargets = 0;
+  bool get hasActiveBrowserDropTarget => _activeBrowserDropTargets > 0;
+  void registerBrowserDropTarget() => _activeBrowserDropTargets++;
+  void unregisterBrowserDropTarget() {
+    if (_activeBrowserDropTargets > 0) _activeBrowserDropTargets--;
+  }
+
   void setExternalDragHandlers({
     ExternalDragBeginHandler? onBegin,
     ExternalDragFulfillHandler? onFulfill,
@@ -197,12 +204,11 @@ class DesktopDropService {
     }
   }
 
-  /// Registers screen rects for iOS/iPadOS `UIDragInteraction` tile drags.
-  Future<void> setIosDragRegions(List<Map<String, dynamic>> regions) async {
+  /// Enables native iOS/iPadOS `UIDropInteraction` without hijacking
+  /// single-finger drag gestures inside the Flutter viewport.
+  Future<void> enableIosDropTarget() async {
     try {
-      await _channel.invokeMethod<void>('setIosDragRegions', {
-        'regions': regions,
-      });
+      await _channel.invokeMethod<void>('enableIosDropTarget');
     } on MissingPluginException {
       // No-op outside iOS/iPadOS.
     } on PlatformException {

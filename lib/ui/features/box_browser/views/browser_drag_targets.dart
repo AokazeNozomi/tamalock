@@ -177,10 +177,10 @@ class _BrowserDraggableTileState extends State<BrowserDraggableTile> {
 
   Widget _buildFeedback(BoxConstraints constraints) {
     final count = widget.payload.itemIds.length;
-    final hasTightSize =
-        constraints.hasBoundedWidth && constraints.hasBoundedHeight;
-    final card = hasTightSize
+    final card = constraints.hasBoundedWidth && constraints.hasBoundedHeight
         ? SizedBox.fromSize(size: constraints.biggest, child: widget.child)
+        : constraints.hasBoundedWidth
+        ? SizedBox(width: constraints.maxWidth, child: widget.child)
         : ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 180, maxHeight: 180),
             child: widget.child,
@@ -188,38 +188,41 @@ class _BrowserDraggableTileState extends State<BrowserDraggableTile> {
     return IgnorePointer(
       child: Material(
         type: MaterialType.transparency,
-        child: Transform.scale(
-          scale: 1.03,
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              card,
-              if (count > 1)
-                Positioned(
-                  right: -8,
-                  top: -8,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: AppTheme.accentBlue,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: Colors.white, width: 1.5),
-                    ),
-                    child: Text(
-                      '$count',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.white,
-                        fontFeatures: [FontFeature.tabularFigures()],
+        child: FractionalTranslation(
+          translation: const Offset(-0.5, -0.5),
+          child: Transform.scale(
+            scale: 1.03,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                card,
+                if (count > 1)
+                  Positioned(
+                    right: -8,
+                    top: -8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppTheme.accentBlue,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(color: Colors.white, width: 1.5),
+                      ),
+                      child: Text(
+                        '$count',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                          fontFeatures: [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

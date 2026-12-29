@@ -65,6 +65,183 @@ void main() {
         42,
       );
     });
+
+    test('UpsertItemOp round-trips optional contentSha256 and decodes legacy ops as null', () {
+      const t1 = HlcTimestamp(wallMs: 1000, counter: 0, deviceId: 'dev-a');
+      const digest =
+          'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
+
+      final withHash = const UpsertItemOp(
+        opId: 'op-hash-1',
+        timestamp: t1,
+        targetId: 'item-1',
+        itemKind: 'photo',
+        name: 'a.jpg',
+        mimeType: 'image/jpeg',
+        sizeBytes: 123,
+        createdAtMs: 1000,
+        contentSha256: digest,
+      );
+      final encodedWithHash = withHash.toJson();
+      expect(
+        (encodedWithHash['payload'] as Map<String, dynamic>)['contentSha256'],
+        digest,
+      );
+      final decodedWithHash = VaultMetaOp.fromJson(encodedWithHash) as UpsertItemOp;
+      expect(decodedWithHash.contentSha256, digest);
+
+      final legacyJson = <String, dynamic>{
+        'opId': 'op-legacy-1',
+        'ts': t1.toJson(),
+        'kind': 'upsert_item',
+        'targetId': 'item-legacy',
+        'payload': {
+          'kind': 'file',
+          'name': 'legacy.bin',
+          'mimeType': 'application/octet-stream',
+          'sizeBytes': 123,
+          'createdAtMs': 1000,
+        },
+      };
+      final decodedLegacy = VaultMetaOp.fromJson(legacyJson) as UpsertItemOp;
+      expect(decodedLegacy.contentSha256, isNull);
+      expect(
+        (decodedLegacy.toJson()['payload'] as Map<String, dynamic>)
+            .containsKey('contentSha256'),
+        isFalse,
+      );
+    });
+  });
+
+  group('VaultIndexInMemory contentSha256 dedup lookup', () {
+    test('findActiveByContentSha256 excludes tombstoned items and sidecars, and normalizes hex case', () {
+      final index = VaultIndexInMemory();
+      final clock = HlcClock(deviceId: 'dedup-dev');
+      const digest =
+          'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+      // Sidecar with matching hash should be ignored.
+      final sidecarTs = clock.tick();
+      index.applyOp(
+        UpsertItemOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: sidecarTs,
+          targetId: 'sidecar-1',
+          itemKind: 'file',
+          name: 'sub.vtt',
+          mimeType: 'text/vtt',
+          sizeBytes: 42,
+          createdAtMs: sidecarTs.wallMs,
+          attachedToItemId: 'parent-1',
+          contentSha256: digest,
+        ),
+      );
+      expect(index.findActiveByContentSha256(digest), isNull);
+      expect(index.activeLegacyItemsBySize(42), isEmpty);
+
+      // Deleted item with matching hash should be ignored.
+      final deletedTs = clock.tick();
+      index.applyOp(
+        UpsertItemOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: deletedTs,
+          targetId: 'deleted-1',
+          itemKind: 'photo',
+          name: 'deleted.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 42,
+          createdAtMs: deletedTs.wallMs,
+          contentSha256: digest,
+        ),
+      );
+      index.applyOp(
+        DeleteItemOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: clock.tick(),
+          targetId: 'deleted-1',
+        ),
+      );
+      expect(index.findActiveByContentSha256(digest), isNull);
+
+      // Legacy item (no contentSha256) appears only in activeLegacyItemsBySize.
+      final legacyTs = clock.tick();
+      index.applyOp(
+        UpsertItemOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: legacyTs,
+          targetId: 'legacy-1',
+          itemKind: 'file',
+          name: 'legacy.bin',
+          mimeType: 'application/octet-stream',
+          sizeBytes: 42,
+          createdAtMs: legacyTs.wallMs,
+        ),
+      );
+      final legacySidecarTs = clock.tick();
+      index.applyOp(
+        UpsertItemOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: legacySidecarTs,
+          targetId: 'legacy-sidecar',
+          itemKind: 'file',
+          name: 'legacy-sub.vtt',
+          mimeType: 'text/vtt',
+          sizeBytes: 42,
+          createdAtMs: legacySidecarTs.wallMs,
+          attachedToItemId: 'legacy-1',
+        ),
+      );
+      expect(
+        index.activeLegacyItemsBySize(42).map((i) => i.id).toList(),
+        ['legacy-1'],
+      );
+
+      // Active items with matching hash: oldest createdAtMs then id wins deterministically.
+      index.applyOp(
+        UpsertItemOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: clock.tick(),
+          targetId: 'item-z',
+          itemKind: 'photo',
+          name: 'z.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 42,
+          createdAtMs: 5000,
+          contentSha256: digest,
+        ),
+      );
+      index.applyOp(
+        UpsertItemOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: clock.tick(),
+          targetId: 'item-b',
+          itemKind: 'photo',
+          name: 'b.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 42,
+          createdAtMs: 4000,
+          contentSha256: digest.toUpperCase(),
+        ),
+      );
+      index.applyOp(
+        UpsertItemOp(
+          opId: VaultUuid.generateV4(),
+          timestamp: clock.tick(),
+          targetId: 'item-a',
+          itemKind: 'photo',
+          name: 'a.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 42,
+          createdAtMs: 4000,
+          contentSha256: digest,
+        ),
+      );
+      expect(
+        index.findActiveByContentSha256(digest.toUpperCase())?.id,
+        'item-a',
+      );
+      expect(index.itemById('item-a')?.contentSha256, digest);
+    });
   });
 
   group('VaultIndexInMemory O(N) Collection Counting & Caching', () {
