@@ -78,10 +78,16 @@ class WorkspaceViewModel extends ChangeNotifier {
   final LockVaultUseCase lockVaultUseCase;
 
   WorkspaceState _state = const WorkspaceState();
+  bool _disposed = false;
 
   WorkspaceState get state => _state;
 
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
+  }
+
   void _syncFromRepo() {
+    if (_disposed) return;
     final boxes = vaultRepository.boxes;
     var nextSelected = _state.selectedBoxId;
     if (nextSelected == null || !boxes.any((b) => b.id == nextSelected)) {
@@ -96,7 +102,7 @@ class WorkspaceViewModel extends ChangeNotifier {
       errorMessage: vaultRepository.lastError,
       clearError: vaultRepository.lastError == null,
     );
-    notifyListeners();
+    _safeNotify();
   }
 
   void selectBox(String boxId) {
@@ -104,17 +110,17 @@ class WorkspaceViewModel extends ChangeNotifier {
       selectedBoxId: boxId,
       destination: WorkspaceDestination.box,
     );
-    notifyListeners();
+    _safeNotify();
   }
 
   void openEmbeddedSettings() {
     _state = _state.copyWith(destination: WorkspaceDestination.settings);
-    notifyListeners();
+    _safeNotify();
   }
 
   void toggleSidebar() {
     _state = _state.copyWith(sidebarCollapsed: !_state.sidebarCollapsed);
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> lockBox(String boxId) => lockVaultUseCase.lockBox(boxId);
@@ -129,6 +135,7 @@ class WorkspaceViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     vaultRepository.removeListener(_syncFromRepo);
     super.dispose();
   }

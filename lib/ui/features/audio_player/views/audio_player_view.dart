@@ -1,6 +1,7 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/services.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
@@ -299,6 +300,39 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
                         return CompactAudioLayout(data: layoutData);
                       },
                     ),
+                    if (s.errorMessage != null)
+                      Positioned(
+                        top: topSafe + 64,
+                        left: 16,
+                        right: 16,
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 460),
+                            child: GlassContainer(
+                              useOwnLayer: true,
+                              shape: const LiquidRoundedSuperellipse(
+                                borderRadius: 16,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 10,
+                              ),
+                              child: InheritedGlassSurfaceStyle(
+                                surfaceStyle: GlassSurfaceStyle.solid,
+                                child: Text(
+                                  s.errorMessage!,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppTheme.destructive,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                   ],
                 ),
               ),

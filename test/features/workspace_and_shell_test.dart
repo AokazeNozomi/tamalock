@@ -723,5 +723,63 @@ void main() {
       },
       variant: TargetPlatformVariant.only(TargetPlatform.windows),
     );
+
+    testWidgets('renders initialization error state with Retry instead of welcome screen', (
+      WidgetTester tester,
+    ) async {
+      final deps = createMockAppDependencies(seeded: false);
+      addTearDown(deps.dispose);
+      final repo = deps.vaultRepository as MockVaultRepository;
+      repo.lastErrorOverride = 'Vault directory unreadable';
+
+      await tester.pumpWidget(TamalockApp(dependencies: deps));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Vault directory unreadable'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.text('Create Box'), findsNothing);
+    });
+
+    testWidgets(
+      'macOS PlatformMenuBar uses Tamalock label instead of Lock Box',
+      (WidgetTester tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: TamalockDesktopShell(
+              canLockActiveBox: true,
+              hasUnlockedBoxes: true,
+              onNewBox: () {},
+              onOpenExisting: () {},
+              onLockActiveBox: () {},
+              onLockAllBoxes: () {},
+              onOpenSettings: () {},
+              onToggleSidebar: () {},
+              child: const Scaffold(body: Text('MAC_BODY')),
+            ),
+          ),
+        );
+        await tester.pump();
+        final bar = tester.widget<PlatformMenuBar>(find.byType(PlatformMenuBar));
+        expect(bar.menus.first.label, 'Tamalock');
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    test('WorkspaceViewModel ignores repository notifications after dispose', () async {
+      final repo = MockVaultRepository(seeded: true);
+      addTearDown(repo.dispose);
+      await repo.initialize();
+      final batch = BatchImportUseCase(vaultRepository: repo);
+      addTearDown(batch.dispose);
+      final vm = WorkspaceViewModel(
+        vaultRepository: repo,
+        lockVaultUseCase: LockVaultUseCase(
+          vaultRepository: repo,
+          batchImport: batch,
+        ),
+      );
+      vm.dispose();
+      expect(() => repo.notifyListenersForTesting(), returnsNormally);
+    });
   });
 }

@@ -55,6 +55,10 @@ class MockVaultRepository extends VaultRepository {
   }
 
   // Optional test-double overrides & counters.
+  String? lastErrorOverride;
+  Future<List<VaultItem>> Function(String boxId, String? parentFolderId)?
+  onListItems;
+  Future<Uint8List?> Function(String boxId, String itemId)? onLoadThumbnail;
   bool useTreeOverride = false;
   final Map<String?, List<VaultItem>> treeByFolder = {};
   final Map<String, Uint8List> bytesByItem = {};
@@ -162,8 +166,10 @@ class MockVaultRepository extends VaultRepository {
   @override
   bool get isInitialized => _isInitialized;
 
+  void notifyListenersForTesting() => notifyListeners();
+
   @override
-  String? get lastError => null;
+  String? get lastError => lastErrorOverride;
 
   void _seedDemoVault() {
     final now = DateTime.now();
@@ -637,6 +643,10 @@ class MockVaultRepository extends VaultRepository {
     String? parentFolderId,
   }) async {
     listItemsCalls++;
+    final override = onListItems;
+    if (override != null) {
+      return override(boxId, parentFolderId);
+    }
     if (useTreeOverride) {
       return treeByFolder[parentFolderId] ?? const [];
     }
@@ -948,6 +958,10 @@ class MockVaultRepository extends VaultRepository {
   @override
   Future<Uint8List?> loadThumbnail(String boxId, String itemId) async {
     thumbnailLoadCounts[itemId] = (thumbnailLoadCounts[itemId] ?? 0) + 1;
+    final override = onLoadThumbnail;
+    if (override != null) {
+      return override(boxId, itemId);
+    }
     final itemThumb = thumbsByItem[itemId];
     if (itemThumb != null) return itemThumb;
     return defaultThumbnailBytes;

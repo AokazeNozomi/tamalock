@@ -528,6 +528,8 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
       if (!started) {
         exporter.cancelSession(dragId);
       }
+    } catch (_) {
+      exporter.cancelSession(dragId);
     } finally {
       if (previewPng != null) {
         PqCrypto.zeroize(previewPng);
@@ -729,6 +731,32 @@ class _BoxBrowserViewState extends State<BoxBrowserView> {
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
                               color: colors.labelSecondary,
+                            ),
+                          );
+                        } else if (s.errorMessage != null && items.isEmpty) {
+                          folderContent = FoldSafeCenter(
+                            topClearance: topChromeH,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 28,
+                              ),
+                              child: GlassEmptyState(
+                                emblem: GlassIcon.folder(
+                                  size: 32,
+                                  color: colors.labelSecondary,
+                                ),
+                                title: 'Unable to Load Items',
+                                subtitle: s.errorMessage!,
+                                action: GlassButton(
+                                  label: 'Retry',
+                                  style: GlassButtonStyle.prominent,
+                                  height: 44,
+                                  shape: const LiquidRoundedSuperellipse(
+                                    borderRadius: 22,
+                                  ),
+                                  onTap: () => unawaited(_vm.load()),
+                                ),
+                              ),
                             ),
                           );
                         } else if (items.isEmpty) {

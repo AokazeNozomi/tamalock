@@ -339,6 +339,34 @@ class _WorkspaceViewState extends State<WorkspaceView> {
                       color: labelSecondary,
                     ),
                   )
+                else if (s.errorMessage != null && s.boxes.isEmpty)
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(28),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 380),
+                        child: GlassEmptyState(
+                          emblem: GlassIcon.solidLock(
+                            size: 34,
+                            color: labelSecondary,
+                          ),
+                          title: 'Unable to Load Vault',
+                          subtitle: s.errorMessage!,
+                          action: GlassButton(
+                            label: 'Retry',
+                            style: GlassButtonStyle.prominent,
+                            height: 44,
+                            shape: const LiquidRoundedSuperellipse(
+                              borderRadius: 22,
+                            ),
+                            onTap: () => unawaited(
+                              widget.dependencies.vaultRepository.initialize(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
                 else if (s.boxes.isEmpty)
                   FirstRunWelcomeView(
                     onCreateBox: _openCreateBox,
@@ -353,6 +381,7 @@ class _WorkspaceViewState extends State<WorkspaceView> {
                     builder: (ctx, constraints) {
                       final spec = AdaptiveLayoutSpec.fromSize(
                         Size(constraints.maxWidth, constraints.maxHeight),
+                        fold: fold,
                       );
                       final box = s.selectedBox!;
                       final useEmbeddedSettings =

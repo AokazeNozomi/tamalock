@@ -158,6 +158,15 @@ class VaultComicPageSource extends ComicPageSource {
     return future;
   }
 
+  /// Evicts a single page entry so an explicit user retry re-fetches it.
+  void evictPage(int pageIndex) {
+    _cache.remove(pageIndex);
+    final stale = _resolvedPages.remove(pageIndex);
+    if (stale != null) {
+      PqCrypto.zeroize(stale);
+    }
+  }
+
   void _prefetchNeighbors(int center) {
     if (_closed) return;
     for (final delta in const [1, 2, -1]) {

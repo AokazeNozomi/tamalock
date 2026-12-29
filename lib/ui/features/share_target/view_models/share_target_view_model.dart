@@ -220,11 +220,11 @@ class ShareTargetViewModel extends ChangeNotifier {
       return true;
     } catch (e) {
       if (_disposed) return false;
-      _isSaving = false;
       _error = VaultErrorFormatter.format(e);
-      _safeNotify();
       return false;
     } finally {
+      _isSaving = false;
+      if (!_disposed) _safeNotify();
       if (importedAny && !refreshed) {
         unawaited(vaultRepository.refreshBoxes().catchError((_) {}));
       }

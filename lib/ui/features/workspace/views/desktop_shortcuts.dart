@@ -140,7 +140,7 @@ class TamalockDesktopShell extends StatelessWidget {
       body = PlatformMenuBar(
         menus: [
           PlatformMenu(
-            label: 'Lock Box',
+            label: 'Tamalock',
             menus: [
               PlatformMenuItemGroup(
                 members: [

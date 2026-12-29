@@ -2178,5 +2178,104 @@ void main() {
         expect(dropService.hasActiveBrowserDropTarget, isTrue);
       },
     );
+
+    testWidgets('renders load error state with Retry instead of Empty Box', (
+      WidgetTester tester,
+    ) async {
+      final repo = MockVaultRepository(seeded: true);
+      addTearDown(repo.dispose);
+      await repo.initialize();
+      repo.onListItems = (_, _) async => throw StateError('Corrupt folder index');
+      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      addTearDown(prefs.dispose);
+      await prefs.load();
+      final batch = BatchImportUseCase(vaultRepository: repo);
+      addTearDown(batch.dispose);
+
+      await tester.pumpWidget(
+        wrapApp(
+          BoxBrowserView(
+            vaultRepository: repo,
+            preferencesRepository: prefs,
+            batchImportUseCase: batch,
+            moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+              vaultRepository: repo,
+            ),
+            boxId: 'box-manga',
+            onOpenItem: (_, _) {},
+            onOpenBoxSettings: () {},
+            onLockBox: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Corrupt folder index'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      repo.onListItems = null;
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Corrupt folder index'), findsNothing);
+    });
+
+    testWidgets(
+      'cancels external drag session if loadThumbnail throws',
+      (WidgetTester tester) async {
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        repo.onLoadThumbnail = (_, _) async =>
+            throw StateError('Thumbnail decrypt failed');
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final batch = BatchImportUseCase(vaultRepository: repo);
+        addTearDown(batch.dispose);
+        final dropService = DesktopDropService();
+        addTearDown(dropService.dispose);
+        final exporter = VaultExternalDragExporter(
+          vaultRepository: repo,
+        );
+        addTearDown(exporter.dispose);
+
+        await tester.pumpWidget(
+          wrapApp(
+            BoxBrowserView(
+              vaultRepository: repo,
+              preferencesRepository: prefs,
+              batchImportUseCase: batch,
+              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
+                vaultRepository: repo,
+              ),
+              boxId: 'box-manga',
+              onOpenItem: (_, _) {},
+              onOpenBoxSettings: () {},
+              onLockBox: () {},
+              desktopDropService: dropService,
+              externalDragExporter: exporter,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final draggable = tester.widget<BrowserDraggableTile>(
+          find.byType(BrowserDraggableTile).first,
+        );
+        await tester.runAsync(() async {
+          try {
+            draggable.onExternalDragStarted?.call(
+              draggable.payload,
+              const Offset(50, 50),
+            );
+            await Future<void>.delayed(const Duration(milliseconds: 30));
+          } catch (_) {}
+        });
+        expect(exporter.activeSessionCount, 0);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
   });
 }

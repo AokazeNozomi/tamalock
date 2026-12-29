@@ -1,10 +1,15 @@
 import 'dart:typed_data';
 
+import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../view_models/manga_reader_view_model.dart';
+
 /// View-layer adapter wrapping a pure ViewModel [ComicPageSource] to render
-/// decrypted RAM page bytes or fall back to [SyntheticMangaPageCard].
+/// decrypted RAM page bytes or an explicit retryable error tile when loading
+/// fails or returns empty bytes.
 class VaultComicPageWidgetSource extends ComicPageSource {
   VaultComicPageWidgetSource(
     this._delegate, {
@@ -32,11 +37,67 @@ class VaultComicPageWidgetSource extends ComicPageSource {
   Future<Uint8List?> loadPageBytes(int pageIndex) =>
       _delegate.loadPageBytes(pageIndex);
 
+  void evictPage(int pageIndex) {
+    final delegate = _delegate;
+    if (delegate is VaultComicPageSource) {
+      delegate.evictPage(pageIndex);
+    }
+  }
+
   @override
   Widget? buildPageWidget(BuildContext context, int pageIndex) {
-    final meta = pages[pageIndex];
+    return _ComicPageContent(
+      key: ValueKey<String>('comic-page-$pageIndex'),
+      source: this,
+      pageIndex: pageIndex,
+    );
+  }
+}
+
+class _ComicPageContent extends StatefulWidget {
+  const _ComicPageContent({
+    super.key,
+    required this.source,
+    required this.pageIndex,
+  });
+
+  final VaultComicPageWidgetSource source;
+  final int pageIndex;
+
+  @override
+  State<_ComicPageContent> createState() => _ComicPageContentState();
+}
+
+class _ComicPageContentState extends State<_ComicPageContent> {
+  late Future<Uint8List?> _pageFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _pageFuture = widget.source.loadPageBytes(widget.pageIndex);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ComicPageContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.source != widget.source ||
+        oldWidget.pageIndex != widget.pageIndex) {
+      _pageFuture = widget.source.loadPageBytes(widget.pageIndex);
+    }
+  }
+
+  void _retry() {
+    widget.source.evictPage(widget.pageIndex);
+    setState(() {
+      _pageFuture = widget.source.loadPageBytes(widget.pageIndex);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = GlassTheme.colorsOf(context);
     return FutureBuilder<Uint8List?>(
-      future: loadPageBytes(pageIndex),
+      future: _pageFuture,
       builder: (context, snapshot) {
         final bytes = snapshot.data;
         if (bytes != null && bytes.isNotEmpty) {
@@ -52,97 +113,24 @@ class VaultComicPageWidgetSource extends ComicPageSource {
             child: CircularProgressIndicator(strokeWidth: 2),
           );
         }
-        return SyntheticMangaPageCard(
-          title: title,
-          pageIndex: pageIndex,
-          isWide: meta.isWideSpread,
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: GlassEmptyState(
+              emblem: GlassIcon.document(size: 28, color: colors.labelSecondary),
+              title: 'Failed to load page ${widget.pageIndex + 1}',
+              subtitle: 'Unable to decrypt or decode this page.',
+              action: GlassButton(
+                label: 'Retry',
+                style: GlassButtonStyle.prominent,
+                height: 40,
+                shape: const LiquidRoundedSuperellipse(borderRadius: 20),
+                onTap: _retry,
+              ),
+            ),
+          ),
         );
       },
-    );
-  }
-}
-
-/// Monochrome manga-ink preview card rendered when a synthetic/mock comic page
-/// has no backing image bytes.
-class SyntheticMangaPageCard extends StatelessWidget {
-  const SyntheticMangaPageCard({
-    super.key,
-    required this.title,
-    required this.pageIndex,
-    required this.isWide,
-  });
-
-  final String title;
-  final int pageIndex;
-  final bool isWide;
-
-  @override
-  Widget build(BuildContext context) {
-    return AspectRatio(
-      aspectRatio: isWide ? 1.36 : 0.68,
-      child: Container(
-        decoration: BoxDecoration(
-          color: const Color(0xFFF3F1EC),
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: const Color(0x33000000), width: 1),
-        ),
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          children: [
-            Expanded(
-              flex: 5,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1A1C22),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  pageIndex == 0 ? title : 'PAGE ${pageIndex + 1}',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1.2,
-                    color: Colors.white,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Expanded(
-              flex: 4,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFE3E0D8),
-                        border: Border.all(
-                          color: const Color(0xFF1A1C22),
-                          width: 1.4,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFD5D1C8),
-                        border: Border.all(
-                          color: const Color(0xFF1A1C22),
-                          width: 1.4,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

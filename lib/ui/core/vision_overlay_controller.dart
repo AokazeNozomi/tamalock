@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/crypto/pq_crypto.dart';
 import '../../data/services/tamalock_platform_bridge.dart';
 
 enum VisionOverlayMode { subjectLift, liveText }
@@ -122,7 +123,13 @@ class VisionOverlayController extends ChangeNotifier {
 
     final bridge = _bridge;
     if (bridge == null) return;
-    final detected = await bridge.detectVisionKitCapabilities(bytes);
+    final probeCopy = Uint8List.fromList(bytes);
+    final ({bool hasSubject, bool hasText}) detected;
+    try {
+      detected = await bridge.detectVisionKitCapabilities(probeCopy);
+    } finally {
+      PqCrypto.zeroize(probeCopy);
+    }
     if (_disposed || generation != _probeGeneration) return;
 
     final next = VisionCapabilities(
@@ -171,11 +178,17 @@ class VisionOverlayController extends ChangeNotifier {
     if (bridge == null) {
       return 'VisionKit requires a supported Apple device.';
     }
-    final status = await bridge.presentVisionKitOverlay(
-      imageBytes: bytes,
-      bounds: bounds,
-      mode: modeWire,
-    );
+    final overlayCopy = Uint8List.fromList(bytes);
+    final String status;
+    try {
+      status = await bridge.presentVisionKitOverlay(
+        imageBytes: overlayCopy,
+        bounds: bounds,
+        mode: modeWire,
+      );
+    } finally {
+      PqCrypto.zeroize(overlayCopy);
+    }
     if (_disposed) return null;
 
     switch (status) {

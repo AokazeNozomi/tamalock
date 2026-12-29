@@ -29,6 +29,7 @@ class BoxSettingsView extends StatefulWidget {
 class _BoxSettingsViewState extends State<BoxSettingsView> {
   late final BoxSettingsViewModel _vm;
   final ScrollController _scrollController = ScrollController();
+  bool _poppingForDelete = false;
 
   @override
   void initState() {
@@ -37,10 +38,20 @@ class _BoxSettingsViewState extends State<BoxSettingsView> {
       vaultRepository: widget.vaultRepository,
       initialBox: widget.box,
     );
+    _vm.addListener(_handleBoxDeleted);
+  }
+
+  void _handleBoxDeleted() {
+    if (_poppingForDelete || !_vm.state.boxDeleted) return;
+    _poppingForDelete = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) Navigator.of(context).maybePop(true);
+    });
   }
 
   @override
   void dispose() {
+    _vm.removeListener(_handleBoxDeleted);
     _scrollController.dispose();
     _vm.dispose();
     super.dispose();

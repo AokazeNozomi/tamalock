@@ -337,7 +337,7 @@ void main() {
       expect(notifications, greaterThan(beforeExpiry));
     });
 
-    test('zeroizes artworkBytes on stopAll', () async {
+    testWidgets('zeroizes artworkBytes on stopAll', (tester) async {
       final repo = MockVaultRepository(seeded: false);
       await repo.initialize();
       addTearDown(repo.dispose);
@@ -377,10 +377,13 @@ void main() {
       expect(controller.state.artworkBytes, same(artwork));
 
       controller.stopAll();
+      await tester.pump();
       expect(artwork.every((b) => b == 0), isTrue);
     });
 
-    test('zeroizes track 1 artwork when switching to track 2', () async {
+    testWidgets('zeroizes track 1 artwork when switching to track 2', (
+      tester,
+    ) async {
       final repo = MockVaultRepository(seeded: false);
       await repo.initialize();
       addTearDown(repo.dispose);
@@ -431,6 +434,7 @@ void main() {
       expect(art1.any((b) => b != 0), isTrue);
 
       await controller.playTrackAtIndex(1);
+      await tester.pump();
       expect(art1.every((b) => b == 0), isTrue);
       expect(controller.state.artworkBytes, same(art2));
     });
@@ -634,6 +638,85 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.bySemanticsLabel('Close'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('AudioPlayerView renders errorMessage visibly when track load fails', (
+      tester,
+    ) async {
+      final repo = MockVaultRepository(seeded: true);
+      addTearDown(repo.dispose);
+      await repo.initialize();
+      repo.onReadItemPlaintextSize = (_, _) async =>
+          throw StateError('Audio blob corrupted');
+      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      addTearDown(prefs.dispose);
+      await prefs.load();
+      final audio = (await repo.listItems(boxId: 'box-manga'))
+          .firstWhere((i) => i.isAudio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: AudioPlayerView(
+            vaultRepository: repo,
+            preferencesRepository: prefs,
+            boxId: 'box-manga',
+            item: audio,
+            enableNativePlayback: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Audio blob corrupted'), findsOneWidget);
+    });
+
+    testWidgets('VaultAudioPlaybackController leaves waveformBars empty without EXIF waveform and flushes progress in playQueue', (
+      tester,
+    ) async {
+      final repo = MockVaultRepository(seeded: true);
+      addTearDown(repo.dispose);
+      await repo.initialize();
+      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      addTearDown(prefs.dispose);
+      await prefs.load();
+      final controller = VaultAudioPlaybackController(
+        vaultRepository: repo,
+        preferencesRepository: prefs,
+        enableNativePlayback: false,
+      );
+      addTearDown(controller.dispose);
+
+      final track1 = (await repo.listItems(boxId: 'box-manga'))
+          .firstWhere((i) => i.isAudio);
+      final track2 = VaultItem(
+        id: 'audio-flush-2',
+        parentFolderId: track1.parentFolderId,
+        kind: VaultItemKind.audio,
+        name: 'Track 2.mp3',
+        mimeType: track1.mimeType,
+        sizeBytes: track1.sizeBytes,
+        createdAt: track1.createdAt,
+        hasThumbnail: false,
+      );
+
+      await controller.playQueue(
+        boxId: 'box-manga',
+        items: [track1],
+        initialIndex: 0,
+        autoPlay: false,
+      );
+      expect(controller.state.waveformBars, isEmpty);
+
+      await controller.seekToSeconds(42.0);
+      await controller.playQueue(
+        boxId: 'box-manga',
+        items: [track2],
+        initialIndex: 0,
+        autoPlay: false,
+      );
+      final saved = repo.mediaProgressForItem('box-manga', track1.id);
+      expect(saved, isNotNull);
+      expect(saved!.positionSeconds, closeTo(42.0, 0.5));
     });
   });
 }

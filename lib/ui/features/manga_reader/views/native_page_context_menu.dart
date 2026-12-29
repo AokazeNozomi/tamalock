@@ -6,18 +6,19 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/services/tamalock_platform_bridge.dart';
 
-/// Tracks active single-page screen regions on iOS/iPadOS and syncs them to
-/// Apple's native `UIContextMenuInteraction` (so tapping and holding any single
-/// portrait half in double-page mode triggers genuine Apple spring lift + haptic
-/// + native `UIMenu` with SF Symbols).
-class _NativePageContextMenuRegistry {
-  static TamalockPlatformBridge? _bridge;
-  static final Map<int, _RegisteredPageRegion> _regions = {};
-  static bool _syncScheduled = false;
-  static bool _handlerBound = false;
-  static bool _suspended = false;
+/// Instance-scoped registry tracking active single-page screen regions on
+/// iOS/iPadOS and syncing them to Apple's native `UIContextMenuInteraction`.
+class NativePageContextMenuRegistry {
+  TamalockPlatformBridge? _bridge;
+  final Map<int, _RegisteredPageRegion> _regions = {};
+  bool _syncScheduled = false;
+  bool _handlerBound = false;
+  bool _suspended = false;
 
-  static void attachBridge(TamalockPlatformBridge? bridge) {
+  @visibleForTesting
+  int get regionCountForTesting => _regions.length;
+
+  void attachBridge(TamalockPlatformBridge? bridge) {
     if (identical(_bridge, bridge)) return;
     if (_handlerBound && _bridge != null) {
       _bridge?.setPageContextMenuHandler(null);
@@ -30,7 +31,7 @@ class _NativePageContextMenuRegistry {
     }
   }
 
-  static void setSuspended(bool suspended, {TamalockPlatformBridge? bridge}) {
+  void setSuspended(bool suspended, {TamalockPlatformBridge? bridge}) {
     if (bridge != null) attachBridge(bridge);
     if (_suspended == suspended) return;
     _suspended = suspended;
@@ -41,18 +42,24 @@ class _NativePageContextMenuRegistry {
     }
   }
 
-  static void register(
-    int pageIndex,
-    _RegisteredPageRegion region, {
+  void register(
+    int pageIndex, {
+    required Object token,
+    required List<PageContextAction> actions,
+    required Rect? Function() resolveRect,
     TamalockPlatformBridge? bridge,
   }) {
     if (bridge != null) attachBridge(bridge);
-    _regions[pageIndex] = region;
+    _regions[pageIndex] = _RegisteredPageRegion(
+      token: token,
+      actions: actions,
+      resolveRect: resolveRect,
+    );
     _ensureHandler();
     _scheduleSync();
   }
 
-  static void unregister(int pageIndex, Object token) {
+  void unregister(int pageIndex, Object token) {
     final cur = _regions[pageIndex];
     if (cur != null && identical(cur.token, token)) {
       _regions.remove(pageIndex);
@@ -60,7 +67,17 @@ class _NativePageContextMenuRegistry {
     }
   }
 
-  static void _ensureHandler() {
+  void dispose() {
+    _regions.clear();
+    if (_handlerBound) {
+      _bridge?.setPageContextMenuHandler(null);
+      _handlerBound = false;
+    }
+    _bridge?.setPageContextMenus(const []);
+    _bridge = null;
+  }
+
+  void _ensureHandler() {
     final bridge = _bridge;
     if (_handlerBound || bridge == null) return;
     _handlerBound = true;
@@ -74,7 +91,7 @@ class _NativePageContextMenuRegistry {
     });
   }
 
-  static void _scheduleSync() {
+  void _scheduleSync() {
     if (_syncScheduled) return;
     _syncScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -135,18 +152,6 @@ class _RegisteredPageRegion {
   final Rect? Function() resolveRect;
 }
 
-/// Suspends or resumes iOS native `UIContextMenuInteraction` page regions
-/// (e.g., while VisionKit overlays or zoom/drag interactions are active).
-void setNativeMangaPageContextMenuSuspended(
-  bool suspended, {
-  TamalockPlatformBridge? platformBridge,
-}) {
-  _NativePageContextMenuRegistry.setSuspended(
-    suspended,
-    bridge: platformBridge,
-  );
-}
-
 /// Bridges `manga_reader_kit`'s [PageContextMenuBuilder] to:
 /// - **iOS / iPadOS**: Genuine native `UIContextMenuInteraction` single-page
 ///   lift animation + SF-Symbol `UIMenu` via [TamalockPlatformBridge]
@@ -157,11 +162,13 @@ Widget buildNativeMangaPageContextMenu(
   int pageIndex,
   List<PageContextAction> actions,
   Widget child, {
+  required NativePageContextMenuRegistry registry,
   TamalockPlatformBridge? platformBridge,
 }) {
   return _NativePageContextMenuWrapper(
     pageIndex: pageIndex,
     actions: actions,
+    registry: registry,
     platformBridge: platformBridge,
     child: child,
   );
@@ -171,12 +178,14 @@ class _NativePageContextMenuWrapper extends StatefulWidget {
   const _NativePageContextMenuWrapper({
     required this.pageIndex,
     required this.actions,
+    required this.registry,
     required this.child,
     this.platformBridge,
   });
 
   final int pageIndex;
   final List<PageContextAction> actions;
+  final NativePageContextMenuRegistry registry;
   final Widget child;
   final TamalockPlatformBridge? platformBridge;
 
@@ -202,8 +211,10 @@ class _NativePageContextMenuWrapperState
   @override
   void didUpdateWidget(covariant _NativePageContextMenuWrapper oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.pageIndex != widget.pageIndex && _useIosNativeLift) {
-      _NativePageContextMenuRegistry.unregister(oldWidget.pageIndex, _token);
+    if ((oldWidget.pageIndex != widget.pageIndex ||
+            oldWidget.registry != widget.registry) &&
+        _useIosNativeLift) {
+      oldWidget.registry.unregister(oldWidget.pageIndex, _token);
     }
     _syncRegion();
   }
@@ -211,20 +222,18 @@ class _NativePageContextMenuWrapperState
   @override
   void dispose() {
     if (_useIosNativeLift) {
-      _NativePageContextMenuRegistry.unregister(widget.pageIndex, _token);
+      widget.registry.unregister(widget.pageIndex, _token);
     }
     super.dispose();
   }
 
   void _syncRegion() {
     if (!_useIosNativeLift) return;
-    _NativePageContextMenuRegistry.register(
+    widget.registry.register(
       widget.pageIndex,
-      _RegisteredPageRegion(
-        token: _token,
-        actions: widget.actions,
-        resolveRect: _currentGlobalRect,
-      ),
+      token: _token,
+      actions: widget.actions,
+      resolveRect: _currentGlobalRect,
       bridge: widget.platformBridge,
     );
   }

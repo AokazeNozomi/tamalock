@@ -8,6 +8,7 @@ import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../core/documents/offline_document_sanitizer.dart';
 import '../../../../domain/models/vault_models.dart';
 import '../../../../domain/repositories/vault_repository.dart';
@@ -524,7 +525,7 @@ class _FileFindBar extends StatelessWidget {
   }
 }
 
-class _FileViewerBody extends StatelessWidget {
+class _FileViewerBody extends StatefulWidget {
   const _FileViewerBody({
     required this.state,
     required this.topPadding,
@@ -544,7 +545,43 @@ class _FileViewerBody extends StatelessWidget {
   final ValueChanged<String>? onBlockedExternalMedia;
 
   @override
+  State<_FileViewerBody> createState() => _FileViewerBodyState();
+}
+
+class _FileViewerBodyState extends State<_FileViewerBody> {
+  final Map<String, Uint8List> _inlineSvgCache = {};
+
+  void _zeroizeInlineSvgCache() {
+    for (final buf in _inlineSvgCache.values) {
+      PqCrypto.zeroize(buf);
+    }
+    _inlineSvgCache.clear();
+  }
+
+  @override
+  void didUpdateWidget(covariant _FileViewerBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.state.item.id != widget.state.item.id ||
+        oldWidget.state.renderedHtml != widget.state.renderedHtml) {
+      _zeroizeInlineSvgCache();
+    }
+  }
+
+  @override
+  void dispose() {
+    _zeroizeInlineSvgCache();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final state = widget.state;
+    final topPadding = widget.topPadding;
+    final bottomPadding = widget.bottomPadding;
+    final svgZoomController = widget.svgZoomController;
+    final onTapUrl = widget.onTapUrl;
+    final onExport = widget.onExport;
+    final onBlockedExternalMedia = widget.onBlockedExternalMedia;
     final colors = GlassTheme.colorsOf(context);
     final mode = state.showRaw ? FileViewerMode.plainText : state.mode;
 
@@ -648,8 +685,12 @@ class _FileViewerBody extends StatelessWidget {
     if (element.localName?.toLowerCase() != 'svg') return null;
     // ignore: avoid_dynamic_calls
     final sanitized = sanitizeOfflineSvg(element.outerHtml as String);
+    final cached = _inlineSvgCache.putIfAbsent(
+      sanitized,
+      () => Uint8List.fromList(utf8.encode(sanitized)),
+    );
     return SvgPicture.memory(
-      Uint8List.fromList(utf8.encode(sanitized)),
+      cached,
       fit: BoxFit.contain,
     );
   }

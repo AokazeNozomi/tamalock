@@ -23,8 +23,12 @@ class SettingsViewModel extends ChangeNotifier {
     required this.preferencesRepository,
     required this.vaultRepository,
   }) : _lastCapabilities = vaultRepository.capabilities {
-    preferencesRepository.addListener(notifyListeners);
+    preferencesRepository.addListener(_safeNotify);
     vaultRepository.addListener(_onVaultChanged);
+  }
+
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
   }
 
   final PreferencesRepository preferencesRepository;
@@ -57,14 +61,14 @@ class SettingsViewModel extends ChangeNotifier {
     final current = vaultRepository.capabilities;
     if (!_capabilitiesEqual(_lastCapabilities, current)) {
       _lastCapabilities = current;
-      notifyListeners();
+      _safeNotify();
     }
   }
 
   void selectCategory(SettingsCategory category) {
     if (_selectedCategory == category) return;
     _selectedCategory = category;
-    notifyListeners();
+    _safeNotify();
   }
 
   Future<void> setThemeMode(ThemeMode mode) =>
@@ -111,7 +115,7 @@ class SettingsViewModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    preferencesRepository.removeListener(notifyListeners);
+    preferencesRepository.removeListener(_safeNotify);
     vaultRepository.removeListener(_onVaultChanged);
     super.dispose();
   }

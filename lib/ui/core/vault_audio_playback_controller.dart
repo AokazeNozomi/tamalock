@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -240,6 +241,9 @@ class VaultAudioPlaybackController extends ChangeNotifier {
   }) async {
     if (items.isEmpty) return;
     if (vaultRepository.findBox(boxId)?.isUnlocked != true) return;
+    if (_state.currentEntry != null) {
+      await _persistProgressNow();
+    }
     final entries = [for (final item in items) AudioQueueEntry(boxId: boxId, item: item)];
     final clampedIndex = initialIndex.clamp(0, entries.length - 1);
     _state = _state.copyWith(
@@ -271,7 +275,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
         ? saved.positionSeconds
         : 0.0;
 
-    _zeroizeArtwork();
+    _scheduleArtworkZeroize(_state.artworkBytes);
     _state = _state.copyWith(
       isLoading: true,
       isPlaying: false,
@@ -307,11 +311,12 @@ class VaultAudioPlaybackController extends ChangeNotifier {
       }
 
       final previousArtwork = _state.artworkBytes;
-      if (previousArtwork != null && !identical(previousArtwork, pendingThumb)) {
-        PqCrypto.zeroize(previousArtwork);
-      }
       _state = _state.copyWith(artworkBytes: pendingThumb);
+      final toZeroize = pendingThumb;
       pendingThumb = null;
+      if (previousArtwork != null && !identical(previousArtwork, toZeroize)) {
+        _scheduleArtworkZeroize(previousArtwork);
+      }
 
       final plaintextSize = await vaultRepository.readItemPlaintextSize(
         boxId: entry.boxId,
@@ -387,15 +392,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
         for (final v in raw) ((v as num).toDouble()).clamp(0.14, 1.0),
       ];
     }
-    final seed = item.id.hashCode.abs();
-    return List<double>.generate(64, (i) {
-      final t = i / 64.0;
-      final wave =
-          0.32 +
-          0.26 * math.sin(t * math.pi * 5.0 + (seed % 7)) +
-          0.18 * math.cos(t * math.pi * 13.0 + (seed % 11)).abs();
-      return wave.clamp(0.16, 0.96);
-    });
+    return const <double>[];
   }
 
   void _bindPlayerStreams(Player player) {
@@ -899,9 +896,22 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     stopAll();
   }
 
-  void _zeroizeArtwork() {
-    final artwork = _state.artworkBytes;
-    if (artwork != null) {
+  void _scheduleArtworkZeroize(Uint8List? artwork, {bool immediate = false}) {
+    if (artwork == null) return;
+    if (immediate) {
+      try {
+        PaintingBinding.instance.imageCache.evict(MemoryImage(artwork));
+      } catch (_) {}
+      PqCrypto.zeroize(artwork);
+      return;
+    }
+    try {
+      PaintingBinding.instance.imageCache.evict(MemoryImage(artwork));
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        PqCrypto.zeroize(artwork);
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    } catch (_) {
       PqCrypto.zeroize(artwork);
     }
   }
@@ -913,10 +923,11 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     _sleepTimer = null;
     platformBridge?.setRemoteCommandHandler(null);
     platformBridge?.clearNowPlaying();
-    _zeroizeArtwork();
+    final oldArtwork = _state.artworkBytes;
     _positionSecondsNotifier.value = 0.0;
     _state = const VaultAudioPlaybackState();
     _safeNotify();
+    _scheduleArtworkZeroize(oldArtwork, immediate: _disposed);
   }
 
   void _teardownActiveStream() => _session.teardown();
@@ -958,41 +969,12 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     if (_verifyingActiveTrack) return;
     _verifyingActiveTrack = true;
     try {
-      final folderItems = await vaultRepository.listItems(
-        boxId: entry.boxId,
-        parentFolderId: entry.item.parentFolderId,
-      );
       if (_disposed ||
           myGen != _loadGeneration ||
           vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
         return;
       }
-      if (folderItems.any((i) => i.id == entry.item.id)) return;
-
-      // Item may have been moved to another folder rather than deleted.
-      final hits = await vaultRepository.searchBox(
-        boxId: entry.boxId,
-        query: entry.item.name,
-      );
-      if (_disposed ||
-          myGen != _loadGeneration ||
-          vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
-        return;
-      }
-      if (hits.any((h) => h.item.id == entry.item.id)) return;
-
-      try {
-        final size = await vaultRepository.readItemPlaintextSize(
-          boxId: entry.boxId,
-          itemId: entry.item.id,
-        );
-        if (size > 0) return;
-      } catch (_) {
-        // Missing in backing vault store -> proceed to stop/advance.
-      }
-      if (_disposed ||
-          myGen != _loadGeneration ||
-          vaultRepository.findBox(entry.boxId)?.isUnlocked != true) {
+      if (vaultRepository.findItem(entry.boxId, entry.item.id) != null) {
         return;
       }
       final removedIdx = _state.currentIndex;

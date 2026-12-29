@@ -319,5 +319,84 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('BoxSettingsView auto-pops when box is deleted externally and Settings About shows 0.5.3', (
+      WidgetTester tester,
+    ) async {
+      final repo = MockVaultRepository(seeded: true);
+      addTearDown(repo.dispose);
+      await repo.initialize();
+      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      addTearDown(prefs.dispose);
+      await prefs.load();
+      final box = repo.boxes.first;
+
+      await tester.pumpWidget(
+        GlassTheme(
+          data: const GlassThemeData(),
+          child: MaterialApp(
+            theme: AppTheme.darkTheme(),
+            home: Builder(
+              builder: (ctx) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () => Navigator.of(ctx).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => BoxSettingsView(
+                        vaultRepository: repo,
+                        box: box,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Launch BoxSettings'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Launch BoxSettings'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete Box'), findsOneWidget);
+
+      await repo.deleteBox(box.id);
+      await tester.pumpAndSettle();
+      expect(find.text('Launch BoxSettings'), findsOneWidget);
+
+      await tester.pumpWidget(
+        GlassTheme(
+          data: const GlassThemeData(),
+          child: MaterialApp(
+            theme: AppTheme.darkTheme(),
+            home: SettingsView(
+              preferencesRepository: prefs,
+              vaultRepository: repo,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Tamalock 0.5.3'),
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Tamalock 0.5.3'), findsOneWidget);
+      expect(find.text('Tamalock 2.0'), findsNothing);
+    });
+
+    test('SettingsViewModel ignores preference notifications after dispose', () async {
+      final repo = MockVaultRepository(seeded: true);
+      addTearDown(repo.dispose);
+      await repo.initialize();
+      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      addTearDown(prefs.dispose);
+      await prefs.load();
+      final vm = SettingsViewModel(
+        preferencesRepository: prefs,
+        vaultRepository: repo,
+      );
+      vm.dispose();
+      await expectLater(prefs.setThemeMode(ThemeMode.light), completes);
+    });
   });
 }

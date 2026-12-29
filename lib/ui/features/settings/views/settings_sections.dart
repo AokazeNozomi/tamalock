@@ -342,7 +342,7 @@ class _AboutSettingsCard extends StatelessWidget {
         ),
         GlassListTile(
           title: const Text('Version'),
-          trailing: Text('Tamalock 2.0', style: valueStyle),
+          trailing: Text('Tamalock 0.5.3', style: valueStyle),
         ),
       ],
     );

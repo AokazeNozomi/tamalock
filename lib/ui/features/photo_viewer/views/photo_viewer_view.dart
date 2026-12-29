@@ -663,12 +663,20 @@ class _PhotoImageContent extends StatefulWidget {
 
 class _PhotoImageContentState extends State<_PhotoImageContent> {
   bool _hasPaintedImage = false;
+  late Future<Uint8List> _bytesFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _bytesFuture = widget.loadBytes(widget.item);
+  }
 
   @override
   void didUpdateWidget(covariant _PhotoImageContent oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.boxId != widget.boxId || oldWidget.item.id != widget.item.id) {
       _hasPaintedImage = false;
+      _bytesFuture = widget.loadBytes(widget.item);
     }
   }
 
@@ -687,7 +695,7 @@ class _PhotoImageContentState extends State<_PhotoImageContent> {
 
     return FutureBuilder<Uint8List>(
       initialData: widget.cachedFullBytes,
-      future: widget.loadBytes(item),
+      future: _bytesFuture,
       builder: (ctx, snap) {
         final bytes = snap.data;
         final isShowingFullRes = bytes != null && bytes.isNotEmpty;

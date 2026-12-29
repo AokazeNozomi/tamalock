@@ -16,6 +16,8 @@ import 'package:tamalock/ui/core/vision_overlay_controller.dart';
 import 'package:tamalock/ui/features/box_browser/views/browser_item_cards.dart';
 import 'package:tamalock/ui/features/manga_reader/view_models/manga_reader_view_model.dart';
 import 'package:tamalock/ui/features/manga_reader/views/manga_reader_view.dart';
+import 'package:tamalock/ui/features/manga_reader/views/native_page_context_menu.dart';
+import 'package:tamalock/ui/features/manga_reader/views/synthetic_manga_page_card.dart';
 import 'package:tamalock/ui/features/media_gallery/views/media_gallery_view.dart';
 import 'package:tamalock/ui/features/photo_viewer/view_models/photo_viewer_view_model.dart';
 import 'package:tamalock/ui/features/photo_viewer/views/photo_viewer_view.dart';
@@ -968,5 +970,74 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets('VaultComicPageWidgetSource renders error tile with Retry instead of fake synthetic card', (
+      WidgetTester tester,
+    ) async {
+      var attempts = 0;
+      final source = VaultComicPageWidgetSource(
+        _CallbackComicPageSource(
+          onLoad: (_) async {
+            attempts++;
+            return attempts == 1 ? Uint8List(0) : kTestPng1x1;
+          },
+        ),
+      );
+      await tester.pumpWidget(
+        wrapGlass(
+          Scaffold(
+            body: Builder(
+              builder: (ctx) => source.buildPageWidget(ctx, 0)!,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Failed to load page 1'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pumpAndSettle();
+      expect(attempts, 2);
+      expect(find.byType(Image), findsOneWidget);
+    });
+
+    test('NativePageContextMenuRegistry instances are isolated from each other', () {
+      final a = NativePageContextMenuRegistry();
+      final b = NativePageContextMenuRegistry();
+      final tokenA = Object();
+      a.register(
+        0,
+        token: tokenA,
+        actions: const [],
+        resolveRect: () => const Rect.fromLTWH(0, 0, 100, 100),
+      );
+      expect(a.regionCountForTesting, 1);
+      expect(b.regionCountForTesting, 0);
+    });
   });
+}
+
+final class _CallbackComicPageSource extends ComicPageSource {
+  _CallbackComicPageSource({required this.onLoad});
+
+  final Future<Uint8List?> Function(int index) onLoad;
+
+  @override
+  String get title => 'Test Comic';
+
+  @override
+  List<ComicPageMeta> get pages => const [
+    ComicPageMeta(index: 0, label: 'Page 1'),
+  ];
+
+  @override
+  List<ComicChapter> get chapters => const [];
+
+  @override
+  int get pageCount => 1;
+
+  @override
+  Future<Uint8List?> loadPageBytes(int pageIndex) => onLoad(pageIndex);
 }

@@ -9,18 +9,21 @@ class BoxSettingsState {
     required this.box,
     this.sizeBytes,
     this.isBusy = false,
+    this.boxDeleted = false,
     this.errorMessage,
   });
 
   final BoxSummary box;
   final int? sizeBytes;
   final bool isBusy;
+  final bool boxDeleted;
   final String? errorMessage;
 
   BoxSettingsState copyWith({
     BoxSummary? box,
     int? sizeBytes,
     bool? isBusy,
+    bool? boxDeleted,
     String? errorMessage,
     bool clearError = false,
   }) {
@@ -28,6 +31,7 @@ class BoxSettingsState {
       box: box ?? this.box,
       sizeBytes: sizeBytes ?? this.sizeBytes,
       isBusy: isBusy ?? this.isBusy,
+      boxDeleted: boxDeleted ?? this.boxDeleted,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
     );
   }
@@ -58,7 +62,14 @@ class BoxSettingsViewModel extends ChangeNotifier {
   void _syncFromRepo() {
     if (_disposed) return;
     final latest = vaultRepository.findBox(_state.box.id);
-    if (latest != null && latest != _state.box) {
+    if (latest == null) {
+      if (!_state.isBusy && !_state.boxDeleted) {
+        _state = _state.copyWith(boxDeleted: true);
+        _safeNotify();
+      }
+      return;
+    }
+    if (latest != _state.box) {
       _state = _state.copyWith(box: latest);
       _safeNotify();
     }

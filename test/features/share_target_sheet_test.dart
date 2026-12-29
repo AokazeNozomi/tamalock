@@ -229,5 +229,26 @@ void main() {
       expect(find.text('Destination Folder'), findsNothing);
       expect(find.text('Unlock'), findsOneWidget);
     });
+
+    test('ShareTargetViewModel.saveItems resets isSaving to false on success', () async {
+      final vaultRepo = MockVaultRepository(seeded: true);
+      addTearDown(vaultRepo.dispose);
+      await vaultRepo.initialize();
+      final vm = ShareTargetViewModel(
+        vaultRepository: vaultRepo,
+        files: const [
+          StagedImportFile(
+            path: '/tmp/ok.jpg',
+            name: 'ok.jpg',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/jpeg',
+          ),
+        ],
+      );
+      addTearDown(vm.dispose);
+
+      expect(await vm.saveItems(), isTrue);
+      expect(vm.isSaving, isFalse);
+    });
   });
 }
