@@ -1,12 +1,12 @@
-import 'dart:ui' show Color;
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/reader/subtitle_parser.dart';
+import 'package:tamalock/core/media/subtitle_parser.dart';
 
 void main() {
   group('SubtitleParser', () {
-    test('parses multi-layer ASS fansub styles, override tags, pos, and frz', () {
-      const ass = r'''
+    test(
+      'parses multi-layer ASS fansub styles, override tags, pos, and frz',
+      () {
+        const ass = r'''
 [Script Info]
 ScriptType: v4.00+
 PlayResX: 1920
@@ -24,31 +24,35 @@ Dialogue: 1,0:00:10.00,0:00:15.50,TopNote,,0,0,0,,{\an8}TL Note: Sample
 Dialogue: 2,0:00:11.00,0:00:14.00,Default,,0,0,0,,{\an5\pos(960,240)\frz-4\fad(200,200)}NEON SIGN
 ''';
 
-      final cues = SubtitleParser.parse(ass, filename: 'ep01.en.ass');
-      expect(cues, hasLength(3));
+        final cues = SubtitleParser.parse(ass, filename: 'ep01.en.ass');
+        expect(cues, hasLength(3));
 
-      final dialogue = cues[0];
-      expect(dialogue.playResX, 1920);
-      expect(dialogue.playResY, 1080);
-      expect(dialogue.alignment, 2);
-      expect(dialogue.spans.length, greaterThanOrEqualTo(3));
-      expect(dialogue.spans[0].text, 'Hello');
-      expect(dialogue.spans[0].style.italic, isTrue);
-      final coloredSpan = dialogue.spans.firstWhere((s) => s.text == 'world');
-      expect(coloredSpan.style.primaryColor, const Color(0xFFFFD800));
+        final dialogue = cues[0];
+        expect(dialogue.playResX, 1920);
+        expect(dialogue.playResY, 1080);
+        expect(dialogue.alignment, 2);
+        expect(dialogue.spans.length, greaterThanOrEqualTo(3));
+        expect(dialogue.spans[0].text, 'Hello');
+        expect(dialogue.spans[0].style.italic, isTrue);
+        final coloredSpan = dialogue.spans.firstWhere((s) => s.text == 'world');
+        expect(coloredSpan.style.primaryColorArgb, 0xFFFFD800);
 
-      final note = cues[1];
-      expect(note.alignment, 8);
-      expect(note.plainText, 'TL Note: Sample');
+        final note = cues[1];
+        expect(note.alignment, 8);
+        expect(note.plainText, 'TL Note: Sample');
 
-      final sign = cues[2];
-      expect(sign.isPositioned, isTrue);
-      expect(sign.posX, 960);
-      expect(sign.posY, 240);
-      expect(sign.baseStyle.rotationZ, -4.0);
-      expect(sign.opacityAt(const Duration(milliseconds: 11100)), closeTo(0.5, 0.05));
-      expect(sign.opacityAt(const Duration(milliseconds: 12000)), 1.0);
-    });
+        final sign = cues[2];
+        expect(sign.isPositioned, isTrue);
+        expect(sign.posX, 960);
+        expect(sign.posY, 240);
+        expect(sign.baseStyle.rotationZ, -4.0);
+        expect(
+          sign.opacityAt(const Duration(milliseconds: 11100)),
+          closeTo(0.5, 0.05),
+        );
+        expect(sign.opacityAt(const Duration(milliseconds: 12000)), 1.0);
+      },
+    );
 
     test('parses styled SRT with HTML tags and alignment overrides', () {
       const srt = '''
@@ -59,10 +63,13 @@ Dialogue: 2,0:00:11.00,0:00:14.00,Default,,0,0,0,,{\an5\pos(960,240)\frz-4\fad(2
       final cues = SubtitleParser.parse(srt, filename: 'movie.srt');
       expect(cues, hasLength(1));
       expect(cues.first.alignment, 8);
-      expect(cues.first.spans.any((s) => s.text == 'Whispered' && s.style.italic), isTrue);
+      expect(
+        cues.first.spans.any((s) => s.text == 'Whispered' && s.style.italic),
+        isTrue,
+      );
       expect(
         cues.first.spans.any(
-          (s) => s.text == 'line' && s.style.primaryColor == const Color(0xFF66E8FF),
+          (s) => s.text == 'line' && s.style.primaryColorArgb == 0xFF66E8FF,
         ),
         isTrue,
       );
@@ -125,7 +132,10 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\1a&h80&}Faded
       expect(cues, hasLength(1));
       expect(cues.first.playResX, greaterThan(0));
       expect(cues.first.playResY, greaterThan(0));
-      expect(cues.first.spans.first.style.primaryColor.a, closeTo(0.5, 0.02));
+      expect(
+        ((cues.first.spans.first.style.primaryColorArgb >> 24) & 0xFF) / 255.0,
+        closeTo(0.5, 0.02),
+      );
     });
 
     test('infers track labels cleanly from sidecar filenames', () {
@@ -162,7 +172,10 @@ Dialogue: 0,0:00:09.00,0:00:12.00,Default,,0,0,0,,{tl note\i1}Styled
       expect(cues[0].plainText, '\nHello');
       expect(cues[1].plainText, 'Visible');
       expect(cues[2].plainText, 'Styled');
-      expect(cues[2].spans.any((s) => s.text == 'Styled' && s.style.italic), isTrue);
+      expect(
+        cues[2].spans.any((s) => s.text == 'Styled' && s.style.italic),
+        isTrue,
+      );
     });
 
     test('HTML entity decoding avoids double unescape, keeps comparisons literal, strips <v Speaker>', () {
@@ -188,34 +201,43 @@ If x < 5 and y > 3
     });
 
     test('WebVTT and SRT split cues separated by whitespace-only blank lines', () {
-      const vtt = 'WEBVTT\n\n00:00.000 --> 00:02.000\nFirst\n   \n00:03.000 --> 00:05.000\nSecond\n';
+      const vtt =
+          'WEBVTT\n\n00:00.000 --> 00:02.000\nFirst\n   \n00:03.000 --> 00:05.000\nSecond\n';
       final vttCues = SubtitleParser.parseWebVtt(vtt);
       expect(vttCues, hasLength(2));
       expect(vttCues[0].plainText, 'First');
       expect(vttCues[1].plainText, 'Second');
 
-      const srt = '1\n00:00:00,000 --> 00:00:02,000\nOne\n   \n2\n00:00:03,000 --> 00:00:05,000\nTwo\n';
+      const srt =
+          '1\n00:00:00,000 --> 00:00:02,000\nOne\n   \n2\n00:00:03,000 --> 00:00:05,000\nTwo\n';
       final srtCues = SubtitleParser.parseSrt(srt);
       expect(srtCues, hasLength(2));
       expect(srtCues[0].plainText, 'One');
       expect(srtCues[1].plainText, 'Two');
     });
 
-    test('resists crafted short-Format ASS and excessive LRC timestamp DoS inputs', () {
-      final hostileAss = '''
+    test(
+      'resists crafted short-Format ASS and excessive LRC timestamp DoS inputs',
+      () {
+        final hostileAss =
+            '''
 [Script Info]
 Title: Test
 [Events]
 Format: Start, End
 Dialogue: 0:00:01.00,0:00:02.00,${'{' * 20000}Hello
 ''';
-      final assCues = SubtitleParser.parse(hostileAss, filename: 'hostile.ass');
-      expect(assCues, isA<List<SubtitleCue>>());
+        final assCues = SubtitleParser.parse(
+          hostileAss,
+          filename: 'hostile.ass',
+        );
+        expect(assCues, isA<List<SubtitleCue>>());
 
-      final lrcBomb = '${List.filled(500, '[00:01.00]').join()}Lyrics';
-      final lrcCues = SubtitleParser.parse(lrcBomb, filename: 'bomb.lrc');
-      expect(lrcCues.length, lessThanOrEqualTo(64));
-    });
+        final lrcBomb = '${List.filled(500, '[00:01.00]').join()}Lyrics';
+        final lrcCues = SubtitleParser.parse(lrcBomb, filename: 'bomb.lrc');
+        expect(lrcCues.length, lessThanOrEqualTo(64));
+      },
+    );
 
     test('resists quadratic unclosed-tag and wide-Format ASS DoS', () {
       final sw = Stopwatch()..start();
@@ -225,7 +247,8 @@ Dialogue: 0:00:01.00,0:00:02.00,${'{' * 20000}Hello
       expect(srtCues.length, 1);
 
       final wideCols = List.generate(2000, (i) => 'Col$i').join(',');
-      final wideAss = '''
+      final wideAss =
+          '''
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text, $wideCols
 Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\shadInfinity}Hello

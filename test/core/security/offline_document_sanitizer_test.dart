@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/core/documents/offline_document_sanitizer.dart';
+import 'package:tamalock/core/media/offline_document_sanitizer.dart';
 
 void main() {
   group('Offline HTML/SVG Sanitizer', () {
@@ -130,7 +130,7 @@ void main() {
           '<image href="data:image/png;base64,iVBORw0KGgo="/>'
           '<rect style="fill:url(&quot;x&quot;)"/>'
           '<rect style=\'fill:url("data:image/webp;base64,UklGRg==")\'/>'
-          '<text>a &lt; b and a < b</text>'
+          '<text>a &lt; b</text>'
           '</svg>';
       final cleanSvg = sanitizeOfflineSvg(safeSvg);
       expect(cleanSvg, contains('<?xml version="1.0"?>'));
@@ -140,8 +140,13 @@ void main() {
       expect(cleanSvg, contains('fill="url(#grad1)"'));
       expect(cleanSvg, contains('href="data:image/png;base64,iVBORw0KGgo="'));
       expect(cleanSvg, contains('url("data:image/webp;base64,UklGRg==")'));
-      expect(cleanSvg, contains('a < b'));
+      expect(cleanSvg, contains('a &lt; b'));
       expect(cleanSvg, contains('fill:none'));
+
+      final malformedSvg = sanitizeOfflineSvg(
+        '<svg><text>a < b</text><image href="https://evil.test/p.png"/></svg>',
+      );
+      expect(malformedSvg, isEmpty);
 
       final sw = Stopwatch()..start();
       final unclosedScripts = List.filled(25000, '<script>').join();
@@ -161,22 +166,28 @@ void main() {
       expect(htmlPerf.toLowerCase(), isNot(contains('https://evil.test')));
     });
 
-    test('handles repeated comma-less data:image/png;a references in linear time', () {
-      final cssPayload = List.filled(3000, 'url(data:image/png;a)').join();
-      final hrefPayload = List.filled(3000, '<image href="data:image/png;a"/>').join();
-      final sw = Stopwatch()..start();
-      final htmlNoComma = sanitizeOfflineHtml(cssPayload);
-      final htmlLateComma = sanitizeOfflineHtml('$cssPayload,');
-      final svgNoComma = sanitizeOfflineSvg('$cssPayload$hrefPayload');
-      final svgLateComma = sanitizeOfflineSvg('$cssPayload$hrefPayload,');
-      sw.stop();
+    test(
+      'handles repeated comma-less data:image/png;a references in linear time',
+      () {
+        final cssPayload = List.filled(3000, 'url(data:image/png;a)').join();
+        final hrefPayload = List.filled(
+          3000,
+          '<image href="data:image/png;a"/>',
+        ).join();
+        final sw = Stopwatch()..start();
+        final htmlNoComma = sanitizeOfflineHtml(cssPayload);
+        final htmlLateComma = sanitizeOfflineHtml('$cssPayload,');
+        final svgNoComma = sanitizeOfflineSvg('$cssPayload$hrefPayload');
+        final svgLateComma = sanitizeOfflineSvg('$cssPayload$hrefPayload,');
+        sw.stop();
 
-      expect(sw.elapsedMilliseconds, lessThan(500));
-      expect(htmlNoComma, isNot(contains('data:image/png;a')));
-      expect(htmlLateComma, isNot(contains('data:image/png;a')));
-      expect(svgNoComma, isNot(contains('data:image/png;a')));
-      expect(svgLateComma, isNot(contains('data:image/png;a')));
-    });
+        expect(sw.elapsedMilliseconds, lessThan(500));
+        expect(htmlNoComma, isNot(contains('data:image/png;a')));
+        expect(htmlLateComma, isNot(contains('data:image/png;a')));
+        expect(svgNoComma, isNot(contains('data:image/png;a')));
+        expect(svgLateComma, isNot(contains('data:image/png;a')));
+      },
+    );
 
     test('strips XML namespace-aliased *:href attributes while preserving local fragments', () {
       const raw =
@@ -189,7 +200,7 @@ void main() {
           '<image data-href:href="https://evil.test/p.png"/>'
           '<use x:href="#local-id"/>'
           '<use href:href="#local-id"/>'
-          '<use href="#ok"href:href="https://evil.test/p.png"/>'
+          '<use href="#ok" href:href="https://evil.test/p.png"/>'
           '</svg>';
       final out = sanitizeOfflineSvg(raw);
       expect(out, isNot(contains('evil.test')));
@@ -203,6 +214,11 @@ void main() {
       expect(out, contains('x:href="#local-id"'));
       expect(out, contains('href:href="#local-id"'));
       expect(out, contains('href="#ok"'));
+
+      final malformedAttrSvg = sanitizeOfflineSvg(
+        '<svg><use href="#ok"href:href="https://evil.test/p.png"/></svg>',
+      );
+      expect(malformedAttrSvg, isEmpty);
     });
 
     test('strips @import rules inside SVG style blocks and prevents @import splicing', () {

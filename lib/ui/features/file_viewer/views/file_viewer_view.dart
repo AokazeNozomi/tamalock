@@ -9,7 +9,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/crypto/pq_crypto.dart';
-import '../../../../core/documents/offline_document_sanitizer.dart';
+import '../../../../core/media/offline_document_sanitizer.dart';
 import '../../../../core/models/vault_models.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../theme/app_theme.dart';

@@ -12,7 +12,7 @@ import '../../core/storage/tamalock_bundle_store.dart';
 import '../../core/vault/vault_index.dart';
 import '../../core/models/vault_models.dart';
 import '../../domain/repositories/vault_repository.dart';
-import '../../reader/subtitle_parser.dart';
+import '../../core/media/subtitle_parser.dart';
 import '../services/tamalock_platform_bridge.dart';
 import 'comic_reader_session_manager.dart';
 import 'staged_media_metadata_enricher.dart';

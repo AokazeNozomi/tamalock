@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,8 +8,26 @@ import 'package:tamalock/core/media/audio_metadata_extractor.dart';
 import '../../fakes/test_media_fixtures.dart';
 
 void main() {
+  late Directory tempDir;
+
+  setUp(() {
+    tempDir = Directory.systemTemp.createTempSync('tamalock_audio_meta_');
+  });
+
+  tearDown(() {
+    if (tempDir.existsSync()) {
+      tempDir.deleteSync(recursive: true);
+    }
+  });
+
+  File writeTempAudio(String filename, Uint8List bytes) {
+    final file = File('${tempDir.path}/$filename');
+    file.writeAsBytesSync(bytes, flush: true);
+    return file;
+  }
+
   group('AudioMetadataExtractor', () {
-    test('extracts ID3v2 APIC artwork & 96-bar waveform', () {
+    test('extracts ID3v2 APIC artwork & 96-bar waveform', () async {
       final fakeJpeg = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3, 4]);
       final apicBody = BytesBuilder()
         ..addByte(0)
@@ -26,20 +45,31 @@ void main() {
         ..add(apicBytes);
       final frameBytes = frame.toBytes();
 
-      final tag = BytesBuilder()
-        ..add(ascii.encode('ID3'))
-        ..add([3, 0, 0])
-        ..add([0, 0, 0, frameBytes.length])
-        ..add(frameBytes)
-        ..add(Uint8List.fromList(List.generate(2048, (i) => (i * 37) & 0xFF)));
+      final bytes =
+          (BytesBuilder()
+                ..add(ascii.encode('ID3'))
+                ..add([3, 0, 0])
+                ..add([0, 0, 0, frameBytes.length])
+                ..add(frameBytes)
+                ..add(
+                  Uint8List.fromList(
+                    List.generate(2048, (i) => (i * 37) & 0xFF),
+                  ),
+                ))
+              .toBytes();
 
-      final meta = AudioMetadataExtractor.extract(tag.toBytes(), barCount: 96);
+      final file = writeTempAudio('track.mp3', bytes);
+      final meta = await AudioMetadataExtractor.extractFromFile(
+        file,
+        headerPrefixBytes: bytes,
+        barCount: 96,
+      );
       expect(meta.artworkBytes, fakeJpeg);
       expect(meta.waveformBars.length, 96);
       expect(meta.waveformBars.every((b) => b >= 0.14 && b <= 1.0), isTrue);
     });
 
-    test('decodes UTF-16LE ID3v2 TIT2 frames', () {
+    test('decodes UTF-16LE ID3v2 TIT2 frames', () async {
       final tit2Body = BytesBuilder()
         ..addByte(1)
         ..add(const [0xFF, 0xFE, 0x1C, 0x59, 0x41, 0x00, 0x00, 0x00]);
@@ -50,88 +80,119 @@ void main() {
         ..add(const [0, 0])
         ..add(tit2Bytes);
       final frameBytes = frame.toBytes();
-      final tag = BytesBuilder()
-        ..add(ascii.encode('ID3'))
-        ..add([3, 0, 0])
-        ..add([0, 0, 0, frameBytes.length])
-        ..add(frameBytes);
+      final bytes =
+          (BytesBuilder()
+                ..add(ascii.encode('ID3'))
+                ..add([3, 0, 0])
+                ..add([0, 0, 0, frameBytes.length])
+                ..add(frameBytes))
+              .toBytes();
 
-      final meta = AudioMetadataExtractor.extract(tag.toBytes());
+      final file = writeTempAudio('utf16.mp3', bytes);
+      final meta = await AudioMetadataExtractor.extractFromFile(file);
       expect(meta.title, '夜A');
     });
 
-    test('extracts FLAC, M4A, and Ogg/Opus title/artist/album tags', () {
-      final flac = AudioMetadataExtractor.extract(
+    test('extracts FLAC, M4A, and Ogg/Opus title/artist/album tags', () async {
+      final flacFile = writeTempAudio(
+        'sample.flac',
         buildFlacWithVorbisComments([
           'TITLE=Dawn Track',
           'ARTIST=Composer One',
           'ALBUM=Night Sessions',
         ]),
       );
+      final flac = await AudioMetadataExtractor.extractFromFile(flacFile);
       expect(flac.title, 'Dawn Track');
       expect(flac.artist, 'Composer One');
       expect(flac.album, 'Night Sessions');
 
-      final m4a = AudioMetadataExtractor.extract(
+      final m4aFile = writeTempAudio(
+        'sample.m4a',
         buildM4aWithTags(
           title: 'Glass Harbor',
           artist: 'Studio Two',
           album: 'Coastal',
         ),
       );
+      final m4a = await AudioMetadataExtractor.extractFromFile(m4aFile);
       expect(m4a.title, 'Glass Harbor');
       expect(m4a.artist, 'Studio Two');
       expect(m4a.album, 'Coastal');
 
-      final ogg = AudioMetadataExtractor.extract(
+      final oggFile = writeTempAudio(
+        'sample.opus',
         buildOggOpusWithComments([
           'title=Echo Field',
           'artist=Signal Three',
           'album=Tape IV',
         ]),
       );
+      final ogg = await AudioMetadataExtractor.extractFromFile(oggFile);
       expect(ogg.title, 'Echo Field');
       expect(ogg.artist, 'Signal Three');
       expect(ogg.album, 'Tape IV');
     });
 
-    test('MP3 ID3v2.3 skips extended header (0x40) and extracts TIT2 title', () {
-      final bytes = buildId3v23WithExtendedHeader(title: 'Extended Title');
-      final meta = AudioMetadataExtractor.extract(bytes);
-      expect(meta.title, 'Extended Title');
-    });
+    test(
+      'MP3 ID3v2.4 skips extended header (0x40) and extracts TIT2 title',
+      () async {
+        final file = writeTempAudio(
+          'ext.mp3',
+          buildId3v24WithExtendedHeader(title: 'Extended Title'),
+        );
+        final meta = await AudioMetadataExtractor.extractFromFile(file);
+        expect(meta.title, 'Extended Title');
+      },
+    );
 
-    test('Ogg Vorbis reassembles METADATA_BLOCK_PICTURE across two OggS pages', () {
-      final fakePng = Uint8List.fromList(List<int>.generate(220, (i) => i & 0xFF));
-      final bytes = buildTwoPageOggVorbisWithPicture(
-        title: 'Two Page Song',
-        artworkBytes: fakePng,
-      );
-      final meta = AudioMetadataExtractor.extract(bytes);
-      expect(meta.title, 'Two Page Song');
-      expect(meta.artworkBytes, isNotNull);
-      expect(meta.artworkBytes, equals(fakePng));
-    });
+    test(
+      'Ogg Vorbis reassembles METADATA_BLOCK_PICTURE across two OggS pages',
+      () async {
+        final fakePng = Uint8List.fromList(
+          List<int>.generate(220, (i) => i & 0xFF),
+        );
+        final file = writeTempAudio(
+          'twopage.ogg',
+          buildTwoPageOggVorbisWithPicture(
+            title: 'Two Page Song',
+            artworkBytes: fakePng,
+          ),
+        );
+        final meta = await AudioMetadataExtractor.extractFromFile(file);
+        expect(meta.title, 'Two Page Song');
+        expect(meta.artworkBytes, isNotNull);
+        expect(meta.artworkBytes, equals(fakePng));
+      },
+    );
 
-    test('ignores oversized frames and strips control chars across ID3v2, FLAC, and MP4', () {
-      final bigPayload = Uint8List.fromList([3, ...List.filled(10 * 1024, 0x01)]);
+    test('ignores oversized frames and strips control chars across ID3v2, FLAC, and MP4', () async {
+      final bigPayload = Uint8List.fromList([3, ...List.filled(600, 0x41)]);
       final artistPayload = Uint8List.fromList([
         3,
         ...utf8.encode('A\x01B\x07C'),
       ]);
-      final id3 = BytesBuilder()
-        ..add(ascii.encode('ID3'))
-        ..add(const [3, 0, 0])
-        ..add(const [0, 0, 0x54, 0x00])
-        ..add(ascii.encode('TIT2'))
-        ..add(u32be(bigPayload.length))
-        ..add(const [0, 0])
-        ..add(bigPayload)
-        ..add(ascii.encode('TPE1'))
-        ..add(u32be(artistPayload.length))
-        ..add(const [0, 0])
-        ..add(artistPayload);
-      final id3Meta = AudioMetadataExtractor.extract(id3.toBytes());
+      final framesBytes =
+          (BytesBuilder()
+                ..add(ascii.encode('TIT2'))
+                ..add(u32be(bigPayload.length))
+                ..add(const [0, 0])
+                ..add(bigPayload)
+                ..add(ascii.encode('TPE1'))
+                ..add(u32be(artistPayload.length))
+                ..add(const [0, 0])
+                ..add(artistPayload))
+              .toBytes();
+      final id3 =
+          (BytesBuilder()
+                ..add(ascii.encode('ID3'))
+                ..add(const [3, 0, 0])
+                ..add(syncSafeBytes(framesBytes.length))
+                ..add(framesBytes))
+              .toBytes();
+      final id3Meta = await AudioMetadataExtractor.extractFromFile(
+        writeTempAudio('ctrl.mp3', id3),
+      );
       expect(id3Meta.title, isNull);
       expect(id3Meta.artist, 'ABC');
 
@@ -147,26 +208,50 @@ void main() {
         ..add(u32le(okArtist.length))
         ..add(okArtist);
       final vBytes = vorbis.toBytes();
-      final flac = BytesBuilder()
-        ..add(ascii.encode('fLaC'))
-        ..add([
-          0x84,
-          (vBytes.length >> 16) & 0xFF,
-          (vBytes.length >> 8) & 0xFF,
-          vBytes.length & 0xFF,
-        ])
-        ..add(vBytes);
-      final flacMeta = AudioMetadataExtractor.extract(flac.toBytes());
+      final flac =
+          (BytesBuilder()
+                ..add(ascii.encode('fLaC'))
+                ..add([
+                  0x84,
+                  (vBytes.length >> 16) & 0xFF,
+                  (vBytes.length >> 8) & 0xFF,
+                  vBytes.length & 0xFF,
+                ])
+                ..add(vBytes))
+              .toBytes();
+      final flacMeta = await AudioMetadataExtractor.extractFromFile(
+        writeTempAudio('ctrl.flac', flac),
+      );
       expect(flacMeta.title, isNull);
       expect(flacMeta.artist, 'DJTest');
 
       final bigNamData = buildMp4Box(
         'data',
-        Uint8List.fromList([0, 0, 0, 1, 0, 0, 0, 0, ...List.filled(9000, 0x41)]),
+        Uint8List.fromList([
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          ...List.filled(9000, 0x41),
+        ]),
       );
       final okArtData = buildMp4Box(
         'data',
-        Uint8List.fromList([0, 0, 0, 1, 0, 0, 0, 0, ...utf8.encode('S\x01o\x1Fn\x7Fg')]),
+        Uint8List.fromList([
+          0,
+          0,
+          0,
+          1,
+          0,
+          0,
+          0,
+          0,
+          ...utf8.encode('S\x01o\x1Fn\x7Fg'),
+        ]),
       );
       final ilst = buildMp4Box(
         'ilst',
@@ -176,7 +261,10 @@ void main() {
         ]),
       );
       final mp4 = Uint8List.fromList([
-        ...buildMp4Box('ftyp', Uint8List.fromList(ascii.encode('M4A \x00\x00\x00\x00'))),
+        ...buildMp4Box(
+          'ftyp',
+          Uint8List.fromList(ascii.encode('M4A \x00\x00\x00\x00')),
+        ),
         ...buildMp4Box(
           'moov',
           buildMp4Box(
@@ -185,19 +273,23 @@ void main() {
           ),
         ),
       ]);
-      final mp4Meta = AudioMetadataExtractor.extract(mp4);
+      final mp4Meta = await AudioMetadataExtractor.extractFromFile(
+        writeTempAudio('ctrl.m4a', mp4),
+      );
       expect(mp4Meta.title, isNull);
       expect(mp4Meta.artist, 'Song');
     });
 
-    test('stops cleanly on malformed MP4 atom largesize < 16', () {
+    test('stops cleanly on malformed MP4 atom largesize < 16', () async {
       final mp4 = ByteData(64);
       mp4.setUint32(0, 16);
       mp4.setUint32(4, 0x66747970);
       mp4.setUint32(16, 1);
       mp4.setUint32(20, 0x6D6F6F76);
       mp4.setUint64(24, 1);
-      final meta = AudioMetadataExtractor.extract(mp4.buffer.asUint8List());
+      final meta = await AudioMetadataExtractor.extractFromFile(
+        writeTempAudio('bad.m4a', mp4.buffer.asUint8List()),
+      );
       expect(meta.artworkBytes, isNull);
     });
   });

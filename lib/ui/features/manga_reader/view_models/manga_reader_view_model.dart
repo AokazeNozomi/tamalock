@@ -12,7 +12,7 @@ import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../data/repositories/preferences_repository.dart';
 import '../../../../core/models/vault_models.dart';
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../reader/encrypted_cbz_reader.dart';
+import '../../../../core/media/encrypted_cbz_reader.dart';
 
 @immutable
 class MangaReaderState {

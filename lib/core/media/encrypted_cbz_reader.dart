@@ -1,4 +1,8 @@
 import 'dart:convert';
+
+import 'package:image_size_getter/image_size_getter.dart';
+import 'package:xml/xml.dart';
+
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -46,7 +50,10 @@ class ImageDimensions {
 }
 
 /// Random-access encrypted range reader callback (`VaultRepository.readItemRange`).
-typedef EncryptedRangeReader = Future<Uint8List> Function(int offset, int length);
+typedef EncryptedRangeReader = Future<Uint8List> Function(
+  int offset,
+  int length,
+);
 
 /// Pure-Dart random-access **CBZ/ZIP** comic archive reader operating strictly
 /// over encrypted byte-range reads (`ChunkedCipherV2`) with **zero plaintext
@@ -284,18 +291,18 @@ class EncryptedCbzReader {
           maxUncompressedBytes: _maxComicInfoBytes,
         );
         final xml = utf8.decode(xmlBytes, allowMalformed: true);
-        String? extractTag(String tag) {
-          final lower = xml.toLowerCase();
-          final open = '<$tag>';
-          final close = '</$tag>';
-          final s = lower.indexOf(open);
-          if (s < 0) return null;
-          final e = lower.indexOf(close, s + open.length);
-          if (e < 0) return null;
-          return xml.substring(s + open.length, e).trim();
+        final doc = XmlDocument.parse(xml);
+        String? extractTag(String lowerTag) {
+          for (final element in doc.descendants.whereType<XmlElement>()) {
+            if (element.localName.toLowerCase() == lowerTag) {
+              final text = element.innerText.trim();
+              if (text.isNotEmpty) return text;
+            }
+          }
+          return null;
         }
+
         comicTitle = extractTag('title') ?? extractTag('series');
-        if (comicTitle != null && comicTitle.isEmpty) comicTitle = null;
       } catch (_) {}
     }
 
@@ -381,15 +388,14 @@ class EncryptedCbzReader {
     if (entry.method == 8) {
       return _inflateBounded(payload, maxBytes: maxUncompressedBytes);
     }
-    throw UnsupportedError('Unsupported ZIP compression method ${entry.method}');
+    throw UnsupportedError(
+      'Unsupported ZIP compression method ${entry.method}',
+    );
   }
 
   /// Inflates a raw DEFLATE stream in bounded chunks, aborting immediately if
   /// decompressed output exceeds [maxBytes] (prevents zip-bomb OOMs).
-  static Uint8List _inflateBounded(
-    Uint8List payload, {
-    required int maxBytes,
-  }) {
+  static Uint8List _inflateBounded(Uint8List payload, {required int maxBytes}) {
     final sink = _BoundedBytesSink(maxBytes);
     final inputSink = ZLibDecoder(raw: true).startChunkedConversion(sink);
     const step = 16 * 1024;
@@ -401,100 +407,24 @@ class EncryptedCbzReader {
     return sink.takeBytes();
   }
 
-  /// Sniffs natural pixel dimensions from PNG, JPEG, GIF, or WebP header bytes.
+  /// Sniffs natural pixel dimensions from PNG, JPEG, GIF, WebP, or BMP header
+  /// bytes using `image_size_getter`.
   static ImageDimensions? sniffDimensions(Uint8List bytes) {
-    if (bytes.length < 24) return null;
-    final bd = ByteData.sublistView(bytes);
-
-    // PNG: 89 50 4E 47 0D 0A 1A 0A, IHDR at byte 16..24
-    if (bytes[0] == 0x89 &&
-        bytes[1] == 0x50 &&
-        bytes[2] == 0x4E &&
-        bytes[3] == 0x47) {
-      final w = bd.getUint32(16, Endian.big);
-      final h = bd.getUint32(20, Endian.big);
-      if (w > 0 && h > 0) return ImageDimensions(w, h);
-    }
-
-    // GIF87a / GIF89a
-    if (bytes[0] == 0x47 && bytes[1] == 0x49 && bytes[2] == 0x46) {
-      final w = bd.getUint16(6, Endian.little);
-      final h = bd.getUint16(8, Endian.little);
-      if (w > 0 && h > 0) return ImageDimensions(w, h);
-    }
-
-    // WebP (RIFF....WEBP)
-    if (bytes[0] == 0x52 &&
-        bytes[1] == 0x49 &&
-        bytes[2] == 0x46 &&
-        bytes[3] == 0x46 &&
-        bytes[8] == 0x57 &&
-        bytes[9] == 0x45 &&
-        bytes[10] == 0x42 &&
-        bytes[11] == 0x50 &&
-        bytes.length >= 30) {
-      // VP8X extended
-      if (bytes[12] == 0x56 &&
-          bytes[13] == 0x50 &&
-          bytes[14] == 0x38 &&
-          bytes[15] == 0x58) {
-        final w = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
-        final h = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
-        return ImageDimensions(w, h);
+    if (bytes.length < 16) return null;
+    try {
+      final result = ImageSizeGetter.getSizeResult(MemoryInput(bytes));
+      final size = result.size;
+      if (size.width > 0 && size.height > 0) {
+        return ImageDimensions(size.width, size.height);
       }
-      // VP8L lossless
-      if (bytes[12] == 0x56 &&
-          bytes[13] == 0x50 &&
-          bytes[14] == 0x38 &&
-          bytes[15] == 0x4C) {
-        final bits = bd.getUint32(21, Endian.little);
-        final w = (bits & 0x3FFF) + 1;
-        final h = ((bits >> 14) & 0x3FFF) + 1;
-        return ImageDimensions(w, h);
-      }
-      // VP8 lossy
-      if (bytes[12] == 0x56 &&
-          bytes[13] == 0x50 &&
-          bytes[14] == 0x38 &&
-          bytes[15] == 0x20) {
-        final w = bd.getUint16(26, Endian.little) & 0x3FFF;
-        final h = bd.getUint16(28, Endian.little) & 0x3FFF;
-        if (w > 0 && h > 0) return ImageDimensions(w, h);
-      }
+      return null;
+    } on UnsupportedError {
+      return null;
+    } on RangeError {
+      return null;
+    } catch (_) {
+      return null;
     }
-
-    // JPEG: FF D8 ... scan SOF0/SOF1/SOF2 markers
-    if (bytes[0] == 0xFF && bytes[1] == 0xD8) {
-      var i = 2;
-      while (i + 9 < bytes.length) {
-        if (bytes[i] != 0xFF) {
-          i++;
-          continue;
-        }
-        while (i < bytes.length && bytes[i] == 0xFF) {
-          i++;
-        }
-        if (i >= bytes.length) break;
-        final marker = bytes[i++];
-        if (marker == 0xD9 || marker == 0xDA) break; // EOI / SOS
-        if (i + 2 > bytes.length) break;
-        final segLen = bd.getUint16(i, Endian.big);
-        if (segLen < 2 || i + segLen > bytes.length) break;
-        final isSof =
-            (marker >= 0xC0 && marker <= 0xC3) ||
-            (marker >= 0xC5 && marker <= 0xC7) ||
-            (marker >= 0xC9 && marker <= 0xCB) ||
-            (marker >= 0xCD && marker <= 0xCF);
-        if (isSof && segLen >= 7) {
-          final h = bd.getUint16(i + 3, Endian.big);
-          final w = bd.getUint16(i + 5, Endian.big);
-          if (w > 0 && h > 0) return ImageDimensions(w, h);
-        }
-        i += segLen;
-      }
-    }
-
-    return null;
   }
 
   /// Numeric-aware natural string comparison (`ch2` < `ch10`, `p2` < `p10`),

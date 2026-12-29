@@ -6,7 +6,7 @@ import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../core/documents/offline_document_sanitizer.dart';
+import '../../../../core/media/offline_document_sanitizer.dart';
 
 /// Strictly offline HTML `WidgetFactory` blocking all remote (`http`/`https`),
 /// `file:`, and `asset:` image/CSS/media fetches synchronously with zero
@@ -77,11 +77,7 @@ class _BlockedMediaBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            Icons.wifi_off_rounded,
-            size: 13,
-            color: colors.labelSecondary,
-          ),
+          Icon(Icons.wifi_off_rounded, size: 13, color: colors.labelSecondary),
           const SizedBox(width: 6),
           Text(
             label,

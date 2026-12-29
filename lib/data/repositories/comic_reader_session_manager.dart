@@ -6,11 +6,11 @@ import 'dart:typed_data';
 import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 
 import '../../core/crypto/pq_crypto.dart';
-import '../../core/media/cross_platform_image_decoder.dart';
-import '../../core/storage/tamalock_bundle_store.dart';
+import '../../core/media/encrypted_cbz_reader.dart';
 import '../../core/models/vault_models.dart';
-import '../../reader/cross_platform_pdf_reader.dart';
-import '../../reader/encrypted_cbz_reader.dart';
+import '../../core/storage/tamalock_bundle_store.dart';
+import '../../platform/cross_platform_image_decoder.dart';
+import '../../platform/cross_platform_pdf_reader.dart';
 import '../services/tamalock_platform_bridge.dart';
 
 sealed class _ComicSession {

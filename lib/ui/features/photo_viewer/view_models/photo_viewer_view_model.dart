@@ -4,7 +4,7 @@ import 'dart:collection';
 import 'package:flutter/foundation.dart';
 
 import '../../../../core/crypto/pq_crypto.dart';
-import '../../../../core/media/cross_platform_image_decoder.dart';
+import '../../../../platform/cross_platform_image_decoder.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../core/models/vault_models.dart';
 

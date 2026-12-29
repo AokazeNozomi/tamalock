@@ -5,7 +5,7 @@ import 'package:liquid_glass_media/liquid_glass_media.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../domain/repositories/vault_repository.dart';
-import '../../reader/subtitle_parser.dart';
+import '../../core/media/subtitle_parser.dart';
 
 /// Shared media clip bookmark & dual-track transcript helper used by both
 /// [VaultAudioPlaybackController] and [VideoPlayerViewModel] to eliminate
@@ -178,7 +178,9 @@ class MediaClipAndTranscriptHelper {
     MediaClipBookmark? selectedClip,
     double currentSeconds,
   ) {
-    if (selectedClip == null || !selectedClip.isLooping || !selectedClip.isRange) {
+    if (selectedClip == null ||
+        !selectedClip.isLooping ||
+        !selectedClip.isRange) {
       return false;
     }
     return currentSeconds >= selectedClip.endSeconds!;

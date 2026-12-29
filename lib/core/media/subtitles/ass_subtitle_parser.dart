@@ -1,5 +1,3 @@
-import 'dart:ui' show Color;
-
 import 'subtitle_models.dart';
 
 const int _maxAssCues = 50000;
@@ -120,19 +118,29 @@ List<SubtitleCue> parseAssSubtitles(String text) {
       if (start == null || end == null || end <= start) continue;
 
       final layer = int.tryParse((getEventField('layer', 0) ?? '').trim()) ?? 0;
-      final styleName = (getEventField('style', 3) ?? 'default').trim().toLowerCase();
+      final styleName = (getEventField('style', 3) ?? 'default')
+          .trim()
+          .toLowerCase();
       final baseStyle =
           styles[styleName] ?? styles['default'] ?? const SubtitleStyle();
 
-      final overrideML = _parseFiniteDouble(getEventField('marginl', 5), min: 0, max: 4096);
-      final overrideMR = _parseFiniteDouble(getEventField('marginr', 6), min: 0, max: 4096);
-      final overrideMV = _parseFiniteDouble(getEventField('marginv', 7), min: 0, max: 4096);
-
-      final parsedLine = _parseAssDialogueSpans(
-        textRaw,
-        baseStyle,
-        styles,
+      final overrideML = _parseFiniteDouble(
+        getEventField('marginl', 5),
+        min: 0,
+        max: 4096,
       );
+      final overrideMR = _parseFiniteDouble(
+        getEventField('marginr', 6),
+        min: 0,
+        max: 4096,
+      );
+      final overrideMV = _parseFiniteDouble(
+        getEventField('marginv', 7),
+        min: 0,
+        max: 4096,
+      );
+
+      final parsedLine = _parseAssDialogueSpans(textRaw, baseStyle, styles);
       if (parsedLine.spans.isEmpty) continue;
 
       cues.add(
@@ -185,25 +193,30 @@ SubtitleStyle? _parseAssStyle(
   return SubtitleStyle(
     name: name,
     fontName: getField('fontname', 1),
-    fontSize: _parseFiniteDouble(getField('fontsize', 2), min: 4, max: 512) ?? 48.0,
-    primaryColor:
-        _parseAssColor(getField('primarycolour', 3)) ?? const Color(0xFFFFFFFF),
-    outlineColor:
-        _parseAssColor(getField('outlinecolour', 5)) ?? const Color(0xFF000000),
-    backColor:
-        _parseAssColor(getField('backcolour', 6)) ?? const Color(0x99000000),
+    fontSize:
+        _parseFiniteDouble(getField('fontsize', 2), min: 4, max: 512) ?? 48.0,
+    primaryColorArgb:
+        _parseAssColorArgb(getField('primarycolour', 3)) ?? 0xFFFFFFFF,
+    outlineColorArgb:
+        _parseAssColorArgb(getField('outlinecolour', 5)) ?? 0xFF000000,
+    backColorArgb: _parseAssColorArgb(getField('backcolour', 6)) ?? 0x99000000,
     bold: (int.tryParse(getField('bold', 7) ?? '') ?? 0) != 0,
     italic: (int.tryParse(getField('italic', 8) ?? '') ?? 0) != 0,
     underline: (int.tryParse(getField('underline', 9) ?? '') ?? 0) != 0,
     strikeOut: (int.tryParse(getField('strikeout', 10) ?? '') ?? 0) != 0,
-    rotationZ: _parseFiniteDouble(getField('angle', 14), min: -360, max: 360) ?? 0.0,
+    rotationZ:
+        _parseFiniteDouble(getField('angle', 14), min: -360, max: 360) ?? 0.0,
     borderStyle: int.tryParse(getField('borderstyle', 15) ?? '') ?? 1,
-    outline: _parseFiniteDouble(getField('outline', 16), min: 0, max: 64) ?? 2.6,
+    outline:
+        _parseFiniteDouble(getField('outline', 16), min: 0, max: 64) ?? 2.6,
     shadow: _parseFiniteDouble(getField('shadow', 17), min: 0, max: 64) ?? 1.6,
     alignment: isV4Plus ? rawAlign.clamp(1, 9) : _ssaToAssAlign(rawAlign),
-    marginL: _parseFiniteDouble(getField('marginl', 19), min: 0, max: 4096) ?? 36.0,
-    marginR: _parseFiniteDouble(getField('marginr', 20), min: 0, max: 4096) ?? 36.0,
-    marginV: _parseFiniteDouble(getField('marginv', 21), min: 0, max: 4096) ?? 30.0,
+    marginL:
+        _parseFiniteDouble(getField('marginl', 19), min: 0, max: 4096) ?? 36.0,
+    marginR:
+        _parseFiniteDouble(getField('marginr', 20), min: 0, max: 4096) ?? 36.0,
+    marginV:
+        _parseFiniteDouble(getField('marginv', 21), min: 0, max: 4096) ?? 30.0,
   );
 }
 
@@ -220,8 +233,9 @@ int _ssaToAssAlign(int ssa) => switch (ssa) {
   _ => 2,
 };
 
-/// Parses ASS `&HAABBGGRR` or `&HBBGGRR&` color strings (ASS alpha `00` = opaque).
-Color? _parseAssColor(String? raw) {
+/// Parses ASS `&HAABBGGRR` or `&HBBGGRR&` color strings into pure-Dart
+/// `0xAARRGGBB` integers (ASS alpha `00` = opaque).
+int? _parseAssColorArgb(String? raw) {
   if (raw == null || raw.isEmpty) return null;
   final s = raw
       .trim()
@@ -234,9 +248,9 @@ Color? _parseAssColor(String? raw) {
   final b = (value >> 16) & 0xFF;
   final g = (value >> 8) & 0xFF;
   final r = value & 0xFF;
-  if (s.length <= 6) return Color.fromARGB(255, r, g, b);
+  if (s.length <= 6) return (0xFF << 24) | (r << 16) | (g << 8) | b;
   final a = 255 - ((value >> 24) & 0xFF);
-  return Color.fromARGB(a, r, g, b);
+  return ((a & 0xFF) << 24) | (r << 16) | (g << 8) | b;
 }
 
 _ParsedAssLine _parseAssDialogueSpans(
@@ -263,7 +277,7 @@ _ParsedAssLine _parseAssDialogueSpans(
 
   var i = 0;
   while (i < rawText.length) {
-    if (rawText.codeUnitAt(i) == 123 /* { */) {
+    if (rawText.codeUnitAt(i) == 123 /* { */ ) {
       final close = rawText.indexOf('}', i + 1);
       if (close < 0) {
         // No closing '}' remains: append remainder verbatim in O(N).
@@ -366,16 +380,18 @@ final class _AssDialogueState {
       if (v != null) current = current.copyWith(shadow: v);
     } else if (tag.startsWith('1c') || tag.startsWith('c&')) {
       final hex = tag.startsWith('1c') ? tag.substring(2) : tag.substring(1);
-      final col = _parseAssColor(hex);
-      if (col != null) current = current.copyWith(primaryColor: col);
+      final col = _parseAssColorArgb(hex);
+      if (col != null) current = current.copyWith(primaryColorArgb: col);
     } else if (tag.startsWith('3c')) {
-      final col = _parseAssColor(tag.substring(2));
-      if (col != null) current = current.copyWith(outlineColor: col);
+      final col = _parseAssColorArgb(tag.substring(2));
+      if (col != null) current = current.copyWith(outlineColorArgb: col);
     } else if (tag.startsWith('4c')) {
-      final col = _parseAssColor(tag.substring(2));
-      if (col != null) current = current.copyWith(backColor: col);
+      final col = _parseAssColorArgb(tag.substring(2));
+      if (col != null) current = current.copyWith(backColorArgb: col);
     } else if (tag.startsWith('alpha') || tag.startsWith('1a')) {
-      final rawA = tag.startsWith('alpha') ? tag.substring(5) : tag.substring(2);
+      final rawA = tag.startsWith('alpha')
+          ? tag.substring(5)
+          : tag.substring(2);
       final cleanHex = rawA
           .toUpperCase()
           .replaceAll('&H', '')
@@ -383,10 +399,9 @@ final class _AssDialogueState {
           .trim();
       final assA = int.tryParse(cleanHex, radix: 16);
       if (assA != null) {
-        final a = (255 - assA.clamp(0, 255)) / 255.0;
-        current = current.copyWith(
-          primaryColor: current.primaryColor.withValues(alpha: a),
-        );
+        final alphaByte = (255 - assA.clamp(0, 255)) & 0xFF;
+        final rgb = current.primaryColorArgb & 0x00FFFFFF;
+        current = current.copyWith(primaryColorArgb: (alphaByte << 24) | rgb);
       }
     } else if (tag == 'p0') {
       drawingMode = false;

@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/reader/cross_platform_pdf_reader.dart';
-import 'package:tamalock/reader/encrypted_cbz_reader.dart';
+import 'package:tamalock/core/media/encrypted_cbz_reader.dart';
+import 'package:tamalock/platform/cross_platform_pdf_reader.dart';
 
 import '../../fakes/test_media_fixtures.dart';
 
@@ -12,18 +12,15 @@ void main() {
 
   group('EncryptedCbzReader', () {
     test('parses chapters, natural sort, ComicInfo & deflate pages', () async {
-      final zipBytes = buildMinimalTestZip(
-        {
-          'ComicInfo.xml': Uint8List.fromList(
-            utf8.encode('<ComicInfo><Title>Akira Vol. 1</Title></ComicInfo>'),
-          ),
-          'Ch02/page_10.png': buildFakePngWithDimensions(1200, 1800),
-          'Ch02/page_2.png': buildFakePngWithDimensions(2400, 1800),
-          'Ch01/page_1.png': buildFakePngWithDimensions(1200, 1800),
-          '__MACOSX/._hidden.png': buildFakePngWithDimensions(10, 10),
-        },
-        deflate: true,
-      );
+      final zipBytes = buildMinimalTestZip({
+        'ComicInfo.xml': Uint8List.fromList(
+          utf8.encode('<ComicInfo><Title>Akira Vol. 1</Title></ComicInfo>'),
+        ),
+        'Ch02/page_10.png': buildFakePngWithDimensions(1200, 1800),
+        'Ch02/page_2.png': buildFakePngWithDimensions(2400, 1800),
+        'Ch01/page_1.png': buildFakePngWithDimensions(1200, 1800),
+        '__MACOSX/._hidden.png': buildFakePngWithDimensions(10, 10),
+      }, deflate: true);
 
       final reader = await EncryptedCbzReader.open(
         totalSize: zipBytes.length,
@@ -87,10 +84,16 @@ void main() {
         expect(reader.pages.single.height, closeTo(300, 1));
         final png = await reader.renderPagePng(0, maxPixelDimension: 256);
         expect(png, isNotNull);
-        expect(
-          png!.sublist(0, 8),
-          const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
-        );
+        expect(png!.sublist(0, 8), const [
+          0x89,
+          0x50,
+          0x4E,
+          0x47,
+          0x0D,
+          0x0A,
+          0x1A,
+          0x0A,
+        ]);
       } finally {
         await reader.close();
       }

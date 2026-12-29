@@ -6,11 +6,11 @@ import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/audio_metadata_extractor.dart';
-import '../../core/media/cross_platform_image_decoder.dart';
+import '../../platform/cross_platform_image_decoder.dart';
 import '../../core/storage/atomic_file_io.dart';
 import '../../core/models/vault_models.dart';
-import '../../reader/cross_platform_pdf_reader.dart';
-import '../../reader/encrypted_cbz_reader.dart';
+import '../../platform/cross_platform_pdf_reader.dart';
+import '../../core/media/encrypted_cbz_reader.dart';
 import 'comic_reader_session_manager.dart';
 
 /// Result of inspecting a staged import file for metadata and cover artwork.
@@ -113,7 +113,11 @@ abstract final class StagedMediaMetadataEnricher {
     Uint8List? headerBytes;
     try {
       headerBytes = await _readFilePrefix(source, _maxAudioHeaderBytes);
-      final meta = AudioMetadataExtractor.extract(headerBytes);
+      final meta = await AudioMetadataExtractor.extractFromFile(
+        source,
+        includeArtwork: needsArtwork,
+        headerPrefixBytes: headerBytes,
+      );
       return (
         artwork: needsArtwork ? meta.artworkBytes : null,
         exif: {

@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:markdown/markdown.dart' as md;
 
 import '../../../../core/crypto/pq_crypto.dart';
-import '../../../../core/documents/offline_document_sanitizer.dart';
+import '../../../../core/media/offline_document_sanitizer.dart';
 import '../../../../core/models/vault_models.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 

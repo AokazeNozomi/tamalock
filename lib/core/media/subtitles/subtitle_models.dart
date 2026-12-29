@@ -1,14 +1,20 @@
-import 'dart:ui' show Color;
+import 'package:dart_mappable/dart_mappable.dart';
+
+part 'subtitle_models.mapper.dart';
 
 /// Origin of a subtitle or synchronized lyrics track.
+@MappableEnum(defaultValue: SubtitleSourceKind.sidecar)
 enum SubtitleSourceKind {
   /// Embedded inside the video container (MP4/MOV legible tracks or MKV tracks).
+  @MappableValue('embedded')
   embedded('embedded'),
 
   /// Auto-matched encrypted sibling file in the same folder (matching stem).
+  @MappableValue('sidecar')
   sidecar('sidecar'),
 
   /// Explicitly imported and encrypted inside the `.tamalock` vault.
+  @MappableValue('imported')
   imported('imported');
 
   const SubtitleSourceKind(this.wireValue);
@@ -23,14 +29,18 @@ enum SubtitleSourceKind {
 }
 
 /// ASS `[V4+ Styles]` definition (or default cinema style for SRT/VTT/LRC).
-class SubtitleStyle {
+///
+/// Colors are stored as pure-Dart 32-bit `0xAARRGGBB` integers so `lib/core/`
+/// stays free of `dart:ui` / Flutter imports.
+@MappableClass()
+class SubtitleStyle with SubtitleStyleMappable {
   const SubtitleStyle({
     this.name = 'Default',
     this.fontName,
     this.fontSize = 48.0,
-    this.primaryColor = const Color(0xFFFFFFFF),
-    this.outlineColor = const Color(0xFF000000),
-    this.backColor = const Color(0x99000000),
+    this.primaryColorArgb = 0xFFFFFFFF,
+    this.outlineColorArgb = 0xFF000000,
+    this.backColorArgb = 0x99000000,
     this.bold = false,
     this.italic = false,
     this.underline = false,
@@ -48,9 +58,9 @@ class SubtitleStyle {
   final String name;
   final String? fontName;
   final double fontSize;
-  final Color primaryColor;
-  final Color outlineColor;
-  final Color backColor;
+  final int primaryColorArgb;
+  final int outlineColorArgb;
+  final int backColorArgb;
   final bool bold;
   final bool italic;
   final bool underline;
@@ -68,48 +78,6 @@ class SubtitleStyle {
   final double marginR;
   final double marginV;
   final double rotationZ;
-
-  SubtitleStyle copyWith({
-    String? name,
-    String? fontName,
-    double? fontSize,
-    Color? primaryColor,
-    Color? outlineColor,
-    Color? backColor,
-    bool? bold,
-    bool? italic,
-    bool? underline,
-    bool? strikeOut,
-    int? borderStyle,
-    double? outline,
-    double? shadow,
-    int? alignment,
-    double? marginL,
-    double? marginR,
-    double? marginV,
-    double? rotationZ,
-  }) {
-    return SubtitleStyle(
-      name: name ?? this.name,
-      fontName: fontName ?? this.fontName,
-      fontSize: fontSize ?? this.fontSize,
-      primaryColor: primaryColor ?? this.primaryColor,
-      outlineColor: outlineColor ?? this.outlineColor,
-      backColor: backColor ?? this.backColor,
-      bold: bold ?? this.bold,
-      italic: italic ?? this.italic,
-      underline: underline ?? this.underline,
-      strikeOut: strikeOut ?? this.strikeOut,
-      borderStyle: borderStyle ?? this.borderStyle,
-      outline: outline ?? this.outline,
-      shadow: shadow ?? this.shadow,
-      alignment: alignment ?? this.alignment,
-      marginL: marginL ?? this.marginL,
-      marginR: marginR ?? this.marginR,
-      marginV: marginV ?? this.marginV,
-      rotationZ: rotationZ ?? this.rotationZ,
-    );
-  }
 }
 
 /// A styled inline run within a subtitle cue.
@@ -219,7 +187,8 @@ class VideoCaptionTrack {
 
 /// Strips a leading UTF-8 BOM and normalizes CRLF/CR line endings to LF.
 String normalizeSubtitleText(String raw) {
-  final stripped =
-      raw.isNotEmpty && raw.codeUnitAt(0) == 0xFEFF ? raw.substring(1) : raw;
+  final stripped = raw.isNotEmpty && raw.codeUnitAt(0) == 0xFEFF
+      ? raw.substring(1)
+      : raw;
   return stripped.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
 }
