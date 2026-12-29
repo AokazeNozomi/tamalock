@@ -303,5 +303,16 @@ Top left cue
       expect(cues.first.plainText, 'Top left cue');
       expect(cues.first.alignment, 7);
     });
+
+    test('keeps WebVTT alignments aligned when NOTE contains --> and handles consecutive blank lines', () {
+      const vtt =
+          'WEBVTT\n\nNOTE 00:00.000 --> 00:01.000 fake arrow\n  \n  \n00:02.000 --> 00:04.000 line:10% align:end\nRight top\n  \n  \n00:05.000 --> 00:07.000 align:start\nLeft bottom\n';
+      final cues = SubtitleParser.parseWebVtt(vtt);
+      expect(cues, hasLength(2));
+      expect(cues[0].plainText, 'Right top');
+      expect(cues[0].alignment, 9);
+      expect(cues[1].plainText, 'Left bottom');
+      expect(cues[1].alignment, 1);
+    });
   });
 }

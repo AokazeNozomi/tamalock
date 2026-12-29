@@ -132,6 +132,13 @@ void main() {
       expect(coverOnly.length, 1);
       expect(coverOnly.first.name, 'page_2.jpg');
       expect(coverOnly.first.bytes, Uint8List.fromList([2, 2, 2, 2]));
+
+      // Truncated TAR entry header must fail loudly instead of silently returning partial pages.
+      final truncatedTar = Uint8List.fromList(tarBytes.sublist(0, 600));
+      expect(
+        () => ffiArchive.extractImagePages(truncatedTar),
+        throwsA(isA<StateError>()),
+      );
     });
   });
 }

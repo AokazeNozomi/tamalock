@@ -94,6 +94,10 @@ class EncryptedCbzReader {
     'gif',
     'bmp',
     'avif',
+    'heic',
+    'heif',
+    'tif',
+    'tiff',
   };
 
   /// Opens an encrypted CBZ stream by reading ONLY the trailing EOCD + Central
@@ -386,8 +390,13 @@ class EncryptedCbzReader {
       return payload;
     }
     if (entry.method == 8) {
-      return _inflateBounded(payload, maxBytes: maxUncompressedBytes);
+      try {
+        return _inflateBounded(payload, maxBytes: maxUncompressedBytes);
+      } finally {
+        payload.fillRange(0, payload.length, 0);
+      }
     }
+    payload.fillRange(0, payload.length, 0);
     throw UnsupportedError(
       'Unsupported ZIP compression method ${entry.method}',
     );
@@ -398,13 +407,24 @@ class EncryptedCbzReader {
   static Uint8List _inflateBounded(Uint8List payload, {required int maxBytes}) {
     final sink = _BoundedBytesSink(maxBytes);
     final inputSink = ZLibDecoder(raw: true).startChunkedConversion(sink);
-    const step = 16 * 1024;
-    for (var offset = 0; offset < payload.length; offset += step) {
-      final end = math.min(offset + step, payload.length);
-      inputSink.add(Uint8List.sublistView(payload, offset, end));
+    var succeeded = false;
+    try {
+      const step = 16 * 1024;
+      for (var offset = 0; offset < payload.length; offset += step) {
+        final end = math.min(offset + step, payload.length);
+        inputSink.add(Uint8List.sublistView(payload, offset, end));
+      }
+      inputSink.close();
+      succeeded = true;
+      return sink.takeBytes();
+    } finally {
+      if (!succeeded) {
+        try {
+          inputSink.close();
+        } catch (_) {}
+        sink.zeroizeAndClear();
+      }
     }
-    inputSink.close();
-    return sink.takeBytes();
   }
 
   /// Sniffs natural pixel dimensions from PNG, JPEG, GIF, WebP, or BMP header
@@ -467,6 +487,9 @@ class EncryptedCbzReader {
           final d = la.codeUnitAt(nzA + k) - lb.codeUnitAt(nzB + k);
           if (d != 0) return d;
         }
+        final rawLenA = ia - startA;
+        final rawLenB = ib - startB;
+        if (rawLenA != rawLenB) return rawLenA.compareTo(rawLenB);
       } else {
         if (ca != cb) return ca.compareTo(cb);
         ia++;
@@ -503,6 +526,12 @@ class _BoundedBytesSink implements Sink<List<int>> {
   void close() {}
 
   Uint8List takeBytes() => _builder.takeBytes();
+
+  void zeroizeAndClear() {
+    final partial = _builder.takeBytes();
+    partial.fillRange(0, partial.length, 0);
+    _total = 0;
+  }
 }
 
 class _RawEntry {

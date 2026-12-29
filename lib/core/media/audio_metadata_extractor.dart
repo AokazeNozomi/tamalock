@@ -178,22 +178,40 @@ abstract final class AudioMetadataExtractor {
       return false;
     }
     var pos = offset + 10;
-    var logicalOffset = 10;
+    final tagEnd = pos + tagSize;
     if ((flags & 0x40) != 0) {
-      if (limit - pos < 4) return false;
+      if (tagEnd - pos < 4) return false;
       raf.setPositionSync(pos);
       final extBytes = raf.readSync(4);
       if (extBytes.length < 4) return false;
-      final extSize = _readUint32Be(extBytes, 0);
-      if (extSize < 4 || extSize > limit - pos) return false;
-      pos += extSize;
+      if (majorVersion == 4) {
+        if ((extBytes[0] & 0x80) != 0 ||
+            (extBytes[1] & 0x80) != 0 ||
+            (extBytes[2] & 0x80) != 0 ||
+            (extBytes[3] & 0x80) != 0) {
+          return false;
+        }
+        // ID3v2.4 extended header size is syncsafe and includes its 4-byte field.
+        // audio_metadata_reader 1.8.1 reads it via getUint32, which only matches
+        // syncsafe encoding when extSize < 128.
+        final extSize = _readSyncSafe28(extBytes, 0);
+        if (extSize < 6 || extSize >= 128 || extSize > tagEnd - pos) {
+          return false;
+        }
+        pos += extSize;
+      } else {
+        // audio_metadata_reader 1.8.1 treats ID3v2.3 extended headers as
+        // including their 4-byte length field (buffer.skip(extSize - 4)),
+        // misparsing trailing extended header bytes as frames.
+        return false;
+      }
     }
 
     if (majorVersion == 3 || majorVersion == 4) {
       var frameCount = 0;
-      while (logicalOffset < tagSize) {
+      while (pos < tagEnd) {
         if (frameCount++ >= _maxFrames) return false;
-        if (pos + 10 > limit) return false;
+        if (pos + 10 > tagEnd) return false;
         raf.setPositionSync(pos);
         final frameHeader = raf.readSync(10);
         if (frameHeader.length < 10) return false;
@@ -208,14 +226,13 @@ abstract final class AudioMetadataExtractor {
         final frameSize = majorVersion == 4
             ? _readSyncSafe28(frameHeader, 4)
             : _readUint32Be(frameHeader, 4);
-        final remaining = limit - (pos + 10);
+        final remaining = tagEnd - (pos + 10);
         if (frameSize < 0 ||
             frameSize > _maxMetadataBlockBytes ||
             frameSize > remaining) {
           return false;
         }
         pos += 10 + frameSize;
-        logicalOffset += 10 + frameSize;
       }
       return true;
     }
@@ -244,39 +261,33 @@ abstract final class AudioMetadataExtractor {
       if (blockLen < 0 || blockLen > fileLength - dataStart) return false;
       final blockEnd = dataStart + blockLen;
 
-      if (type == 4 && blockLen > _maxMetadataBlockBytes) {
-        return false;
-      }
-      if (type == 6) {
-        if (blockLen > _maxMetadataBlockBytes) return false;
-        if (includeArtwork) {
-          var p = dataStart;
-          if (blockEnd - p < 8) return false;
-          raf.setPositionSync(p);
-          final head = raf.readSync(8);
-          if (head.length < 8) return false;
-          final mimeLen = _readUint32Be(head, 4);
-          p += 8;
-          if (mimeLen < 0 || mimeLen > blockEnd - p) return false;
-          p += mimeLen;
-          if (blockEnd - p < 4) return false;
-          raf.setPositionSync(p);
-          final descLenBytes = raf.readSync(4);
-          if (descLenBytes.length < 4) return false;
-          final descLen = _readUint32Be(descLenBytes, 0);
-          p += 4;
-          if (descLen < 0 || descLen > blockEnd - p - 20) return false;
-          p += descLen + 16;
-          raf.setPositionSync(p);
-          final dataLenBytes = raf.readSync(4);
-          if (dataLenBytes.length < 4) return false;
-          final dataLen = _readUint32Be(dataLenBytes, 0);
-          p += 4;
-          if (dataLen < 0 ||
-              dataLen > _maxMetadataBlockBytes ||
-              dataLen > blockEnd - p) {
-            return false;
-          }
+      if (type == 6 && includeArtwork) {
+        var p = dataStart;
+        if (blockEnd - p < 8) return false;
+        raf.setPositionSync(p);
+        final head = raf.readSync(8);
+        if (head.length < 8) return false;
+        final mimeLen = _readUint32Be(head, 4);
+        p += 8;
+        if (mimeLen < 0 || mimeLen > blockEnd - p) return false;
+        p += mimeLen;
+        if (blockEnd - p < 4) return false;
+        raf.setPositionSync(p);
+        final descLenBytes = raf.readSync(4);
+        if (descLenBytes.length < 4) return false;
+        final descLen = _readUint32Be(descLenBytes, 0);
+        p += 4;
+        if (descLen < 0 || descLen > blockEnd - p - 20) return false;
+        p += descLen + 16;
+        raf.setPositionSync(p);
+        final dataLenBytes = raf.readSync(4);
+        if (dataLenBytes.length < 4) return false;
+        final dataLen = _readUint32Be(dataLenBytes, 0);
+        p += 4;
+        if (dataLen < 0 ||
+            dataLen > _maxMetadataBlockBytes ||
+            dataLen > blockEnd - p) {
+          return false;
         }
       }
 
@@ -295,7 +306,7 @@ abstract final class AudioMetadataExtractor {
       final id = String.fromCharCodes(header.sublist(0, 4));
       final chunkSize = _readUint32Le(header, 4);
       final dataPos = pos + 8;
-      if (chunkSize < 0 || chunkSize > fileLength - dataPos) return true;
+      if (chunkSize < 0 || chunkSize > fileLength - dataPos) return false;
       if (id != 'data' && chunkSize > _maxMetadataBlockBytes) return false;
       if (id == 'ID3 ' || id == 'id3 ') {
         if (chunkSize >= 10) {
@@ -329,7 +340,7 @@ abstract final class AudioMetadataExtractor {
       final id = String.fromCharCodes(header.sublist(0, 4));
       final chunkSize = _readUint32Be(header, 4);
       final dataPos = pos + 8;
-      if (chunkSize < 0 || chunkSize > fileLength - dataPos) return true;
+      if (chunkSize < 0 || chunkSize > fileLength - dataPos) return false;
       if ((id == 'COMM' ||
               id == 'NAME' ||
               id == 'AUTH' ||

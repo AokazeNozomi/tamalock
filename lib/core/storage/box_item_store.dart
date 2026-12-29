@@ -539,7 +539,7 @@ final class BoxItemStore {
   Future<int> readItemPlaintextSize({
     required String boxId,
     required String itemId,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final session = coordinator.requireUnlocked(boxId);
     final file = _paths.itemFile(session.bundleDir, itemId);
     final header = await ChunkedCipherV2.readHeaderFromFile(
@@ -547,13 +547,13 @@ final class BoxItemStore {
       expectedItemUuid: itemId,
     );
     return header.plaintextSize;
-  }
+  });
 
   Future<Uint8List> readItemBytes({
     required String boxId,
     required String itemId,
     int? maxPlaintextBytes,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final session = coordinator.requireUnlocked(boxId);
     coordinator.requireActiveSession(session);
     final keyCopy = Uint8List.fromList(session.masterKey);
@@ -572,14 +572,14 @@ final class BoxItemStore {
     } finally {
       PqCrypto.zeroize(keyCopy);
     }
-  }
+  });
 
   Future<Uint8List> readItemRange({
     required String boxId,
     required String itemId,
     required int offset,
     required int length,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final session = coordinator.requireUnlocked(boxId);
     coordinator.requireActiveSession(session);
     final keyCopy = Uint8List.fromList(session.masterKey);
@@ -599,13 +599,13 @@ final class BoxItemStore {
     } finally {
       PqCrypto.zeroize(keyCopy);
     }
-  }
+  });
 
   /// Opens a persistent streaming [TamalockItemRangeReader] for [itemId].
   Future<TamalockItemRangeReader> openItemRangeReader({
     required String boxId,
     required String itemId,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final safeItemId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
     final session = coordinator.requireUnlocked(boxId);
     coordinator.requireActiveSession(session);
@@ -664,7 +664,7 @@ final class BoxItemStore {
         await fileReader?.close();
       } catch (_) {}
     }
-  }
+  });
 
   /// Moves multiple items (and any folder IDs included in [itemIds]) to
   /// [newParentFolderId] in a single atomic `.tmm` write.
@@ -757,6 +757,9 @@ final class BoxItemStore {
           itemIdsToDelete.add(id);
         }
       }
+      itemIdsToDelete.addAll(
+        session.index.collectAttachedItems(itemIdsToDelete),
+      );
       final subsById = <String, SubtitleTrackRecord>{};
       for (final itemId in itemIdsToDelete) {
         for (final s in session.index.subtitlesForItem(itemId)) {
@@ -823,7 +826,7 @@ final class BoxItemStore {
     required String itemId,
     required File destFile,
     bool Function()? isCancelled,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     void checkCancelled() {
       if (isCancelled?.call() == true) {
         throw const VaultCryptoException(
@@ -957,7 +960,7 @@ final class BoxItemStore {
         }
       }
     }
-  }
+  });
 
   Future<VaultItemRecord?> _findOrBackfillDuplicate({
     required UnlockedBoxSession session,

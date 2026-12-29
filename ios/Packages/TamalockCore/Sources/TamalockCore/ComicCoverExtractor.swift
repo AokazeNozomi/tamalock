@@ -8,7 +8,7 @@ import PDFKit
 /// system frameworks (zero 3rd-party archive dependencies).
 public enum ComicCoverExtractor {
     public static let imageExtensions: Set<String> = [
-        "jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "tif", "tiff"
+        "jpg", "jpeg", "png", "webp", "heic", "heif", "gif", "bmp", "tif", "tiff", "avif"
     ]
     public static let maxThumbnailDecompressedBytes = 24 * 1024 * 1024 // 24 MiB
     public static let maxThumbnailCompressedBytes = 16 * 1024 * 1024 // 16 MiB

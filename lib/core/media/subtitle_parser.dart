@@ -7,7 +7,7 @@ export 'subtitles/subtitle_models.dart';
 
 /// In-memory rich subtitle & synced-lyric parser facade for Tamalock.
 ///
-/// Delegates to format-specific parsers under `lib/reader/subtitles/`
+/// Delegates to format-specific parsers under `lib/core/media/subtitles/`
 /// (ASS/SSA, SRT, WebVTT, LRC) — all parsing runs strictly in memory from
 /// decrypted bytes with zero plaintext files written to disk.
 class SubtitleParser {
@@ -21,6 +21,11 @@ class SubtitleParser {
     'lrc',
   };
 
+  static final RegExp _lrcLinePrefix = RegExp(
+    '^${lrcTimeTagRegex.pattern}',
+    multiLine: true,
+  );
+
   static bool isSupportedFilename(String filename) {
     final ext = _extensionOf(filename);
     return ext.isNotEmpty && supportedExtensions.contains(ext);
@@ -30,12 +35,7 @@ class SubtitleParser {
   static List<SubtitleCue> parse(String raw, {String? filename}) {
     final cleaned = normalizeSubtitleText(raw);
     final ext = _extensionOf(filename);
-    if (ext == 'lrc' ||
-        (ext.isEmpty &&
-            RegExp(
-              r'^\[\d{1,2}:\d{2}(\.\d{1,3})?\]',
-              multiLine: true,
-            ).hasMatch(cleaned))) {
+    if (ext == 'lrc' || (ext.isEmpty && _lrcLinePrefix.hasMatch(cleaned))) {
       return parseLrc(cleaned);
     }
     if (ext == 'ass' ||

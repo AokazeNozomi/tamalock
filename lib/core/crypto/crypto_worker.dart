@@ -60,8 +60,12 @@ final class CryptoWorker {
     required int totalChunks,
     bool isEmptyFile = false,
   }) async {
+    final callGen = _disposeGeneration;
     final port = await _ensureWorker();
-    if (port == null) {
+    if (_disposeGeneration != callGen) {
+      throw StateError('CryptoWorker disposed while request in flight.');
+    }
+    if (port == null || !identical(port, _workerSendPort)) {
       return _encryptChunksLocal(
         fileKey: fileKey,
         noncePrefix: noncePrefix,
@@ -108,8 +112,12 @@ final class CryptoWorker {
     required int sliceOffsetInFirstChunk,
     required int outputLength,
   }) async {
+    final callGen = _disposeGeneration;
     final port = await _ensureWorker();
-    if (port == null) {
+    if (_disposeGeneration != callGen) {
+      throw StateError('CryptoWorker disposed while request in flight.');
+    }
+    if (port == null || !identical(port, _workerSendPort)) {
       return _decryptChunksLocal(
         fileKey: fileKey,
         noncePrefix: noncePrefix,
@@ -155,8 +163,12 @@ final class CryptoWorker {
     required Map<String, dynamic> logJson,
     Uint8List? nonceOverride,
   }) async {
+    final callGen = _disposeGeneration;
     final port = await _ensureWorker();
-    if (port == null) {
+    if (_disposeGeneration != callGen) {
+      throw StateError('CryptoWorker disposed while request in flight.');
+    }
+    if (port == null || !identical(port, _workerSendPort)) {
       return _sealMetadataLogLocal(
         masterKey: masterKey,
         canonicalDeviceId: canonicalDeviceId,
@@ -191,8 +203,12 @@ final class CryptoWorker {
     required String canonicalDeviceId,
     required Uint8List aad,
   }) async {
+    final callGen = _disposeGeneration;
     final port = await _ensureWorker();
-    if (port == null) {
+    if (_disposeGeneration != callGen) {
+      throw StateError('CryptoWorker disposed while request in flight.');
+    }
+    if (port == null || !identical(port, _workerSendPort)) {
       return _openMetadataLogLocal(
         sealedBytes: sealedBytes,
         masterKey: masterKey,
@@ -296,8 +312,21 @@ final class CryptoWorker {
           debugName: 'tamalock_crypto_worker',
           onExit: responsePort.sendPort,
         );
+        if (_disposeGeneration != spawnGen ||
+            !identical(_responsePort, responsePort)) {
+          isolate.kill(priority: Isolate.immediate);
+          responsePort.close();
+          if (!handshake.isCompleted) handshake.complete(null);
+          return null;
+        }
         _isolate = isolate;
         final sendPort = await handshake.future;
+        if (_disposeGeneration != spawnGen ||
+            !identical(_responsePort, responsePort)) {
+          isolate.kill(priority: Isolate.immediate);
+          responsePort.close();
+          return null;
+        }
         if (sendPort == null) {
           _cleanupDeadWorker(responsePort);
           if (_disposeGeneration == spawnGen) {
@@ -365,14 +394,15 @@ final class CryptoWorker {
   }
 
   void _cleanupDeadWorker(ReceivePort port) {
-    if (identical(_responsePort, port)) {
-      _idleTimer?.cancel();
-      _idleTimer = null;
-      _responsePort = null;
-      _workerSendPort = null;
-      _isolate = null;
-    }
+    final isCurrent = identical(_responsePort, port);
     port.close();
+    if (!isCurrent) return;
+
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    _responsePort = null;
+    _workerSendPort = null;
+    _isolate = null;
 
     final hs = _handshakeCompleter;
     _handshakeCompleter = null;
@@ -419,6 +449,11 @@ final class CryptoWorker {
     SendPort port,
     Object Function(int id) buildMessage,
   ) {
+    if (!identical(port, _workerSendPort)) {
+      return Future<Object?>.error(
+        StateError('CryptoWorker disposed while request in flight.'),
+      );
+    }
     _idleTimer?.cancel();
     _idleTimer = null;
     final id = _nextRequestId++;
@@ -768,87 +803,91 @@ Future<Uint8List> _decryptChunksLocal({
     }
 
     final result = Uint8List(outputLength);
-    var inCursor = 0;
-    var outCursor = 0;
-    final rangeEnd =
-        firstChunk * chunkSize + sliceOffsetInFirstChunk + outputLength;
+    try {
+      var inCursor = 0;
+      var outCursor = 0;
+      final rangeEnd =
+          firstChunk * chunkSize + sliceOffsetInFirstChunk + outputLength;
 
-    for (var chunkIndex = firstChunk; chunkIndex <= lastChunk; chunkIndex++) {
-      final chunkPlainStart = chunkIndex * chunkSize;
-      final chunkPlainLen = math.min(
-        chunkSize,
-        plaintextSize - chunkPlainStart,
-      );
-      final blockLen = chunkPlainLen + 16;
-      if (inCursor + blockLen > encryptedBlocks.length) {
-        throw VaultCryptoException(
-          'corrupted_container',
-          'Truncated chunk $chunkIndex.',
+      for (var chunkIndex = firstChunk; chunkIndex <= lastChunk; chunkIndex++) {
+        final chunkPlainStart = chunkIndex * chunkSize;
+        final chunkPlainLen = math.min(
+          chunkSize,
+          plaintextSize - chunkPlainStart,
         );
-      }
+        final blockLen = chunkPlainLen + 16;
+        if (inCursor + blockLen > encryptedBlocks.length) {
+          throw VaultCryptoException(
+            'corrupted_container',
+            'Truncated chunk $chunkIndex.',
+          );
+        }
 
-      List<int> decryptedRaw;
-      try {
-        decryptedRaw = await _workerAesGcm.decrypt(
-          SecretBox(
-            Uint8List.sublistView(
-              encryptedBlocks,
-              inCursor,
-              inCursor + chunkPlainLen,
-            ),
-            nonce: _chunkNonce(noncePrefix, chunkIndex),
-            mac: Mac(
+        List<int> decryptedRaw;
+        try {
+          decryptedRaw = await _workerAesGcm.decrypt(
+            SecretBox(
               Uint8List.sublistView(
                 encryptedBlocks,
+                inCursor,
                 inCursor + chunkPlainLen,
-                inCursor + blockLen,
+              ),
+              nonce: _chunkNonce(noncePrefix, chunkIndex),
+              mac: Mac(
+                Uint8List.sublistView(
+                  encryptedBlocks,
+                  inCursor + chunkPlainLen,
+                  inCursor + blockLen,
+                ),
               ),
             ),
-          ),
-          secretKey: secretKey,
-          aad: _chunkAad(
-            uuidBytes,
-            chunkIndex,
-            isFinal: chunkIndex == totalChunks - 1,
-          ),
-        );
-      } on SecretBoxAuthenticationError {
-        PqCrypto.zeroize(result);
-        throw const VaultCryptoException(
-          'authentication_failed',
-          'Chunk authentication failed.',
-        );
-      }
-
-      inCursor += blockLen;
-      final decrypted = decryptedRaw is Uint8List
-          ? decryptedRaw
-          : Uint8List.fromList(decryptedRaw);
-      try {
-        final sliceStart = chunkIndex == firstChunk
-            ? sliceOffsetInFirstChunk
-            : 0;
-        final sliceEnd = chunkIndex == lastChunk
-            ? rangeEnd - chunkPlainStart
-            : chunkPlainLen;
-        final copyLen = sliceEnd - sliceStart;
-        if (copyLen > 0) {
-          result.setRange(
-            outCursor,
-            outCursor + copyLen,
-            decrypted,
-            sliceStart,
+            secretKey: secretKey,
+            aad: _chunkAad(
+              uuidBytes,
+              chunkIndex,
+              isFinal: chunkIndex == totalChunks - 1,
+            ),
           );
-          outCursor += copyLen;
+        } on SecretBoxAuthenticationError {
+          throw const VaultCryptoException(
+            'authentication_failed',
+            'Chunk authentication failed.',
+          );
         }
-      } finally {
-        PqCrypto.zeroize(decrypted);
-        if (!identical(decryptedRaw, decrypted)) {
-          decryptedRaw.fillRange(0, decryptedRaw.length, 0);
+
+        inCursor += blockLen;
+        final decrypted = decryptedRaw is Uint8List
+            ? decryptedRaw
+            : Uint8List.fromList(decryptedRaw);
+        try {
+          final sliceStart = chunkIndex == firstChunk
+              ? sliceOffsetInFirstChunk
+              : 0;
+          final sliceEnd = chunkIndex == lastChunk
+              ? rangeEnd - chunkPlainStart
+              : chunkPlainLen;
+          final copyLen = sliceEnd - sliceStart;
+          if (copyLen > 0) {
+            result.setRange(
+              outCursor,
+              outCursor + copyLen,
+              decrypted,
+              sliceStart,
+            );
+            outCursor += copyLen;
+          }
+        } finally {
+          PqCrypto.zeroize(decrypted);
+          if (!identical(decryptedRaw, decrypted)) {
+            decryptedRaw.fillRange(0, decryptedRaw.length, 0);
+          }
         }
       }
+      return result;
+    } catch (_) {
+      PqCrypto.zeroize(result);
+      rethrow;
     }
-    return result;
   } finally {
     secretKey.destroy();
   }

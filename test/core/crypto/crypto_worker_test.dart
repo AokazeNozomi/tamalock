@@ -186,9 +186,10 @@ void main() {
           totalChunks: 1,
         );
         await worker.dispose();
-        try {
-          await firstOp;
-        } catch (_) {}
+        await expectLater(
+          firstOp.timeout(const Duration(seconds: 2)),
+          throwsA(anything),
+        );
 
         final encrypted = await worker.encryptChunks(
           fileKey: Uint8List.fromList(key),

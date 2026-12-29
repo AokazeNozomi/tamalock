@@ -81,8 +81,9 @@ final class VaultKeySlotManager {
     final slotId = VaultUuid.generateV4();
     final account = 'box.$boxId.pq.$slotId';
     final seed96 = await biometricStore.createSeed96(account);
-    final kp = await PqCrypto.generateHybridPqKeyPair(seed96: seed96);
+    HybridPqKeyPair? kp;
     try {
+      kp = await PqCrypto.generateHybridPqKeyPair(seed96: seed96);
       final wrapped = await PqCrypto.wrapMasterKeyHybridPq(
         masterKey: masterKey,
         recipientPqEk: kp.mlKem.encapsulationKey,
@@ -99,8 +100,13 @@ final class VaultKeySlotManager {
         pqCiphertext: wrapped.pqCiphertext,
         x25519EphemeralPublicKey: wrapped.x25519EphemeralPublicKey,
       );
+    } catch (_) {
+      try {
+        await biometricStore.deleteSeed96(account);
+      } catch (_) {}
+      rethrow;
     } finally {
-      kp.zeroize();
+      kp?.zeroize();
       PqCrypto.zeroize(seed96);
     }
   }

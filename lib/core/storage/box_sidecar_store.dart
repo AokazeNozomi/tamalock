@@ -23,7 +23,7 @@ final class BoxSidecarStore {
   Future<Uint8List?> readThumbnail({
     required String boxId,
     required String itemId,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final session = coordinator.requireUnlocked(boxId);
     coordinator.requireActiveSession(session);
     final keyCopy = Uint8List.fromList(session.masterKey);
@@ -43,68 +43,84 @@ final class BoxSidecarStore {
     } finally {
       PqCrypto.zeroize(keyCopy);
     }
-  }
+  });
 
   Future<void> writeTrickplay({
     required String boxId,
     required String itemId,
     required Uint8List trickplayBytes,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final safeBoxId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
     final safeItemId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
-    // Hold withBoxLock across both blob write and metadata commit so a
-    // concurrent setBoxStorageLocation can never copy an uncommitted .tpt blob.
-    await coordinator.withBoxLock(safeBoxId, () async {
-      final session = coordinator.requireUnlocked(safeBoxId);
-      coordinator.requireActiveSession(session);
-      final existing = session.index.itemById(safeItemId);
-      if (existing == null) return;
-      final bundleDir = session.bundleDir;
-      final keyCopy = Uint8List.fromList(session.masterKey);
-      var committed = false;
-      final previouslyHadTrickplay = existing.hasTrickplay;
+    final session = coordinator.requireUnlocked(safeBoxId);
+    coordinator.requireActiveSession(session);
+    final existing = session.index.itemById(safeItemId);
+    if (existing == null) return;
+    final capturedBundleDir = session.bundleDir;
+    final keyCopy = Uint8List.fromList(session.masterKey);
+    var committed = false;
+    var itemDeleted = false;
+    final previouslyHadTrickplay = existing.hasTrickplay;
+    try {
       try {
-        try {
-          await _blobs.writeTrickplay(
-            bundleDir: bundleDir,
-            masterKey: keyCopy,
-            cache: session.thumbCache,
-            itemId: safeItemId,
-            trickplayBytes: trickplayBytes,
-            assertActive: () => coordinator.requireActiveSession(session),
-          );
-        } finally {
-          PqCrypto.zeroize(keyCopy);
-        }
-        await debugBeforeWriteTrickplayCommit?.call();
-        coordinator.requireActiveSession(session);
-        if (!previouslyHadTrickplay) {
-          await coordinator.commitOpsUnlocked(session, [
-            existing.toUpsertOp(
-              opId: VaultUuid.generateV4(),
-              timestamp: session.clock.tick(),
-              hasTrickplay: true,
-            ),
-          ]);
-        }
-        committed = true;
-      } catch (_) {
-        if (!committed && !previouslyHadTrickplay) {
-          session.thumbCache.remove('trickplay:$safeItemId');
-          try {
-            final orphan = _paths.trickplayFile(bundleDir, safeItemId);
-            if (await orphan.exists()) await orphan.delete();
-          } catch (_) {}
-        }
-        rethrow;
+        await _blobs.writeTrickplay(
+          bundleDir: capturedBundleDir,
+          masterKey: keyCopy,
+          cache: session.thumbCache,
+          itemId: safeItemId,
+          trickplayBytes: trickplayBytes,
+          assertActive: () => coordinator.requireActiveSession(session),
+        );
+      } finally {
+        PqCrypto.zeroize(keyCopy);
       }
-    });
-  }
+      await debugBeforeWriteTrickplayCommit?.call();
+      coordinator.requireActiveSession(session);
+      await coordinator.commitLocked(
+        safeBoxId,
+        (active) {
+          final current = active.index.itemById(safeItemId);
+          if (current == null) {
+            itemDeleted = true;
+            throw VaultCryptoException(
+              'item_not_found',
+              'Item $safeItemId was deleted while saving trickplay.',
+            );
+          }
+          if (current.hasTrickplay) {
+            return (const <VaultMetaOp>[], () {});
+          }
+          return (
+            [
+              current.toUpsertOp(
+                opId: VaultUuid.generateV4(),
+                timestamp: active.clock.tick(),
+                hasTrickplay: true,
+              ),
+            ],
+            () {},
+          );
+        },
+        expectedSession: session,
+        expectedBundleDir: capturedBundleDir,
+      );
+      committed = true;
+    } catch (_) {
+      if (!committed && (!previouslyHadTrickplay || itemDeleted)) {
+        session.thumbCache.remove('trickplay:$safeItemId');
+        try {
+          final orphan = _paths.trickplayFile(capturedBundleDir, safeItemId);
+          if (await orphan.exists()) await orphan.delete();
+        } catch (_) {}
+      }
+      rethrow;
+    }
+  });
 
   Future<Uint8List?> readTrickplay({
     required String boxId,
     required String itemId,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final session = coordinator.requireUnlocked(boxId);
     coordinator.requireActiveSession(session);
     final keyCopy = Uint8List.fromList(session.masterKey);
@@ -124,7 +140,7 @@ final class BoxSidecarStore {
     } finally {
       PqCrypto.zeroize(keyCopy);
     }
-  }
+  });
 
   Future<SubtitleTrackRecord> attachSubtitle({
     required String boxId,
@@ -156,23 +172,31 @@ final class BoxSidecarStore {
       coordinator.requireActiveSession(session);
       final record = await coordinator.commitLocked(
         session.boxId,
-        (active) => (
-          [
-            AttachSubtitleTrackOp(
-              opId: VaultUuid.generateV4(),
-              timestamp: active.clock.tick(),
-              targetId: subId,
-              itemId: itemId,
-              label: label,
-              languageCode: languageCode,
-              format: format,
-              source: source,
-            ),
-          ],
-          () => active.index
-              .subtitlesForItem(itemId)
-              .firstWhere((s) => s.subId == subId),
-        ),
+        (active) {
+          if (active.index.itemById(itemId) == null) {
+            throw VaultCryptoException(
+              'item_not_found',
+              'Item $itemId was deleted while attaching subtitle.',
+            );
+          }
+          return (
+            [
+              AttachSubtitleTrackOp(
+                opId: VaultUuid.generateV4(),
+                timestamp: active.clock.tick(),
+                targetId: subId,
+                itemId: itemId,
+                label: label,
+                languageCode: languageCode,
+                format: format,
+                source: source,
+              ),
+            ],
+            () => active.index
+                .subtitlesForItem(itemId)
+                .firstWhere((s) => s.subId == subId),
+          );
+        },
         expectedSession: session,
         expectedBundleDir: capturedBundleDir,
       );
@@ -189,7 +213,7 @@ final class BoxSidecarStore {
   Future<Uint8List> readSubtitleBytes({
     required String boxId,
     required String subId,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final session = coordinator.requireUnlocked(boxId);
     coordinator.requireActiveSession(session);
     final keyCopy = Uint8List.fromList(session.masterKey);
@@ -207,5 +231,5 @@ final class BoxSidecarStore {
     } finally {
       PqCrypto.zeroize(keyCopy);
     }
-  }
+  });
 }

@@ -299,6 +299,7 @@ final class BoxLifecycleStore {
     return coordinator.withBoxLock(safeId, () async {
       final session = coordinator.requireUnlocked(safeId);
       final updatedSlots = List<VaultKeySlot>.from(session.manifest.slots);
+      List<VaultKeySlot> removedBiometricSlots = const [];
       if (enabled) {
         if (!session.manifest.hasBiometricPqSlot) {
           coordinator.requireActiveSession(session);
@@ -328,13 +329,22 @@ final class BoxLifecycleStore {
             'Cannot disable biometric unlock on a box with no password slot.',
           );
         }
-        await keySlots.deleteBiometricSeeds(session.boxId, updatedSlots);
-        coordinator.requireActiveSession(session);
+        removedBiometricSlots = updatedSlots
+            .where((s) => s.kind == VaultKeySlotKind.hybridPqBiometric)
+            .toList(growable: false);
         updatedSlots.removeWhere(
           (s) => s.kind == VaultKeySlotKind.hybridPqBiometric,
         );
       }
       await _persistManifestUpdateUnlocked(session, slots: updatedSlots);
+      // Delete hardware Keychain seeds strictly after manifest persistence so
+      // a lock/write failure cannot orphan manifest slots without seeds.
+      if (removedBiometricSlots.isNotEmpty) {
+        await keySlots.deleteBiometricSeeds(
+          session.boxId,
+          removedBiometricSlots,
+        );
+      }
     });
   }
 
@@ -367,6 +377,10 @@ final class BoxLifecycleStore {
           session.boxId,
           storageLocation: storageLocation,
         );
+        final updated = session.header.copyWith(
+          storageLocation: storageLocation,
+          updatedAt: DateTime.now().toUtc(),
+        );
         if (session.bundleDir.path != destDir.path) {
           if (await destDir.exists() ||
               await FileSystemEntity.isLink(destDir.path)) {
@@ -386,17 +400,37 @@ final class BoxLifecycleStore {
               'Box ${session.boxId} is locked.',
             );
           }
+          // Persist updated manifest into destDir before switching bundleDir
+          // and deleting oldDir so rollback preserves oldDir intact.
+          final VaultManifestV2 persistedManifest;
+          try {
+            persistedManifest = await keySlots.persistManifest(
+              bundleDir: destDir,
+              currentManifest: session.manifest,
+              masterKey: session.masterKey,
+              resealedHeader: updated,
+              assertActive: () => coordinator.requireActiveSession(session),
+            );
+          } catch (_) {
+            if (await destDir.exists()) {
+              try {
+                await destDir.delete(recursive: true);
+              } catch (_) {}
+            }
+            rethrow;
+          }
+          coordinator.requireActiveSession(session);
+          session.revokeRangeReaders();
           final oldDir = session.bundleDir;
           session.bundleDir = destDir;
+          session.manifest = persistedManifest;
+          session.header = updated;
           if (await oldDir.exists()) {
             await oldDir.delete(recursive: true);
           }
+          return updated;
         }
         coordinator.requireActiveSession(session);
-        final updated = session.header.copyWith(
-          storageLocation: storageLocation,
-          updatedAt: DateTime.now().toUtc(),
-        );
         await _persistManifestUpdateUnlocked(session, header: updated);
         return updated;
       }),

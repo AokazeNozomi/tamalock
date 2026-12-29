@@ -61,7 +61,6 @@ dependencies:
   audio_metadata_reader: ^1.8.1
   html: ^0.15.8
   xml: ^7.2.0
-  subtitle: ^0.2.0
   image_size_getter: ^2.4.1
 dev_dependencies:
   flutter_test:

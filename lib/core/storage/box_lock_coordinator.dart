@@ -61,13 +61,19 @@ final class UnlockedBoxSession {
     _openRangeReaders.remove(reader);
   }
 
-  void wipeAndDispose() {
-    _disposed = true;
+  /// Closes and revokes all open [TamalockItemRangeReader] handles without
+  /// disposing the unlocked session (used before relocating/deleting `oldDir`).
+  void revokeRangeReaders() {
     final readers = _openRangeReaders.toList(growable: false);
     _openRangeReaders.clear();
     for (final reader in readers) {
       reader.revokeOnSessionLock();
     }
+  }
+
+  void wipeAndDispose() {
+    _disposed = true;
+    revokeRangeReaders();
     PqCrypto.zeroize(masterKey);
     localOps.clear();
     index.wipe();

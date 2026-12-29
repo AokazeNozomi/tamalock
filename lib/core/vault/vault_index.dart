@@ -659,20 +659,37 @@ final class VaultIndexInMemory {
       itemsChanged = false;
       for (final i in _items.activeValues) {
         if (itemIds.contains(i.id)) continue;
-        if ((i.parentFolderId != null &&
-                folderIds.contains(i.parentFolderId)) ||
-            (i.attachedToItemId != null &&
-                itemIds.contains(i.attachedToItemId))) {
+        if (i.parentFolderId != null && folderIds.contains(i.parentFolderId)) {
           itemIds.add(i.id);
           itemsChanged = true;
         }
       }
     }
+    itemIds.addAll(collectAttachedItems(itemIds));
     final subIds = _subtitles.activeValues
         .where((s) => itemIds.contains(s.itemId))
         .map((s) => s.subId)
         .toSet();
     return (folderIds: folderIds, itemIds: itemIds, subIds: subIds);
+  }
+
+  /// Transitively collects active items attached via `attachedToItemId` to any
+  /// item in [seedItemIds].
+  Set<String> collectAttachedItems(Set<String> seedItemIds) {
+    final result = Set<String>.from(seedItemIds);
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final item in _items.activeValues) {
+        if (result.contains(item.id)) continue;
+        if (item.attachedToItemId != null &&
+            result.contains(item.attachedToItemId)) {
+          result.add(item.id);
+          changed = true;
+        }
+      }
+    }
+    return result;
   }
 
   /// RAM-only substring search returning both matching folders and typed
@@ -689,7 +706,8 @@ final class VaultIndexInMemory {
         folders: allFolders,
         items: [
           for (final item in allItems)
-            (item: item, reason: VaultIndexSearchMatchReason.itemName),
+            if (item.attachedToItemId == null)
+              (item: item, reason: VaultIndexSearchMatchReason.itemName),
         ],
       );
     }

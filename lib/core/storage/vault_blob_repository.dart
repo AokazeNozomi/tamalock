@@ -128,6 +128,8 @@ final class VaultBlobRepository {
     );
   }
 
+  static const int maxThumbnailBytes = 8 * 1024 * 1024; // 8 MiB
+
   Future<void> writeThumbnail({
     required Directory bundleDir,
     required Uint8List masterKey,
@@ -137,6 +139,12 @@ final class VaultBlobRepository {
     void Function()? assertActive,
   }) async {
     assertActive?.call();
+    if (thumbnailBytes.length > maxThumbnailBytes) {
+      throw const VaultCryptoException(
+        'invalid_argument',
+        'Thumbnail exceeds maximum allowed size (8 MiB).',
+      );
+    }
     final safeId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
     final key = await PqCrypto.deriveThumbKey(masterKey, safeId);
     try {

@@ -100,6 +100,36 @@ void main() {
       expect(cache.peek('x'), same(loaded));
     });
 
+    test('cleans null or empty load result so retry succeeds and slot is freed', () async {
+      final cache = ZeroizingLruByteCache<String>(maxEntries: 1);
+      var attempts = 0;
+
+      final first = await cache.getOrLoad('m', () async {
+        attempts++;
+        return null;
+      });
+      expect(first, isNull);
+      expect(cache.containsKey('m'), isFalse);
+      expect(cache.length, 0);
+
+      final second = await cache.getOrLoad('m', () async {
+        attempts++;
+        return Uint8List(0);
+      });
+      expect(second, isNull);
+      expect(cache.containsKey('m'), isFalse);
+      expect(cache.length, 0);
+
+      final ok = Uint8List.fromList([7, 8]);
+      final third = await cache.getOrLoad('m', () async {
+        attempts++;
+        return ok;
+      });
+      expect(attempts, 3);
+      expect(third, same(ok));
+      expect(cache.peek('m'), same(ok));
+    });
+
     test('invokes onLoaded only when entry is accepted', () async {
       final cache = ZeroizingLruByteCache<int>(maxEntries: 2);
       final loadedKeys = <int>[];

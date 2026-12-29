@@ -106,6 +106,7 @@ final class TamalockArchiveFfi {
   static const int maxPageBytes = 32 * 1024 * 1024; // 32 MiB
   static const int maxPageCount = 10000;
   static const int maxTotalEntries = 10000;
+  static const int _archiveEof = 1;
   static const int _archiveOk = 0;
   static const int _archiveWarn = -20;
   static const Set<String> _imageExtensions = {
@@ -222,7 +223,10 @@ final class TamalockArchiveFfi {
       try {
         while (true) {
           final rc = _nextHeader(archive, entryOut);
-          if (rc != _archiveOk && rc != _archiveWarn) break;
+          if (rc == _archiveEof) break;
+          if (rc != _archiveOk && rc != _archiveWarn) {
+            throw StateError('libarchive header error ($rc).');
+          }
 
           totalEntries++;
           if (totalEntries > maxTotalEntries) {

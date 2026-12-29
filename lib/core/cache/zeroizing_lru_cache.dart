@@ -54,6 +54,16 @@ final class ZeroizingLruByteCache<K> {
     tracked = loader()
         .then<Uint8List?>((bytes) {
           if (bytes == null || bytes.isEmpty) {
+            if (bytes != null) {
+              PqCrypto.zeroize(bytes);
+            }
+            if (identical(_pending[key], tracked)) {
+              _pending.remove(key);
+              final stale = _resolved.remove(key);
+              if (stale != null) {
+                PqCrypto.zeroize(stale);
+              }
+            }
             return null;
           }
           if (_closed || !identical(_pending[key], tracked)) {

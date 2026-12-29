@@ -1,40 +1,17 @@
-import 'package:subtitle/subtitle.dart' as sub;
-
 import 'html_subtitle_spans.dart';
 import 'subtitle_models.dart';
 
 const int _maxSubtitleCues = 50000;
 const int _maxLrcTimestampsPerLine = 64;
-final RegExp _whitespaceBlankLine = RegExp(r'\n[ \t]+\n');
-final RegExp _lrcTimeTag = RegExp(r'\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]');
+final RegExp _whitespaceOnlyLine = RegExp(r'^[ \t]+$', multiLine: true);
+final RegExp _blankLineSplit = RegExp(r'\n{2,}');
 final RegExp _vttTopLineSetting = RegExp(r'line:\s*([0-2]?\d)%');
 final RegExp _vttSrtTimingRegex = RegExp(
-  r'(?:(\d+):)?(\d{2}):(\d{2})([.,])(\d{1,3})\s*-->\s*(?:(\d+):)?(\d{2}):(\d{2})([.,])(\d{1,3})',
+  r'(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{1,3})',
 );
 
-String _normalizeTimingFractions(String normalized) {
-  final lines = normalized.split('\n');
-  var changed = false;
-  for (var i = 0; i < lines.length; i++) {
-    final line = lines[i];
-    if (!line.contains('-->')) continue;
-    final match = _vttSrtTimingRegex.firstMatch(line);
-    if (match == null) continue;
-    final startFrac = match.group(5)!;
-    final endFrac = match.group(10)!;
-    if (startFrac.length == 3 && endFrac.length == 3) continue;
-    final startH = match.group(1) != null ? '${match.group(1)}:' : '';
-    final endH = match.group(6) != null ? '${match.group(6)}:' : '';
-    final rewritten =
-        '$startH${match.group(2)}:${match.group(3)}${match.group(4)}${startFrac.padRight(3, '0')}'
-        ' --> '
-        '$endH${match.group(7)}:${match.group(8)}${match.group(9)}${endFrac.padRight(3, '0')}';
-    lines[i] =
-        '${line.substring(0, match.start)}$rewritten${line.substring(match.end)}';
-    changed = true;
-  }
-  return changed ? lines.join('\n') : normalized;
-}
+/// Shared LRC timestamp regex reused by `SubtitleParser` auto-detection.
+final RegExp lrcTimeTagRegex = RegExp(r'\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]');
 
 /// Parses `.lrc` synchronized lyrics/audio transcripts (`[mm:ss.xx]Text`).
 List<SubtitleCue> parseLrcSubtitles(String text) {
@@ -50,12 +27,12 @@ List<SubtitleCue> parseLrcSubtitles(String text) {
 
   for (final rawLine in normalized.split('\n')) {
     if (rawEntries.length >= _maxSubtitleCues) break;
-    final matches = _lrcTimeTag
+    final matches = lrcTimeTagRegex
         .allMatches(rawLine)
         .take(_maxLrcTimestampsPerLine)
         .toList();
     if (matches.isEmpty) continue;
-    final lyricText = rawLine.replaceAll(_lrcTimeTag, '').trim();
+    final lyricText = rawLine.replaceAll(lrcTimeTagRegex, '').trim();
     if (lyricText.isEmpty) continue;
     final parsed = parseHtmlRichSpans(lyricText, baseStyle);
     if (parsed.spans.isEmpty) continue;
@@ -96,12 +73,8 @@ List<SubtitleCue> parseLrcSubtitles(String text) {
   return cues;
 }
 
-/// Parses `.srt` SubRip subtitle text via `package:subtitle` and maps inline
-/// styling via `package:html`.
+/// Parses `.srt` SubRip subtitle text in a single pass with HTML inline styling.
 List<SubtitleCue> parseSrtSubtitles(String text) {
-  final normalized = _normalizeTimingFractions(
-    normalizeSubtitleText(text).replaceAll(_whitespaceBlankLine, '\n\n'),
-  );
   const baseStyle = SubtitleStyle(
     name: 'SRT',
     fontSize: 47.0,
@@ -110,38 +83,12 @@ List<SubtitleCue> parseSrtSubtitles(String text) {
     borderStyle: 1,
     marginV: 36.0,
   );
-  final rawCues = sub.SubtitleParser(
-    sub.SubtitleObject(data: normalized, type: sub.SubtitleType.srt),
-  ).parsing(shouldNormalizeText: false);
-
-  final cues = <SubtitleCue>[];
-  for (final raw in rawCues) {
-    if (cues.length >= _maxSubtitleCues) break;
-    if (raw.end <= raw.start) continue;
-    final parsed = parseHtmlRichSpans(raw.data, baseStyle);
-    if (parsed.spans.isEmpty) continue;
-    cues.add(
-      SubtitleCue(
-        start: raw.start,
-        end: raw.end,
-        spans: parsed.spans,
-        baseStyle: baseStyle.copyWith(alignment: parsed.alignment),
-        alignment: parsed.alignment,
-      ),
-    );
-  }
-
-  cues.sort((a, b) => a.start.compareTo(b.start));
-  return cues;
+  return _parseCueBlocks(text, isVtt: false, baseStyle: baseStyle);
 }
 
-/// Parses `.vtt` WebVTT subtitle text via `package:subtitle`, preserving
-/// cue-settings alignment (`line:` / `align:`) and inline styling via
-/// `package:html`.
+/// Parses `.vtt` WebVTT subtitle text in a single pass, keeping cue settings
+/// (`line:` / `align:`) tightly bound to their own cue block.
 List<SubtitleCue> parseWebVttSubtitles(String text) {
-  final normalized = _normalizeTimingFractions(
-    normalizeSubtitleText(text).replaceAll(_whitespaceBlankLine, '\n\n'),
-  );
   const baseStyle = SubtitleStyle(
     name: 'WebVTT',
     fontSize: 47.0,
@@ -150,26 +97,58 @@ List<SubtitleCue> parseWebVttSubtitles(String text) {
     borderStyle: 1,
     marginV: 36.0,
   );
-  final rawCues = sub.SubtitleParser(
-    sub.SubtitleObject(data: normalized, type: sub.SubtitleType.vtt),
-  ).parsing(shouldNormalizeText: false);
-  final alignments = _extractVttCueAlignments(normalized);
+  return _parseCueBlocks(text, isVtt: true, baseStyle: baseStyle);
+}
 
+List<SubtitleCue> _parseCueBlocks(
+  String text, {
+  required bool isVtt,
+  required SubtitleStyle baseStyle,
+}) {
+  final normalized = normalizeSubtitleText(
+    text,
+  ).replaceAll(_whitespaceOnlyLine, '');
   final cues = <SubtitleCue>[];
-  for (var i = 0; i < rawCues.length && cues.length < _maxSubtitleCues; i++) {
-    final raw = rawCues[i];
-    if (raw.end <= raw.start) continue;
-    final defaultAlignment = i < alignments.length ? alignments[i] : 2;
+
+  for (final block in normalized.split(_blankLineSplit)) {
+    if (cues.length >= _maxSubtitleCues) break;
+    final trimmed = block.trim();
+    if (trimmed.isEmpty) continue;
+    if (isVtt &&
+        (trimmed.startsWith('WEBVTT') ||
+            trimmed.startsWith('NOTE') ||
+            trimmed.startsWith('STYLE') ||
+            trimmed.startsWith('REGION'))) {
+      continue;
+    }
+
+    final lines = trimmed.split('\n');
+    final timingIdx = lines.indexWhere((l) => l.contains('-->'));
+    if (timingIdx < 0 || timingIdx + 1 >= lines.length) continue;
+    final timingLine = lines[timingIdx];
+    final match = _vttSrtTimingRegex.firstMatch(timingLine);
+    if (match == null) continue;
+
+    final start = _durationFromMatch(match, 1);
+    final end = _durationFromMatch(match, 5);
+    if (end <= start) continue;
+
+    final body = lines.sublist(timingIdx + 1).join('\n').trim();
+    if (body.isEmpty) continue;
+
+    final defaultAlignment = isVtt
+        ? _alignmentFromVttSettings(timingLine.substring(match.end))
+        : 2;
     final parsed = parseHtmlRichSpans(
-      raw.data,
+      body,
       baseStyle.copyWith(alignment: defaultAlignment),
       defaultAlignment: defaultAlignment,
     );
     if (parsed.spans.isEmpty) continue;
     cues.add(
       SubtitleCue(
-        start: raw.start,
-        end: raw.end,
+        start: start,
+        end: end,
         spans: parsed.spans,
         baseStyle: baseStyle.copyWith(alignment: parsed.alignment),
         alignment: parsed.alignment,
@@ -181,36 +160,29 @@ List<SubtitleCue> parseWebVttSubtitles(String text) {
   return cues;
 }
 
-List<int> _extractVttCueAlignments(String normalized) {
-  final result = <int>[];
-  for (final block in normalized.split(RegExp(r'\n{2,}'))) {
-    final trimmed = block.trim();
-    if (trimmed.isEmpty ||
-        trimmed.startsWith('WEBVTT') ||
-        trimmed.startsWith('NOTE') ||
-        trimmed.startsWith('STYLE') ||
-        trimmed.startsWith('REGION')) {
-      continue;
-    }
-    final lines = trimmed.split('\n');
-    final timingIdx = lines.indexWhere((l) => l.contains('-->'));
-    if (timingIdx < 0 || timingIdx + 1 >= lines.length) continue;
-    final match = _vttSrtTimingRegex.firstMatch(lines[timingIdx]);
-    if (match == null) continue;
-    if (lines.sublist(timingIdx + 1).join('\n').trim().isEmpty) continue;
-    final settingsPart = lines[timingIdx].substring(match.end);
-    final isTop = _vttTopLineSetting.hasMatch(settingsPart);
-    if (settingsPart.contains('align:start') ||
-        settingsPart.contains('align:left')) {
-      result.add(isTop ? 7 : 1);
-    } else if (settingsPart.contains('align:end') ||
-        settingsPart.contains('align:right')) {
-      result.add(isTop ? 9 : 3);
-    } else if (isTop) {
-      result.add(8);
-    } else {
-      result.add(2);
-    }
+Duration _durationFromMatch(RegExpMatch match, int groupOffset) {
+  final hours = int.tryParse(match.group(groupOffset) ?? '') ?? 0;
+  final minutes = int.tryParse(match.group(groupOffset + 1)!) ?? 0;
+  final seconds = int.tryParse(match.group(groupOffset + 2)!) ?? 0;
+  final fracRaw = match.group(groupOffset + 3)!;
+  final millis = int.tryParse(fracRaw.padRight(3, '0').substring(0, 3)) ?? 0;
+  return Duration(
+    hours: hours,
+    minutes: minutes,
+    seconds: seconds,
+    milliseconds: millis,
+  );
+}
+
+int _alignmentFromVttSettings(String settingsPart) {
+  final isTop = _vttTopLineSetting.hasMatch(settingsPart);
+  if (settingsPart.contains('align:start') ||
+      settingsPart.contains('align:left')) {
+    return isTop ? 7 : 1;
   }
-  return result;
+  if (settingsPart.contains('align:end') ||
+      settingsPart.contains('align:right')) {
+    return isTop ? 9 : 3;
+  }
+  return isTop ? 8 : 2;
 }
