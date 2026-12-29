@@ -103,25 +103,24 @@ class NativePageContextMenuRegistry {
         bridge.setPageContextMenus(const []);
         return;
       }
-      final payload = <Map<String, dynamic>>[];
+      final payload = <NativePageContextMenuRegion>[];
       for (final entry in _regions.entries) {
         final r = entry.value.resolveRect();
         if (r == null || r.isEmpty) continue;
-        payload.add({
-          'pageIndex': entry.key,
-          'x': r.left,
-          'y': r.top,
-          'width': r.width,
-          'height': r.height,
-          'actions': [
-            for (final a in entry.value.actions)
-              {
-                'title': a.label,
-                'sfSymbol': a.sfSymbol ?? 'ellipsis.circle',
-                'destructive': a.destructive,
-              },
-          ],
-        });
+        payload.add(
+          NativePageContextMenuRegion(
+            pageIndex: entry.key,
+            bounds: r,
+            actions: [
+              for (final a in entry.value.actions)
+                NativePageContextMenuAction(
+                  title: a.label,
+                  sfSymbol: a.sfSymbol ?? 'ellipsis.circle',
+                  destructive: a.destructive,
+                ),
+            ],
+          ),
+        );
       }
       bridge.setPageContextMenus(payload);
       if (_regions.isEmpty && _handlerBound) {

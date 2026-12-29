@@ -10,12 +10,15 @@ export 'vault_platform_client.dart'
         BiometricKeystoreClient,
         MediaImportClient,
         NativeHostEventsClient,
+        NativePageContextMenuAction,
+        NativePageContextMenuRegion,
         PlatformVaultEnvironment,
+        RemoteCommandHandler,
         SystemIntegrationClient,
         VaultEnvironmentClient;
 
 /// Lean composer aggregating typed Pigeon clients for native OS integrations.
-class TamalockPlatformBridge {
+class TamalockPlatformBridge implements BiometricPqSeedStore {
   TamalockPlatformBridge({
     VaultEnvironmentClient? environment,
     BiometricKeystoreClient? biometrics,
@@ -40,16 +43,16 @@ class TamalockPlatformBridge {
   Future<PlatformVaultEnvironment> getEnvironment() =>
       environment.getEnvironment();
 
-  Future<Uint8List> createBiometricSeed96(String account) =>
+  @override
+  Future<Uint8List> createSeed96(String account) =>
       biometrics.createSeed96(account);
 
-  Future<Uint8List> fetchBiometricSeed96(
-    String account, {
-    required String reason,
-  }) => biometrics.fetchSeed96(account, reason: reason);
+  @override
+  Future<Uint8List> fetchSeed96(String account, {required String reason}) =>
+      biometrics.fetchSeed96(account, reason: reason);
 
-  Future<void> deleteBiometricSeed96(String account) =>
-      biometrics.deleteSeed96(account);
+  @override
+  Future<void> deleteSeed96(String account) => biometrics.deleteSeed96(account);
 
   Future<void> syncDomains(List<({String id, String name})> boxes) =>
       system.syncDomains(boxes);
@@ -150,8 +153,7 @@ class TamalockPlatformBridge {
       appleMedia.closeComicSession(sessionId);
 
   Future<({String sessionId, int pageCount, List<ComicPageEntry> pages})?>
-  pdfOpenFromBytes(Uint8List pdfBytes) =>
-      appleMedia.pdfOpenFromBytes(pdfBytes);
+  pdfOpenFromBytes(Uint8List pdfBytes) => appleMedia.pdfOpenFromBytes(pdfBytes);
 
   Future<Uint8List?> pdfRenderPage({
     required String sessionId,
@@ -185,7 +187,7 @@ class TamalockPlatformBridge {
 
   Future<void> clearNowPlaying() => system.clearNowPlaying();
 
-  Future<void> setPageContextMenus(List<Map<String, dynamic>> regions) =>
+  Future<void> setPageContextMenus(List<NativePageContextMenuRegion> regions) =>
       appleMedia.setPageContextMenus(regions);
 
   Future<String> presentVisionKitOverlay({
@@ -205,9 +207,8 @@ class TamalockPlatformBridge {
   Future<void> dismissVisionKitOverlay() =>
       appleMedia.dismissVisionKitOverlay();
 
-  void setRemoteCommandHandler(
-    Future<void> Function(String command, Map<String, dynamic> args)? handler,
-  ) => events.setRemoteCommandHandler(handler);
+  void setRemoteCommandHandler(RemoteCommandHandler? handler) =>
+      events.setRemoteCommandHandler(handler);
 
   void setPageContextMenuHandler(
     void Function(int pageIndex, int actionIndex)? handler,
@@ -226,23 +227,4 @@ class TamalockPlatformBridge {
       events.setUnlockBoxRequestedHandler(handler);
 
   void dispose() => events.dispose();
-}
-
-/// Bridges [BiometricPqSeedStore] to [TamalockPlatformBridge.biometrics].
-class PlatformBiometricPqSeedStore implements BiometricPqSeedStore {
-  const PlatformBiometricPqSeedStore(this._bridge);
-
-  final TamalockPlatformBridge _bridge;
-
-  @override
-  Future<Uint8List> createSeed96(String account) =>
-      _bridge.createBiometricSeed96(account);
-
-  @override
-  Future<Uint8List> fetchSeed96(String account, {required String reason}) =>
-      _bridge.fetchBiometricSeed96(account, reason: reason);
-
-  @override
-  Future<void> deleteSeed96(String account) =>
-      _bridge.deleteBiometricSeed96(account);
 }

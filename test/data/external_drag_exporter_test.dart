@@ -182,7 +182,7 @@ void main() {
       );
       final f1 = File('${ctx.root.path}/a.txt');
       await f1.writeAsBytes(utf8.encode('alpha'));
-      await ctx.store.importFile(
+      await ctx.store.importFileChecked(
         boxId: session.boxId,
         sourceFile: f1,
         name: 'a.txt',

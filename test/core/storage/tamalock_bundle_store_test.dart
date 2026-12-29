@@ -62,7 +62,7 @@ void main() {
       final thumbBytes = Uint8List.fromList(
         utf8.encode('SECRET_THUMB_SENTINEL_PNG_DATA'),
       );
-      final item = await store.importBytes(
+      final item = (await store.importBytesChecked(
         boxId: boxId,
         bytes: mediaBytes,
         name: 'MY_SECRET_MANGA_VOL1.cbz',
@@ -70,16 +70,17 @@ void main() {
         mimeType: 'application/vnd.comicbook+zip',
         parentFolderId: nestedFolder.id,
         thumbnailBytes: thumbBytes,
-      );
+      )).record;
 
       final col = await store.upsertCollection(
         boxId: boxId,
         name: 'PRIVATE_COLLECTION_FAVES',
       );
-      await store.setItemCollections(
+      await store.setItemsCollections(
         boxId: boxId,
-        itemId: item.id,
-        collectionIds: {col.id},
+        itemCollectionIds: {
+          item.id: {col.id},
+        },
       );
       await store.upsertPageBookmark(
         boxId: boxId,
@@ -686,7 +687,7 @@ void main() {
           name: 'Child',
           parentFolderId: parent.id,
         );
-        final item = await store.importBytes(
+        final item = (await store.importBytesChecked(
           boxId: session.boxId,
           bytes: Uint8List.fromList([1, 2, 3, 4]),
           name: 'nested.bin',
@@ -694,7 +695,7 @@ void main() {
           mimeType: 'application/octet-stream',
           parentFolderId: child.id,
           thumbnailBytes: Uint8List.fromList([9, 8, 7]),
-        );
+        )).record;
         final sub = await store.attachSubtitle(
           boxId: session.boxId,
           itemId: item.id,
@@ -704,7 +705,7 @@ void main() {
           format: 'vtt',
         );
 
-        await store.deleteFolder(boxId: session.boxId, folderId: parent.id);
+        await store.deleteItems(boxId: session.boxId, itemIds: [parent.id]);
         expect(session.index.allFolders, isEmpty);
         expect(session.index.allItems, isEmpty);
         expect(
@@ -744,21 +745,21 @@ void main() {
         boxId: session.boxId,
         name: 'Folder 2',
       );
-      final i1 = await store.importBytes(
+      final i1 = (await store.importBytesChecked(
         boxId: session.boxId,
         bytes: Uint8List.fromList([1, 2, 3]),
         name: 'a.bin',
         kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
-      );
-      final nestedItem = await store.importBytes(
+      )).record;
+      final nestedItem = (await store.importBytesChecked(
         boxId: session.boxId,
         bytes: Uint8List.fromList([4, 5, 6]),
         name: 'nested.bin',
         kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
         parentFolderId: f1.id,
-      );
+      )).record;
 
       await store.moveItems(
         boxId: session.boxId,
@@ -769,9 +770,9 @@ void main() {
       expect(session.index.folderById(f2.id)?.parentFolderId, target.id);
       expect(session.index.itemById(i1.id)?.parentFolderId, target.id);
 
-      await store.moveFolders(
+      await store.moveItems(
         boxId: session.boxId,
-        folderIds: [target.id],
+        itemIds: [target.id],
         newParentFolderId: f1.id,
       );
       expect(session.index.folderById(target.id)?.parentFolderId, isNull);
@@ -789,9 +790,9 @@ void main() {
         isFalse,
       );
 
-      await store.deleteFolders(
+      await store.deleteItems(
         boxId: session.boxId,
-        folderIds: [target.id, f2.id],
+        itemIds: [target.id, f2.id],
       );
       expect(session.index.allFolders, isEmpty);
     });
@@ -915,7 +916,7 @@ void main() {
         boxId: session.boxId,
         name: 'Shared Interop Folder',
       );
-      await store.importBytes(
+      await store.importBytesChecked(
         boxId: session.boxId,
         bytes: Uint8List.fromList(utf8.encode('Hello from Dart PQ Core!')),
         name: 'from_dart.txt',
@@ -984,13 +985,13 @@ void main() {
         payload[i] = (i * 73 + 19) & 0xFF;
       }
 
-      final item = await store.importBytes(
+      final item = (await store.importBytesChecked(
         boxId: session.boxId,
         bytes: payload,
         name: 'movie.mp4',
         kind: VaultItemKind.video,
         mimeType: 'video/mp4',
-      );
+      )).record;
 
       final reader = await store.openItemRangeReader(
         boxId: session.boxId,
@@ -1069,13 +1070,13 @@ void main() {
       final session = await ctx.store.createBox(name: 'Vault', password: 'pw');
       final input = File('${ctx.root.path}/in.txt')
         ..writeAsStringSync('secret');
-      final rec = await ctx.store.importFile(
+      final rec = (await ctx.store.importFileChecked(
         boxId: session.boxId,
         sourceFile: input,
         name: 'in.txt',
         kind: VaultItemKind.file,
         mimeType: 'text/plain',
-      );
+      )).record;
       final deletedParent = Directory('${ctx.root.path}/gone_staging');
       await expectLater(
         ctx.store.decryptItemToFile(
@@ -1104,13 +1105,13 @@ void main() {
       final session = await ctx.store.createBox(name: 'Vault', password: 'pw');
       final input = File('${ctx.root.path}/src.txt')
         ..writeAsStringSync('hello');
-      final imported = await ctx.store.importFile(
+      final imported = (await ctx.store.importFileChecked(
         boxId: session.boxId,
         sourceFile: input,
         name: 'src.txt',
         kind: VaultItemKind.file,
         mimeType: 'text/plain',
-      );
+      )).record;
 
       final victim = File('${ctx.root.path}/victim.txt')
         ..writeAsStringSync('untouched');
@@ -1200,13 +1201,13 @@ void main() {
           name: 'Symlink Box',
           password: 'secret-password',
         );
-        final item = await store.importBytes(
+        final item = (await store.importBytesChecked(
           boxId: session.boxId,
           bytes: Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]),
           name: 'test.bin',
           kind: VaultItemKind.file,
           mimeType: 'application/octet-stream',
-        );
+        )).record;
 
         final itemFile = store.paths.itemFile(session.bundleDir, item.id);
         final externalCopy = File('${ctx.root.path}/external.tmi');
@@ -1915,13 +1916,13 @@ void main() {
       );
       final store = ctx.store;
       final session = await store.createBox(name: 'Race Box', password: 'pw');
-      final item = await store.importBytes(
+      final item = (await store.importBytesChecked(
         boxId: session.boxId,
         bytes: Uint8List.fromList([1, 2, 3, 4]),
         name: 'clip.mp4',
         kind: VaultItemKind.video,
         mimeType: 'video/mp4',
-      );
+      )).record;
       store.debugBeforeWriteTrickplayCommit = () async {
         throw const VaultCryptoException(
           'io_error',
@@ -1983,13 +1984,13 @@ void main() {
         name: 'Delete Race Box',
         password: 'pw',
       );
-      final item = await store.importBytes(
+      final item = (await store.importBytesChecked(
         boxId: session.boxId,
         bytes: Uint8List.fromList(List.filled(4096, 0x42)),
         name: 'secret.bin',
         kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
-      );
+      )).record;
       final deleteFuture = store.deleteItems(
         boxId: session.boxId,
         itemIds: [item.id],
@@ -2079,13 +2080,13 @@ void main() {
           name: 'Sub Move Box',
           password: 'pw',
         );
-        final item = await store.importBytes(
+        final item = (await store.importBytesChecked(
           boxId: session.boxId,
           bytes: Uint8List.fromList([1, 2, 3, 4]),
           name: 'video.mp4',
           kind: VaultItemKind.video,
           mimeType: 'video/mp4',
-        );
+        )).record;
         final oldDir = session.bundleDir;
         final subBytes = Uint8List.fromList(
           '1\n00:00:01,000 --> 00:00:02,000\nHi\n'.codeUnits,
@@ -2120,21 +2121,21 @@ void main() {
       final ctx = await createFastTestStore(prefix: 'tml2_sidecar_cascade_');
       final store = ctx.store;
       final session = await store.createBox(name: 'Cascade', password: 'pw');
-      final video = await store.importBytes(
+      final video = (await store.importBytesChecked(
         boxId: session.boxId,
         bytes: Uint8List.fromList([1, 2, 3, 4]),
         name: 'movie.mp4',
         kind: VaultItemKind.video,
         mimeType: 'video/mp4',
-      );
-      final attached = await store.importBytes(
+      )).record;
+      final attached = (await store.importBytesChecked(
         boxId: session.boxId,
         bytes: Uint8List.fromList([5, 6, 7]),
         name: 'poster.jpg',
         kind: VaultItemKind.photo,
         mimeType: 'image/jpeg',
         attachedToItemId: video.id,
-      );
+      )).record;
       final sub = await store.attachSubtitle(
         boxId: session.boxId,
         itemId: attached.id,
@@ -2189,13 +2190,13 @@ void main() {
       );
       final store = ctx.store;
       final session = await store.createBox(name: 'Limits', password: 'pw');
-      final item = await store.importBytes(
+      final item = (await store.importBytesChecked(
         boxId: session.boxId,
         bytes: Uint8List.fromList([1, 2, 3, 4, 5]),
         name: 'clip.mp4',
         kind: VaultItemKind.video,
         mimeType: 'video/mp4',
-      );
+      )).record;
 
       await expectLater(
         store.blobs.writeThumbnail(

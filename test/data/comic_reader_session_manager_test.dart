@@ -123,13 +123,13 @@ void main() {
         '001.png': kTestPng1x1,
         '002.png': kTestPng1x1,
       });
-      final item = await ctx.store.importBytes(
+      final item = (await ctx.store.importBytesChecked(
         boxId: session.boxId,
         bytes: cbzBytes,
         name: 'issue01.cbz',
         kind: VaultItemKind.comic,
         mimeType: 'application/vnd.comicbook+zip',
-      );
+      )).record;
       final manager = ComicReaderSessionManager(
         bridge: TamalockPlatformBridge(
           appleMedia: AppleMediaClient(api: _RecordingAppleMediaApi()),
@@ -166,13 +166,13 @@ void main() {
         final api = _RecordingAppleMediaApi();
         final ctx = await createFastTestStore(prefix: 'tamalock_pdf_fail_');
         final session = await ctx.store.createBox(name: 'Docs', password: 'pw');
-        final item = await ctx.store.importBytes(
+        final item = (await ctx.store.importBytesChecked(
           boxId: session.boxId,
           bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x00, 0x01]),
           name: 'corrupt.pdf',
           kind: VaultItemKind.comic,
           mimeType: 'application/pdf',
-        );
+        )).record;
         final manager = ComicReaderSessionManager(
           bridge: TamalockPlatformBridge(
             appleMedia: AppleMediaClient(api: api),
@@ -210,13 +210,13 @@ void main() {
         );
         final ctx = await createFastTestStore(prefix: 'tamalock_pdfkit_ok_');
         final session = await ctx.store.createBox(name: 'Docs', password: 'pw');
-        final item = await ctx.store.importBytes(
+        final item = (await ctx.store.importBytesChecked(
           boxId: session.boxId,
           bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31]),
           name: 'manual.pdf',
           kind: VaultItemKind.comic,
           mimeType: 'application/pdf',
-        );
+        )).record;
         final manager = ComicReaderSessionManager(
           bridge: TamalockPlatformBridge(
             appleMedia: AppleMediaClient(api: api),
@@ -232,7 +232,10 @@ void main() {
         expect(manifest.sessionId, 'pdfkit-1');
         expect(manifest.pageCount, 2);
         expect(manifest.pages.map((p) => p.index).toList(), [0, 1]);
-        expect(manifest.pages.map((p) => p.name).toList(), ['Page 1', 'Page 2']);
+        expect(manifest.pages.map((p) => p.name).toList(), [
+          'Page 1',
+          'Page 2',
+        ]);
         expect(manifest.pages[0].width, 612);
         expect(manifest.pages[1].height, 842);
 
@@ -247,13 +250,13 @@ void main() {
       () async {
         final ctx = await createFastTestStore(prefix: 'tamalock_pdfkit_lock_');
         final session = await ctx.store.createBox(name: 'Docs', password: 'pw');
-        final item = await ctx.store.importBytes(
+        final item = (await ctx.store.importBytesChecked(
           boxId: session.boxId,
           bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31]),
           name: 'manual.pdf',
           kind: VaultItemKind.comic,
           mimeType: 'application/pdf',
-        );
+        )).record;
         final api = _RecordingAppleMediaApi(
           pdfDocumentToReturn: HostPdfDocumentInfo(
             sessionId: 'pdfkit-locked',

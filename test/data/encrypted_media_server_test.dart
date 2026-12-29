@@ -156,12 +156,12 @@ void main() {
       final server = await EncryptedMediaLoopbackServer.start(
         source: source,
         boxId: 'box-1',
-        videoItem: videoItem,
+        mediaItem: videoItem,
       );
       await HttpOverrides.runWithHttpOverrides(() async {
         final client = HttpClient();
         try {
-          final req = await client.getUrl(server.videoUri);
+          final req = await client.getUrl(server.mediaUri);
           req.headers.set(HttpHeaders.rangeHeader, 'bytes=100-199');
           final res = await req.close();
           expect(res.statusCode, HttpStatus.partialContent);
@@ -184,8 +184,8 @@ void main() {
           );
           expect(subBody, subBytes);
 
-          final badUri = server.videoUri.replace(
-            path: '/video/wrong-token/vid-1.mkv',
+          final badUri = server.mediaUri.replace(
+            path: '/media/wrong-token/vid-1.mkv',
           );
           final badReq = await client.getUrl(badUri);
           final badRes = await badReq.close();
@@ -208,13 +208,13 @@ void main() {
         );
         final mediaFile = File('${ctx.root.path}/clip.mp4');
         await mediaFile.writeAsBytes(List<int>.generate(4096, (i) => i & 0xFF));
-        final rec = await ctx.store.importFile(
+        final rec = (await ctx.store.importFileChecked(
           boxId: session.boxId,
           sourceFile: mediaFile,
           name: 'clip.mp4',
           kind: VaultItemKind.video,
           mimeType: 'video/mp4',
-        );
+        )).record;
         final lockStream = StreamController<String?>.broadcast(sync: true);
         addTearDown(lockStream.close);
         final source = _StoreEncryptedMediaSource(ctx.store, lockStream.stream);
@@ -235,12 +235,12 @@ void main() {
         final server = await EncryptedMediaLoopbackServer.start(
           source: source,
           boxId: session.boxId,
-          videoItem: item,
+          mediaItem: item,
         );
         await HttpOverrides.runWithHttpOverrides(() async {
           final client = HttpClient();
           try {
-            final uri = server.videoUri;
+            final uri = server.mediaUri;
 
             final okReq = await client.getUrl(uri);
             final okRes = await okReq.close();
@@ -337,12 +337,12 @@ void main() {
       final server = await EncryptedMediaLoopbackServer.start(
         source: source,
         boxId: 'box-manga',
-        videoItem: videoItem,
+        mediaItem: videoItem,
       );
       await HttpOverrides.runWithHttpOverrides(() async {
         final client = HttpClient();
         try {
-          final videoReq = await client.getUrl(server.videoUri);
+          final videoReq = await client.getUrl(server.mediaUri);
           videoReq.headers.set(HttpHeaders.rangeHeader, 'bytes=0-15');
           final videoResp = await videoReq.close();
           final videoBody = await videoResp.fold<List<int>>(
@@ -352,7 +352,7 @@ void main() {
           expect(videoResp.statusCode, HttpStatus.partialContent);
           expect(videoBody, payload.sublist(0, 16));
 
-          final videoReq2 = await client.getUrl(server.videoUri);
+          final videoReq2 = await client.getUrl(server.mediaUri);
           videoReq2.headers.set(HttpHeaders.rangeHeader, 'bytes=16-31');
           final videoResp2 = await videoReq2.close();
           final videoBody2 = await videoResp2.fold<List<int>>(
@@ -415,7 +415,7 @@ void main() {
       final server = await EncryptedMediaLoopbackServer.start(
         source: source,
         boxId: 'box-manga',
-        videoItem: videoItem,
+        mediaItem: videoItem,
       );
       addTearDown(server.close);
 
@@ -465,7 +465,7 @@ void main() {
         final server = await EncryptedMediaLoopbackServer.start(
           source: source,
           boxId: 'box-1',
-          videoItem: video,
+          mediaItem: video,
         );
         addTearDown(server.close);
         final subUrl = server.subtitleUri(sub);

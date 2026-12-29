@@ -21,7 +21,7 @@ class AudioQueueEntry with AudioQueueEntryMappable {
 }
 
 /// Coarse audio playback state deliberately excluding high-frequency
-/// `positionSeconds` (owned by `MediaTransportBinding.positionSecondsListenable`)
+/// `positionSeconds` (owned by `EncryptedMediaSession.positionSecondsListenable`)
 /// and 1-second `sleepTimerRemainingSeconds` (owned by
 /// `AudioSleepTimerController`) so workspace/mini-player watchers never rebuild
 /// on ticks.

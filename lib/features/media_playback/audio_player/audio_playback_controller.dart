@@ -17,22 +17,23 @@ import '../../vault/box_catalog_controller.dart';
 import '../../vault/vault_items_service.dart';
 import '../../vault/vault_media_data_service.dart';
 import '../../vault/vault_providers.dart';
+import '../encrypted_media_session.dart';
 import '../media_clip_store.dart';
+import '../media_playback_helpers.dart';
 import '../media_playback_providers.dart';
-import '../media_transport_binding.dart';
 import 'audio_playback_model.dart';
 import 'audio_sleep_timer_controller.dart';
 
 part 'audio_playback_controller.g.dart';
 
-/// App-scoped Riverpod audio playback controller using [MediaTransportBinding]
+/// App-scoped Riverpod audio playback controller using [EncryptedMediaSession]
 /// and [MediaClipStore] with isolated high-frequency position updates and
 /// isolated sleep-timer countdown ticks.
 @Riverpod(keepAlive: true)
 class AudioPlaybackController extends _$AudioPlaybackController {
   static const List<double> speedPresets = [0.75, 1.0, 1.25, 1.5, 2.0];
 
-  late MediaTransportBinding _transport;
+  late EncryptedMediaSession _transport;
   int _loadGeneration = 0;
   int _captionGeneration = 0;
   ({String boxId, String itemId})? _pendingTarget;
@@ -60,7 +61,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
   AudioPlaybackState build() {
     final bridge = ref.read(platformBridgeProvider);
     final catalog = ref.read(boxCatalogControllerProvider.notifier);
-    _transport = MediaTransportBinding(platformBridge: bridge);
+    _transport = EncryptedMediaSession(platformBridge: bridge);
 
     final lockSub = catalog.onBoxLocking.listen((lockedBoxId) {
       if (lockedBoxId == null) {
@@ -169,17 +170,16 @@ class AudioPlaybackController extends _$AudioPlaybackController {
     final saved =
         mediaService.mediaProgressForItem(entry.boxId, entry.item.id) ??
         entry.item.mediaProgress;
-    final resumeSeconds =
-        (saved != null && saved.positionSeconds > 5.0 && saved.fraction < 0.95)
-        ? saved.positionSeconds
-        : 0.0;
+    final resumeSeconds = resolveResumeSeconds(saved);
 
     _scheduleArtworkZeroize(state.artworkBytes);
     state = state.copyWith(
       isLoading: true,
       isPlaying: false,
       durationSeconds: entry.item.durationSeconds ?? 240.0,
-      playbackRate: saved?.playbackRate.clamp(0.5, 2.0) ?? state.playbackRate,
+      playbackRate: saved != null
+          ? clampPlaybackRate(saved.playbackRate)
+          : state.playbackRate,
       waveformBars: _extractWaveform(entry.item),
       artworkBytes: null,
       errorMessage: null,
@@ -231,7 +231,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
           _bindPlayerStreams(player);
           try {
             await player.open(
-              Media(server.videoUri.toString()),
+              Media(server.mediaUri.toString()),
               play: autoPlay,
             );
             if (!ref.mounted || myGen != _loadGeneration) {
@@ -348,7 +348,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
   }
 
   void _bindRemoteCommands() {
-    _transport.bindRemoteCommands((cmd, args) async {
+    _transport.bindRemoteCommands((cmd, {positionSeconds}) async {
       if (!ref.mounted || !state.hasActiveTrack) return;
       switch (cmd) {
         case 'play':
@@ -366,8 +366,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
         case 'previous':
           await skipPrevious();
         case 'seek':
-          final secs = (args['positionSeconds'] as num?)?.toDouble();
-          if (secs != null) await seekToSeconds(secs);
+          if (positionSeconds != null) await seekToSeconds(positionSeconds);
       }
     });
   }
@@ -382,22 +381,18 @@ class AudioPlaybackController extends _$AudioPlaybackController {
   Future<void> _persistProgressNow({bool completed = false}) async {
     if (!ref.mounted) return;
     final entry = state.currentEntry;
-    if (entry == null || state.durationSeconds <= 0) return;
-    if (!_isBoxUnlocked(entry.boxId)) return;
-    final posSec = completed ? 0.0 : _transport.positionSeconds;
-    try {
-      await ref
-          .read(vaultMediaDataServiceProvider)
-          .updateMediaProgress(
-            boxId: entry.boxId,
-            itemId: entry.item.id,
-            positionMilliseconds: (posSec * 1000).round(),
-            durationMilliseconds: (state.durationSeconds * 1000).round(),
-            playbackRate: state.playbackRate,
-            primarySubtitleId: state.primaryTrackId,
-            secondarySubtitleId: state.secondaryTrackId,
-          );
-    } catch (_) {}
+    if (entry == null) return;
+    await persistMediaProgress(
+      mediaService: ref.read(vaultMediaDataServiceProvider),
+      boxId: entry.boxId,
+      itemId: entry.item.id,
+      positionSeconds: _transport.positionSeconds,
+      durationSeconds: state.durationSeconds,
+      playbackRate: state.playbackRate,
+      primarySubtitleId: state.primaryTrackId,
+      secondarySubtitleId: state.secondaryTrackId,
+      completed: completed,
+    );
   }
 
   Future<void> togglePlay() async {
@@ -517,18 +512,16 @@ class AudioPlaybackController extends _$AudioPlaybackController {
   }
 
   Future<void> setPlaybackRate(double rate) async {
-    final clamped = rate.clamp(0.5, 2.0).toDouble();
+    final clamped = clampPlaybackRate(rate);
     state = state.copyWith(playbackRate: clamped);
     await _transport.setRate(clamped);
     _syncNowPlaying();
   }
 
   Future<void> cyclePlaybackRate() async {
-    final idx = speedPresets.indexWhere(
-      (r) => (r - state.playbackRate).abs() < 0.05,
+    await setPlaybackRate(
+      stepSpeedPreset(speedPresets, state.playbackRate, wrap: true),
     );
-    final next = speedPresets[(idx + 1) % speedPresets.length];
-    await setPlaybackRate(next);
   }
 
   void _loadClipsAndTracks({bool initialSelect = false}) {
@@ -553,16 +546,12 @@ class AudioPlaybackController extends _$AudioPlaybackController {
       primary = tracks.first.id;
       if (tracks.length >= 2) secondary = tracks[1].id;
     }
-    final keepSelected =
-        state.selectedClipId != null &&
-        clips.any((c) => c.id == state.selectedClipId);
-
     state = state.copyWith(
       clips: clips,
       tracks: tracks,
       primaryTrackId: primary,
       secondaryTrackId: secondary,
-      selectedClipId: keepSelected ? state.selectedClipId : null,
+      selectedClipId: retainSelectedClipId(state.selectedClipId, clips),
     );
   }
 
@@ -593,26 +582,25 @@ class AudioPlaybackController extends _$AudioPlaybackController {
 
   Future<void> selectPrimaryTrack(String? trackId) async {
     _captionGeneration++;
-    if (trackId == null) {
-      state = state.copyWith(primaryTrackId: null, secondaryTrackId: null);
-    } else {
-      state = state.copyWith(
-        primaryTrackId: trackId,
-        secondaryTrackId: state.secondaryTrackId == trackId
-            ? null
-            : state.secondaryTrackId,
-      );
-    }
+    final next = selectPrimaryTrackIds(
+      trackId: trackId,
+      currentSecondary: state.secondaryTrackId,
+    );
+    state = state.copyWith(
+      primaryTrackId: next.primary,
+      secondaryTrackId: next.secondary,
+    );
     await _reloadMergedCues();
   }
 
   Future<void> toggleSecondaryTrack(String? trackId) async {
     _captionGeneration++;
-    if (trackId == null || trackId == state.primaryTrackId) {
-      state = state.copyWith(secondaryTrackId: null);
-    } else {
-      state = state.copyWith(secondaryTrackId: trackId);
-    }
+    state = state.copyWith(
+      secondaryTrackId: selectSecondaryTrackId(
+        trackId: trackId,
+        currentPrimary: state.primaryTrackId,
+      ),
+    );
     await _reloadMergedCues();
   }
 

@@ -13,6 +13,63 @@ bool _isChannelUnavailable(Object error) =>
     error is MissingPluginException ||
     (error is PlatformException && error.code == 'channel-error');
 
+/// Callback invoked for OS Now Playing / media remote control commands.
+typedef RemoteCommandHandler = Future<void> Function(
+  String command, {
+  double? positionSeconds,
+});
+
+/// Immutable action descriptor for native iOS/iPadOS page context menus.
+@immutable
+final class NativePageContextMenuAction {
+  const NativePageContextMenuAction({
+    required this.title,
+    this.sfSymbol = 'ellipsis.circle',
+    this.destructive = false,
+  });
+
+  final String title;
+  final String sfSymbol;
+  final bool destructive;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NativePageContextMenuAction &&
+          other.title == title &&
+          other.sfSymbol == sfSymbol &&
+          other.destructive == destructive;
+
+  @override
+  int get hashCode => Object.hash(title, sfSymbol, destructive);
+}
+
+/// Immutable screen-space region descriptor for native iOS/iPadOS page context
+/// menus.
+@immutable
+final class NativePageContextMenuRegion {
+  const NativePageContextMenuRegion({
+    required this.pageIndex,
+    required this.bounds,
+    required this.actions,
+  });
+
+  final int pageIndex;
+  final Rect bounds;
+  final List<NativePageContextMenuAction> actions;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is NativePageContextMenuRegion &&
+          other.pageIndex == pageIndex &&
+          other.bounds == bounds &&
+          listEquals(other.actions, actions);
+
+  @override
+  int get hashCode => Object.hash(pageIndex, bounds, Object.hashAll(actions));
+}
+
 /// Environment paths and capabilities returned by native OS platform bridges
 /// across iOS, iPadOS, macOS, Android, Windows, and Linux.
 class PlatformVaultEnvironment {
@@ -573,24 +630,25 @@ class AppleMediaClient {
     }
   }
 
-  Future<void> setPageContextMenus(List<Map<String, dynamic>> regions) async {
+  Future<void> setPageContextMenus(
+    List<NativePageContextMenuRegion> regions,
+  ) async {
     try {
       final typed = <HostPageContextMenuRegion>[
         for (final r in regions)
           HostPageContextMenuRegion(
-            pageIndex: (r['pageIndex'] as num).toInt(),
-            x: (r['x'] as num).toDouble(),
-            y: (r['y'] as num).toDouble(),
-            width: (r['width'] as num).toDouble(),
-            height: (r['height'] as num).toDouble(),
+            pageIndex: r.pageIndex,
+            x: r.bounds.left,
+            y: r.bounds.top,
+            width: r.bounds.width,
+            height: r.bounds.height,
             actions: [
-              for (final a in (r['actions'] as List<dynamic>? ?? const []))
-                if (a is Map<dynamic, dynamic>)
-                  HostPageContextMenuAction(
-                    title: (a['title'] as String?) ?? '',
-                    sfSymbol: (a['sfSymbol'] as String?) ?? 'ellipsis.circle',
-                    destructive: a['destructive'] == true,
-                  ),
+              for (final a in r.actions)
+                HostPageContextMenuAction(
+                  title: a.title,
+                  sfSymbol: a.sfSymbol,
+                  destructive: a.destructive,
+                ),
             ],
           ),
       ];
@@ -658,8 +716,7 @@ class NativeHostEventsClient implements NativeHostEventsApi {
   final bool bindMessenger;
   bool _bound = false;
 
-  Future<void> Function(String command, Map<String, dynamic> args)?
-  _remoteCommand;
+  RemoteCommandHandler? _remoteCommand;
   void Function(int pageIndex, int actionIndex)? _pageContextMenu;
   VoidCallback? _vaultStateChanged;
   VoidCallback? _hingeFolded;
@@ -693,9 +750,7 @@ class NativeHostEventsClient implements NativeHostEventsApi {
     }
   }
 
-  void setRemoteCommandHandler(
-    Future<void> Function(String command, Map<String, dynamic> args)? handler,
-  ) {
+  void setRemoteCommandHandler(RemoteCommandHandler? handler) {
     _remoteCommand = handler;
     _syncBinding();
   }
@@ -729,11 +784,7 @@ class NativeHostEventsClient implements NativeHostEventsApi {
 
   @override
   void onRemoteCommand(String command, double? positionSeconds) {
-    final args = <String, dynamic>{
-      'command': command,
-      'positionSeconds': ?positionSeconds,
-    };
-    _remoteCommand?.call(command, args);
+    _remoteCommand?.call(command, positionSeconds: positionSeconds);
   }
 
   @override

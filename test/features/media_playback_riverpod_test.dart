@@ -86,11 +86,7 @@ void main() {
       expect(container.read(audioSleepTimerControllerProvider), isNotNull);
 
       // Starting VideoPlayerController pauses active audio playback.
-      final videoArgs = VideoPlayerArgs(
-        boxId: box.id,
-        item: videoItem,
-        enableNativePlayback: false,
-      );
+      final videoArgs = VideoPlayerArgs(boxId: box.id, item: videoItem);
       final videoSub = container.listen(
         videoPlayerControllerProvider(videoArgs),
         (_, _) {},

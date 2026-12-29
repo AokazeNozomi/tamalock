@@ -48,6 +48,20 @@ final class BoxItemStore {
     });
   }
 
+  static bool _isSelfOrDescendant(
+    VaultIndexInMemory index,
+    String folderId,
+    String targetParentId,
+  ) {
+    final visited = <String>{};
+    String? current = targetParentId;
+    while (current != null && visited.add(current)) {
+      if (current == folderId) return true;
+      current = index.folderById(current)?.parentFolderId;
+    }
+    return false;
+  }
+
   Future<VaultFolderRecord> renameOrMoveFolder({
     required String boxId,
     required String folderId,
@@ -65,17 +79,13 @@ final class BoxItemStore {
           'Folder $folderId not found.',
         );
       }
-      if (updateParent && newParentFolderId != null) {
-        if (newParentFolderId == folderId ||
-            session.index
-                .collectDescendants(folderId)
-                .folderIds
-                .contains(newParentFolderId)) {
-          throw const VaultCryptoException(
-            'invalid_move',
-            'Cannot move a folder into itself or a descendant.',
-          );
-        }
+      if (updateParent &&
+          newParentFolderId != null &&
+          _isSelfOrDescendant(session.index, folderId, newParentFolderId)) {
+        throw const VaultCryptoException(
+          'invalid_move',
+          'Cannot move a folder into itself or a descendant.',
+        );
       }
       await coordinator.commitOpsUnlocked(session, [
         UpsertFolderOp(
@@ -91,46 +101,6 @@ final class BoxItemStore {
       ]);
       return session.index.folderById(folderId)!;
     });
-  }
-
-  /// Recursively tombstones [folderId] and all descendant folders, items, and
-  /// subtitles, deleting their encrypted blobs from disk inside the box lock.
-  Future<void> deleteFolder({
-    required String boxId,
-    required String folderId,
-  }) => deleteItems(boxId: boxId, itemIds: [folderId]);
-
-  Future<VaultItemRecord> importBytes({
-    required String boxId,
-    required Uint8List bytes,
-    required String name,
-    required VaultItemKind kind,
-    required String mimeType,
-    String? parentFolderId,
-    int? width,
-    int? height,
-    double? durationSeconds,
-    Uint8List? thumbnailBytes,
-    String? attachedToItemId,
-    Map<String, dynamic> exif = const {},
-    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
-  }) async {
-    final result = await importBytesChecked(
-      boxId: boxId,
-      bytes: bytes,
-      name: name,
-      kind: kind,
-      mimeType: mimeType,
-      parentFolderId: parentFolderId,
-      width: width,
-      height: height,
-      durationSeconds: durationSeconds,
-      thumbnailBytes: thumbnailBytes,
-      attachedToItemId: attachedToItemId,
-      exif: exif,
-      chunkSize: chunkSize,
-    );
-    return result.record;
   }
 
   /// Imports [bytes] while skipping exact-content duplicates across the entire
@@ -149,91 +119,10 @@ final class BoxItemStore {
     String? attachedToItemId,
     Map<String, dynamic> exif = const {},
     int chunkSize = ChunkedHeaderV2.defaultChunkSize,
-  }) => coordinator.withSharedBundleDir(boxId, () async {
-    final session = coordinator.requireUnlocked(boxId);
-    coordinator.requireActiveSession(session);
-    final contentSha256 = await ChunkedCipherV2.computeBytesSha256(bytes);
-    if (attachedToItemId == null) {
-      final existing = await _findOrBackfillDuplicate(
-        session: session,
-        sha256: contentSha256,
-        sizeBytes: bytes.length,
-      );
-      if (existing != null) {
-        return (record: existing, isDuplicate: true);
-      }
-    }
-    coordinator.requireActiveSession(session);
-    final bundleDir = session.bundleDir;
-    final itemId = VaultUuid.generateV4();
-    final keyCopy = Uint8List.fromList(session.masterKey);
-    try {
-      await _blobs.writeItemBytes(
-        bundleDir: bundleDir,
-        masterKey: keyCopy,
-        itemId: itemId,
-        plaintext: bytes,
-        chunkSize: chunkSize,
-        assertActive: () => coordinator.requireActiveSession(session),
-      );
-    } catch (_) {
-      await coordinator.safeDeleteItemBlobs(
-        bundleDir,
-        session.thumbCache,
-        itemId,
-      );
-      rethrow;
-    } finally {
-      PqCrypto.zeroize(keyCopy);
-    }
-    if (!coordinator.isSessionCurrent(session)) {
-      await coordinator.safeDeleteItemBlobs(
-        bundleDir,
-        session.thumbCache,
-        itemId,
-      );
-      throw VaultCryptoException(
-        'box_locked',
-        'Box ${session.boxId} is locked.',
-      );
-    }
-    return _finalizeImportedItemChecked(
-      session: session,
-      bundleDir: bundleDir,
-      itemId: itemId,
-      sizeBytes: bytes.length,
-      name: name,
-      kind: kind,
-      mimeType: mimeType,
-      parentFolderId: parentFolderId,
-      width: width,
-      height: height,
-      durationSeconds: durationSeconds,
-      thumbnailBytes: thumbnailBytes,
-      attachedToItemId: attachedToItemId,
-      exif: exif,
-      contentSha256: contentSha256,
-    );
-  });
-
-  Future<VaultItemRecord> importFile({
-    required String boxId,
-    required File sourceFile,
-    required String name,
-    required VaultItemKind kind,
-    required String mimeType,
-    String? parentFolderId,
-    int? width,
-    int? height,
-    double? durationSeconds,
-    Uint8List? thumbnailBytes,
-    String? attachedToItemId,
-    Map<String, dynamic> exif = const {},
-    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
-  }) async {
-    final result = await importFileChecked(
+  }) {
+    String? bytesSha256;
+    return _importChecked(
       boxId: boxId,
-      sourceFile: sourceFile,
       name: name,
       kind: kind,
       mimeType: mimeType,
@@ -244,9 +133,29 @@ final class BoxItemStore {
       thumbnailBytes: thumbnailBytes,
       attachedToItemId: attachedToItemId,
       exif: exif,
-      chunkSize: chunkSize,
+      computePrecheck: (_) async {
+        final sha = await ChunkedCipherV2.computeBytesSha256(bytes);
+        bytesSha256 = sha;
+        return (sha256: sha, sizeBytes: bytes.length);
+      },
+      writeBlob:
+          ({
+            required bundleDir,
+            required masterKey,
+            required itemId,
+            required checkActive,
+          }) async {
+            await _blobs.writeItemBytes(
+              bundleDir: bundleDir,
+              masterKey: masterKey,
+              itemId: itemId,
+              plaintext: bytes,
+              chunkSize: chunkSize,
+              assertActive: checkActive,
+            );
+            return (actualSize: bytes.length, actualSha256: bytesSha256!);
+          },
     );
-    return result.record;
   }
 
   /// Streams and imports [sourceFile] while skipping exact-content duplicates
@@ -267,107 +176,47 @@ final class BoxItemStore {
     String? attachedToItemId,
     Map<String, dynamic> exif = const {},
     int chunkSize = ChunkedHeaderV2.defaultChunkSize,
-  }) => coordinator.withSharedBundleDir(boxId, () async {
-    final session = coordinator.requireUnlocked(boxId);
-    coordinator.requireActiveSession(session);
-    final precheck = await ChunkedCipherV2.computeFileSha256(
+  }) => _importChecked(
+    boxId: boxId,
+    name: name,
+    kind: kind,
+    mimeType: mimeType,
+    parentFolderId: parentFolderId,
+    width: width,
+    height: height,
+    durationSeconds: durationSeconds,
+    thumbnailBytes: thumbnailBytes,
+    attachedToItemId: attachedToItemId,
+    exif: exif,
+    computePrecheck: (checkActive) => ChunkedCipherV2.computeFileSha256(
       sourceFile,
-      assertActive: () => coordinator.requireActiveSession(session),
-    );
-    if (attachedToItemId == null) {
-      final existing = await _findOrBackfillDuplicate(
-        session: session,
-        sha256: precheck.sha256,
-        sizeBytes: precheck.sizeBytes,
-      );
-      if (existing != null) {
-        return (record: existing, isDuplicate: true);
-      }
-    }
-    coordinator.requireActiveSession(session);
-    final bundleDir = session.bundleDir;
-    final itemId = VaultUuid.generateV4();
-    if (debugBeforeEncrypt != null) {
-      await debugBeforeEncrypt!(sourceFile);
-    }
-    final keyCopy = Uint8List.fromList(session.masterKey);
-    final ({ChunkedHeaderV2 header, String contentSha256}) encrypted;
-    try {
-      encrypted = await _blobs.writeItemFileWithHash(
-        bundleDir: bundleDir,
-        masterKey: keyCopy,
-        itemId: itemId,
-        sourceFile: sourceFile,
-        chunkSize: chunkSize,
-        assertActive: () => coordinator.requireActiveSession(session),
-      );
-    } catch (_) {
-      await coordinator.safeDeleteItemBlobs(
-        bundleDir,
-        session.thumbCache,
-        itemId,
-      );
-      rethrow;
-    } finally {
-      PqCrypto.zeroize(keyCopy);
-    }
-    if (!coordinator.isSessionCurrent(session)) {
-      await coordinator.safeDeleteItemBlobs(
-        bundleDir,
-        session.thumbCache,
-        itemId,
-      );
-      throw VaultCryptoException(
-        'box_locked',
-        'Box ${session.boxId} is locked.',
-      );
-    }
-    final actualSha256 = encrypted.contentSha256;
-    final actualSize = encrypted.header.plaintextSize;
-    if (attachedToItemId == null &&
-        (actualSha256 != precheck.sha256 || actualSize != precheck.sizeBytes)) {
-      final VaultItemRecord? existing;
-      try {
-        existing = await _findOrBackfillDuplicate(
-          session: session,
-          sha256: actualSha256,
-          sizeBytes: actualSize,
-        );
-      } catch (_) {
-        await coordinator.safeDeleteItemBlobs(
-          bundleDir,
-          session.thumbCache,
-          itemId,
-        );
-        rethrow;
-      }
-      if (existing != null) {
-        await coordinator.safeDeleteItemBlobs(
-          bundleDir,
-          session.thumbCache,
-          itemId,
-        );
-        return (record: existing, isDuplicate: true);
-      }
-    }
-    return _finalizeImportedItemChecked(
-      session: session,
-      bundleDir: bundleDir,
-      itemId: itemId,
-      sizeBytes: actualSize,
-      name: name,
-      kind: kind,
-      mimeType: mimeType,
-      parentFolderId: parentFolderId,
-      width: width,
-      height: height,
-      durationSeconds: durationSeconds,
-      thumbnailBytes: thumbnailBytes,
-      attachedToItemId: attachedToItemId,
-      exif: exif,
-      contentSha256: actualSha256,
-    );
-  });
+      assertActive: checkActive,
+    ),
+    beforeEncrypt: () async {
+      final hook = debugBeforeEncrypt;
+      if (hook != null) await hook(sourceFile);
+    },
+    writeBlob:
+        ({
+          required bundleDir,
+          required masterKey,
+          required itemId,
+          required checkActive,
+        }) async {
+          final encrypted = await _blobs.writeItemFileWithHash(
+            bundleDir: bundleDir,
+            masterKey: masterKey,
+            itemId: itemId,
+            sourceFile: sourceFile,
+            chunkSize: chunkSize,
+            assertActive: checkActive,
+          );
+          return (
+            actualSize: encrypted.header.plaintextSize,
+            actualSha256: encrypted.contentSha256,
+          );
+        },
+  );
 
   /// Streams and imports an item directly from [readRange] without creating
   /// plaintext temp files, deduplicating across the unlocked box (unless
@@ -389,6 +238,74 @@ final class BoxItemStore {
     String? knownContentSha256,
     int chunkSize = ChunkedHeaderV2.defaultChunkSize,
     void Function()? assertActive,
+  }) {
+    final normalizedKnownSha = knownContentSha256?.trim().toLowerCase();
+    return _importChecked(
+      boxId: boxId,
+      name: name,
+      kind: kind,
+      mimeType: mimeType,
+      parentFolderId: parentFolderId,
+      width: width,
+      height: height,
+      durationSeconds: durationSeconds,
+      thumbnailBytes: thumbnailBytes,
+      attachedToItemId: attachedToItemId,
+      exif: exif,
+      computePrecheck: (_) async =>
+          (normalizedKnownSha != null && normalizedKnownSha.isNotEmpty)
+          ? (sha256: normalizedKnownSha, sizeBytes: plaintextSize)
+          : null,
+      writeBlob:
+          ({
+            required bundleDir,
+            required masterKey,
+            required itemId,
+            required checkActive,
+          }) async {
+            final encrypted = await _blobs.writeItemFromReaderWithHash(
+              bundleDir: bundleDir,
+              masterKey: masterKey,
+              itemId: itemId,
+              plaintextSize: plaintextSize,
+              readRange: readRange,
+              chunkSize: chunkSize,
+              assertActive: checkActive,
+            );
+            return (
+              actualSize: encrypted.header.plaintextSize,
+              actualSha256: encrypted.contentSha256,
+            );
+          },
+      assertActive: assertActive,
+    );
+  }
+
+  Future<ImportedItemResult> _importChecked({
+    required String boxId,
+    required String name,
+    required VaultItemKind kind,
+    required String mimeType,
+    String? parentFolderId,
+    int? width,
+    int? height,
+    double? durationSeconds,
+    Uint8List? thumbnailBytes,
+    String? attachedToItemId,
+    Map<String, dynamic> exif = const {},
+    required Future<({String sha256, int sizeBytes})?> Function(
+      void Function() checkActive,
+    )
+    computePrecheck,
+    Future<void> Function()? beforeEncrypt,
+    required Future<({int actualSize, String actualSha256})> Function({
+      required Directory bundleDir,
+      required Uint8List masterKey,
+      required String itemId,
+      required void Function() checkActive,
+    })
+    writeBlob,
+    void Function()? assertActive,
   }) => coordinator.withSharedBundleDir(boxId, () async {
     final session = coordinator.requireUnlocked(boxId);
     void checkActive() {
@@ -397,14 +314,12 @@ final class BoxItemStore {
     }
 
     checkActive();
-    final normalizedKnownSha = knownContentSha256?.trim().toLowerCase();
-    if (attachedToItemId == null &&
-        normalizedKnownSha != null &&
-        normalizedKnownSha.isNotEmpty) {
+    final precheck = await computePrecheck(checkActive);
+    if (attachedToItemId == null && precheck != null) {
       final existing = await _findOrBackfillDuplicate(
         session: session,
-        sha256: normalizedKnownSha,
-        sizeBytes: plaintextSize,
+        sha256: precheck.sha256,
+        sizeBytes: precheck.sizeBytes,
       );
       if (existing != null) {
         checkActive();
@@ -414,17 +329,17 @@ final class BoxItemStore {
     checkActive();
     final bundleDir = session.bundleDir;
     final itemId = VaultUuid.generateV4();
+    if (beforeEncrypt != null) {
+      await beforeEncrypt();
+    }
     final keyCopy = Uint8List.fromList(session.masterKey);
-    final ({ChunkedHeaderV2 header, String contentSha256}) encrypted;
+    final ({int actualSize, String actualSha256}) written;
     try {
-      encrypted = await _blobs.writeItemFromReaderWithHash(
+      written = await writeBlob(
         bundleDir: bundleDir,
         masterKey: keyCopy,
         itemId: itemId,
-        plaintextSize: plaintextSize,
-        readRange: readRange,
-        chunkSize: chunkSize,
-        assertActive: checkActive,
+        checkActive: checkActive,
       );
     } catch (_) {
       await coordinator.safeDeleteItemBlobs(
@@ -457,20 +372,17 @@ final class BoxItemStore {
       );
       rethrow;
     }
-    final actualSha256 = encrypted.contentSha256;
-    final actualSize = encrypted.header.plaintextSize;
     final matchesPrecheck =
-        normalizedKnownSha != null &&
-        normalizedKnownSha.isNotEmpty &&
-        actualSha256 == normalizedKnownSha &&
-        actualSize == plaintextSize;
+        precheck != null &&
+        written.actualSha256 == precheck.sha256 &&
+        written.actualSize == precheck.sizeBytes;
     if (attachedToItemId == null && !matchesPrecheck) {
       final VaultItemRecord? existing;
       try {
         existing = await _findOrBackfillDuplicate(
           session: session,
-          sha256: actualSha256,
-          sizeBytes: actualSize,
+          sha256: written.actualSha256,
+          sizeBytes: written.actualSize,
         );
       } catch (_) {
         await coordinator.safeDeleteItemBlobs(
@@ -494,7 +406,7 @@ final class BoxItemStore {
       session: session,
       bundleDir: bundleDir,
       itemId: itemId,
-      sizeBytes: actualSize,
+      sizeBytes: written.actualSize,
       name: name,
       kind: kind,
       mimeType: mimeType,
@@ -505,7 +417,7 @@ final class BoxItemStore {
       thumbnailBytes: thumbnailBytes,
       attachedToItemId: attachedToItemId,
       exif: exif,
-      contentSha256: actualSha256,
+      contentSha256: written.actualSha256,
       assertActive: assertActive,
     );
   });
@@ -616,42 +528,20 @@ final class BoxItemStore {
     ItemCipherContext? ctx;
     try {
       coordinator.requireActiveSession(session);
-      try {
-        fileReader = await NativeFileHandles.openRegularFileReadOnly(file);
-      } on BoundedFileReadException catch (e) {
-        throw VaultCryptoException(
-          'corrupted_container',
-          'Refusing to read symlinked, missing, or non-regular item blob: ${e.message}',
-        );
-      }
-      final fileLength = await fileReader.length();
-      await fileReader.setPosition(0);
-      final header = ChunkedHeaderV2.deserialize(
-        await fileReader.read(ChunkedHeaderV2.headerSize),
-      );
-      if (header.itemUuid.toLowerCase() != safeItemId.toLowerCase()) {
-        throw const VaultCryptoException(
-          'authentication_failed',
-          'Encrypted blob UUID does not match requested item.',
-        );
-      }
-      if (fileLength != header.expectedEncryptedSize) {
-        throw const VaultCryptoException(
-          'corrupted_container',
-          'Encrypted file length mismatch.',
-        );
-      }
-      ctx = await ItemCipherContext.derive(
+      final blob = await ChunkedCipherV2.openVerifiedBlob(
+        encryptedFile: file,
         masterKey: keyCopy,
-        itemUuid: header.itemUuid,
+        expectedItemUuid: safeItemId,
       );
+      fileReader = blob.reader;
+      ctx = blob.context;
       coordinator.requireActiveSession(session);
       final reader = TamalockItemRangeReader(
         session,
         () => coordinator.requireActiveSession(session),
         fileReader,
-        fileLength,
-        header,
+        blob.fileLength,
+        blob.header,
         ctx,
       );
       session.registerRangeReader(reader);
@@ -683,15 +573,15 @@ final class BoxItemStore {
         if (!seen.add(id)) continue;
         final folder = session.index.folderById(id);
         if (folder != null) {
-          if (folder.parentFolderId == newParentFolderId ||
-              folder.id == newParentFolderId) {
+          if (folder.parentFolderId == newParentFolderId) {
             continue;
           }
           if (newParentFolderId != null &&
-              session.index
-                  .collectDescendants(folder.id)
-                  .folderIds
-                  .contains(newParentFolderId)) {
+              _isSelfOrDescendant(
+                session.index,
+                folder.id,
+                newParentFolderId,
+              )) {
             continue;
           }
           ops.add(
@@ -723,18 +613,6 @@ final class BoxItemStore {
       await coordinator.commitOpsUnlocked(session, ops);
     });
   }
-
-  /// Moves multiple folders to [newParentFolderId] in a single atomic `.tmm`
-  /// write, skipping self/descendant cycles.
-  Future<void> moveFolders({
-    required String boxId,
-    required Iterable<String> folderIds,
-    required String? newParentFolderId,
-  }) => moveItems(
-    boxId: boxId,
-    itemIds: folderIds,
-    newParentFolderId: newParentFolderId,
-  );
 
   /// Deletes multiple items (and any folder IDs with their recursive
   /// descendants) and attached subtitles in a single atomic `.tmm` write.
@@ -812,13 +690,6 @@ final class BoxItemStore {
     });
   }
 
-  /// Recursively tombstones multiple folders and all descendant folders, items,
-  /// and subtitles in a single atomic `.tmm` write.
-  Future<void> deleteFolders({
-    required String boxId,
-    required Iterable<String> folderIds,
-  }) => deleteItems(boxId: boxId, itemIds: folderIds);
-
   /// Streams decryption of an item to [destFile] in bounded 256 KiB slices
   /// from a single open file handle using a single derived [ItemCipherContext]
   /// and an atomic temporary file.
@@ -853,88 +724,31 @@ final class BoxItemStore {
     checkCancelled();
     final keyCopy = Uint8List.fromList(session.masterKey);
     final tmpFile = File('${destFile.path}.tmp.${VaultUuid.generateV4()}');
-    RegularFileReader? reader;
     ExclusivePrivateFileWriter? writer;
-    ItemCipherContext? ctx;
     var committed = false;
     try {
-      coordinator.requireActiveSession(session);
-      checkCancelled();
-      try {
-        reader = await NativeFileHandles.openRegularFileReadOnly(encryptedFile);
-      } on BoundedFileReadException catch (e) {
-        throw VaultCryptoException(
-          'corrupted_container',
-          'Refusing to decrypt symlinked, missing, or non-regular item blob: ${e.message}',
-        );
-      }
-      writer = await NativeFileHandles.openExclusivePrivateFile(tmpFile.path);
-      final fileLen = await reader.length();
-      await reader.setPosition(0);
-      final header = ChunkedHeaderV2.deserialize(
-        await reader.read(ChunkedHeaderV2.headerSize),
-      );
-      if (header.itemUuid.toLowerCase() != itemId.toLowerCase()) {
-        throw const VaultCryptoException(
-          'authentication_failed',
-          'Encrypted blob UUID does not match requested item.',
-        );
-      }
-      ctx = await ItemCipherContext.derive(
-        masterKey: keyCopy,
-        itemUuid: header.itemUuid,
-      );
-      if (header.plaintextSize == 0) {
+      void checkActive() {
         coordinator.requireActiveSession(session);
         checkCancelled();
-        await ChunkedCipherV2.readRangeFromRegularFile(
-          reader: reader,
-          fileLength: fileLen,
-          cachedContext: ctx,
-          offset: 0,
-          length: 0,
-          cachedHeader: header,
-          expectedItemUuid: itemId,
-        );
-      } else {
-        var offset = 0;
-        const chunkBytes = 256 * 1024;
-        while (offset < header.plaintextSize) {
-          coordinator.requireActiveSession(session);
-          checkCancelled();
-          final len = (header.plaintextSize - offset) < chunkBytes
-              ? (header.plaintextSize - offset)
-              : chunkBytes;
-          final slice = await ChunkedCipherV2.readRangeFromRegularFile(
-            reader: reader,
-            fileLength: fileLen,
-            cachedContext: ctx,
-            offset: offset,
-            length: len,
-            cachedHeader: header,
-            expectedItemUuid: itemId,
-          );
-          if (slice.isEmpty) {
-            throw const VaultCryptoException(
-              'corrupted_container',
-              'Unexpected empty decrypted slice before EOF.',
-            );
-          }
-          try {
-            coordinator.requireActiveSession(session);
-            checkCancelled();
-            await writer.writeFrom(slice);
-          } finally {
-            PqCrypto.zeroize(slice);
-          }
-          offset += slice.length;
-        }
       }
+
+      checkActive();
+      writer = await NativeFileHandles.openExclusivePrivateFile(tmpFile.path);
+      final localWriter = writer;
+      await ChunkedCipherV2.streamDecrypt(
+        encryptedFile: encryptedFile,
+        masterKey: keyCopy,
+        expectedItemUuid: itemId,
+        assertActive: checkActive,
+        onSlice: (slice) async {
+          checkActive();
+          await localWriter.writeFrom(slice);
+        },
+      );
       await writer.flush();
       await writer.close();
       writer = null;
-      coordinator.requireActiveSession(session);
-      checkCancelled();
+      checkActive();
       if (await FileSystemEntity.isLink(destFile.path)) {
         throw const VaultCryptoException(
           'corrupted_container',
@@ -945,11 +759,7 @@ final class BoxItemStore {
       await NativeFileHandles.replaceAtomically(tmpFile, destFile);
       committed = true;
     } finally {
-      ctx?.dispose();
       PqCrypto.zeroize(keyCopy);
-      try {
-        await reader?.close();
-      } catch (_) {}
       if (!committed) {
         try {
           await writer?.close();

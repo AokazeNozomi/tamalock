@@ -8,18 +8,18 @@ part of 'video_player_controller.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// Encrypted Riverpod Video Player controller backed by [MediaTransportBinding],
-/// [MediaClipStore], and [VaultMediaDataService].
+/// Encrypted Riverpod Video Player controller backed by [EncryptedMediaSession],
+/// [MpvTrackBridge], [MediaClipStore], and [VaultMediaDataService].
 
 @ProviderFor(VideoPlayerController)
 final videoPlayerControllerProvider = VideoPlayerControllerFamily._();
 
-/// Encrypted Riverpod Video Player controller backed by [MediaTransportBinding],
-/// [MediaClipStore], and [VaultMediaDataService].
+/// Encrypted Riverpod Video Player controller backed by [EncryptedMediaSession],
+/// [MpvTrackBridge], [MediaClipStore], and [VaultMediaDataService].
 final class VideoPlayerControllerProvider
     extends $NotifierProvider<VideoPlayerController, VideoPlayerState> {
-  /// Encrypted Riverpod Video Player controller backed by [MediaTransportBinding],
-  /// [MediaClipStore], and [VaultMediaDataService].
+  /// Encrypted Riverpod Video Player controller backed by [EncryptedMediaSession],
+  /// [MpvTrackBridge], [MediaClipStore], and [VaultMediaDataService].
   VideoPlayerControllerProvider._({
     required VideoPlayerControllerFamily super.from,
     required VideoPlayerArgs super.argument,
@@ -65,10 +65,10 @@ final class VideoPlayerControllerProvider
 }
 
 String _$videoPlayerControllerHash() =>
-    r'18b90f67f8c08faef6588681719d79f2595d5442';
+    r'1bc43d04e225a39ef031fb76f67f10b6562464ff';
 
-/// Encrypted Riverpod Video Player controller backed by [MediaTransportBinding],
-/// [MediaClipStore], and [VaultMediaDataService].
+/// Encrypted Riverpod Video Player controller backed by [EncryptedMediaSession],
+/// [MpvTrackBridge], [MediaClipStore], and [VaultMediaDataService].
 
 final class VideoPlayerControllerFamily extends $Family
     with
@@ -88,8 +88,8 @@ final class VideoPlayerControllerFamily extends $Family
         isAutoDispose: true,
       );
 
-  /// Encrypted Riverpod Video Player controller backed by [MediaTransportBinding],
-  /// [MediaClipStore], and [VaultMediaDataService].
+  /// Encrypted Riverpod Video Player controller backed by [EncryptedMediaSession],
+  /// [MpvTrackBridge], [MediaClipStore], and [VaultMediaDataService].
 
   VideoPlayerControllerProvider call(VideoPlayerArgs args) =>
       VideoPlayerControllerProvider._(argument: args, from: this);
@@ -98,8 +98,8 @@ final class VideoPlayerControllerFamily extends $Family
   String toString() => r'videoPlayerControllerProvider';
 }
 
-/// Encrypted Riverpod Video Player controller backed by [MediaTransportBinding],
-/// [MediaClipStore], and [VaultMediaDataService].
+/// Encrypted Riverpod Video Player controller backed by [EncryptedMediaSession],
+/// [MpvTrackBridge], [MediaClipStore], and [VaultMediaDataService].
 
 abstract class _$VideoPlayerController extends $Notifier<VideoPlayerState> {
   late final _$args = ref.$arg as VideoPlayerArgs;

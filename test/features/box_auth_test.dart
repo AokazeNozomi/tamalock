@@ -15,13 +15,12 @@ import 'package:tamalock/features/box_auth/unlock_box_sheet.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
 import 'package:tamalock/platform/desktop_drop_service.dart';
 import 'package:tamalock/platform/share_target_service.dart';
-import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
 import '../fakes/test_vault_harness.dart';
 
-/// Builds a real-store [TestVaultEnv] wired to [PlatformBiometricPqSeedStore]
-/// so biometric enrollment/unlock faults flow through [TestVaultPlatformBridge].
+/// Builds a real-store [TestVaultEnv] wired directly to [TestVaultPlatformBridge]
+/// so biometric enrollment/unlock faults flow through the bridge.
 TestVaultEnv _createBioTestEnv({
   bool withICloud = false,
   VaultCapabilities? capabilities,
@@ -42,7 +41,7 @@ TestVaultEnv _createBioTestEnv({
     iCloudRootDir: withICloud ? Directory('${root.path}/icloud') : null,
     deviceId: 'test-device-01',
     defaultArgon2Params: Argon2idParams.testing,
-    biometricStore: PlatformBiometricPqSeedStore(bridge),
+    biometricStore: bridge,
   );
   final prefsStore = InMemoryPreferencesService();
   final dropService = DesktopDropService(bindChannel: false);

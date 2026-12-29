@@ -456,13 +456,13 @@ void main() {
       final payload = Uint8List.fromList(
         List.generate(350 * 1024 + 137, (i) => (i * 31 + 7) & 0xFF),
       );
-      final srcItem = await env.catalog.requireStore.importBytes(
+      final srcItem = (await env.catalog.requireStore.importBytesChecked(
         boxId: src.id,
         bytes: payload,
         name: 'large.bin',
         kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
-      );
+      )).record;
 
       final beforeTemp = Directory.systemTemp
           .listSync(followLinks: false)
@@ -605,13 +605,15 @@ void main() {
       expect(
         order.contains('start:b_later.jpg'),
         isFalse,
-        reason:
-            'Run3(B) must wait behind earlier queued Run2(A->B) to preserve FIFO on B.',
+        reason: 'Run3(B) must wait behind earlier queued Run2(A->B) to preserve FIFO on B.',
       );
 
       aGate.complete();
       await Future.wait([hA.result, hTransfer.result, hB.result]);
-      expect(order.indexOf('end:transfer'), lessThan(order.indexOf('start:b_later.jpg')));
+      expect(
+        order.indexOf('end:transfer'),
+        lessThan(order.indexOf('start:b_later.jpg')),
+      );
     });
   });
 }

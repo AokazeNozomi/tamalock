@@ -72,27 +72,6 @@ final class BoxMetadataMutator {
     );
   }
 
-  Future<void> setItemCollections({
-    required String boxId,
-    required String itemId,
-    required Set<String> collectionIds,
-  }) {
-    return coordinator.commitLocked(
-      boxId,
-      (session) => (
-        [
-          SetItemCollectionsOp(
-            opId: VaultUuid.generateV4(),
-            timestamp: session.clock.tick(),
-            targetId: itemId,
-            collectionIds: collectionIds,
-          ),
-        ],
-        () {},
-      ),
-    );
-  }
-
   Future<void> upsertReadingProgress({
     required String boxId,
     required String itemId,

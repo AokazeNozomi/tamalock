@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import '../../core/models/vault_models.dart';
+import '../core/models/vault_models.dart';
 
 /// Describes a dropped batch of external files paired with optional pointer
 /// coordinates inside the Flutter viewport so drops can target specific folders.

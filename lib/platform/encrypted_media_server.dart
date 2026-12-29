@@ -3,10 +3,9 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
-import '../../core/crypto/pq_crypto.dart';
-import '../../core/models/vault_models.dart';
-import '../../core/storage/tamalock_bundle_store.dart'
-    show VaultItemRangeReader;
+import '../core/crypto/pq_crypto.dart';
+import '../core/models/vault_models.dart';
+import '../core/storage/tamalock_bundle_store.dart' show VaultItemRangeReader;
 
 /// Narrow source contract used by [EncryptedMediaLoopbackServer] to stream
 /// encrypted bytes and auto-close immediately on box lock without depending on
@@ -58,7 +57,7 @@ class EncryptedMediaLoopbackServer {
     this._token, {
     required this.source,
     required this.boxId,
-    required this.videoItem,
+    required this.mediaItem,
     required this.plaintextSize,
   }) {
     _lockSub = source.onBoxLocked.listen((lockedBoxId) {
@@ -73,7 +72,7 @@ class EncryptedMediaLoopbackServer {
 
   final EncryptedMediaSource source;
   final String boxId;
-  final VaultItem videoItem;
+  final VaultItem mediaItem;
   final int plaintextSize;
   final HttpServer _server;
   final VaultItemRangeReader _rangeReader;
@@ -94,14 +93,14 @@ class EncryptedMediaLoopbackServer {
   static Future<EncryptedMediaLoopbackServer> start({
     required EncryptedMediaSource source,
     required String boxId,
-    required VaultItem videoItem,
+    required VaultItem mediaItem,
   }) async {
     if (!source.isBoxUnlocked(boxId)) {
       throw StateError('Cannot start media loopback server for locked box.');
     }
     final size = await source.readItemPlaintextSize(
       boxId: boxId,
-      itemId: videoItem.id,
+      itemId: mediaItem.id,
     );
     if (!source.isBoxUnlocked(boxId)) {
       throw StateError('Box locked while starting media loopback server.');
@@ -115,7 +114,7 @@ class EncryptedMediaLoopbackServer {
       server.idleTimeout = const Duration(seconds: 30);
       reader = await source.openItemRangeReader(
         boxId: boxId,
-        itemId: videoItem.id,
+        itemId: mediaItem.id,
       );
       instance = EncryptedMediaLoopbackServer._(
         server,
@@ -123,8 +122,8 @@ class EncryptedMediaLoopbackServer {
         token,
         source: source,
         boxId: boxId,
-        videoItem: videoItem,
-        plaintextSize: size > 0 ? size : videoItem.sizeBytes,
+        mediaItem: mediaItem,
+        plaintextSize: size > 0 ? size : mediaItem.sizeBytes,
       );
       if (!source.isBoxUnlocked(boxId)) {
         throw StateError('Box locked while starting media loopback server.');
@@ -152,10 +151,10 @@ class EncryptedMediaLoopbackServer {
     _registeredSubtitles[subtitleItem.id] = subtitleItem;
   }
 
-  Uri get videoUri {
-    final ext = _safeExt(videoItem.name, fallback: 'mp4');
+  Uri get mediaUri {
+    final ext = _safeExt(mediaItem.name, fallback: 'mp4');
     return Uri.parse(
-      'http://127.0.0.1:${_server.port}/video/$_token/${videoItem.id}.$ext',
+      'http://127.0.0.1:${_server.port}/media/$_token/${mediaItem.id}.$ext',
     );
   }
 
@@ -247,8 +246,8 @@ class EncryptedMediaLoopbackServer {
       final dotIdx = filePart.lastIndexOf('.');
       final requestedId = dotIdx > 0 ? filePart.substring(0, dotIdx) : filePart;
 
-      if (route == 'video' && requestedId == videoItem.id) {
-        await _serveVideo(
+      if (route == 'media' && requestedId == mediaItem.id) {
+        await _serveMedia(
           request,
           response,
           onHeadersSent: () => headersSent = true,
@@ -282,7 +281,7 @@ class EncryptedMediaLoopbackServer {
     }
   }
 
-  Future<void> _serveVideo(
+  Future<void> _serveMedia(
     HttpRequest request,
     HttpResponse response, {
     required void Function() onHeadersSent,
@@ -292,7 +291,7 @@ class EncryptedMediaLoopbackServer {
     response.headers.set(HttpHeaders.cacheControlHeader, 'no-store');
     response.headers.set(
       HttpHeaders.contentTypeHeader,
-      _mimeTypeFor(videoItem.name, fallback: videoItem.mimeType),
+      _mimeTypeFor(mediaItem.name, fallback: mediaItem.mimeType),
     );
 
     var start = 0;

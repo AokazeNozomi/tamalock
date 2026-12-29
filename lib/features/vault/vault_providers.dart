@@ -40,28 +40,8 @@ TamalockPlatformBridge platformBridge(Ref ref) {
 }
 
 @Riverpod(keepAlive: true)
-VaultEnvironmentClient vaultEnvironmentClient(Ref ref) =>
-    ref.watch(platformBridgeProvider).environment;
-
-@Riverpod(keepAlive: true)
-BiometricKeystoreClient biometricKeystoreClient(Ref ref) =>
-    ref.watch(platformBridgeProvider).biometrics;
-
-@Riverpod(keepAlive: true)
-MediaImportClient mediaImportClient(Ref ref) =>
-    ref.watch(platformBridgeProvider).mediaImport;
-
-@Riverpod(keepAlive: true)
 SystemIntegrationClient systemIntegrationClient(Ref ref) =>
     ref.watch(platformBridgeProvider).system;
-
-@Riverpod(keepAlive: true)
-AppleMediaClient appleMediaClient(Ref ref) =>
-    ref.watch(platformBridgeProvider).appleMedia;
-
-@Riverpod(keepAlive: true)
-NativeHostEventsClient nativeHostEventsClient(Ref ref) =>
-    ref.watch(platformBridgeProvider).events;
 
 @Riverpod(keepAlive: true)
 PreferencesStore preferencesStore(Ref ref) => SharedPreferencesStore(

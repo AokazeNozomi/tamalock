@@ -134,7 +134,7 @@ class TestVaultPlatformBridge extends TamalockPlatformBridge {
   bool? lastBlockScreenCapture;
   final List<String> deletedPhotoAssetIds = [];
   final List<RecordedNowPlaying> nowPlayingCalls = [];
-  final List<List<Map<String, dynamic>>> pageContextMenuCalls = [];
+  final List<List<NativePageContextMenuRegion>> pageContextMenuCalls = [];
   final List<bool> screenCaptureCalls = [];
   final List<({String boxId, String name})> syncedBoxes = [];
   final Map<String, Uint8List> _biometricSeeds = {};
@@ -143,8 +143,7 @@ class TestVaultPlatformBridge extends TamalockPlatformBridge {
   VoidCallback? _osSessionLockedHandler;
   VoidCallback? _vaultStateChangedHandler;
   void Function(String boxId)? _unlockBoxRequestedHandler;
-  Future<void> Function(String command, Map<String, dynamic> args)?
-  _remoteCommandHandler;
+  RemoteCommandHandler? _remoteCommandHandler;
   void Function(int pageIndex, int actionIndex)? _pageContextMenuHandler;
 
   void triggerHingeFolded() => _hingeFoldedHandler?.call();
@@ -153,9 +152,12 @@ class TestVaultPlatformBridge extends TamalockPlatformBridge {
   void triggerUnlockBoxRequested(String boxId) =>
       _unlockBoxRequestedHandler?.call(boxId);
   Future<void> triggerRemoteCommand(
-    String command, [
-    Map<String, dynamic> args = const {},
-  ]) async => await _remoteCommandHandler?.call(command, args);
+    String command, {
+    double? positionSeconds,
+  }) async => await _remoteCommandHandler?.call(
+    command,
+    positionSeconds: positionSeconds,
+  );
   void triggerPageContextMenu(int pageIndex, int actionIndex) =>
       _pageContextMenuHandler?.call(pageIndex, actionIndex);
 
@@ -173,7 +175,7 @@ class TestVaultPlatformBridge extends TamalockPlatformBridge {
   }
 
   @override
-  Future<Uint8List> createBiometricSeed96(String account) async {
+  Future<Uint8List> createSeed96(String account) async {
     if (onCreateBiometricSeed96 != null) {
       return onCreateBiometricSeed96!(account);
     }
@@ -183,7 +185,7 @@ class TestVaultPlatformBridge extends TamalockPlatformBridge {
   }
 
   @override
-  Future<Uint8List> fetchBiometricSeed96(
+  Future<Uint8List> fetchSeed96(
     String account, {
     required String reason,
   }) async {
@@ -198,7 +200,7 @@ class TestVaultPlatformBridge extends TamalockPlatformBridge {
   }
 
   @override
-  Future<void> deleteBiometricSeed96(String account) async {
+  Future<void> deleteSeed96(String account) async {
     if (onDeleteBiometricSeed96 != null) {
       await onDeleteBiometricSeed96!(account);
       return;
@@ -369,7 +371,9 @@ class TestVaultPlatformBridge extends TamalockPlatformBridge {
   }
 
   @override
-  Future<void> setPageContextMenus(List<Map<String, dynamic>> regions) async {
+  Future<void> setPageContextMenus(
+    List<NativePageContextMenuRegion> regions,
+  ) async {
     pageContextMenuCalls.add(regions);
   }
 
@@ -406,9 +410,7 @@ class TestVaultPlatformBridge extends TamalockPlatformBridge {
   }
 
   @override
-  void setRemoteCommandHandler(
-    Future<void> Function(String command, Map<String, dynamic> args)? handler,
-  ) {
+  void setRemoteCommandHandler(RemoteCommandHandler? handler) {
     _remoteCommandHandler = handler;
   }
 

@@ -97,6 +97,7 @@ class VaultItemsService implements ExternalDragVaultSource {
     required String boxId,
     required String name,
     String? parentFolderId,
+    bool deferRefresh = false,
   }) async {
     final record = await _catalog.requireStore.createFolder(
       boxId: boxId,
@@ -104,7 +105,9 @@ class VaultItemsService implements ExternalDragVaultSource {
       parentFolderId: parentFolderId,
     );
     _catalog.bumpMetadataRevision(boxId);
-    await _catalog.refreshBoxes();
+    if (!deferRefresh) {
+      await _catalog.refreshBoxes();
+    }
     return VaultRecordMapper.folderToVaultItem(record);
   }
 

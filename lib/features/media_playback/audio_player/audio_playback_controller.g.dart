@@ -8,19 +8,19 @@ part of 'audio_playback_controller.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// App-scoped Riverpod audio playback controller using [MediaTransportBinding]
+/// App-scoped Riverpod audio playback controller using [EncryptedMediaSession]
 /// and [MediaClipStore] with isolated high-frequency position updates and
 /// isolated sleep-timer countdown ticks.
 
 @ProviderFor(AudioPlaybackController)
 final audioPlaybackControllerProvider = AudioPlaybackControllerProvider._();
 
-/// App-scoped Riverpod audio playback controller using [MediaTransportBinding]
+/// App-scoped Riverpod audio playback controller using [EncryptedMediaSession]
 /// and [MediaClipStore] with isolated high-frequency position updates and
 /// isolated sleep-timer countdown ticks.
 final class AudioPlaybackControllerProvider
     extends $NotifierProvider<AudioPlaybackController, AudioPlaybackState> {
-  /// App-scoped Riverpod audio playback controller using [MediaTransportBinding]
+  /// App-scoped Riverpod audio playback controller using [EncryptedMediaSession]
   /// and [MediaClipStore] with isolated high-frequency position updates and
   /// isolated sleep-timer countdown ticks.
   AudioPlaybackControllerProvider._()
@@ -51,9 +51,9 @@ final class AudioPlaybackControllerProvider
 }
 
 String _$audioPlaybackControllerHash() =>
-    r'4783b8ad0c897c5fe50590e7e6a47dacb7042c36';
+    r'cbd97f0758c54355851d7bd08c483adfd6efa1d7';
 
-/// App-scoped Riverpod audio playback controller using [MediaTransportBinding]
+/// App-scoped Riverpod audio playback controller using [EncryptedMediaSession]
 /// and [MediaClipStore] with isolated high-frequency position updates and
 /// isolated sleep-timer countdown ticks.
 

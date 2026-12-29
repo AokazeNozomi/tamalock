@@ -551,7 +551,7 @@ void main() {
 
       // 1. Photo with EXIF + dimensions + thumbnail
       final photoThumb = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 1, 2, 3]);
-      final photoRec = await env.catalog.requireStore.importBytes(
+      final photoRec = (await env.catalog.requireStore.importBytesChecked(
         boxId: src.id,
         bytes: Uint8List.fromList([10, 20, 30, 40, 50]),
         name: 'sunset.jpg',
@@ -561,10 +561,10 @@ void main() {
         height: 1080,
         thumbnailBytes: photoThumb,
         exif: const {'camera': 'Leica Q3', 'iso': 200},
-      );
+      )).record;
 
       // 2. Video with trickplay + dual subtitles + progress + clip bookmark
-      final videoRec = await env.catalog.requireStore.importBytes(
+      final videoRec = (await env.catalog.requireStore.importBytesChecked(
         boxId: src.id,
         bytes: Uint8List.fromList(List.generate(512, (i) => (i * 3) & 0xFF)),
         name: 'movie.mp4',
@@ -573,7 +573,7 @@ void main() {
         width: 1280,
         height: 720,
         durationSeconds: 120.0,
-      );
+      )).record;
       final trickplay = Uint8List.fromList([0x54, 0x50, 9, 8, 7]);
       await env.media.saveTrickplay(
         boxId: src.id,
@@ -621,13 +621,13 @@ void main() {
       );
 
       // 3. Comic with reading progress + page bookmarks + wide spreads
-      final comicRec = await env.catalog.requireStore.importBytes(
+      final comicRec = (await env.catalog.requireStore.importBytesChecked(
         boxId: src.id,
         bytes: Uint8List.fromList(List.generate(256, (i) => (i + 7) & 0xFF)),
         name: 'vol1.cbz',
         kind: VaultItemKind.comic,
         mimeType: 'application/vnd.comicbook+zip',
-      );
+      )).record;
       await comic.updateComicProgress(
         boxId: src.id,
         itemId: comicRec.id,
@@ -729,13 +729,13 @@ void main() {
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw2',
       );
-      final emptyRec = await env.catalog.requireStore.importBytes(
+      final emptyRec = (await env.catalog.requireStore.importBytesChecked(
         boxId: src.id,
         bytes: Uint8List(0),
         name: 'empty.bin',
         kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
-      );
+      )).record;
       final beforeTemp = _snapshotTempEntries();
       final work = env.container.read(workControllerProvider.notifier);
       expect(

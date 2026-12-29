@@ -206,41 +206,6 @@ final class TamalockBundleStore {
     updateParent: updateParent,
   );
 
-  Future<void> deleteFolder({
-    required String boxId,
-    required String folderId,
-  }) => items.deleteFolder(boxId: boxId, folderId: folderId);
-
-  Future<VaultItemRecord> importBytes({
-    required String boxId,
-    required Uint8List bytes,
-    required String name,
-    required VaultItemKind kind,
-    required String mimeType,
-    String? parentFolderId,
-    int? width,
-    int? height,
-    double? durationSeconds,
-    Uint8List? thumbnailBytes,
-    String? attachedToItemId,
-    Map<String, dynamic> exif = const {},
-    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
-  }) => items.importBytes(
-    boxId: boxId,
-    bytes: bytes,
-    name: name,
-    kind: kind,
-    mimeType: mimeType,
-    parentFolderId: parentFolderId,
-    width: width,
-    height: height,
-    durationSeconds: durationSeconds,
-    thumbnailBytes: thumbnailBytes,
-    attachedToItemId: attachedToItemId,
-    exif: exif,
-    chunkSize: chunkSize,
-  );
-
   Future<ImportedItemResult> importBytesChecked({
     required String boxId,
     required Uint8List bytes,
@@ -258,36 +223,6 @@ final class TamalockBundleStore {
   }) => items.importBytesChecked(
     boxId: boxId,
     bytes: bytes,
-    name: name,
-    kind: kind,
-    mimeType: mimeType,
-    parentFolderId: parentFolderId,
-    width: width,
-    height: height,
-    durationSeconds: durationSeconds,
-    thumbnailBytes: thumbnailBytes,
-    attachedToItemId: attachedToItemId,
-    exif: exif,
-    chunkSize: chunkSize,
-  );
-
-  Future<VaultItemRecord> importFile({
-    required String boxId,
-    required File sourceFile,
-    required String name,
-    required VaultItemKind kind,
-    required String mimeType,
-    String? parentFolderId,
-    int? width,
-    int? height,
-    double? durationSeconds,
-    Uint8List? thumbnailBytes,
-    String? attachedToItemId,
-    Map<String, dynamic> exif = const {},
-    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
-  }) => items.importFile(
-    boxId: boxId,
-    sourceFile: sourceFile,
     name: name,
     kind: kind,
     mimeType: mimeType,
@@ -423,16 +358,6 @@ final class TamalockBundleStore {
     newParentFolderId: newParentFolderId,
   );
 
-  Future<void> moveFolders({
-    required String boxId,
-    required Iterable<String> folderIds,
-    required String? newParentFolderId,
-  }) => items.moveFolders(
-    boxId: boxId,
-    folderIds: folderIds,
-    newParentFolderId: newParentFolderId,
-  );
-
   Future<void> setItemsCollections({
     required String boxId,
     required Map<String, Set<String>> itemCollectionIds,
@@ -445,11 +370,6 @@ final class TamalockBundleStore {
     required String boxId,
     required Iterable<String> itemIds,
   }) => items.deleteItems(boxId: boxId, itemIds: itemIds);
-
-  Future<void> deleteFolders({
-    required String boxId,
-    required Iterable<String> folderIds,
-  }) => items.deleteFolders(boxId: boxId, folderIds: folderIds);
 
   Future<void> decryptItemToFile({
     required String boxId,
@@ -520,16 +440,6 @@ final class TamalockBundleStore {
     required String boxId,
     required String collectionId,
   }) => metadata.deleteCollection(boxId: boxId, collectionId: collectionId);
-
-  Future<void> setItemCollections({
-    required String boxId,
-    required String itemId,
-    required Set<String> collectionIds,
-  }) => metadata.setItemCollections(
-    boxId: boxId,
-    itemId: itemId,
-    collectionIds: collectionIds,
-  );
 
   Future<void> upsertReadingProgress({
     required String boxId,

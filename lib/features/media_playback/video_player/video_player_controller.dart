@@ -13,42 +13,37 @@ import '../../../app/error_formatter.dart';
 import '../../../app/i18n/strings.g.dart';
 import '../../../core/crypto/pq_crypto.dart';
 import '../../../core/media/trickplay_pack.dart';
-import '../../../core/models/vault_models.dart';
-import '../../../platform/trickplay_sprite_generator.dart';
 import '../../vault/box_catalog_controller.dart';
 import '../../vault/vault_items_service.dart';
 import '../../vault/vault_media_data_service.dart';
 import '../audio_player/audio_playback_controller.dart';
+import '../encrypted_media_session.dart';
 import '../media_clip_store.dart';
+import '../media_playback_helpers.dart';
 import '../media_playback_providers.dart';
-import '../media_transport_binding.dart';
+import 'mpv_track_bridge.dart';
+import 'trickplay_sprite_generator.dart';
 import 'video_player_model.dart';
 
 part 'video_player_controller.g.dart';
 
-/// Encrypted Riverpod Video Player controller backed by [MediaTransportBinding],
-/// [MediaClipStore], and [VaultMediaDataService].
+/// Encrypted Riverpod Video Player controller backed by [EncryptedMediaSession],
+/// [MpvTrackBridge], [MediaClipStore], and [VaultMediaDataService].
 @riverpod
 class VideoPlayerController extends _$VideoPlayerController {
   static const List<double> speedPresets = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
 
-  late MediaTransportBinding _transport;
+  late EncryptedMediaSession _transport;
   late MediaClipStore _clipStore;
   late VaultMediaDataService _mediaService;
+  late MpvTrackBridge _trackBridge;
   VideoController? _videoController;
-  List<SubtitleTrack> _embeddedSubtitles = const [];
-  List<AudioTrack> _embeddedAudioTracks = const [];
-  final Map<String, String> _loadedVaultSidBySubId = {};
-  final Set<String> _loadedVaultSids = {};
-  final Map<String, Future<String?>> _inFlightVaultSubLoads = {};
   int _captionGeneration = 0;
   double? _lastPersistedPositionSeconds;
   bool _boxLockedOut = false;
   bool _deleted = false;
   bool _hasRealDuration = false;
   bool _trickplayStarted = false;
-  String? _appliedAudioTrackId;
-  bool _appliedInitialEmbeddedSub = false;
   double _lastPlaybackRate = 1.0;
   String? _lastAudioTrackId;
   String? _lastPrimarySubtitleId;
@@ -70,7 +65,17 @@ class VideoPlayerController extends _$VideoPlayerController {
       boxId: args.boxId,
       itemId: args.item.id,
     );
-    _transport = MediaTransportBinding();
+    _transport = EncryptedMediaSession();
+    _trackBridge = MpvTrackBridge(
+      mediaService: _mediaService,
+      boxId: args.boxId,
+      itemId: args.item.id,
+      getMediaServer: () => _transport.mediaServer,
+      getPlayer: () => _transport.player,
+      isActive: () => ref.mounted && !_boxLockedOut,
+      isCaptionGenCurrent: _isCaptionGenCurrent,
+      onTracksUpdated: _refreshClipsAndTracks,
+    );
 
     final lockSub = catalog.onBoxLocking.listen((lockedBoxId) {
       if (lockedBoxId == null || lockedBoxId == args.boxId) {
@@ -91,24 +96,19 @@ class VideoPlayerController extends _$VideoPlayerController {
     ref.onDispose(() {
       unawaited(lockSub.cancel());
       if (!_boxLockedOut && !_deleted && _transport.positionSeconds > 0) {
-        final dur = _lastDurationSeconds;
-        if (dur > 0 && mediaService.isBoxUnlocked(boxId)) {
-          unawaited(
-            mediaService
-                .updateMediaProgress(
-                  boxId: boxId,
-                  itemId: itemId,
-                  positionMilliseconds: (_transport.positionSeconds * 1000)
-                      .round(),
-                  durationMilliseconds: (dur * 1000).round(),
-                  playbackRate: _lastPlaybackRate,
-                  audioTrackId: _lastAudioTrackId,
-                  primarySubtitleId: _lastPrimarySubtitleId,
-                  secondarySubtitleId: _lastSecondarySubtitleId,
-                )
-                .catchError((_) {}),
-          );
-        }
+        unawaited(
+          persistMediaProgress(
+            mediaService: mediaService,
+            boxId: boxId,
+            itemId: itemId,
+            positionSeconds: _transport.positionSeconds,
+            durationSeconds: _lastDurationSeconds,
+            playbackRate: _lastPlaybackRate,
+            audioTrackId: _lastAudioTrackId,
+            primarySubtitleId: _lastPrimarySubtitleId,
+            secondarySubtitleId: _lastSecondarySubtitleId,
+          ),
+        );
       }
       _zeroizeBuffers();
       _videoController = null;
@@ -155,11 +155,7 @@ class VideoPlayerController extends _$VideoPlayerController {
     _boxLockedOut = true;
     _teardownPlayback();
     _zeroizeBuffers();
-    _embeddedSubtitles = const [];
-    _embeddedAudioTracks = const [];
-    _loadedVaultSidBySubId.clear();
-    _loadedVaultSids.clear();
-    _inFlightVaultSubLoads.clear();
+    _trackBridge.reset();
     _captionGeneration++;
     _transport.positionSeconds = 0.0;
     if (ref.mounted) {
@@ -175,9 +171,7 @@ class VideoPlayerController extends _$VideoPlayerController {
     if (!ref.mounted || _boxLockedOut) return;
     final boxId = args.boxId;
     final item = args.item;
-    final bool enableNative =
-        args.enableNativePlayback ??
-        ref.read(nativeMediaPlaybackEnabledProvider);
+    final bool enableNative = ref.read(nativeMediaPlaybackEnabledProvider);
     try {
       final thumb = item.hasThumbnail
           ? await _mediaService.loadThumbnail(boxId, item.id)
@@ -210,17 +204,14 @@ class VideoPlayerController extends _$VideoPlayerController {
       final savedProgress =
           _mediaService.mediaProgressForItem(boxId, item.id) ??
           item.mediaProgress;
-      final resumeSeconds =
-          (savedProgress != null &&
-              savedProgress.positionSeconds > 5.0 &&
-              savedProgress.fraction < 0.95)
-          ? savedProgress.positionSeconds
-          : 0.0;
+      final resumeSeconds = resolveResumeSeconds(savedProgress);
 
       state = state.copyWith(
         thumbnailBytes: thumb,
         trickplayPack: trickplay,
-        playbackRate: savedProgress?.playbackRate.clamp(0.5, 2.0) ?? 1.0,
+        playbackRate: savedProgress != null
+            ? clampPlaybackRate(savedProgress.playbackRate)
+            : 1.0,
         primaryTrackId: savedProgress?.primarySubtitleId,
         secondaryTrackId: savedProgress?.secondarySubtitleId,
         selectedAudioTrackId: savedProgress?.audioTrackId,
@@ -258,7 +249,7 @@ class VideoPlayerController extends _$VideoPlayerController {
           _videoController = VideoController(player);
           _bindPlayerStreams(player);
           try {
-            await player.open(Media(server.videoUri.toString()), play: true);
+            await player.open(Media(server.mediaUri.toString()), play: true);
             if (!ref.mounted || _boxLockedOut) {
               _transport.teardownIfCurrent(player: player, server: server);
               return;
@@ -357,18 +348,18 @@ class VideoPlayerController extends _$VideoPlayerController {
     }
     _lastPersistedPositionSeconds = posSec;
     _syncProgressSnapshot(state);
-    try {
-      await _mediaService.updateMediaProgress(
-        boxId: args.boxId,
-        itemId: args.item.id,
-        positionMilliseconds: (posSec * 1000).round(),
-        durationMilliseconds: (state.durationSeconds * 1000).round(),
-        playbackRate: state.playbackRate,
-        audioTrackId: state.selectedAudioTrackId,
-        primarySubtitleId: state.primaryTrackId,
-        secondarySubtitleId: state.secondaryTrackId,
-      );
-    } catch (_) {}
+    await persistMediaProgress(
+      mediaService: _mediaService,
+      boxId: args.boxId,
+      itemId: args.item.id,
+      positionSeconds: _transport.positionSeconds,
+      durationSeconds: state.durationSeconds,
+      playbackRate: state.playbackRate,
+      audioTrackId: state.selectedAudioTrackId,
+      primarySubtitleId: state.primaryTrackId,
+      secondarySubtitleId: state.secondaryTrackId,
+      completed: completed,
+    );
   }
 
   void _bindPlayerStreams(Player player) {
@@ -397,91 +388,34 @@ class VideoPlayerController extends _$VideoPlayerController {
       },
       onTracks: (tracks) {
         if (!ref.mounted) return;
-        _embeddedSubtitles = tracks.subtitle
-            .where(
-              (t) =>
-                  t.id != 'auto' &&
-                  t.id != 'no' &&
-                  !_loadedVaultSids.contains(t.id),
-            )
-            .toList();
-        _embeddedAudioTracks = tracks.audio
-            .where((t) => t.id != 'auto' && t.id != 'no')
-            .toList();
-        _refreshClipsAndTracks();
-        final desiredAudio = state.selectedAudioTrackId;
-        if (desiredAudio != null && desiredAudio != _appliedAudioTrackId) {
-          final match = _embeddedAudioTracks
-              .where((a) => a.id == desiredAudio)
-              .firstOrNull;
-          if (match != null) {
-            _appliedAudioTrackId = desiredAudio;
-            unawaited(player.setAudioTrack(match).catchError((_) {}));
-          }
-        }
-        final wantsEmbeddedSub =
-            (state.primaryTrackId?.startsWith('embedded:') ?? false) ||
-            (state.secondaryTrackId?.startsWith('embedded:') ?? false);
-        if (wantsEmbeddedSub &&
-            !_appliedInitialEmbeddedSub &&
-            _embeddedSubtitles.isNotEmpty) {
-          _appliedInitialEmbeddedSub = true;
-          unawaited(_applyDualSubtitlesToMpv());
-        }
+        _trackBridge.onTracksChanged(
+          player,
+          tracks,
+          selectedAudioTrackId: state.selectedAudioTrackId,
+          primaryTrackId: state.primaryTrackId,
+          secondaryTrackId: state.secondaryTrackId,
+          captionGeneration: _captionGeneration,
+        );
       },
     );
   }
 
   void _refreshClipsAndTracks({bool autoSelectFirst = false}) {
     final clips = _clipStore.loadClips();
-    final vaultTracks = _mediaService.subtitleTracksForItem(
-      args.boxId,
-      args.item.id,
-    );
-    final options = <CaptionTrackOption>[
-      for (final sub in _embeddedSubtitles)
-        CaptionTrackOption(
-          id: 'embedded:${sub.id}',
-          label:
-              sub.title ??
-              sub.language ??
-              t.mediaPlayback.video.embeddedTrackFallback(id: sub.id),
-          formatBadge: t.mediaPlayback.video.embeddedBadge,
-        ),
-      for (final v in vaultTracks)
-        CaptionTrackOption(
-          id: 'vault:${v.subId}',
-          label: v.label,
-          formatBadge: v.format.toUpperCase(),
-        ),
-    ];
-
-    final audioOptions = <VideoAudioTrackOption>[
-      for (final a in _embeddedAudioTracks)
-        VideoAudioTrackOption(
-          id: a.id,
-          label:
-              a.title ??
-              a.language ??
-              t.mediaPlayback.video.embeddedAudioFallback(id: a.id),
-        ),
-    ];
+    final options = _trackBridge.buildSubtitleOptions();
+    final audioOptions = _trackBridge.buildAudioOptions();
 
     var primary = state.primaryTrackId;
     if (autoSelectFirst && primary == null && options.isNotEmpty) {
       primary = options.first.id;
     }
 
-    final keepSelected =
-        state.selectedClipId != null &&
-        clips.any((c) => c.id == state.selectedClipId);
-
     state = state.copyWith(
       clips: clips,
       tracks: options,
       audioTracks: audioOptions,
       primaryTrackId: primary,
-      selectedClipId: keepSelected ? state.selectedClipId : null,
+      selectedClipId: retainSelectedClipId(state.selectedClipId, clips),
     );
   }
 
@@ -510,156 +444,12 @@ class VideoPlayerController extends _$VideoPlayerController {
     state = state.copyWith(transcriptCues: merged);
   }
 
-  Future<void> _applyDualSubtitlesToMpv({int? generation}) async {
-    final myGen = generation ?? _captionGeneration;
-    final player = _transport.player;
-    if (player == null) return;
-    final primary = state.primaryTrackId;
-    final secondary = state.secondaryTrackId;
-    if (primary == null) {
-      await player.setSubtitleTrack(SubtitleTrack.no());
-      if (!_isCaptionGenCurrent(myGen)) return;
-      await _setMpvProperty(player, 'secondary-sid', 'no');
-      return;
-    }
-    await _activatePrimaryOnMpv(player, primary, generation: myGen);
-    if (!_isCaptionGenCurrent(myGen)) return;
-    if (secondary == null) {
-      await _setMpvProperty(player, 'secondary-sid', 'no');
-    } else if (secondary.startsWith('embedded:')) {
-      await _setMpvProperty(player, 'secondary-sid', secondary.substring(9));
-    } else if (secondary.startsWith('vault:')) {
-      final sid = await _ensureVaultSubtitleLoadedOnMpv(
-        player,
-        secondary.substring(6),
+  Future<void> _applyDualSubtitlesToMpv({int? generation}) =>
+      _trackBridge.applyDualSubtitles(
+        primaryTrackId: state.primaryTrackId,
+        secondaryTrackId: state.secondaryTrackId,
+        generation: generation ?? _captionGeneration,
       );
-      if (!_isCaptionGenCurrent(myGen)) return;
-      if (sid != null) {
-        await _setMpvProperty(player, 'secondary-sid', sid);
-      }
-    }
-  }
-
-  Future<void> _activatePrimaryOnMpv(
-    Player player,
-    String trackId, {
-    required int generation,
-  }) async {
-    if (trackId.startsWith('embedded:')) {
-      final rawId = trackId.substring(9);
-      final match = _embeddedSubtitles.where((t) => t.id == rawId).firstOrNull;
-      if (match != null) {
-        await player.setSubtitleTrack(match);
-      }
-      return;
-    }
-    if (trackId.startsWith('vault:')) {
-      // Stream vault subtitles strictly over the RAM loopback server so
-      // media_kit never writes plaintext SubtitleTrack.data temp files to disk.
-      final sid = await _ensureVaultSubtitleLoadedOnMpv(
-        player,
-        trackId.substring(6),
-      );
-      if (!_isCaptionGenCurrent(generation)) return;
-      await _setMpvProperty(player, 'sid', sid ?? 'no');
-    }
-  }
-
-  Future<String?> _ensureVaultSubtitleLoadedOnMpv(Player player, String subId) {
-    final existing = _loadedVaultSidBySubId[subId];
-    if (existing != null) return Future<String?>.value(existing);
-    final inflight = _inFlightVaultSubLoads[subId];
-    if (inflight != null) return inflight;
-
-    final future = _loadVaultSubtitleOnMpv(player, subId);
-    _inFlightVaultSubLoads[subId] = future;
-    future.whenComplete(() {
-      if (identical(_inFlightVaultSubLoads[subId], future)) {
-        _inFlightVaultSubLoads.remove(subId);
-      }
-    });
-    return future;
-  }
-
-  Future<String?> _loadVaultSubtitleOnMpv(Player player, String subId) async {
-    final server = _transport.mediaServer;
-    final track = _mediaService
-        .subtitleTracksForItem(args.boxId, args.item.id)
-        .where((t) => t.subId == subId)
-        .firstOrNull;
-    if (server == null || track == null) return null;
-
-    final subItem = VaultItem(
-      id: subId,
-      parentFolderId: null,
-      kind: VaultItemKind.file,
-      name: '${track.label}.${track.format}',
-      mimeType: 'text/plain',
-      sizeBytes: 0,
-      createdAt: DateTime.now(),
-      hasThumbnail: false,
-      attachedToItemId: args.item.id,
-    );
-    final uri = server.subtitleUri(subItem).toString();
-    try {
-      final platform = player.platform;
-      if (platform is NativePlayer) {
-        final beforeSubs = player.state.tracks.subtitle;
-        final beforeIds = beforeSubs.map((t) => t.id).toSet();
-        final beforeCount = beforeSubs.length;
-        final nextTracksFuture = player.stream.tracks
-            .firstWhere(
-              (tracks) =>
-                  tracks.subtitle.length > beforeCount ||
-                  tracks.subtitle.any(
-                    (t) =>
-                        t.id != 'auto' &&
-                        t.id != 'no' &&
-                        !beforeIds.contains(t.id),
-                  ),
-            )
-            .timeout(const Duration(milliseconds: 1500));
-
-        // 'cached' registers the RAM loopback track without hijacking sid.
-        await platform.command(['sub-add', uri, 'cached', track.label]);
-
-        List<SubtitleTrack> updatedSubs;
-        try {
-          updatedSubs = (await nextTracksFuture).subtitle;
-        } on TimeoutException {
-          updatedSubs = player.state.tracks.subtitle;
-        }
-        final added = updatedSubs
-            .where(
-              (t) =>
-                  t.id != 'auto' && t.id != 'no' && !beforeIds.contains(t.id),
-            )
-            .lastOrNull;
-        if (added != null && ref.mounted && !_boxLockedOut) {
-          _loadedVaultSidBySubId[subId] = added.id;
-          _loadedVaultSids.add(added.id);
-          final filtered = _embeddedSubtitles
-              .where((t) => !_loadedVaultSids.contains(t.id))
-              .toList();
-          if (filtered.length != _embeddedSubtitles.length) {
-            _embeddedSubtitles = filtered;
-            _refreshClipsAndTracks();
-          }
-          return added.id;
-        }
-      }
-    } catch (_) {}
-    return null;
-  }
-
-  Future<void> _setMpvProperty(Player player, String key, String value) async {
-    try {
-      final platform = player.platform;
-      if (platform is NativePlayer) {
-        await platform.setProperty(key, value);
-      }
-    } catch (_) {}
-  }
 
   void toggleHud() {
     state = state.copyWith(showHud: !state.showHud);
@@ -675,7 +465,7 @@ class VideoPlayerController extends _$VideoPlayerController {
   }
 
   Future<void> setPlaybackRate(double rate) async {
-    final clamped = rate.clamp(0.5, 2.0);
+    final clamped = clampPlaybackRate(rate);
     state = state.copyWith(playbackRate: clamped);
     _syncProgressSnapshot(state);
     if (!state.isHoldingFastForward) {
@@ -685,12 +475,9 @@ class VideoPlayerController extends _$VideoPlayerController {
   }
 
   Future<void> stepPlaybackRate(int delta) async {
-    final currentIndex = speedPresets.indexWhere(
-      (r) => (r - state.playbackRate).abs() < 0.05,
+    await setPlaybackRate(
+      stepSpeedPreset(speedPresets, state.playbackRate, delta: delta),
     );
-    final base = currentIndex < 0 ? 2 : currentIndex;
-    final nextIndex = (base + delta).clamp(0, speedPresets.length - 1);
-    await setPlaybackRate(speedPresets[nextIndex]);
   }
 
   Future<void> setHoldFastForward(bool holding) async {
@@ -700,11 +487,9 @@ class VideoPlayerController extends _$VideoPlayerController {
   }
 
   Future<void> selectAudioTrack(String trackId) async {
-    final match = _embeddedAudioTracks
-        .where((t) => t.id == trackId)
-        .firstOrNull;
+    final match = _trackBridge.findEmbeddedAudioTrack(trackId);
     if (match == null) return;
-    _appliedAudioTrackId = trackId;
+    _trackBridge.appliedAudioTrackId = trackId;
     state = state.copyWith(selectedAudioTrackId: trackId);
     _syncProgressSnapshot(state);
     await _transport.player?.setAudioTrack(match);
@@ -725,10 +510,7 @@ class VideoPlayerController extends _$VideoPlayerController {
       await _transport.playOrPause();
       return;
     }
-    final bool enableNative =
-        args.enableNativePlayback ??
-        ref.read(nativeMediaPlaybackEnabledProvider);
-    if (enableNative) {
+    if (ref.read(nativeMediaPlaybackEnabledProvider)) {
       // Never start the headless test ticker in production when native playback failed.
       return;
     }
@@ -804,16 +586,14 @@ class VideoPlayerController extends _$VideoPlayerController {
   Future<void> selectPrimaryTrack(String? trackId) async {
     if (!ref.mounted || _boxLockedOut) return;
     final myGen = ++_captionGeneration;
-    if (trackId == null) {
-      state = state.copyWith(primaryTrackId: null, secondaryTrackId: null);
-    } else {
-      state = state.copyWith(
-        primaryTrackId: trackId,
-        secondaryTrackId: state.secondaryTrackId == trackId
-            ? null
-            : state.secondaryTrackId,
-      );
-    }
+    final next = selectPrimaryTrackIds(
+      trackId: trackId,
+      currentSecondary: state.secondaryTrackId,
+    );
+    state = state.copyWith(
+      primaryTrackId: next.primary,
+      secondaryTrackId: next.secondary,
+    );
     _syncProgressSnapshot(state);
     unawaited(_persistProgressNow(force: true));
     await _applyDualSubtitlesToMpv(generation: myGen);
@@ -824,11 +604,12 @@ class VideoPlayerController extends _$VideoPlayerController {
   Future<void> toggleSecondaryTrack(String? trackId) async {
     if (!ref.mounted || _boxLockedOut) return;
     final myGen = ++_captionGeneration;
-    if (trackId == null || trackId == state.primaryTrackId) {
-      state = state.copyWith(secondaryTrackId: null);
-    } else {
-      state = state.copyWith(secondaryTrackId: trackId);
-    }
+    state = state.copyWith(
+      secondaryTrackId: selectSecondaryTrackId(
+        trackId: trackId,
+        currentPrimary: state.primaryTrackId,
+      ),
+    );
     _syncProgressSnapshot(state);
     unawaited(_persistProgressNow(force: true));
     await _applyDualSubtitlesToMpv(generation: myGen);

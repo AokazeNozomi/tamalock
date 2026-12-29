@@ -3,9 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import '../../core/crypto/pq_crypto.dart';
-import '../../core/models/vault_models.dart';
-import '../../core/storage/export_filename_sanitizer.dart';
+import '../core/crypto/pq_crypto.dart';
+import '../core/models/vault_models.dart';
+import '../core/storage/export_filename_sanitizer.dart';
 import '../core/io/file_handles.dart';
 
 /// Narrow source contract used by [VaultExternalDragExporter] to lazily

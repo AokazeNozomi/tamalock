@@ -3,9 +3,9 @@ import 'dart:typed_data';
 
 import 'package:media_kit/media_kit.dart';
 
-import '../../core/crypto/pq_crypto.dart';
-import '../../core/media/trickplay_pack.dart';
-import 'encrypted_media_server.dart';
+import '../../../core/crypto/pq_crypto.dart';
+import '../../../core/media/trickplay_pack.dart';
+import '../../../platform/encrypted_media_server.dart';
 
 /// Asynchronously generates and encrypts a bounded `TMTP` video trickplay
 /// frame pack (`thumbs/<itemId>.tpt`) strictly in RAM over
@@ -39,7 +39,7 @@ abstract final class TrickplaySpriteGenerator {
         ),
       );
       await player.setVolume(0.0);
-      await player.open(Media(mediaServer.videoUri.toString()), play: false);
+      await player.open(Media(mediaServer.mediaUri.toString()), play: false);
       if (isCancelled()) return null;
 
       for (var i = 0; i < targetCount; i++) {

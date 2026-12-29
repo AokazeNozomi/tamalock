@@ -138,7 +138,7 @@ class BoxCatalogController extends _$BoxCatalogController {
           localRootDir: env.localBoxesDir,
           syncedRootDir: syncedDir,
           deviceId: env.deviceId,
-          biometricStore: PlatformBiometricPqSeedStore(bridge),
+          biometricStore: bridge,
         );
         state = state.copyWith(capabilities: caps, errorMessage: null);
       }

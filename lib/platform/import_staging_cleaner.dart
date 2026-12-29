@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import '../../core/storage/export_filename_sanitizer.dart';
-import '../../core/models/vault_models.dart';
+import '../core/storage/export_filename_sanitizer.dart';
+import '../core/models/vault_models.dart';
 
 /// Safely deletes leftover plaintext import staging files (and empty staging
 /// directories) strictly inside verified OS temp / Android no_backup staging
@@ -133,7 +133,8 @@ abstract final class ImportStagingCleaner {
   static Future<void> cleanupTempBundleDir(Directory bundleDir) async {
     final parent = bundleDir.parent;
     try {
-      if (await FileSystemEntity.isLink(parent.path) || !await parent.exists()) {
+      if (await FileSystemEntity.isLink(parent.path) ||
+          !await parent.exists()) {
         return;
       }
       final canonicalTemp = await Directory.systemTemp.resolveSymbolicLinks();

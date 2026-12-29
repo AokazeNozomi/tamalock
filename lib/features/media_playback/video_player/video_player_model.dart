@@ -11,26 +11,20 @@ part 'video_player_model.mapper.dart';
 /// Value-equality family argument for [VideoPlayerController].
 @immutable
 final class VideoPlayerArgs {
-  const VideoPlayerArgs({
-    required this.boxId,
-    required this.item,
-    this.enableNativePlayback,
-  });
+  const VideoPlayerArgs({required this.boxId, required this.item});
 
   final String boxId;
   final VaultItem item;
-  final bool? enableNativePlayback;
 
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is VideoPlayerArgs &&
           other.boxId == boxId &&
-          other.item.id == item.id &&
-          other.enableNativePlayback == enableNativePlayback;
+          other.item.id == item.id;
 
   @override
-  int get hashCode => Object.hash(boxId, item.id, enableNativePlayback);
+  int get hashCode => Object.hash(boxId, item.id);
 }
 
 @MappableClass(
@@ -45,7 +39,7 @@ class VideoAudioTrackOption with VideoAudioTrackOptionMappable {
 }
 
 /// Coarse video player state; high-frequency playback position lives in
-/// `MediaTransportBinding.positionSecondsListenable`.
+/// `EncryptedMediaSession.positionSecondsListenable`.
 @MappableClass(
   generateMethods:
       GenerateMethods.copy | GenerateMethods.equals | GenerateMethods.stringify,

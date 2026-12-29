@@ -917,7 +917,6 @@ void main() {
       final args = VideoPlayerArgs(
         boxId: seeded.primaryBox.id,
         item: seeded.video,
-        enableNativePlayback: false,
       );
       final sub = env.container.listen(
         videoPlayerControllerProvider(args),
@@ -1071,11 +1070,7 @@ void main() {
       );
       final videoWithTrickplay = video.copyWith(hasTrickplay: true);
 
-      final args = VideoPlayerArgs(
-        boxId: box.id,
-        item: videoWithTrickplay,
-        enableNativePlayback: false,
-      );
+      final args = VideoPlayerArgs(boxId: box.id, item: videoWithTrickplay);
       final sub = env.container.listen(
         videoPlayerControllerProvider(args),
         (_, _) {},
@@ -1145,7 +1140,6 @@ void main() {
             boxId: data.boxId,
             item: data.video,
             postureOverride: tabletop,
-            enableNativePlayback: false,
           ),
           container: env.container,
         ),

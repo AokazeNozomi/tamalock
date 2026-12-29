@@ -726,7 +726,7 @@ void main() {
         name: 'Imported Archive',
         password: 'import-pw',
       );
-      await sourceCtx.store.importBytes(
+      await sourceCtx.store.importBytesChecked(
         boxId: created.boxId,
         bytes: Uint8List.fromList(utf8.encode('archived-payload')),
         name: 'doc.txt',

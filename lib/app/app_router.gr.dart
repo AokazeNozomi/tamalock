@@ -14,6 +14,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart' as _i13;
 import 'package:auto_route/auto_route.dart' as _i10;
 import 'package:collection/collection.dart' as _i14;
 import 'package:flutter/foundation.dart' as _i15;
+import 'package:flutter/services.dart' as _i16;
 import 'package:material_ui/material_ui.dart' as _i11;
 import 'package:tamalock/core/models/vault_models.dart' as _i12;
 import 'package:tamalock/features/box_settings/box_settings_view.dart' as _i2;
@@ -639,15 +640,14 @@ class SettingsRouteArgs {
 /// [_i8.VideoPlayerView]
 class VideoPlayerRoute extends _i10.PageRouteInfo<VideoPlayerRouteArgs> {
   VideoPlayerRoute({
-    _i15.Key? key,
+    _i11.Key? key,
     required String boxId,
     required _i12.VaultItem item,
     List<_i12.VaultItem> siblingVideos = const [],
     _i13.FoldPostureGeometry? postureOverride,
-    bool? enableNativePlayback,
-    _i15.VoidCallback? onNavigatePrevious,
-    _i15.VoidCallback? onNavigateNext,
-    _i15.VoidCallback? onItemDeleted,
+    _i16.VoidCallback? onNavigatePrevious,
+    _i16.VoidCallback? onNavigateNext,
+    _i16.VoidCallback? onItemDeleted,
     List<_i10.PageRouteInfo>? children,
   }) : super(
          VideoPlayerRoute.name,
@@ -657,7 +657,6 @@ class VideoPlayerRoute extends _i10.PageRouteInfo<VideoPlayerRouteArgs> {
            item: item,
            siblingVideos: siblingVideos,
            postureOverride: postureOverride,
-           enableNativePlayback: enableNativePlayback,
            onNavigatePrevious: onNavigatePrevious,
            onNavigateNext: onNavigateNext,
            onItemDeleted: onItemDeleted,
@@ -677,7 +676,6 @@ class VideoPlayerRoute extends _i10.PageRouteInfo<VideoPlayerRouteArgs> {
         item: args.item,
         siblingVideos: args.siblingVideos,
         postureOverride: args.postureOverride,
-        enableNativePlayback: args.enableNativePlayback,
         onNavigatePrevious: args.onNavigatePrevious,
         onNavigateNext: args.onNavigateNext,
         onItemDeleted: args.onItemDeleted,
@@ -693,13 +691,12 @@ class VideoPlayerRouteArgs {
     required this.item,
     this.siblingVideos = const [],
     this.postureOverride,
-    this.enableNativePlayback,
     this.onNavigatePrevious,
     this.onNavigateNext,
     this.onItemDeleted,
   });
 
-  final _i15.Key? key;
+  final _i11.Key? key;
 
   final String boxId;
 
@@ -709,17 +706,15 @@ class VideoPlayerRouteArgs {
 
   final _i13.FoldPostureGeometry? postureOverride;
 
-  final bool? enableNativePlayback;
+  final _i16.VoidCallback? onNavigatePrevious;
 
-  final _i15.VoidCallback? onNavigatePrevious;
+  final _i16.VoidCallback? onNavigateNext;
 
-  final _i15.VoidCallback? onNavigateNext;
-
-  final _i15.VoidCallback? onItemDeleted;
+  final _i16.VoidCallback? onItemDeleted;
 
   @override
   String toString() {
-    return 'VideoPlayerRouteArgs{key: $key, boxId: $boxId, item: $item, siblingVideos: $siblingVideos, postureOverride: $postureOverride, enableNativePlayback: $enableNativePlayback, onNavigatePrevious: $onNavigatePrevious, onNavigateNext: $onNavigateNext, onItemDeleted: $onItemDeleted}';
+    return 'VideoPlayerRouteArgs{key: $key, boxId: $boxId, item: $item, siblingVideos: $siblingVideos, postureOverride: $postureOverride, onNavigatePrevious: $onNavigatePrevious, onNavigateNext: $onNavigateNext, onItemDeleted: $onItemDeleted}';
   }
 
   @override
@@ -734,7 +729,6 @@ class VideoPlayerRouteArgs {
           other.siblingVideos,
         ) &&
         postureOverride == other.postureOverride &&
-        enableNativePlayback == other.enableNativePlayback &&
         onNavigatePrevious == other.onNavigatePrevious &&
         onNavigateNext == other.onNavigateNext &&
         onItemDeleted == other.onItemDeleted;
@@ -747,7 +741,6 @@ class VideoPlayerRouteArgs {
       item.hashCode ^
       const _i14.ListEquality<_i12.VaultItem>().hash(siblingVideos) ^
       postureOverride.hashCode ^
-      enableNativePlayback.hashCode ^
       onNavigatePrevious.hashCode ^
       onNavigateNext.hashCode ^
       onItemDeleted.hashCode;
