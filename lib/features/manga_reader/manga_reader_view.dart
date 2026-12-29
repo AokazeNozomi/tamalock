@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/models/vault_models.dart';
 import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
+import '../../platform/tamalock_platform_bridge.dart';
 import '../photo_viewer/vision_overlay_controller.dart';
 import '../photo_viewer/vision_overlay_model.dart';
 import '../vault/vault_providers.dart';
@@ -46,6 +47,28 @@ class _MangaReaderViewState extends ConsumerState<MangaReaderView> {
   final NativePageContextMenuRegistry _contextMenuRegistry =
       NativePageContextMenuRegistry();
   final GlobalKey _readerStageKey = GlobalKey();
+  ComicPageSource? _cachedDelegate;
+  VaultComicPageWidgetSource? _cachedWidgetSource;
+  bool _visionSuspended = false;
+  bool _interactionSuspended = false;
+
+  void _syncContextMenuSuspension(TamalockPlatformBridge bridge) {
+    _contextMenuRegistry.setSuspended(
+      _visionSuspended || _interactionSuspended,
+      bridge: bridge,
+    );
+  }
+
+  VaultComicPageWidgetSource _widgetSourceFor(ComicPageSource src) {
+    if (!identical(_cachedDelegate, src) || _cachedWidgetSource == null) {
+      _cachedDelegate = src;
+      _cachedWidgetSource = VaultComicPageWidgetSource(
+        src,
+        pageDimensionsListenable: src.pageDimensionsListenable,
+      );
+    }
+    return _cachedWidgetSource!;
+  }
 
   @override
   void initState() {
@@ -68,6 +91,10 @@ class _MangaReaderViewState extends ConsumerState<MangaReaderView> {
         boxId: widget.boxId,
         itemId: widget.item.id,
       );
+      _cachedDelegate = null;
+      _cachedWidgetSource = null;
+      _visionSuspended = false;
+      _interactionSuspended = false;
       Future.microtask(_probeCurrentPage);
     }
   }
@@ -111,19 +138,26 @@ class _MangaReaderViewState extends ConsumerState<MangaReaderView> {
     }
     if (!mounted) return;
     final bridge = ref.read(platformBridgeProvider);
-    _contextMenuRegistry.setSuspended(true, bridge: bridge);
-    final notice = await _visionController.toggle(
-      mode: mode,
-      stageKey: _readerStageKey,
-      loadImageBytes: () => src.loadPageBytes(pageIndex),
-    );
-    if (!mounted) return;
-    if (!ref.read(visionOverlayControllerProvider(_visionArgs)).isActive) {
-      _contextMenuRegistry.setSuspended(false, bridge: bridge);
-    }
-    if (notice != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(notice)));
+    _visionSuspended = true;
+    _syncContextMenuSuspension(bridge);
+    try {
+      final notice = await _visionController.toggle(
+        mode: mode,
+        stageKey: _readerStageKey,
+        loadImageBytes: () => src.loadPageBytes(pageIndex),
+      );
+      if (!mounted) return;
+      if (notice != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(notice)));
+      }
+    } finally {
+      if (mounted) {
+        _visionSuspended = ref
+            .read(visionOverlayControllerProvider(_visionArgs))
+            .isActive;
+        _syncContextMenuSuspension(bridge);
+      }
     }
   }
 
@@ -137,6 +171,13 @@ class _MangaReaderViewState extends ConsumerState<MangaReaderView> {
         if ((prev ?? true) && !next) {
           _probeCurrentPage();
         }
+      },
+    );
+    ref.listen<bool>(
+      visionOverlayControllerProvider(_visionArgs).select((v) => v.isActive),
+      (_, isActive) {
+        _visionSuspended = isActive;
+        _syncContextMenuSuspension(bridge);
       },
     );
 
@@ -202,10 +243,7 @@ class _MangaReaderViewState extends ConsumerState<MangaReaderView> {
       content = KeyedSubtree(
         key: _readerStageKey,
         child: AdaptiveMangaReader(
-          source: VaultComicPageWidgetSource(
-            src,
-            pageDimensionsListenable: src.pageDimensionsListenable,
-          ),
+          source: _widgetSourceFor(src),
           settingsController: controller.settingsController,
           zoomController: _zoomController,
           initialPage: s.currentPage,
@@ -224,8 +262,10 @@ class _MangaReaderViewState extends ConsumerState<MangaReaderView> {
                 registry: _contextMenuRegistry,
                 platformBridge: bridge,
               ),
-          onPageInteractionActiveChanged: (suspended) =>
-              _contextMenuRegistry.setSuspended(suspended, bridge: bridge),
+          onPageInteractionActiveChanged: (suspended) {
+            _interactionSuspended = suspended;
+            _syncContextMenuSuspension(bridge);
+          },
           bottomRightOverlayVisible: vision.hasAnyCapability,
           bottomRightOverlayBuilder: (_, _) => VisionActionControl(
             clear: true,
@@ -238,7 +278,8 @@ class _MangaReaderViewState extends ConsumerState<MangaReaderView> {
           ),
           onPageChanged: (page) {
             unawaited(_visionController.dismiss());
-            _contextMenuRegistry.setSuspended(false, bridge: bridge);
+            _visionSuspended = false;
+            _syncContextMenuSuspension(bridge);
             controller.onPageChanged(page);
             _probeCurrentPage();
           },

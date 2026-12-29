@@ -1436,6 +1436,17 @@ void main() {
         expect(b.regionCountForTesting, 0);
       },
     );
+
+    test('VaultComicPageWidgetSource compares delegate identity', () {
+      final d1 = _CallbackComicPageSource(onLoad: (_) async => null);
+      final d2 = _CallbackComicPageSource(onLoad: (_) async => null);
+      final w1a = VaultComicPageWidgetSource(d1);
+      final w1b = VaultComicPageWidgetSource(d1);
+      final w2 = VaultComicPageWidgetSource(d2);
+      expect(w1a, equals(w1b));
+      expect(w1a.hashCode, equals(w1b.hashCode));
+      expect(w1a, isNot(equals(w2)));
+    });
   });
 }
 

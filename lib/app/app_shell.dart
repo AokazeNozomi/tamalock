@@ -108,7 +108,9 @@ class TamalockMaterialShell extends ConsumerWidget {
         data: MediaQuery.of(context)
             .copyWith(platformBrightness: Theme.of(context).brightness),
         child: WorkspaceNavigationScope(
-          navigation: const AutoRouteWorkspaceNavigation(),
+          navigation: home == null
+              ? const AutoRouteWorkspaceNavigation()
+              : const NavigatorWorkspaceNavigation(),
           child: child!,
         ),
       );

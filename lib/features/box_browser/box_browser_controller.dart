@@ -551,8 +551,10 @@ class BoxBrowserController extends _$BoxBrowserController {
   Future<void> deleteSelected() async {
     if (state.selectedIds.isEmpty) return;
     final ids = state.selectedIds.toList();
-    state = state.copyWith(selectedIds: const {});
     await _itemsService.deleteItems(boxId: _boxId, itemIds: ids);
+    if (!ref.mounted || !_isUnlocked) return;
+    final remaining = Set<String>.from(state.selectedIds)..removeAll(ids);
+    state = state.copyWith(selectedIds: remaining);
     await _awaitReloadAfterMutation();
   }
 

@@ -1,6 +1,5 @@
-import 'dart:typed_data';
-
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,7 +28,16 @@ class VaultComicPageWidgetSource extends ComicPageSource {
   int get pageCount => _delegate.pageCount;
 
   @override
-  final ValueNotifier<Map<int, Size>>? pageDimensionsListenable;
+  final ValueListenable<Map<int, Size>>? pageDimensionsListenable;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is VaultComicPageWidgetSource &&
+          identical(other._delegate, _delegate);
+
+  @override
+  int get hashCode => identityHashCode(_delegate);
 
   @override
   Future<Uint8List?> loadPageBytes(int pageIndex) =>

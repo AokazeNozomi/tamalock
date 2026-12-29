@@ -14,14 +14,17 @@ part 'box_settings_controller.g.dart';
 /// export, delete).
 @riverpod
 class BoxSettingsController extends _$BoxSettingsController {
+  bool _deletingSelf = false;
+
   @override
   BoxSettingsState build(String boxId) {
+    _deletingSelf = false;
     final initialBox = ref.read(
       boxCatalogControllerProvider.select((s) => s.findBox(boxId)),
     );
     ref.listen<BoxSummary?>(boxSummaryProvider(boxId), (prev, next) {
       if (next == null) {
-        if (!state.isBusy && !state.boxDeleted) {
+        if (!_deletingSelf && !state.boxDeleted) {
           state = state.copyWith(boxDeleted: true);
         }
         return;
@@ -120,9 +123,14 @@ class BoxSettingsController extends _$BoxSettingsController {
   }
 
   Future<bool> deleteBox() async {
-    return _runBusy(() async {
-      await ref.read(boxCatalogControllerProvider.notifier).deleteBox(boxId);
-    });
+    _deletingSelf = true;
+    try {
+      return await _runBusy(() async {
+        await ref.read(boxCatalogControllerProvider.notifier).deleteBox(boxId);
+      });
+    } finally {
+      _deletingSelf = false;
+    }
   }
 
   Future<bool> _runBusy(Future<void> Function() action) async {

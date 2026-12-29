@@ -415,5 +415,196 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'supportsFind gating, >500 find hits trailing text, UTF-16 case-fold, 0-byte SVG, and .svgz',
+      (tester) async {
+        final env = createTestVaultEnv();
+        final fixtures = await tester.runAsync(() async {
+          final seeded = await seedTestVault(env);
+          final boxId = seeded.primaryBox.id;
+          final bigText = '${List.filled(505, 'foo').join(' ')} TRAILING_END';
+          final textItem = await env.importUtf8(
+            boxId: boxId,
+            name: 'hits.txt',
+            text: bigText,
+            mimeType: 'text/plain',
+          );
+          final utf16Item = await env.importUtf8(
+            boxId: boxId,
+            name: 'utf16.txt',
+            text: 'prefix İ suffix match',
+            mimeType: 'text/plain',
+          );
+          final emptySvgItem = await env.importBytes(
+            boxId: boxId,
+            name: 'empty.svg',
+            bytes: const [],
+            kind: VaultItemKind.file,
+            mimeType: 'image/svg+xml',
+          );
+          final validSvgz = gzip.encode(
+            utf8.encode(
+              '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10"/></svg>',
+            ),
+          );
+          final svgzItem = await env.importBytes(
+            boxId: boxId,
+            name: 'compressed.svgz',
+            bytes: validSvgz,
+            kind: VaultItemKind.file,
+            mimeType: 'image/svg+xml',
+          );
+          final badSvgzItem = await env.importBytes(
+            boxId: boxId,
+            name: 'corrupt.svgz',
+            bytes: const [0x1F, 0x8B, 0x00, 0xFF, 0xDE, 0xAD],
+            kind: VaultItemKind.file,
+            mimeType: 'image/svg+xml',
+          );
+          final mdItem = await env.importUtf8(
+            boxId: boxId,
+            name: 'guide.md',
+            text: '# Heading\nBody',
+            mimeType: 'text/markdown',
+          );
+          return (
+            boxId: boxId,
+            textItem: textItem,
+            utf16Item: utf16Item,
+            emptySvgItem: emptySvgItem,
+            svgzItem: svgzItem,
+            badSvgzItem: badSvgzItem,
+            mdItem: mdItem,
+          );
+        });
+        expect(fixtures, isNotNull);
+        final boxId = fixtures!.boxId;
+
+        // >500 find hits preserves text after hit #500.
+        final hitsArgs = FileViewerArgs(boxId: boxId, item: fixtures.textItem);
+        await tester.pumpWidget(
+          wrapEnv(env, FileViewerView(boxId: boxId, item: fixtures.textItem)),
+        );
+        await _pumpUntilLoaded(tester, env, hitsArgs);
+        env.container
+            .read(fileViewerControllerProvider(hitsArgs).notifier)
+            .setFindVisible(true);
+        env.container
+            .read(fileViewerControllerProvider(hitsArgs).notifier)
+            .updateFindQuery('foo');
+        await tester.pump();
+        expect(
+          env.container
+              .read(fileViewerControllerProvider(hitsArgs))
+              .matchOffsets,
+          hasLength(500),
+        );
+        expect(
+          find.textContaining('TRAILING_END', findRichText: true),
+          findsOneWidget,
+        );
+
+        // UTF-16 case-expanding 'İ' does not throw RangeError.
+        final utf16Args = FileViewerArgs(
+          boxId: boxId,
+          item: fixtures.utf16Item,
+        );
+        await tester.pumpWidget(
+          wrapEnv(env, FileViewerView(boxId: boxId, item: fixtures.utf16Item)),
+        );
+        await _pumpUntilLoaded(tester, env, utf16Args);
+        env.container
+            .read(fileViewerControllerProvider(utf16Args).notifier)
+            .setFindVisible(true);
+        env.container
+            .read(fileViewerControllerProvider(utf16Args).notifier)
+            .updateFindQuery('match');
+        await tester.pump();
+        expect(
+          env.container
+              .read(fileViewerControllerProvider(utf16Args))
+              .matchOffsets,
+          hasLength(1),
+        );
+        expect(tester.takeException(), isNull);
+
+        // 0-byte SVG renders placeholder cleanly.
+        final emptySvgArgs = FileViewerArgs(
+          boxId: boxId,
+          item: fixtures.emptySvgItem,
+        );
+        await tester.pumpWidget(
+          wrapEnv(
+            env,
+            FileViewerView(boxId: boxId, item: fixtures.emptySvgItem),
+          ),
+        );
+        await _pumpUntilLoaded(tester, env, emptySvgArgs);
+        expect(find.byType(ZoomableMediaViewport), findsNothing);
+        expect(find.text('empty.svg'), findsWidgets);
+
+        // Valid .svgz decompresses and renders zoomable canvas.
+        final svgzArgs = FileViewerArgs(boxId: boxId, item: fixtures.svgzItem);
+        await tester.pumpWidget(
+          wrapEnv(env, FileViewerView(boxId: boxId, item: fixtures.svgzItem)),
+        );
+        await _pumpUntilLoaded(tester, env, svgzArgs);
+        expect(find.byType(ZoomableMediaViewport), findsOneWidget);
+
+        // Corrupt .svgz falls back cleanly to binaryFallback.
+        final badSvgzArgs = FileViewerArgs(
+          boxId: boxId,
+          item: fixtures.badSvgzItem,
+        );
+        await tester.pumpWidget(
+          wrapEnv(
+            env,
+            FileViewerView(boxId: boxId, item: fixtures.badSvgzItem),
+          ),
+        );
+        await _pumpUntilLoaded(tester, env, badSvgzArgs);
+        expect(
+          env.container.read(fileViewerControllerProvider(badSvgzArgs)).mode,
+          FileViewerMode.binaryFallback,
+        );
+
+        // Markdown preview hides Find until switched to Raw.
+        final mdArgs = FileViewerArgs(boxId: boxId, item: fixtures.mdItem);
+        await tester.pumpWidget(
+          wrapEnv(env, FileViewerView(boxId: boxId, item: fixtures.mdItem)),
+        );
+        await _pumpUntilLoaded(tester, env, mdArgs);
+        final mdCtrl = env.container.read(
+          fileViewerControllerProvider(mdArgs).notifier,
+        );
+        expect(
+          env.container.read(fileViewerControllerProvider(mdArgs)).supportsFind,
+          isFalse,
+        );
+        mdCtrl.setFindVisible(true);
+        expect(
+          env.container.read(fileViewerControllerProvider(mdArgs)).findVisible,
+          isFalse,
+        );
+        mdCtrl.toggleRaw();
+        expect(
+          env.container.read(fileViewerControllerProvider(mdArgs)).supportsFind,
+          isTrue,
+        );
+        mdCtrl.setFindVisible(true);
+        mdCtrl.updateFindQuery('Heading');
+        expect(
+          env.container.read(fileViewerControllerProvider(mdArgs)).findVisible,
+          isTrue,
+        );
+        mdCtrl.toggleRaw();
+        expect(
+          env.container.read(fileViewerControllerProvider(mdArgs)).findVisible,
+          isFalse,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

@@ -13,6 +13,7 @@ import '../../app/i18n/strings.g.dart';
 import '../../app/localized_labels.dart';
 import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
+import '../vault/vault_item_action_dialogs.dart';
 import '../vault/vault_providers.dart';
 import '../work/work_controller.dart';
 import 'box_browser_controller.dart';
@@ -72,7 +73,11 @@ class _BoxBrowserViewState extends ConsumerState<BoxBrowserView> {
   @override
   void initState() {
     super.initState();
-    _bindDropService(ref.read(desktopDropServiceProvider));
+    ref.listenManual<DesktopDropService>(
+      desktopDropServiceProvider,
+      (_, next) => _bindDropService(next),
+      fireImmediately: true,
+    );
     widget.searchTrigger?.addListener(_onExternalSearchTrigger);
   }
 
@@ -228,6 +233,27 @@ class _BoxBrowserViewState extends ConsumerState<BoxBrowserView> {
   @override
   Widget build(BuildContext context) {
     final boxId = widget.boxId;
+    ref.listen<String?>(
+      boxBrowserControllerProvider(boxId).select((s) => s.currentFolderId),
+      (prev, next) {
+        if (next != _lastRenderedFolderId) {
+          _lastRenderedFolderId = next;
+          _folderTransitionSeq++;
+          _folderDropRegions.clear();
+          _hoveredExternalFolderId = null;
+        }
+      },
+    );
+    ref.listen<List<VaultItem>>(boxBrowserVisibleItemsProvider(boxId), (
+      _,
+      nextItems,
+    ) {
+      _folderDropRegions.prune({
+        for (final item in nextItems)
+          if (item.isFolder) item.id,
+      });
+    });
+
     final s = ref.watch(boxBrowserControllerProvider(boxId));
     final items = ref.watch(boxBrowserVisibleItemsProvider(boxId));
     final caps = ref.watch(vaultCapabilitiesProvider);
@@ -242,17 +268,10 @@ class _BoxBrowserViewState extends ConsumerState<BoxBrowserView> {
         (defaultTargetPlatform == TargetPlatform.macOS ||
             defaultTargetPlatform == TargetPlatform.iOS);
 
-    if (s.currentFolderId != _lastRenderedFolderId) {
-      _lastRenderedFolderId = s.currentFolderId;
-      _folderTransitionSeq++;
-      _folderDropRegions.clear();
-      _hoveredExternalFolderId = null;
-    }
     final activeFolderIds = {
       for (final item in items)
         if (item.isFolder) item.id,
     };
-    _folderDropRegions.prune(activeFolderIds);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -598,7 +617,12 @@ class _BoxBrowserViewState extends ConsumerState<BoxBrowserView> {
                               boxId,
                             ),
                           ),
-                          onExport: controller.shareSelected,
+                          onExport: () => unawaited(
+                            runVaultActionWithFeedback(
+                              context,
+                              controller.shareSelected,
+                            ),
+                          ),
                           onDelete: () => unawaited(
                             BrowserItemActions.confirmDeleteSelected(
                               context,

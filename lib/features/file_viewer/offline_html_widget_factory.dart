@@ -7,15 +7,20 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/i18n/strings.g.dart';
+import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/offline_document_sanitizer.dart';
 
 /// Strictly offline HTML `WidgetFactory` blocking all remote (`http`/`https`),
 /// `file:`, and `asset:` image/CSS/media fetches synchronously with zero
 /// network requests while allowing inline `data:image/...` and `data:image/svg+xml`.
 class OfflineVaultHtmlWidgetFactory extends WidgetFactory {
-  OfflineVaultHtmlWidgetFactory({this.onBlockedExternalMedia});
+  OfflineVaultHtmlWidgetFactory({
+    this.onBlockedExternalMedia,
+    this.cacheInlineSvgBytes,
+  });
 
   final ValueChanged<String>? onBlockedExternalMedia;
+  final Uint8List Function(String sanitizedSvg)? cacheInlineSvgBytes;
 
   @override
   ImageProvider? imageProviderFromNetwork(String url) {
@@ -41,33 +46,56 @@ class OfflineVaultHtmlWidgetFactory extends WidgetFactory {
     if (lower.startsWith('data:image/svg+xml')) {
       final rawBytes = bytesFromDataUri(src.url);
       if (rawBytes != null && rawBytes.isNotEmpty) {
-        final sanitized = sanitizeOfflineSvg(
-          utf8.decode(rawBytes, allowMalformed: true),
-        );
-        return SvgPicture.memory(
-          Uint8List.fromList(utf8.encode(sanitized)),
-          fit: BoxFit.contain,
-        );
+        final String sanitized;
+        try {
+          sanitized = sanitizeOfflineSvg(
+            utf8.decode(rawBytes, allowMalformed: true),
+          );
+        } finally {
+          PqCrypto.zeroize(rawBytes);
+        }
+        if (sanitized.trim().isEmpty) {
+          return const _BlockedMediaBadge(
+            kind: _BlockedMediaKind.invalidInlineSvg,
+          );
+        }
+        final trackedBytes =
+            cacheInlineSvgBytes?.call(sanitized) ??
+            Uint8List.fromList(utf8.encode(sanitized));
+        return SvgPicture.memory(trackedBytes, fit: BoxFit.contain);
       }
-      return _BlockedMediaBadge(label: t.fileViewer.invalidInlineSvg);
+      if (rawBytes != null) {
+        PqCrypto.zeroize(rawBytes);
+      }
+      return const _BlockedMediaBadge(kind: _BlockedMediaKind.invalidInlineSvg);
     }
     if (lower.startsWith('data:image/')) {
       return super.buildImageWidget(tree, src);
     }
 
     onBlockedExternalMedia?.call(src.url);
-    return _BlockedMediaBadge(label: t.fileViewer.externalMediaBlocked);
+    return const _BlockedMediaBadge(
+      kind: _BlockedMediaKind.externalMediaBlocked,
+    );
   }
 }
 
-class _BlockedMediaBadge extends StatelessWidget {
-  const _BlockedMediaBadge({required this.label});
+enum _BlockedMediaKind { invalidInlineSvg, externalMediaBlocked }
 
-  final String label;
+class _BlockedMediaBadge extends StatelessWidget {
+  const _BlockedMediaBadge({required this.kind});
+
+  final _BlockedMediaKind kind;
 
   @override
   Widget build(BuildContext context) {
     final colors = GlassTheme.colorsOf(context);
+    final label = switch (kind) {
+      _BlockedMediaKind.invalidInlineSvg =>
+        context.t.fileViewer.invalidInlineSvg,
+      _BlockedMediaKind.externalMediaBlocked =>
+        context.t.fileViewer.externalMediaBlocked,
+    };
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

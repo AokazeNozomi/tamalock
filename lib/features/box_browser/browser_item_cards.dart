@@ -99,23 +99,20 @@ class _BrowserMasonryTileState extends State<BrowserMasonryTile> {
       card = Hero(tag: 'vault-item-${widget.boxId}-${item.id}', child: card);
     }
 
-    if (item.isFolder &&
+    final showSearchBreadcrumb =
+        item.isFolder &&
         widget.searchFolderPath != null &&
-        widget.searchFolderPath!.isNotEmpty) {
-      card = Stack(
-        fit: StackFit.passthrough,
-        children: [
-          card,
-          _SearchFolderBreadcrumbBadge(pathLabel: widget.searchFolderPath!),
-        ],
-      );
-    }
+        widget.searchFolderPath!.isNotEmpty;
+    final showHoverCheckbox =
+        _hovered && !widget.selectionMode && widget.onToggleSelect != null;
 
-    if (_hovered && !widget.selectionMode && widget.onToggleSelect != null) {
-      card = Stack(
-        fit: StackFit.passthrough,
-        children: [
-          card,
+    card = Stack(
+      fit: StackFit.passthrough,
+      children: [
+        card,
+        if (showSearchBreadcrumb)
+          _SearchFolderBreadcrumbBadge(pathLabel: widget.searchFolderPath!),
+        if (showHoverCheckbox)
           Positioned(
             left: 8,
             top: 8,
@@ -152,9 +149,8 @@ class _BrowserMasonryTileState extends State<BrowserMasonryTile> {
               ),
             ),
           ),
-        ],
-      );
-    }
+      ],
+    );
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,

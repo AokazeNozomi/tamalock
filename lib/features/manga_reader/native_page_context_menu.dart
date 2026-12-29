@@ -117,7 +117,7 @@ class NativePageContextMenuRegistry {
             for (final a in entry.value.actions)
               {
                 'title': a.label,
-                'sfSymbol': _sfSymbolForLabel(a.label),
+                'sfSymbol': a.sfSymbol ?? 'ellipsis.circle',
                 'destructive': a.destructive,
               },
           ],
@@ -129,15 +129,6 @@ class NativePageContextMenuRegistry {
         _handlerBound = false;
       }
     });
-  }
-
-  static String _sfSymbolForLabel(String label) {
-    final l = label.toLowerCase();
-    if (l.contains('remove bookmark')) return 'bookmark.slash';
-    if (l.contains('bookmark')) return 'bookmark';
-    if (l.contains('wide spread')) return 'rectangle.split.2x1';
-    if (l.contains('export')) return 'square.and.arrow.up';
-    return 'ellipsis.circle';
   }
 }
 

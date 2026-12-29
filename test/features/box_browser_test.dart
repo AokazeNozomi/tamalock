@@ -35,9 +35,11 @@ class _FaultyVaultItemsService extends VaultItemsService {
     required super.catalog,
     required super.bridge,
     this.shouldFailListItems,
+    this.shouldFailDeleteItems,
   });
 
   bool Function()? shouldFailListItems;
+  bool Function()? shouldFailDeleteItems;
 
   @override
   Future<List<VaultItem>> listItems({
@@ -48,6 +50,17 @@ class _FaultyVaultItemsService extends VaultItemsService {
       throw StateError('Corrupt folder index');
     }
     return super.listItems(boxId: boxId, parentFolderId: parentFolderId);
+  }
+
+  @override
+  Future<void> deleteItems({
+    required String boxId,
+    required List<String> itemIds,
+  }) async {
+    if (shouldFailDeleteItems?.call() == true) {
+      throw StateError('Delete failed');
+    }
+    return super.deleteItems(boxId: boxId, itemIds: itemIds);
   }
 }
 
@@ -2393,6 +2406,95 @@ void main() {
         expect(pickedFile.existsSync(), isFalse);
         expect(clipFile.existsSync(), isFalse);
         expect(camFile.existsSync(), isFalse);
+      },
+    );
+
+    testWidgets(
+      'wide BoxBrowserView renders standalone New Collection button without overflow and deleteSelected failure preserves selection',
+      (tester) async {
+        tester.view.physicalSize = const Size(960, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        var failDelete = false;
+        final env = createTestVaultEnv(
+          extraOverrides: [
+            vaultItemsServiceProvider.overrideWith(
+              (ref) => _FaultyVaultItemsService(
+                catalog: ref.watch(boxCatalogControllerProvider.notifier),
+                bridge: ref.watch(platformBridgeProvider),
+                shouldFailDeleteItems: () => failDelete,
+              ),
+            ),
+          ],
+        );
+        final seeded = (await tester.runAsync(() async {
+          final s = await seedTestVault(env);
+          final col = await env.items.createCollection(
+            boxId: s.primaryBox.id,
+            name: 'Favorites',
+          );
+          await env.items.createCollection(
+            boxId: s.primaryBox.id,
+            name: 'Reading List',
+          );
+          return (boxId: s.primaryBox.id, photoId: s.photo.id, colId: col.id);
+        }))!;
+
+        await tester.pumpWidget(
+          wrapEnv(
+            env,
+            BoxBrowserView(
+              boxId: seeded.boxId,
+              onOpenItem: (_, _) {},
+              onOpenBoxSettings: () {},
+              onLockBox: () {},
+            ),
+          ),
+        );
+        await _pumpBrowserLoaded(tester, env, seeded.boxId);
+
+        final newColFinder = find.bySemanticsLabel('New Collection');
+        expect(newColFinder, findsOneWidget);
+
+        // Selecting an active collection still keeps the standalone button visible without overflow.
+        env.container
+            .read(boxBrowserControllerProvider(seeded.boxId).notifier)
+            .selectCollection(seeded.colId);
+        await tester.pumpAndSettle();
+        expect(newColFinder, findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // deleteSelected() failure preserves selectedIds.
+        final ctrl = env.container.read(
+          boxBrowserControllerProvider(seeded.boxId).notifier,
+        );
+        ctrl.selectCollection(null);
+        await tester.pumpAndSettle();
+        ctrl.toggleSelection(seeded.photoId);
+        expect(
+          env.container
+              .read(boxBrowserControllerProvider(seeded.boxId))
+              .selectedIds,
+          contains(seeded.photoId),
+        );
+        failDelete = true;
+        Object? caught;
+        await tester.runAsync(() async {
+          try {
+            await ctrl.deleteSelected();
+          } catch (e) {
+            caught = e;
+          }
+        });
+        expect(caught, isA<StateError>());
+        expect(
+          env.container
+              .read(boxBrowserControllerProvider(seeded.boxId))
+              .selectedIds,
+          contains(seeded.photoId),
+        );
       },
     );
   });

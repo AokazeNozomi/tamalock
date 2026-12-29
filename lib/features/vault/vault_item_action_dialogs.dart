@@ -1,6 +1,7 @@
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/error_formatter.dart';
 import '../../app/i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
 import '../box_browser/browser_nested_folder_picker.dart';
@@ -9,6 +10,24 @@ import 'vault_items_service.dart';
 
 /// Unified icon for Rename actions across browsers, menus, and viewers.
 const IconData kVaultRenameIcon = Icons.drive_file_rename_outline_rounded;
+
+/// Executes a user-triggered async vault action and surfaces any thrown error
+/// via `ScaffoldMessenger` instead of leaking an unhandled async exception.
+Future<T?> runVaultActionWithFeedback<T>(
+  BuildContext context,
+  Future<T> Function() action,
+) async {
+  try {
+    return await action();
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(VaultErrorFormatter.format(e))));
+    }
+    return null;
+  }
+}
 
 /// Box-scoped alert confirmation dialog automatically dismissed by
 /// [BoxModalLockoutObserver] when [boxId] locks.

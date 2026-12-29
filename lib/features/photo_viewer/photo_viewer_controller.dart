@@ -69,12 +69,32 @@ class PhotoViewerController extends _$PhotoViewerController {
       (_, rev) {
         if (rev == _lastMetadataRevision || _boxLockedOut) return;
         _lastMetadataRevision = rev;
-        final current = state.currentPhoto;
-        if (current != null) {
-          final nextNames = collectionNamesFor(current);
-          if (!listEquals(nextNames, state.currentCollectionNames)) {
-            state = state.copyWith(currentCollectionNames: nextNames);
-          }
+        var photosChanged = false;
+        final refreshed = <VaultItem>[];
+        for (final p in state.photos) {
+          final latest = _itemsService.findItem(args.boxId, p.id) ?? p;
+          if (latest != p) photosChanged = true;
+          refreshed.add(latest);
+        }
+        final nextPhotos = photosChanged
+            ? List<VaultItem>.unmodifiable(refreshed)
+            : state.photos;
+        final current =
+            (state.currentIndex >= 0 && state.currentIndex < nextPhotos.length)
+            ? nextPhotos[state.currentIndex]
+            : null;
+        final nextNames = current != null
+            ? collectionNamesFor(current)
+            : const <String>[];
+        final namesChanged = !listEquals(
+          nextNames,
+          state.currentCollectionNames,
+        );
+        if (photosChanged || namesChanged) {
+          state = state.copyWith(
+            photos: nextPhotos,
+            currentCollectionNames: nextNames,
+          );
         }
       },
     );
@@ -334,7 +354,9 @@ class PhotoViewerController extends _$PhotoViewerController {
       photos: List<VaultItem>.unmodifiable(remaining),
       currentIndex: nextIdx,
       currentCollectionNames: collectionNamesFor(remaining[nextIdx]),
+      rotationQuarterTurns: 0,
     );
+    _prefetchNeighbors(nextIdx);
     return false;
   }
 

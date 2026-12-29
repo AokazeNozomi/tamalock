@@ -479,5 +479,65 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'BoxSettingsController handles external deletion while busy and disables Delete Box',
+      (WidgetTester tester) async {
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final box = seeded.primaryBox;
+        var exportCalls = 0;
+        final exportGate = Completer<bool>();
+        env.bridge.onExportBundle =
+            ({
+              required String sourcePath,
+              required String suggestedName,
+              String? authorizedSyncedRoot,
+            }) {
+              exportCalls++;
+              return exportGate.future;
+            };
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: env.container,
+            child: TamalockMaterialShell(home: BoxSettingsView(box: box)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final ctrl = env.container.read(
+          boxSettingsControllerProvider(box.id).notifier,
+        );
+        final exportFuture = ctrl.exportBox();
+        await _waitForCondition(tester, () => exportCalls == 1);
+        await tester.pump();
+        expect(
+          env.container.read(boxSettingsControllerProvider(box.id)).isBusy,
+          isTrue,
+        );
+        final deleteTile = tester.widget<GlassListTile>(
+          find.widgetWithText(GlassListTile, 'Delete Box'),
+        );
+        expect(deleteTile.enabled, isFalse);
+
+        // External deletion while export is in flight must still flip boxDeleted.
+        await tester.runAsync(() => env.catalog.deleteBox(box.id));
+        await tester.pump();
+        expect(
+          env.container.read(boxSettingsControllerProvider(box.id)).boxDeleted,
+          isTrue,
+        );
+        exportGate.complete(false);
+        await tester.runAsync(() => exportFuture);
+        await _waitForCondition(
+          tester,
+          () =>
+              !env.container.read(boxSettingsControllerProvider(box.id)).isBusy,
+        );
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

@@ -6,7 +6,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../core/models/vault_models.dart';
+import '../features/box_settings/box_settings_view.dart';
+import '../features/file_viewer/file_viewer_view.dart';
+import '../features/manga_reader/manga_reader_view.dart';
+import '../features/media_gallery/media_gallery_view.dart';
+import '../features/media_playback/audio_player/audio_player_view.dart';
+import '../features/media_playback/video_player/video_player_view.dart';
 import '../features/photo_viewer/media_viewer_backdrop.dart';
+import '../features/photo_viewer/photo_viewer_view.dart';
+import '../features/settings/settings_view.dart';
 import '../features/vault/box_catalog_controller.dart';
 import '../features/vault/box_modal_lockout.dart';
 import '../features/workspace/workspace_item_router.dart';
@@ -297,4 +305,127 @@ class AutoRouteWorkspaceNavigation implements WorkspaceNavigation {
     if (router == null) return;
     await router.push<bool>(FileViewerRoute(boxId: boxId, item: item));
   }
+}
+
+/// `Navigator`-backed implementation of [WorkspaceNavigation] used when
+/// `TamalockMaterialShell(home: ...)` runs without `MaterialApp.router`.
+class NavigatorWorkspaceNavigation implements WorkspaceNavigation {
+  const NavigatorWorkspaceNavigation();
+
+  PageRoute<T> _mediaViewerRoute<T>(WidgetBuilder builder) {
+    return PageRouteBuilder<T>(
+      opaque: false,
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 300),
+      reverseTransitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (context, animation, secondaryAnimation) => builder(context),
+      transitionsBuilder: buildMediaViewerRouteTransition,
+    );
+  }
+
+  @override
+  void openSettings(BuildContext context) {
+    unawaited(
+      Navigator.of(context)
+          .push<void>(MaterialPageRoute(builder: (_) => const SettingsView())),
+    );
+  }
+
+  @override
+  void removeSettingsIfPresent(BuildContext context) {}
+
+  @override
+  void openBoxSettings(BuildContext context, BoxSummary box) {
+    unawaited(
+      Navigator.of(context).push<bool>(
+        MaterialPageRoute(builder: (_) => BoxSettingsView(box: box)),
+      ),
+    );
+  }
+
+  @override
+  Future<void> openMediaGallery(
+    BuildContext context, {
+    required String boxId,
+    required List<VaultItem> items,
+    required int initialIndex,
+  }) => Navigator.of(context).push<bool>(
+    _mediaViewerRoute<bool>(
+      (_) => MediaGalleryView(
+        boxId: boxId,
+        items: items,
+        initialIndex: initialIndex,
+      ),
+    ),
+  );
+
+  @override
+  Future<void> openPhotoViewer(
+    BuildContext context, {
+    required String boxId,
+    required List<VaultItem> photos,
+    required int initialIndex,
+  }) => Navigator.of(context).push<bool>(
+    _mediaViewerRoute<bool>(
+      (_) => PhotoViewerView(
+        boxId: boxId,
+        photos: photos,
+        initialIndex: initialIndex,
+      ),
+    ),
+  );
+
+  @override
+  Future<void> openVideoPlayer(
+    BuildContext context, {
+    required String boxId,
+    required VaultItem item,
+    required List<VaultItem> siblingVideos,
+  }) => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => VideoPlayerView(
+        boxId: boxId,
+        item: item,
+        siblingVideos: siblingVideos,
+      ),
+    ),
+  );
+
+  @override
+  Future<void> openAudioPlayer(
+    BuildContext context, {
+    required String boxId,
+    required VaultItem item,
+    required List<VaultItem> siblingAudioItems,
+  }) => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => AudioPlayerView(
+        boxId: boxId,
+        item: item,
+        siblingAudioItems: siblingAudioItems,
+      ),
+    ),
+  );
+
+  @override
+  Future<void> openMangaReader(
+    BuildContext context, {
+    required String boxId,
+    required VaultItem item,
+  }) => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => MangaReaderView(boxId: boxId, item: item),
+    ),
+  );
+
+  @override
+  Future<void> openFileViewer(
+    BuildContext context, {
+    required String boxId,
+    required VaultItem item,
+  }) => Navigator.of(context).push<bool>(
+    MaterialPageRoute(
+      builder: (_) => FileViewerView(boxId: boxId, item: item),
+    ),
+  );
 }

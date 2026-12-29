@@ -57,19 +57,21 @@ abstract final class BrowserItemActions {
     bool Function()? isActiveBox,
   }) {
     unawaited(
-      ref
-          .read(boxBrowserControllerProvider(boxId).notifier)
-          .importPhotos()
-          .then((res) {
-            if (!context.mounted) return;
-            showImportFeedback(
-              context,
-              ref,
-              res,
-              targetBoxId: boxId,
-              isActiveBox: isActiveBox,
-            );
-          }),
+      runVaultActionWithFeedback(
+        context,
+        () => ref
+            .read(boxBrowserControllerProvider(boxId).notifier)
+            .importPhotos(),
+      ).then((res) {
+        if (!context.mounted) return;
+        showImportFeedback(
+          context,
+          ref,
+          res,
+          targetBoxId: boxId,
+          isActiveBox: isActiveBox,
+        );
+      }),
     );
   }
 
@@ -80,19 +82,21 @@ abstract final class BrowserItemActions {
     bool Function()? isActiveBox,
   }) {
     unawaited(
-      ref
-          .read(boxBrowserControllerProvider(boxId).notifier)
-          .importFromCamera()
-          .then((res) {
-            if (!context.mounted) return;
-            showImportFeedback(
-              context,
-              ref,
-              res,
-              targetBoxId: boxId,
-              isActiveBox: isActiveBox,
-            );
-          }),
+      runVaultActionWithFeedback(
+        context,
+        () => ref
+            .read(boxBrowserControllerProvider(boxId).notifier)
+            .importFromCamera(),
+      ).then((res) {
+        if (!context.mounted) return;
+        showImportFeedback(
+          context,
+          ref,
+          res,
+          targetBoxId: boxId,
+          isActiveBox: isActiveBox,
+        );
+      }),
     );
   }
 
@@ -103,18 +107,21 @@ abstract final class BrowserItemActions {
     bool Function()? isActiveBox,
   }) {
     unawaited(
-      ref.read(boxBrowserControllerProvider(boxId).notifier).importFiles().then(
-        (res) {
-          if (!context.mounted) return;
-          showImportFeedback(
-            context,
-            ref,
-            res,
-            targetBoxId: boxId,
-            isActiveBox: isActiveBox,
-          );
-        },
-      ),
+      runVaultActionWithFeedback(
+        context,
+        () => ref
+            .read(boxBrowserControllerProvider(boxId).notifier)
+            .importFiles(),
+      ).then((res) {
+        if (!context.mounted) return;
+        showImportFeedback(
+          context,
+          ref,
+          res,
+          targetBoxId: boxId,
+          isActiveBox: isActiveBox,
+        );
+      }),
     );
   }
 
@@ -124,35 +131,40 @@ abstract final class BrowserItemActions {
     String boxId, {
     bool Function()? isActiveBox,
   }) {
-    unawaited(
-      ref
-          .read(boxBrowserControllerProvider(boxId).notifier)
-          .pasteFromClipboard()
-          .then((res) {
-            if (!context.mounted ||
-                (isActiveBox != null && !isActiveBox()) ||
-                !ref.read(boxCatalogControllerProvider).isUnlocked(boxId)) {
-              return;
-            }
-            if (res == null) {
-              ScaffoldMessenger.maybeOf(context)
-                ?..hideCurrentSnackBar()
-                ..showSnackBar(
-                  SnackBar(
-                    content: Text(context.t.boxBrowser.noClipboardContent),
-                  ),
-                );
-              return;
-            }
-            showImportFeedback(
-              context,
-              ref,
-              res,
-              targetBoxId: boxId,
-              isActiveBox: isActiveBox,
-            );
-          }),
-    );
+    unawaited(() async {
+      var failed = false;
+      final res = await runVaultActionWithFeedback(context, () async {
+        try {
+          return await ref
+              .read(boxBrowserControllerProvider(boxId).notifier)
+              .pasteFromClipboard();
+        } catch (_) {
+          failed = true;
+          rethrow;
+        }
+      });
+      if (failed ||
+          !context.mounted ||
+          (isActiveBox != null && !isActiveBox()) ||
+          !ref.read(boxCatalogControllerProvider).isUnlocked(boxId)) {
+        return;
+      }
+      if (res == null) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(context.t.boxBrowser.noClipboardContent)),
+          );
+        return;
+      }
+      showImportFeedback(
+        context,
+        ref,
+        res,
+        targetBoxId: boxId,
+        isActiveBox: isActiveBox,
+      );
+    }());
   }
 
   static Future<void> promptRenameItem(
@@ -168,9 +180,12 @@ abstract final class BrowserItemActions {
       currentName: item.name,
     );
     if (nextName != null && nextName.trim().isNotEmpty && context.mounted) {
-      await ref
-          .read(boxBrowserControllerProvider(boxId).notifier)
-          .renameItem(item.id, nextName);
+      await runVaultActionWithFeedback(
+        context,
+        () => ref
+            .read(boxBrowserControllerProvider(boxId).notifier)
+            .renameItem(item.id, nextName),
+      );
     }
   }
 
@@ -187,9 +202,12 @@ abstract final class BrowserItemActions {
       currentName: collection.name,
     );
     if (nextName != null && nextName.trim().isNotEmpty && context.mounted) {
-      await ref
-          .read(boxBrowserControllerProvider(boxId).notifier)
-          .renameCollection(collection.id, nextName);
+      await runVaultActionWithFeedback(
+        context,
+        () => ref
+            .read(boxBrowserControllerProvider(boxId).notifier)
+            .renameCollection(collection.id, nextName),
+      );
     }
   }
 
@@ -208,9 +226,12 @@ abstract final class BrowserItemActions {
       message: context.t.boxBrowser.deleteCollectionConfirm.message,
     );
     if (ok && context.mounted) {
-      await ref
-          .read(boxBrowserControllerProvider(boxId).notifier)
-          .deleteCollection(collection.id);
+      await runVaultActionWithFeedback(
+        context,
+        () => ref
+            .read(boxBrowserControllerProvider(boxId).notifier)
+            .deleteCollection(collection.id),
+      );
     }
   }
 
@@ -227,9 +248,12 @@ abstract final class BrowserItemActions {
       confirmLabel: context.t.app.common.create,
     );
     if (name != null && name.trim().isNotEmpty && context.mounted) {
-      await ref
-          .read(boxBrowserControllerProvider(boxId).notifier)
-          .createFolder(name);
+      await runVaultActionWithFeedback(
+        context,
+        () => ref
+            .read(boxBrowserControllerProvider(boxId).notifier)
+            .createFolder(name),
+      );
     }
   }
 
@@ -246,9 +270,12 @@ abstract final class BrowserItemActions {
       confirmLabel: context.t.app.common.create,
     );
     if (name != null && name.trim().isNotEmpty && context.mounted) {
-      await ref
-          .read(boxBrowserControllerProvider(boxId).notifier)
-          .createCollection(name);
+      await runVaultActionWithFeedback(
+        context,
+        () => ref
+            .read(boxBrowserControllerProvider(boxId).notifier)
+            .createCollection(name),
+      );
     }
   }
 
@@ -269,9 +296,12 @@ abstract final class BrowserItemActions {
       message: context.t.boxBrowser.deleteSelectedMessage,
     );
     if (ok && context.mounted) {
-      await ref
-          .read(boxBrowserControllerProvider(boxId).notifier)
-          .deleteSelected();
+      await runVaultActionWithFeedback(
+        context,
+        () => ref
+            .read(boxBrowserControllerProvider(boxId).notifier)
+            .deleteSelected(),
+      );
     }
   }
 
@@ -390,7 +420,12 @@ abstract final class BrowserItemActions {
             GlassConfirmationDialogAction(
               label: t.app.common.exportEllipsis,
               icon: GlassIcon.share(size: 16),
-              onPressed: () => controller.exportItem(item.id),
+              onPressed: () => unawaited(
+                runVaultActionWithFeedback(
+                  context,
+                  () => controller.exportItem(item.id),
+                ),
+              ),
             ),
           GlassConfirmationDialogAction(
             label: t.app.common.delete,
@@ -405,7 +440,12 @@ abstract final class BrowserItemActions {
                     ? t.boxBrowser.deleteNamedConfirm.folderMessage
                     : t.boxBrowser.deleteNamedConfirm.itemMessage,
               );
-              if (ok && context.mounted) await controller.deleteItem(item.id);
+              if (ok && context.mounted) {
+                await runVaultActionWithFeedback(
+                  context,
+                  () => controller.deleteItem(item.id),
+                );
+              }
             },
           ),
         ],

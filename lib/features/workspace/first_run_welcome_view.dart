@@ -14,11 +14,13 @@ class FirstRunWelcomeView extends StatelessWidget {
     required this.onCreateBox,
     required this.onOpenExisting,
     required this.onOpenSettings,
+    this.postureOverride,
   });
 
   final VoidCallback onCreateBox;
   final VoidCallback onOpenExisting;
   final VoidCallback onOpenSettings;
+  final FoldPostureGeometry? postureOverride;
 
   @override
   Widget build(BuildContext context) {
@@ -30,7 +32,7 @@ class FirstRunWelcomeView extends StatelessWidget {
         : const Color(0xFF007AFF);
     final pad = MediaQuery.paddingOf(context);
     final topSafe = AppTheme.topChromeSafeInset(context);
-    final fold = FoldPostureGeometry.of(context);
+    final fold = postureOverride ?? FoldPostureGeometry.of(context);
 
     final emblemBlock = GlassEmptyState(
       emblem: GlassIcon.solidLock(size: 36, color: labelPrimary),

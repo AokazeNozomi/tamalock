@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,35 +21,78 @@ import 'file_viewer_model.dart';
 part 'file_viewer_controller.g.dart';
 
 typedef _PreparedDocument = ({
+  String formattedText,
   String? renderedHtml,
   Uint8List? sanitizedSvgBytes,
+  List<List<String>> csvRows,
 });
 
 _PreparedDocument _prepareRenderedDocument(
-  ({FileViewerMode mode, String text}) args,
+  ({FileViewerMode mode, String text, String delimiter}) args,
 ) {
   switch (args.mode) {
     case FileViewerMode.markdown:
       final html = sanitizeOfflineHtml(
         md.markdownToHtml(args.text, extensionSet: md.ExtensionSet.gitHubWeb),
       );
-      return (renderedHtml: html, sanitizedSvgBytes: null);
+      return (
+        formattedText: args.text,
+        renderedHtml: html,
+        sanitizedSvgBytes: null,
+        csvRows: const [],
+      );
     case FileViewerMode.html:
       return (
+        formattedText: args.text,
         renderedHtml: sanitizeOfflineHtml(args.text),
         sanitizedSvgBytes: null,
+        csvRows: const [],
       );
     case FileViewerMode.svg:
       final sanitized = sanitizeOfflineSvg(args.text);
+      final svgBytes = sanitized.trim().isEmpty
+          ? null
+          : Uint8List.fromList(utf8.encode(sanitized));
       return (
+        formattedText: args.text,
         renderedHtml: null,
-        sanitizedSvgBytes: Uint8List.fromList(utf8.encode(sanitized)),
+        sanitizedSvgBytes: svgBytes,
+        csvRows: const [],
       );
     case FileViewerMode.json:
+      var formatted = args.text;
+      if (formatted.trim().isNotEmpty) {
+        try {
+          final parsed = jsonDecode(formatted);
+          formatted = const JsonEncoder.withIndent('  ').convert(parsed);
+        } catch (_) {
+          // Display raw text if JSON is malformed.
+        }
+      }
+      return (
+        formattedText: formatted,
+        renderedHtml: null,
+        sanitizedSvgBytes: null,
+        csvRows: const [],
+      );
     case FileViewerMode.csv:
+      return (
+        formattedText: args.text,
+        renderedHtml: null,
+        sanitizedSvgBytes: null,
+        csvRows: FileViewerController.parseDelimitedTable(
+          args.text,
+          delimiter: args.delimiter,
+        ),
+      );
     case FileViewerMode.plainText:
     case FileViewerMode.binaryFallback:
-      return (renderedHtml: null, sanitizedSvgBytes: null);
+      return (
+        formattedText: args.text,
+        renderedHtml: null,
+        sanitizedSvgBytes: null,
+        csvRows: const [],
+      );
   }
 }
 
@@ -218,6 +263,7 @@ class FileViewerController extends _$FileViewerController {
         maxPlaintextBytes: maxPreviewBytes,
       );
       String? decoded;
+      var corruptedSvgz = false;
       try {
         if (!ref.mounted || _boxLockedOut) return;
         if (bytes.isEmpty && size == 0) {
@@ -227,45 +273,57 @@ class FileViewerController extends _$FileViewerController {
             textContent: '',
             renderedHtml: null,
             sanitizedSvgBytes: null,
+            csvRows: const [],
           );
           return;
         }
-        // Copy into an owned mutable buffer, immediately zeroize the source,
-        // and zeroize the owned copy right after UTF-8 decode.
-        final owned = Uint8List.fromList(bytes);
-        try {
-          decoded = _decodeUtf8Safely(owned);
-        } finally {
-          PqCrypto.zeroize(owned);
+        final isGzipSvg =
+            mode == FileViewerMode.svg &&
+            (item.extension.toLowerCase() == 'svgz' ||
+                (bytes.length >= 2 && bytes[0] == 0x1F && bytes[1] == 0x8B));
+        if (isGzipSvg) {
+          final decompressed = await _gunzipBounded(bytes, maxPreviewBytes);
+          if (decompressed == null) {
+            corruptedSvgz = true;
+          } else {
+            try {
+              decoded = _decodeUtf8Safely(decompressed);
+            } finally {
+              PqCrypto.zeroize(decompressed);
+            }
+          }
+        } else {
+          decoded = _decodeUtf8Safely(bytes);
         }
       } finally {
         PqCrypto.zeroize(bytes);
       }
 
-      if (decoded == null && mode != FileViewerMode.svg) {
+      if (!ref.mounted || _boxLockedOut) return;
+      if (corruptedSvgz || (decoded == null && mode != FileViewerMode.svg)) {
+        _replaceActiveSvgBytes(null);
         state = state.copyWith(
           isLoading: false,
           mode: FileViewerMode.binaryFallback,
+          textContent: null,
+          renderedHtml: null,
+          sanitizedSvgBytes: null,
+          csvRows: const [],
+          findVisible: false,
+          findQuery: '',
+          matchOffsets: const [],
+          activeMatchIndex: 0,
         );
         return;
       }
 
-      var text = decoded ?? '';
-      var csvRows = const <List<String>>[];
-
-      if (mode == FileViewerMode.json && text.trim().isNotEmpty) {
-        try {
-          final parsed = jsonDecode(text);
-          text = const JsonEncoder.withIndent('  ').convert(parsed);
-        } catch (_) {
-          // Display raw text if JSON is malformed.
-        }
-      } else if (mode == FileViewerMode.csv) {
-        final delimiter = item.extension.toLowerCase() == 'tsv' ? '\t' : ',';
-        csvRows = parseDelimitedTable(text, delimiter: delimiter);
-      }
-
-      final prepared = await _computePreparedDocument(mode, text);
+      final rawText = decoded ?? '';
+      final delimiter = item.extension.toLowerCase() == 'tsv' ? '\t' : ',';
+      final prepared = await _computePreparedDocument(
+        mode,
+        rawText,
+        delimiter: delimiter,
+      );
       if (!ref.mounted || _boxLockedOut) {
         if (prepared.sanitizedSvgBytes != null) {
           PqCrypto.zeroize(prepared.sanitizedSvgBytes!);
@@ -276,12 +334,19 @@ class FileViewerController extends _$FileViewerController {
       _replaceActiveSvgBytes(prepared.sanitizedSvgBytes);
       state = state.copyWith(
         isLoading: false,
-        textContent: text,
+        textContent: prepared.formattedText,
         renderedHtml: prepared.renderedHtml,
         sanitizedSvgBytes: prepared.sanitizedSvgBytes,
-        csvRows: csvRows,
+        csvRows: prepared.csvRows,
         errorMessage: null,
       );
+      if (state.findQuery.isNotEmpty) {
+        if (state.supportsFind) {
+          updateFindQuery(state.findQuery);
+        } else {
+          setFindVisible(false);
+        }
+      }
     } on VaultCryptoException catch (e) {
       if (!ref.mounted || _boxLockedOut) return;
       if (e.code == 'size_limit_exceeded') {
@@ -302,6 +367,52 @@ class FileViewerController extends _$FileViewerController {
         isLoading: false,
         errorMessage: VaultErrorFormatter.format(e),
       );
+    }
+  }
+
+  static Future<Uint8List?> _gunzipBounded(
+    Uint8List compressed,
+    int maxBytes,
+  ) async {
+    final builder = BytesBuilder(copy: false);
+    final chunks = <Uint8List>[];
+    Uint8List? result;
+    var total = 0;
+    try {
+      final stream = Stream<List<int>>.value(compressed)
+          .transform(gzip.decoder);
+      await for (final chunk in stream) {
+        final owned = chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+        chunks.add(owned);
+        total += owned.length;
+        if (total > maxBytes) {
+          throw const VaultCryptoException(
+            'size_limit_exceeded',
+            'Decompressed SVG exceeds preview limit.',
+          );
+        }
+        builder.add(owned);
+      }
+      result = builder.takeBytes();
+      return result;
+    } on VaultCryptoException {
+      rethrow;
+    } on FormatException {
+      return null;
+    } on IOException {
+      return null;
+    } finally {
+      for (final c in chunks) {
+        if (!identical(c, result)) {
+          PqCrypto.zeroize(c);
+        }
+      }
+      if (result == null) {
+        final leftover = builder.takeBytes();
+        if (leftover.isNotEmpty) {
+          PqCrypto.zeroize(leftover);
+        }
+      }
     }
   }
 
@@ -363,7 +474,19 @@ class FileViewerController extends _$FileViewerController {
 
   void toggleRaw() {
     if (!state.supportsRawToggle || _boxLockedOut) return;
-    state = state.copyWith(showRaw: !state.showRaw);
+    final nextShowRaw = !state.showRaw;
+    final nextState = state.copyWith(showRaw: nextShowRaw);
+    if (!nextState.supportsFind &&
+        (state.findVisible || state.findQuery.isNotEmpty)) {
+      state = nextState.copyWith(
+        findVisible: false,
+        findQuery: '',
+        matchOffsets: const [],
+        activeMatchIndex: 0,
+      );
+    } else {
+      state = nextState;
+    }
   }
 
   void toggleWordWrap() {
@@ -378,7 +501,7 @@ class FileViewerController extends _$FileViewerController {
 
   void setFindVisible(bool visible) {
     if (_boxLockedOut) return;
-    if (!visible) {
+    if (!visible || !state.supportsFind) {
       state = state.copyWith(
         findVisible: false,
         findQuery: '',
@@ -393,7 +516,7 @@ class FileViewerController extends _$FileViewerController {
   void updateFindQuery(String query) {
     if (_boxLockedOut) return;
     final content = state.textContent ?? '';
-    final needle = query.trim().toLowerCase();
+    final needle = query.trim();
     if (needle.isEmpty || content.isEmpty) {
       state = state.copyWith(
         findQuery: query,
@@ -403,15 +526,10 @@ class FileViewerController extends _$FileViewerController {
       return;
     }
 
-    final haystack = content.toLowerCase();
-    final offsets = <int>[];
-    var start = 0;
-    while (offsets.length < 500) {
-      final hit = haystack.indexOf(needle, start);
-      if (hit < 0) break;
-      offsets.add(hit);
-      start = hit + math.max(1, needle.length);
-    }
+    final pattern = RegExp(RegExp.escape(needle), caseSensitive: false);
+    final offsets = [
+      for (final match in pattern.allMatches(content).take(500)) match.start,
+    ];
 
     state = state.copyWith(
       findQuery: query,
@@ -441,13 +559,16 @@ class FileViewerController extends _$FileViewerController {
 
   static Future<_PreparedDocument> _computePreparedDocument(
     FileViewerMode mode,
-    String text,
-  ) {
-    final args = (mode: mode, text: text);
+    String text, {
+    String delimiter = ',',
+  }) {
+    final args = (mode: mode, text: text, delimiter: delimiter);
     if (text.length > 64 * 1024 &&
         (mode == FileViewerMode.markdown ||
             mode == FileViewerMode.html ||
-            mode == FileViewerMode.svg)) {
+            mode == FileViewerMode.svg ||
+            mode == FileViewerMode.json ||
+            mode == FileViewerMode.csv)) {
       return compute(_prepareRenderedDocument, args);
     }
     return SynchronousFuture(_prepareRenderedDocument(args));
@@ -456,13 +577,12 @@ class FileViewerController extends _$FileViewerController {
   Future<void> renameCurrent(String newName) async {
     final trimmed = newName.trim();
     if (_boxLockedOut || trimmed.isEmpty) return;
-    await _itemsService.renameItem(
+    final updated = await _itemsService.renameItem(
       boxId: _boxId,
       itemId: state.item.id,
       name: trimmed,
     );
     if (!ref.mounted || _boxLockedOut) return;
-    final updated = state.item.copyWith(name: trimmed);
     final nextMode = detectMode(updated);
     if (nextMode != state.mode) {
       final needsReload =
@@ -487,6 +607,7 @@ class FileViewerController extends _$FileViewerController {
       final prepared = await _computePreparedDocument(
         nextMode,
         state.textContent!,
+        delimiter: updated.extension.toLowerCase() == 'tsv' ? '\t' : ',',
       );
       if (!ref.mounted || _boxLockedOut) {
         if (prepared.sanitizedSvgBytes != null) {
@@ -502,6 +623,15 @@ class FileViewerController extends _$FileViewerController {
         renderedHtml: prepared.renderedHtml,
         sanitizedSvgBytes: prepared.sanitizedSvgBytes,
       );
+      if (state.findQuery.isNotEmpty) {
+        if (state.supportsFind) {
+          updateFindQuery(state.findQuery);
+        } else {
+          setFindVisible(false);
+        }
+      } else if (!state.supportsFind && state.findVisible) {
+        setFindVisible(false);
+      }
     } else {
       state = state.copyWith(item: updated, mode: nextMode);
     }

@@ -33,6 +33,8 @@ class PhotoViewerView extends ConsumerStatefulWidget {
     required this.initialIndex,
     this.galleryIndexOverride,
     this.galleryTotalOverride,
+    this.isSlideshowPlayingOverride,
+    this.onToggleSlideshowOverride,
     this.onNavigatePrevious,
     this.onNavigateNext,
     this.onItemDeleted,
@@ -44,6 +46,8 @@ class PhotoViewerView extends ConsumerStatefulWidget {
   final int initialIndex;
   final int? galleryIndexOverride;
   final int? galleryTotalOverride;
+  final bool? isSlideshowPlayingOverride;
+  final VoidCallback? onToggleSlideshowOverride;
   final VoidCallback? onNavigatePrevious;
   final VoidCallback? onNavigateNext;
   final VoidCallback? onItemDeleted;
@@ -61,7 +65,7 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
       ZoomableMediaViewportController();
   final GlobalKey _stageKey = GlobalKey();
   bool _isCurrentPhotoZoomed = false;
-  double _dismissDragOffset = 0.0;
+  final ValueNotifier<double> _dismissDragOffset = ValueNotifier<double>(0.0);
   Timer? _slideshowTimer;
   MediaViewerBackdropScope? _backdropScope;
 
@@ -89,14 +93,28 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
     photoIds: [for (final p in widget.photos) p.id],
   );
 
-  VisionOverlayArgs _buildVisionArgs() =>
-      VisionOverlayArgs(boxId: widget.boxId, cacheNamespace: 'photo-viewer');
+  VisionOverlayArgs _buildVisionArgs() => VisionOverlayArgs(
+    boxId: widget.boxId,
+    itemId: widget.galleryIndexOverride != null
+        ? widget.photos.firstOrNull?.id
+        : null,
+    cacheNamespace: 'photo-viewer',
+  );
 
   static bool _samePhotoIds(List<VaultItem> a, List<VaultItem> b) {
     if (identical(a, b)) return true;
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
       if (a[i].id != b[i].id) return false;
+    }
+    return true;
+  }
+
+  static bool _samePhotoMetadata(List<VaultItem> a, List<VaultItem> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
     }
     return true;
   }
@@ -108,7 +126,8 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
         !_samePhotoIds(oldWidget.photos, widget.photos)) {
       _stopSlideshow(updateController: false);
       _args = _buildArgs();
-      if (oldWidget.boxId != widget.boxId) {
+      if (oldWidget.boxId != widget.boxId ||
+          widget.galleryIndexOverride != null) {
         _visionArgs = _buildVisionArgs();
       }
       _pageController.dispose();
@@ -118,7 +137,8 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
       _pageController = PageController(initialPage: initialPage);
       _isCurrentPhotoZoomed = false;
       Future.microtask(_probeCurrentPhoto);
-    } else if (!identical(oldWidget.photos, widget.photos)) {
+    } else if (!identical(oldWidget.photos, widget.photos) &&
+        !_samePhotoMetadata(oldWidget.photos, widget.photos)) {
       final updatedPhotos = widget.photos;
       Future.microtask(() {
         if (!mounted) return;
@@ -152,12 +172,18 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
   void dispose() {
     _backdropScope?.dismissAlpha.value = 1.0;
     _stopSlideshow(updateController: false);
+    _dismissDragOffset.dispose();
     _zoomController.dispose();
     _pageController.dispose();
     super.dispose();
   }
 
   void _toggleSlideshow() {
+    final override = widget.onToggleSlideshowOverride;
+    if (override != null) {
+      override();
+      return;
+    }
     final s = ref.read(photoViewerControllerProvider(_args));
     if (s.isSlideshowPlaying) {
       _stopSlideshow();
@@ -184,7 +210,11 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
   void _stopSlideshow({bool updateController = true}) {
     _slideshowTimer?.cancel();
     _slideshowTimer = null;
-    if (!updateController || !mounted) return;
+    if (!updateController ||
+        !mounted ||
+        widget.onToggleSlideshowOverride != null) {
+      return;
+    }
     final controller = _controller;
     final s = ref.read(photoViewerControllerProvider(_args));
     if (!controller.isBoxLockedOut && s.isSlideshowPlaying) {
@@ -203,8 +233,11 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
       message: context.t.photoViewer.deleteMessage(name: item.name),
     );
     if (!ok || !mounted) return;
-    final empty = await _controller.deleteCurrent();
-    if (!mounted) return;
+    final empty = await runVaultActionWithFeedback(
+      context,
+      _controller.deleteCurrent,
+    );
+    if (empty == null || !mounted) return;
     if (widget.onItemDeleted != null) {
       widget.onItemDeleted!();
     } else if (empty) {
@@ -222,7 +255,10 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
       currentName: item.name,
     );
     if (!mounted || next == null || next.trim().isEmpty) return;
-    await _controller.renameCurrent(next);
+    await runVaultActionWithFeedback(
+      context,
+      () => _controller.renameCurrent(next),
+    );
   }
 
   Future<void> _promptMoveToFolder() => showVaultMoveToFolderDialog(
@@ -301,27 +337,27 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
   }
 
   void _handleDismissDragUpdate(DragUpdateDetails details) {
-    final nextOffset = (_dismissDragOffset + details.delta.dy).clamp(
+    final nextOffset = (_dismissDragOffset.value + details.delta.dy).clamp(
       0.0,
       420.0,
     );
     _backdropScope?.dismissAlpha.value = _backdropAlphaForOffset(nextOffset);
-    setState(() => _dismissDragOffset = nextOffset);
+    _dismissDragOffset.value = nextOffset;
   }
 
   void _handleDismissDragEnd(DragEndDetails details) {
     final velocity = details.primaryVelocity ?? 0.0;
-    if (_dismissDragOffset > 120 || velocity > 600) {
+    if (_dismissDragOffset.value > 120 || velocity > 600) {
       Navigator.of(context).maybePop();
       return;
     }
     _backdropScope?.dismissAlpha.value = 1.0;
-    setState(() => _dismissDragOffset = 0.0);
+    _dismissDragOffset.value = 0.0;
   }
 
   void _handleDismissDragCancel() {
     _backdropScope?.dismissAlpha.value = 1.0;
-    setState(() => _dismissDragOffset = 0.0);
+    _dismissDragOffset.value = 0.0;
   }
 
   @override
@@ -333,8 +369,6 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
         !kIsWeb &&
         (defaultTargetPlatform == TargetPlatform.macOS ||
             defaultTargetPlatform == TargetPlatform.iOS);
-    final dismissFraction = (_dismissDragOffset / 280.0).clamp(0.0, 1.0);
-    final bgAlpha = (1.0 - dismissFraction * 0.65).clamp(0.25, 1.0);
 
     ref.listen<String?>(
       photoViewerControllerProvider(_args).select((s) => s.currentPhoto?.id),
@@ -359,7 +393,6 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
             mq: mq,
             topSafe: topSafe,
             fold: fold,
-            dismissFraction: dismissFraction,
             state: s,
             vision: vision,
             current: current,
@@ -367,6 +400,18 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
           );
 
     final hasBackdropScope = _backdropScope != null;
+    final scaffold = hasBackdropScope
+        ? Scaffold(backgroundColor: Colors.transparent, body: bodyChild)
+        : ValueListenableBuilder<double>(
+            valueListenable: _dismissDragOffset,
+            builder: (_, offset, child) => Scaffold(
+              backgroundColor: Colors.black.withValues(
+                alpha: _backdropAlphaForOffset(offset),
+              ),
+              body: child,
+            ),
+            child: bodyChild,
+          );
     return CallbackShortcuts(
       bindings: {
         const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
@@ -398,15 +443,7 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
         ): () =>
             _zoomController.resetZoom(),
       },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          backgroundColor: hasBackdropScope
-              ? Colors.transparent
-              : Colors.black.withValues(alpha: bgAlpha),
-          body: bodyChild,
-        ),
-      ),
+      child: Focus(autofocus: true, child: scaffold),
     );
   }
 
@@ -415,7 +452,6 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
     required MediaQueryData mq,
     required double topSafe,
     required FoldPostureGeometry fold,
-    required double dismissFraction,
     required PhotoViewerState state,
     required VisionOverlayState vision,
     required VaultItem current,
@@ -430,170 +466,178 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
         ? displayIndex < displayTotal - 1
         : state.hasNext;
     final dpr = MediaQuery.devicePixelRatioOf(context);
+    final effectiveState = widget.isSlideshowPlayingOverride != null
+        ? state.copyWith(isSlideshowPlaying: widget.isSlideshowPlayingOverride!)
+        : state;
 
-    final pager = Transform.translate(
-      offset: Offset(0, _dismissDragOffset),
-      child: Transform.scale(
-        scale: 1.0 - dismissFraction * 0.14,
-        child: KeyedSubtree(
-          key: _stageKey,
-          child: PageView.builder(
-            controller: _pageController,
-            physics:
-                state.photos.length <= 1 ||
-                    _isCurrentPhotoZoomed ||
-                    vision.isActive
-                ? const NeverScrollableScrollPhysics()
-                : const BouncingScrollPhysics(),
-            itemCount: state.photos.length,
-            onPageChanged: (idx) {
-              unawaited(_visionController.dismiss());
-              _zoomController.resetZoom(animate: false);
-              if (_isCurrentPhotoZoomed) {
-                setState(() => _isCurrentPhotoZoomed = false);
-              }
-              controller.setIndex(idx);
-            },
-            itemBuilder: (_, idx) {
-              final item = state.photos[idx];
-              final isActive = idx == state.currentIndex;
-              final quarterTurns = isActive ? state.rotationQuarterTurns : 0;
-              final hasDims =
-                  item.width != null &&
-                  item.height != null &&
-                  item.width! > 0 &&
-                  item.height! > 0;
-              final rawAspect = hasDims ? (item.width! / item.height!) : 1.0;
-              final effectiveAspect = quarterTurns.isOdd
-                  ? (1.0 / rawAspect)
-                  : rawAspect;
+    final pager = ValueListenableBuilder<double>(
+      valueListenable: _dismissDragOffset,
+      builder: (_, offset, child) {
+        final dismissFraction = (offset / 280.0).clamp(0.0, 1.0);
+        return Transform.translate(
+          offset: Offset(0, offset),
+          child: Transform.scale(
+            scale: 1.0 - dismissFraction * 0.14,
+            child: child,
+          ),
+        );
+      },
+      child: KeyedSubtree(
+        key: _stageKey,
+        child: PageView.builder(
+          controller: _pageController,
+          physics:
+              state.photos.length <= 1 ||
+                  _isCurrentPhotoZoomed ||
+                  vision.isActive
+              ? const NeverScrollableScrollPhysics()
+              : const BouncingScrollPhysics(),
+          itemCount: state.photos.length,
+          onPageChanged: (idx) {
+            unawaited(_visionController.dismiss());
+            _zoomController.resetZoom(animate: false);
+            if (_isCurrentPhotoZoomed) {
+              setState(() => _isCurrentPhotoZoomed = false);
+            }
+            controller.setIndex(idx);
+          },
+          itemBuilder: (_, idx) {
+            final item = state.photos[idx];
+            final isActive = idx == state.currentIndex;
+            final quarterTurns = isActive ? state.rotationQuarterTurns : 0;
+            final hasDims =
+                item.width != null &&
+                item.height != null &&
+                item.width! > 0 &&
+                item.height! > 0;
+            final rawAspect = hasDims ? (item.width! / item.height!) : 1.0;
+            final effectiveAspect = quarterTurns.isOdd
+                ? (1.0 / rawAspect)
+                : rawAspect;
 
-              return GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTap: () {
-                  if (vision.isActive) {
-                    unawaited(_visionController.dismiss());
-                  } else {
-                    controller.toggleChrome();
-                  }
-                },
-                child: ZoomableMediaViewport(
-                  key: ValueKey<String>(item.id),
-                  controller: isActive ? _zoomController : null,
-                  enableVerticalDismiss: !fold.isHalfOpened && !vision.isActive,
-                  onZoomChanged: isActive
-                      ? (zoomed) {
-                          if (mounted && zoomed != _isCurrentPhotoZoomed) {
-                            setState(() => _isCurrentPhotoZoomed = zoomed);
-                            widget.onZoomChanged?.call(zoomed);
-                          }
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {
+                if (vision.isActive) {
+                  unawaited(_visionController.dismiss());
+                } else {
+                  controller.toggleChrome();
+                }
+              },
+              child: ZoomableMediaViewport(
+                key: ValueKey<String>(item.id),
+                controller: isActive ? _zoomController : null,
+                enableVerticalDismiss: !fold.isHalfOpened && !vision.isActive,
+                onZoomChanged: isActive
+                    ? (zoomed) {
+                        if (mounted && zoomed != _isCurrentPhotoZoomed) {
+                          setState(() => _isCurrentPhotoZoomed = zoomed);
+                          widget.onZoomChanged?.call(zoomed);
                         }
-                      : null,
-                  onDismissDragUpdate: _handleDismissDragUpdate,
-                  onDismissDragEnd: _handleDismissDragEnd,
-                  onDismissDragCancel: _handleDismissDragCancel,
-                  child: LayoutBuilder(
-                    builder: (_, constraints) {
-                      final maxW =
-                          constraints.maxWidth.isFinite &&
-                              constraints.maxWidth > 0
-                          ? constraints.maxWidth
-                          : mq.size.width;
-                      final maxH =
-                          constraints.maxHeight.isFinite &&
-                              constraints.maxHeight > 0
-                          ? constraints.maxHeight
-                          : mq.size.height;
-                      final targetSize = hasDims
-                          ? applyBoxFit(
-                              BoxFit.contain,
-                              Size(effectiveAspect, 1.0),
-                              Size(maxW, maxH),
-                            ).destination
-                          : Size(maxW, maxH);
-                      final physW = math.max(
-                        1,
-                        ((quarterTurns.isOdd
-                                    ? targetSize.height
-                                    : targetSize.width) *
-                                dpr)
-                            .round(),
-                      );
-                      final physH = math.max(
-                        1,
-                        ((quarterTurns.isOdd
-                                    ? targetSize.width
-                                    : targetSize.height) *
-                                dpr)
-                            .round(),
-                      );
+                      }
+                    : null,
+                onDismissDragUpdate: _handleDismissDragUpdate,
+                onDismissDragEnd: _handleDismissDragEnd,
+                onDismissDragCancel: _handleDismissDragCancel,
+                child: LayoutBuilder(
+                  builder: (_, constraints) {
+                    final maxW =
+                        constraints.maxWidth.isFinite &&
+                            constraints.maxWidth > 0
+                        ? constraints.maxWidth
+                        : mq.size.width;
+                    final maxH =
+                        constraints.maxHeight.isFinite &&
+                            constraints.maxHeight > 0
+                        ? constraints.maxHeight
+                        : mq.size.height;
+                    final targetSize = hasDims
+                        ? applyBoxFit(
+                            BoxFit.contain,
+                            Size(effectiveAspect, 1.0),
+                            Size(maxW, maxH),
+                          ).destination
+                        : Size(maxW, maxH);
+                    final physW = math.max(
+                      1,
+                      ((quarterTurns.isOdd
+                                  ? targetSize.height
+                                  : targetSize.width) *
+                              dpr)
+                          .round(),
+                    );
+                    final physH = math.max(
+                      1,
+                      ((quarterTurns.isOdd
+                                  ? targetSize.width
+                                  : targetSize.height) *
+                              dpr)
+                          .round(),
+                    );
 
-                      return Center(
-                        child: SizedBox(
-                          width: targetSize.width,
-                          height: targetSize.height,
-                          child: Hero(
-                            tag: 'vault-item-${widget.boxId}-${item.id}',
-                            flightShuttleBuilder:
-                                (
-                                  flightContext,
-                                  animation,
-                                  flightDirection,
-                                  fromHeroContext,
-                                  toHeroContext,
-                                ) {
-                                  final radiusTween =
-                                      flightDirection ==
-                                          HeroFlightDirection.push
-                                      ? Tween<double>(begin: 10.0, end: 0.0)
-                                      : Tween<double>(begin: 0.0, end: 10.0);
-                                  final curved = CurvedAnimation(
-                                    parent: animation,
-                                    curve: Curves.easeOutCubic,
-                                    reverseCurve: Curves.easeInCubic,
-                                  );
-                                  final hero =
-                                      (flightDirection ==
-                                                  HeroFlightDirection.push
-                                              ? toHeroContext.widget
-                                              : fromHeroContext.widget)
-                                          as Hero;
-                                  return AnimatedBuilder(
-                                    animation: curved,
-                                    builder: (_, child) => ClipRSuperellipse(
-                                      borderRadius: BorderRadius.circular(
-                                        radiusTween.evaluate(curved),
-                                      ),
-                                      child: child,
+                    return Center(
+                      child: SizedBox(
+                        width: targetSize.width,
+                        height: targetSize.height,
+                        child: Hero(
+                          tag: 'vault-item-${widget.boxId}-${item.id}',
+                          flightShuttleBuilder:
+                              (
+                                flightContext,
+                                animation,
+                                flightDirection,
+                                fromHeroContext,
+                                toHeroContext,
+                              ) {
+                                final radiusTween =
+                                    flightDirection == HeroFlightDirection.push
+                                    ? Tween<double>(begin: 10.0, end: 0.0)
+                                    : Tween<double>(begin: 0.0, end: 10.0);
+                                final curved = CurvedAnimation(
+                                  parent: animation,
+                                  curve: Curves.easeOutCubic,
+                                  reverseCurve: Curves.easeInCubic,
+                                );
+                                final hero =
+                                    (flightDirection == HeroFlightDirection.push
+                                            ? toHeroContext.widget
+                                            : fromHeroContext.widget)
+                                        as Hero;
+                                return AnimatedBuilder(
+                                  animation: curved,
+                                  builder: (_, child) => ClipRSuperellipse(
+                                    borderRadius: BorderRadius.circular(
+                                      radiusTween.evaluate(curved),
                                     ),
-                                    child: hero.child,
-                                  );
-                                },
-                            child: RotatedBox(
-                              quarterTurns: quarterTurns,
-                              child: _PhotoImageContent(
-                                boxId: widget.boxId,
-                                item: item,
-                                cachedFullBytes: controller.cachedPhotoBytes(
-                                  item.id,
-                                ),
-                                hasKnownDimensions: hasDims,
-                                loadBytes: controller.loadPhotoBytes,
-                                loadThumbnail: controller.loadThumbnail,
-                                isZoomed: isActive && _isCurrentPhotoZoomed,
-                                targetPhysicalWidth: physW,
-                                targetPhysicalHeight: physH,
+                                    child: child,
+                                  ),
+                                  child: hero.child,
+                                );
+                              },
+                          child: RotatedBox(
+                            quarterTurns: quarterTurns,
+                            child: _PhotoImageContent(
+                              boxId: widget.boxId,
+                              item: item,
+                              cachedFullBytes: controller.cachedPhotoBytes(
+                                item.id,
                               ),
+                              hasKnownDimensions: hasDims,
+                              loadBytes: controller.loadPhotoBytes,
+                              loadThumbnail: controller.loadThumbnail,
+                              isZoomed: isActive && _isCurrentPhotoZoomed,
+                              targetPhysicalWidth: physW,
+                              targetPhysicalHeight: physH,
                             ),
                           ),
                         ),
-                      );
-                    },
-                  ),
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
-          ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -601,7 +645,7 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
     final layoutData = PhotoViewerLayoutData(
       topSafe: topSafe,
       bottomSafe: mq.padding.bottom,
-      state: state,
+      state: effectiveState,
       current: current,
       collectionNames: state.currentCollectionNames,
       displayIndex: displayIndex,
@@ -616,7 +660,9 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
     );
     final actions = PhotoViewerActions(
       onBack: () => Navigator.of(context).maybePop(),
-      onShare: controller.shareCurrent,
+      onShare: () => unawaited(
+        runVaultActionWithFeedback(context, controller.shareCurrent),
+      ),
       onRename: _promptRename,
       onMove: _promptMoveToFolder,
       onCollections: _promptCollections,

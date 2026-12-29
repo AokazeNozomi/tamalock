@@ -486,7 +486,8 @@ class _BoxActionsCard extends StatelessWidget {
               fontWeight: FontWeight.w500,
             ),
           ),
-          onTap: onDelete,
+          enabled: !isBusy,
+          onTap: isBusy ? null : onDelete,
         ),
       ],
     );

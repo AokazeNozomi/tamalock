@@ -54,16 +54,40 @@ class BrowserCollectionsControl extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final availW = constraints.maxWidth;
+        const newCollectionReserve = 50.0; // 44pt button + 6pt gap
+        final showStandaloneNewCollection = useInlineBar && availW >= 180.0;
+        final barAvailW = showStandaloneNewCollection
+            ? availW - newCollectionReserve
+            : availW;
+
+        final newCollectionButton = Tooltip(
+          message: context.t.app.common.newCollection,
+          child: GlassIconButton(
+            semanticLabel: context.t.app.common.newCollection,
+            icon: GlassIcon.library(size: 17, color: labelPrimary),
+            onPressed: onCreateCollection,
+          ),
+        );
+
+        final activeCollection = activeCollectionId == null
+            ? null
+            : collections.where((c) => c.id == activeCollectionId).firstOrNull;
+        final canMutateActive =
+            activeCollection != null &&
+            (onRenameCollection != null || onDeleteCollection != null);
+
         final visible = <VaultCollection>[];
-        if (useInlineBar && collections.isNotEmpty && availW >= 220) {
+        if (useInlineBar && collections.isNotEmpty && barAvailW >= 180) {
           var usedW = _estimateSegmentWidth(allLabel) + 12.0;
           // GlassSegmentedControl supports up to 6 fixed segments (All + 5).
           final maxInline = collections.length > 5 ? 5 : collections.length;
           for (var i = 0; i < maxInline; i++) {
             final segW = _estimateSegmentWidth(collections[i].name);
             final hasMoreAfter = i < collections.length - 1;
-            final overflowReserve = hasMoreAfter ? 54.0 : 0.0;
-            if (usedW + segW + overflowReserve <= availW) {
+            final overflowReserve = (hasMoreAfter || canMutateActive)
+                ? 50.0
+                : 0.0;
+            if (usedW + segW + overflowReserve <= barAvailW) {
               visible.add(collections[i]);
               usedW += segW;
             } else {
@@ -73,7 +97,8 @@ class BrowserCollectionsControl extends StatelessWidget {
         }
 
         final overflow = collections.skip(visible.length).toList();
-        final maxInlineWidth = availW - (overflow.isNotEmpty ? 56.0 : 0.0);
+        final showOverflowMenu = overflow.isNotEmpty || canMutateActive;
+        final maxInlineWidth = barAvailW - (showOverflowMenu ? 50.0 : 0.0);
         if (visible.isNotEmpty && maxInlineWidth >= 180.0) {
           // Promote an active overflow collection into the last visible slot so
           // the segmented pill never falsely highlights 'All'.
@@ -102,11 +127,6 @@ class BrowserCollectionsControl extends StatelessWidget {
             maxInlineWidth,
           );
 
-          final activeCollection = activeCollectionId == null
-              ? null
-              : collections
-                    .where((c) => c.id == activeCollectionId)
-                    .firstOrNull;
           return Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -143,7 +163,7 @@ class BrowserCollectionsControl extends StatelessWidget {
                   );
                 },
               ),
-              if (overflow.isNotEmpty || activeCollection != null) ...[
+              if (showOverflowMenu) ...[
                 const SizedBox(width: 6),
                 GlassMenu(
                   menuWidth: 220,
@@ -191,18 +211,40 @@ class BrowserCollectionsControl extends StatelessWidget {
                         isDestructive: true,
                         onTap: () => onDeleteCollection!(activeCollection),
                       ),
-                    GlassMenuItem(
-                      title: context.t.app.common.newCollection,
-                      icon: const Icon(
-                        Icons.add_rounded,
-                        size: 17,
-                        color: AppTheme.accentBlue,
-                      ),
-                      onTap: onCreateCollection,
-                    ),
                   ],
                 ),
               ],
+              const SizedBox(width: 6),
+              newCollectionButton,
+            ],
+          );
+        }
+
+        if (showStandaloneNewCollection && collections.isEmpty) {
+          return Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              GlassButton.custom(
+                height: 44,
+                shape: const LiquidRoundedSuperellipse(borderRadius: 22),
+                onTap: () => onSelect(null),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    allLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.2,
+                      color: labelPrimary,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              newCollectionButton,
             ],
           );
         }
@@ -263,11 +305,7 @@ class BrowserCollectionsControl extends StatelessWidget {
               ),
             GlassMenuItem(
               title: context.t.app.common.newCollection,
-              icon: const Icon(
-                Icons.add_rounded,
-                size: 17,
-                color: AppTheme.accentBlue,
-              ),
+              icon: GlassIcon.library(size: 16, color: AppTheme.accentBlue),
               onTap: onCreateCollection,
             ),
             if (activeCollectionId != null) ...[

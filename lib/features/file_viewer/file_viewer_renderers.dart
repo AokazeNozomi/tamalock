@@ -184,24 +184,21 @@ class FileViewerCodeTextView extends StatelessWidget {
     required int? activeOffset,
     required TextStyle baseStyle,
   }) {
-    final lowerText = text.toLowerCase();
-    final lowerQuery = query.toLowerCase();
+    final pattern = RegExp(RegExp.escape(query), caseSensitive: false);
     final spans = <InlineSpan>[];
     var cursor = 0;
     var hits = 0;
-    while (cursor < text.length && hits < 500) {
-      final hit = lowerText.indexOf(lowerQuery, cursor);
-      if (hit < 0) {
-        spans.add(TextSpan(text: text.substring(cursor)));
-        break;
+    for (final match in pattern.allMatches(text)) {
+      if (hits >= 500) break;
+      final start = match.start;
+      final end = match.end;
+      if (start > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, start)));
       }
-      if (hit > cursor) {
-        spans.add(TextSpan(text: text.substring(cursor, hit)));
-      }
-      final isActive = hit == activeOffset;
+      final isActive = start == activeOffset;
       spans.add(
         TextSpan(
-          text: text.substring(hit, hit + query.length),
+          text: text.substring(start, end),
           style: baseStyle.copyWith(
             backgroundColor: isActive
                 ? AppTheme.accentBlue.withValues(alpha: 0.45)
@@ -210,10 +207,13 @@ class FileViewerCodeTextView extends StatelessWidget {
           ),
         ),
       );
-      cursor = hit + query.length;
+      cursor = end;
       hits++;
     }
-    if (cursor >= text.length && spans.isEmpty) {
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor)));
+    }
+    if (spans.isEmpty) {
       spans.add(TextSpan(text: text));
     }
     return TextSpan(style: baseStyle, children: spans);

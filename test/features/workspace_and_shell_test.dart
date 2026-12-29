@@ -14,14 +14,15 @@ import 'package:tamalock/features/media_playback/audio_player/audio_playback_con
 import 'package:tamalock/features/media_playback/audio_player/audio_sleep_timer_controller.dart';
 import 'package:tamalock/features/media_playback/media_playback_providers.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
-import 'package:tamalock/features/vault/box_modal_lockout.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/features/workspace/desktop_shortcuts.dart';
 import 'package:tamalock/features/workspace/workspace_controller.dart';
 import 'package:tamalock/features/workspace/workspace_layouts.dart';
 import 'package:tamalock/features/workspace/workspace_model.dart';
 import 'package:tamalock/features/workspace/workspace_view.dart';
+import 'package:tamalock/features/workspace/workspace_item_router.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
+import 'package:tamalock/app/app_router.dart';
 import 'package:tamalock/app/app_shell.dart';
 import 'package:tamalock/app/i18n/strings.g.dart';
 
@@ -968,6 +969,29 @@ void main() {
         sub.close();
         container.dispose();
         expect(env.bridge.triggerVaultStateChanged, returnsNormally);
+      },
+    );
+
+    testWidgets(
+      'TamalockMaterialShell(home: ...) installs NavigatorWorkspaceNavigation',
+      (tester) async {
+        final env = createTestVaultEnv();
+        WorkspaceNavigation? observedNav;
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: env.container,
+            child: TamalockMaterialShell(
+              home: Builder(
+                builder: (context) {
+                  observedNav = WorkspaceNavigationScope.maybeOf(context);
+                  return const Scaffold(body: Text('HOME'));
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(observedNav, isA<NavigatorWorkspaceNavigation>());
       },
     );
   });

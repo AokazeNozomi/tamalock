@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart';
+import 'package:html/dom.dart' as dom;
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -77,9 +78,12 @@ class _FileViewerViewState extends ConsumerState<FileViewerView> {
     );
     if (!mounted) return;
     if (next != null && next.trim().isNotEmpty) {
-      await ref
-          .read(fileViewerControllerProvider(_args).notifier)
-          .renameCurrent(next);
+      await runVaultActionWithFeedback(
+        context,
+        () => ref
+            .read(fileViewerControllerProvider(_args).notifier)
+            .renameCurrent(next),
+      );
     }
   }
 
@@ -91,10 +95,14 @@ class _FileViewerViewState extends ConsumerState<FileViewerView> {
       message: context.t.fileViewer.deleteMessage(name: s.item.name),
     );
     if (!ok || !mounted) return;
-    await ref
-        .read(fileViewerControllerProvider(_args).notifier)
-        .deleteCurrent();
-    if (mounted) Navigator.of(context).pop(true);
+    var deleted = false;
+    await runVaultActionWithFeedback(context, () async {
+      await ref
+          .read(fileViewerControllerProvider(_args).notifier)
+          .deleteCurrent();
+      deleted = true;
+    });
+    if (deleted && mounted) Navigator.of(context).pop(true);
   }
 
   Future<bool> _handleLinkTap(String url) async {
@@ -133,8 +141,9 @@ class _FileViewerViewState extends ConsumerState<FileViewerView> {
           LogicalKeyboardKey.keyF,
           meta: isApple,
           control: !isApple,
-        ): () =>
-            controller.setFindVisible(true),
+        ): () {
+          if (s.supportsFind) controller.setFindVisible(true);
+        },
         const SingleActivator(LogicalKeyboardKey.escape): () {
           if (s.findVisible) {
             _findController.clear();
@@ -184,7 +193,10 @@ class _FileViewerViewState extends ConsumerState<FileViewerView> {
                       bottomPadding: bottomSafe + 24,
                       svgZoomController: _svgZoomController,
                       onTapUrl: _handleLinkTap,
-                      onExport: controller.exportCurrent,
+                      onExport: () => runVaultActionWithFeedback(
+                        context,
+                        controller.exportCurrent,
+                      ),
                       onBlockedExternalMedia: widget.onBlockedExternalMedia,
                     ),
                   ),
@@ -205,7 +217,10 @@ class _FileViewerViewState extends ConsumerState<FileViewerView> {
                         onToggleRaw: controller.toggleRaw,
                         onToggleWordWrap: controller.toggleWordWrap,
                         onSetSvgBackdrop: controller.setSvgBackdrop,
-                        onExport: controller.exportCurrent,
+                        onExport: () => runVaultActionWithFeedback(
+                          context,
+                          controller.exportCurrent,
+                        ),
                         onRename: () => _promptRename(s),
                         onDelete: () => _confirmDelete(s),
                       ),
@@ -263,9 +278,7 @@ class _FileViewerTopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = GlassTheme.colorsOf(context);
     final fg = colors.labelPrimary;
-    final canFind =
-        state.mode != FileViewerMode.binaryFallback &&
-        (state.mode != FileViewerMode.svg || state.showRaw);
+    final canFind = state.supportsFind;
 
     return GlassLayer(
       role: GlassSurfaceRole.chrome,
@@ -567,6 +580,9 @@ class _FileViewerBodyState extends State<_FileViewerBody> {
     super.dispose();
   }
 
+  Uint8List _cacheInlineSvgBytes(String sanitized) => _inlineSvgCache
+      .putIfAbsent(sanitized, () => Uint8List.fromList(utf8.encode(sanitized)));
+
   @override
   Widget build(BuildContext context) {
     final state = widget.state;
@@ -593,6 +609,7 @@ class _FileViewerBodyState extends State<_FileViewerBody> {
                 html,
                 factoryBuilder: () => OfflineVaultHtmlWidgetFactory(
                   onBlockedExternalMedia: onBlockedExternalMedia,
+                  cacheInlineSvgBytes: _cacheInlineSvgBytes,
                 ),
                 customWidgetBuilder: _buildInlineSvgWidget,
                 onTapUrl: onTapUrl,
@@ -607,7 +624,22 @@ class _FileViewerBodyState extends State<_FileViewerBody> {
         );
 
       case FileViewerMode.svg:
-        final svgBytes = state.sanitizedSvgBytes ?? Uint8List(0);
+        final svgBytes = state.sanitizedSvgBytes;
+        if (svgBytes == null || svgBytes.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(28, topPadding, 28, bottomPadding),
+              child: GlassEmptyState(
+                emblem: GlassIcon.document(
+                  size: 36,
+                  color: colors.labelSecondary,
+                ),
+                title: state.item.name,
+                subtitle: context.t.fileViewer.invalidInlineSvg,
+              ),
+            ),
+          );
+        }
         return Padding(
           padding: EdgeInsets.fromLTRB(16, topPadding, 16, bottomPadding),
           child: FileViewerSvgCanvas(
@@ -681,16 +713,11 @@ class _FileViewerBodyState extends State<_FileViewerBody> {
     }
   }
 
-  // `element` is `dom.Element` from transitive `package:html` via `flutter_widget_from_html_core`.
-  Widget? _buildInlineSvgWidget(dynamic element) {
-    // ignore: avoid_dynamic_calls
+  Widget? _buildInlineSvgWidget(dom.Element element) {
     if (element.localName?.toLowerCase() != 'svg') return null;
-    // ignore: avoid_dynamic_calls
-    final sanitized = sanitizeOfflineSvg(element.outerHtml as String);
-    final cached = _inlineSvgCache.putIfAbsent(
-      sanitized,
-      () => Uint8List.fromList(utf8.encode(sanitized)),
-    );
+    final sanitized = sanitizeOfflineSvg(element.outerHtml);
+    if (sanitized.trim().isEmpty) return null;
+    final cached = _cacheInlineSvgBytes(sanitized);
     return SvgPicture.memory(cached, fit: BoxFit.contain);
   }
 }

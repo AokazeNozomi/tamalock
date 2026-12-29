@@ -95,4 +95,10 @@ class FileViewerState with FileViewerStateMappable {
       mode == FileViewerMode.markdown ||
       mode == FileViewerMode.html ||
       mode == FileViewerMode.svg;
+
+  bool get supportsFind =>
+      showRaw ||
+      mode == FileViewerMode.plainText ||
+      mode == FileViewerMode.json ||
+      (mode == FileViewerMode.csv && csvRows.isEmpty);
 }

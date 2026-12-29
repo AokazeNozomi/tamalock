@@ -1,4 +1,4 @@
-import 'dart:typed_data';
+import 'dart:async';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:auto_route/auto_route.dart';
@@ -8,12 +8,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
-import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
 import '../media_playback/video_player/video_player_view.dart';
 import '../photo_viewer/media_viewer_backdrop.dart';
 import '../photo_viewer/photo_viewer_view.dart';
 import '../vault/vault_media_data_service.dart';
+import '../vault/vault_thumbnail_image_provider.dart';
 
 /// Thin mixed photo + video gallery pager so users can swipe fluidly through
 /// mixed folders (matching Apple Photos) while mounting **at most one** active
@@ -41,6 +41,9 @@ class _MediaGalleryViewState extends ConsumerState<MediaGalleryView> {
   late int _currentIndex;
   String? _activeVideoItemId;
   bool _isActivePhotoZoomed = false;
+  bool _isSlideshowPlaying = false;
+  Timer? _slideshowTimer;
+  final Map<String, List<VaultItem>> _singleItemLists = {};
 
   @override
   void initState() {
@@ -56,6 +59,41 @@ class _MediaGalleryViewState extends ConsumerState<MediaGalleryView> {
     }
   }
 
+  List<VaultItem> _singleItemListFor(VaultItem item) {
+    final existing = _singleItemLists[item.id];
+    if (existing != null && existing.first == item) return existing;
+    final list = List<VaultItem>.unmodifiable([item]);
+    _singleItemLists[item.id] = list;
+    return list;
+  }
+
+  void _stopSlideshow() {
+    _slideshowTimer?.cancel();
+    _slideshowTimer = null;
+    if (_isSlideshowPlaying && mounted) {
+      setState(() => _isSlideshowPlaying = false);
+    } else {
+      _isSlideshowPlaying = false;
+    }
+  }
+
+  void _toggleSlideshow() {
+    if (_isSlideshowPlaying) {
+      _stopSlideshow();
+      return;
+    }
+    if (_currentIndex >= _items.length - 1) return;
+    setState(() => _isSlideshowPlaying = true);
+    _slideshowTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (!mounted || !_isSlideshowPlaying) return;
+      if (_currentIndex < _items.length - 1) {
+        _stepGalleryPage(1);
+      } else {
+        _stopSlideshow();
+      }
+    });
+  }
+
   void _stepGalleryPage(int delta) {
     final target = (_currentIndex + delta).clamp(0, _items.length - 1);
     if (target == _currentIndex || !_pageController.hasClients) return;
@@ -68,6 +106,7 @@ class _MediaGalleryViewState extends ConsumerState<MediaGalleryView> {
 
   void _handleItemDeleted(String itemId) {
     var becameEmpty = false;
+    _singleItemLists.remove(itemId);
     setState(() {
       final removedIdx = _items.indexWhere((i) => i.id == itemId);
       if (removedIdx >= 0) {
@@ -75,6 +114,9 @@ class _MediaGalleryViewState extends ConsumerState<MediaGalleryView> {
         if (_activeVideoItemId == itemId) _activeVideoItemId = null;
         if (_items.isEmpty) {
           becameEmpty = true;
+          _slideshowTimer?.cancel();
+          _slideshowTimer = null;
+          _isSlideshowPlaying = false;
           return;
         }
         _currentIndex = _currentIndex.clamp(0, _items.length - 1);
@@ -92,6 +134,9 @@ class _MediaGalleryViewState extends ConsumerState<MediaGalleryView> {
 
   @override
   void dispose() {
+    _slideshowTimer?.cancel();
+    _slideshowTimer = null;
+    _singleItemLists.clear();
     _pageController.dispose();
     super.dispose();
   }
@@ -117,10 +162,14 @@ class _MediaGalleryViewState extends ConsumerState<MediaGalleryView> {
         itemCount: _items.length,
         onPageChanged: (index) {
           backdropScope?.dismissAlpha.value = 1.0;
+          final nextItem = _items[index];
+          if (nextItem.isVideo || index >= _items.length - 1) {
+            _stopSlideshow();
+          }
           setState(() {
             _currentIndex = index;
             _isActivePhotoZoomed = false;
-            if (_activeVideoItemId != _items[index].id) {
+            if (_activeVideoItemId != nextItem.id) {
               _activeVideoItemId = null;
             }
           });
@@ -131,12 +180,20 @@ class _MediaGalleryViewState extends ConsumerState<MediaGalleryView> {
             return PhotoViewerView(
               key: ValueKey<String>('gallery-photo-${item.id}'),
               boxId: widget.boxId,
-              photos: [item],
+              photos: _singleItemListFor(item),
               initialIndex: 0,
               galleryIndexOverride: index,
               galleryTotalOverride: _items.length,
-              onNavigatePrevious: () => _stepGalleryPage(-1),
-              onNavigateNext: () => _stepGalleryPage(1),
+              isSlideshowPlayingOverride: _isSlideshowPlaying,
+              onToggleSlideshowOverride: _toggleSlideshow,
+              onNavigatePrevious: () {
+                _stopSlideshow();
+                _stepGalleryPage(-1);
+              },
+              onNavigateNext: () {
+                _stopSlideshow();
+                _stepGalleryPage(1);
+              },
               onItemDeleted: () => _handleItemDeleted(item.id),
               onZoomChanged: index == _currentIndex
                   ? (zoomed) {
@@ -186,7 +243,10 @@ class _MediaGalleryViewState extends ConsumerState<MediaGalleryView> {
               total: _items.length,
             ),
             onBack: () => Navigator.of(context).maybePop(),
-            onPlay: () => setState(() => _activeVideoItemId = item.id),
+            onPlay: () {
+              _stopSlideshow();
+              setState(() => _activeVideoItemId = item.id);
+            },
           );
         },
       ),
@@ -194,7 +254,7 @@ class _MediaGalleryViewState extends ConsumerState<MediaGalleryView> {
   }
 }
 
-class _VideoPosterSlide extends ConsumerStatefulWidget {
+class _VideoPosterSlide extends ConsumerWidget {
   const _VideoPosterSlide({
     required this.boxId,
     required this.item,
@@ -212,80 +272,34 @@ class _VideoPosterSlide extends ConsumerStatefulWidget {
   final VoidCallback onPlay;
 
   @override
-  ConsumerState<_VideoPosterSlide> createState() => _VideoPosterSlideState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final mediaService = ref.read(vaultMediaDataServiceProvider);
+    final placeholder = Center(
+      child: GlassIcon.photoLibrary(
+        size: 40,
+        color: Colors.white.withValues(alpha: 0.4),
+      ),
+    );
 
-class _VideoPosterSlideState extends ConsumerState<_VideoPosterSlide> {
-  late Future<Uint8List?> _thumbnailFuture;
-  Uint8List? _loadedThumbnail;
-
-  @override
-  void initState() {
-    super.initState();
-    _thumbnailFuture = _loadThumbnail();
-  }
-
-  @override
-  void didUpdateWidget(covariant _VideoPosterSlide oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.boxId != widget.boxId ||
-        oldWidget.item.id != widget.item.id ||
-        oldWidget.item.hasThumbnail != widget.item.hasThumbnail) {
-      _zeroizeLoadedThumbnail();
-      _thumbnailFuture = _loadThumbnail();
-    }
-  }
-
-  void _zeroizeLoadedThumbnail() {
-    final prev = _loadedThumbnail;
-    _loadedThumbnail = null;
-    if (prev != null) PqCrypto.zeroize(prev);
-  }
-
-  Future<Uint8List?> _loadThumbnail() async {
-    if (!widget.item.hasThumbnail) return null;
-    final bytes = await ref
-        .read(vaultMediaDataServiceProvider)
-        .loadThumbnail(widget.boxId, widget.item.id);
-    if (!mounted) {
-      if (bytes != null) PqCrypto.zeroize(bytes);
-      return null;
-    }
-    _zeroizeLoadedThumbnail();
-    _loadedThumbnail = bytes;
-    return bytes;
-  }
-
-  @override
-  void dispose() {
-    _zeroizeLoadedThumbnail();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
     return Stack(
       fit: StackFit.expand,
       children: [
-        FutureBuilder<Uint8List?>(
-          future: _thumbnailFuture,
-          builder: (_, snapshot) {
-            final bytes = snapshot.data;
-            if (bytes != null && bytes.isNotEmpty) {
-              return Image.memory(
-                bytes,
-                fit: BoxFit.contain,
-                gaplessPlayback: true,
-              );
-            }
-            return Center(
-              child: GlassIcon.photoLibrary(
-                size: 40,
-                color: Colors.white.withValues(alpha: 0.4),
-              ),
-            );
-          },
-        ),
+        if (item.hasThumbnail)
+          Image(
+            image: VaultThumbnailImageProvider(
+              boxId: boxId,
+              itemId: item.id,
+              cacheWidth: VaultThumbnailImageProvider.photoThumbnailMaxWidth,
+              loadThumbnail: (id) => mediaService.loadThumbnail(boxId, id),
+            ),
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+            frameBuilder: (_, child, frame, sync) =>
+                sync || frame != null ? child : placeholder,
+            errorBuilder: (_, _, _) => placeholder,
+          )
+        else
+          placeholder,
         Center(
           child: GlassLayer(
             role: GlassSurfaceRole.chrome,
@@ -293,19 +307,19 @@ class _VideoPosterSlideState extends ConsumerState<_VideoPosterSlide> {
             child: GlassIconButton(
               size: 68,
               semanticLabel: context.t.mediaGallery.playItem(
-                title: widget.item.displayTitle,
+                title: item.displayTitle,
               ),
               icon: const Icon(
                 Icons.play_arrow_rounded,
                 size: 38,
                 color: Colors.white,
               ),
-              onPressed: widget.onPlay,
+              onPressed: onPlay,
             ),
           ),
         ),
         Positioned(
-          top: widget.topSafe + 10,
+          top: topSafe + 10,
           left: 16,
           right: 16,
           child: GlassLayer(
@@ -316,12 +330,12 @@ class _VideoPosterSlideState extends ConsumerState<_VideoPosterSlide> {
                 GlassIconButton(
                   semanticLabel: context.t.app.common.back,
                   icon: GlassIcon.chevronLeft(size: 18, color: Colors.white),
-                  onPressed: widget.onBack,
+                  onPressed: onBack,
                 ),
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    widget.item.displayTitle,
+                    item.displayTitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -332,7 +346,7 @@ class _VideoPosterSlideState extends ConsumerState<_VideoPosterSlide> {
                   ),
                 ),
                 Text(
-                  widget.counterLabel,
+                  counterLabel,
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,

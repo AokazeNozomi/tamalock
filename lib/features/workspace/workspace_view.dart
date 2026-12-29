@@ -374,6 +374,7 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
                 onCreateBox: _openCreateBox,
                 onOpenExisting: _openExistingBox,
                 onOpenSettings: () => openWorkspaceSettingsRoute(context),
+                postureOverride: widget.postureOverride,
               )
             else
               LayoutBuilder(
