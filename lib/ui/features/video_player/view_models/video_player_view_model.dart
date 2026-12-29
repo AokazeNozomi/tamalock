@@ -13,7 +13,7 @@ import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../core/media/trickplay_pack.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../core/models/vault_models.dart';
-import '../../../../data/services/trickplay_sprite_generator.dart';
+import '../../../../platform/trickplay_sprite_generator.dart';
 import '../../../core/encrypted_media_session.dart';
 import '../../../core/media_clip_store.dart';
 

@@ -3,17 +3,14 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/crypto/pq_crypto.dart';
-import '../../data/services/tamalock_platform_bridge.dart';
+import '../../platform/tamalock_platform_bridge.dart';
 
 enum VisionOverlayMode { subjectLift, liveText }
 
 /// Detected Apple VisionKit capabilities for the active decrypted image/page.
 @immutable
 class VisionCapabilities {
-  const VisionCapabilities({
-    required this.hasSubject,
-    required this.hasText,
-  });
+  const VisionCapabilities({required this.hasSubject, required this.hasText});
 
   static const none = VisionCapabilities(hasSubject: false, hasText: false);
   static const both = VisionCapabilities(hasSubject: true, hasText: true);
@@ -157,8 +154,7 @@ class VisionOverlayController extends ChangeNotifier {
       return null;
     }
 
-    final renderBox =
-        stageKey.currentContext?.findRenderObject() as RenderBox?;
+    final renderBox = stageKey.currentContext?.findRenderObject() as RenderBox?;
     if (renderBox == null || !renderBox.hasSize) {
       return 'Unable to locate image bounds.';
     }
@@ -226,7 +222,8 @@ class VisionOverlayController extends ChangeNotifier {
     _probeGeneration++;
     _lastProbedKey = null;
     _cache.clear();
-    final changed = _capabilities != VisionCapabilities.none || _activeMode != null;
+    final changed =
+        _capabilities != VisionCapabilities.none || _activeMode != null;
     _capabilities = VisionCapabilities.none;
     _activeMode = null;
     if (changed && !_disposed) {

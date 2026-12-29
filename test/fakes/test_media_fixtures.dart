@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/data/repositories/local_vault_repository.dart';
-import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
+import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 
 /// Shared valid 1x1 RGB PNG fixture bytes (67 bytes).
@@ -514,7 +514,6 @@ class RealLoopbackHttpOverrides extends HttpOverrides {}
 class InMemoryTestPlatformBridge extends TamalockPlatformBridge {
   InMemoryTestPlatformBridge(
     this.rootDir, {
-    super.channel,
     this.deviceId = 'test-device-01',
     this.pickedBundlePath,
   });

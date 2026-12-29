@@ -9,7 +9,8 @@ import 'package:tamalock/core/storage/biometric_seed_store.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/data/repositories/local_vault_repository.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
+import 'package:tamalock/platform/generated/platform_apis.g.dart';
+import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
 import 'package:tamalock/domain/use_cases/move_and_organize_items_use_case.dart';
@@ -312,9 +313,7 @@ void main() {
         [alpha.id, charlie.id, bravo.id],
       );
 
-      final prefs = PreferencesRepository(
-        service: InMemoryPreferencesService(),
-      );
+      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
       addTearDown(prefs.dispose);
       await prefs.load();
       final batch = BatchImportUseCase(vaultRepository: reloadedRepo);
@@ -500,15 +499,7 @@ void main() {
         final tmp = await Directory.systemTemp.createTemp(
           'tamalock_repo_lock_',
         );
-        const channel = MethodChannel('tamalock.test.repo.lock');
-        final messenger =
-            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-        messenger.setMockMethodCallHandler(channel, (call) async {
-          if (call.method == 'listUnlockedSessionBoxIds') return <String>[];
-          return null;
-        });
         addTearDown(() async {
-          messenger.setMockMethodCallHandler(channel, null);
           if (await tmp.exists()) await tmp.delete(recursive: true);
         });
 
@@ -518,7 +509,9 @@ void main() {
           defaultArgon2Params: Argon2idParams.testing,
         );
         final repo = LocalVaultRepository(
-          platformBridge: TamalockPlatformBridge(channel: channel),
+          platformBridge: TamalockPlatformBridge(
+            system: SystemIntegrationClient(api: _FakeLockSystemApi()),
+          ),
           storeOverride: store,
         );
         await repo.initialize();
@@ -733,4 +726,35 @@ void main() {
       expect(repo.metadataRevision(box.id), revAfterFirst);
     });
   });
+}
+
+class _FakeLockSystemApi extends SystemIntegrationApi {
+  @override
+  Future<void> syncDomains(List<HostBoxDomain> boxes) async {}
+  @override
+  Future<List<String>?> listUnlockedSessionBoxIds() async => const [];
+  @override
+  Future<void> syncSessionUnlock(
+    String boxId,
+    String boxName,
+    Uint8List masterKeyBytes,
+  ) async {}
+  @override
+  Future<void> syncSessionLock(String boxId, String boxName) async {}
+  @override
+  Future<void> syncSessionLockAll(List<HostBoxDomain> boxes) async {}
+  @override
+  Future<Map<String, String>> getBoxLabels() async => const {};
+  @override
+  Future<void> setBoxLabel(String boxId, String name) async {}
+  @override
+  Future<void> deleteBoxLabel(String boxId) async {}
+  @override
+  Future<void> syncHostPreferences(HostSyncedPreferences prefs) async {}
+  @override
+  Future<void> setBlockScreenCapture(bool enabled) async {}
+  @override
+  Future<void> updateNowPlaying(HostNowPlayingMetadata metadata) async {}
+  @override
+  Future<void> clearNowPlaying() async {}
 }

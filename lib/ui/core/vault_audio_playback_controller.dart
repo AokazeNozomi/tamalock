@@ -11,7 +11,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../data/repositories/preferences_repository.dart';
 import '../../domain/repositories/vault_repository.dart';
-import '../../data/services/tamalock_platform_bridge.dart';
+import '../../platform/tamalock_platform_bridge.dart';
 import '../../core/models/vault_models.dart';
 import 'encrypted_media_session.dart';
 import 'media_clip_store.dart';

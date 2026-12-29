@@ -4,7 +4,7 @@ import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
-import '../../../../data/services/tamalock_platform_bridge.dart';
+import '../../../../platform/tamalock_platform_bridge.dart';
 import '../../../../core/models/vault_models.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../theme/app_theme.dart';

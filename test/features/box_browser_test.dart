@@ -9,8 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/desktop_drop_service.dart';
-import 'package:tamalock/data/services/vault_external_drag_exporter.dart';
+import 'package:tamalock/platform/desktop_drop_service.dart';
+import 'package:tamalock/platform/vault_external_drag_exporter.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
 import 'package:tamalock/domain/use_cases/move_and_organize_items_use_case.dart';
@@ -59,7 +59,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -107,7 +107,7 @@ void main() {
         final repo = MockVaultRepository(seeded: true);
         addTearDown(repo.dispose);
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         final batch = BatchImportUseCase(vaultRepository: repo);
@@ -147,7 +147,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -259,7 +259,7 @@ void main() {
         );
 
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -381,7 +381,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -458,7 +458,7 @@ void main() {
           password: 'pw',
         );
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -559,7 +559,7 @@ void main() {
           password: 'pw',
         );
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -658,7 +658,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -792,7 +792,7 @@ void main() {
         );
 
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -1040,7 +1040,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -1280,7 +1280,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -1388,7 +1388,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -1557,7 +1557,7 @@ void main() {
         };
 
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -1656,7 +1656,7 @@ void main() {
         );
 
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -1761,7 +1761,7 @@ void main() {
           addTearDown(repo.dispose);
           await repo.initialize();
           final prefs = PreferencesRepository(
-            service: InMemoryPreferencesService(),
+            store: InMemoryPreferencesService(),
           );
           addTearDown(prefs.dispose);
           await prefs.load();
@@ -1851,7 +1851,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -1955,7 +1955,7 @@ void main() {
         };
 
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -2031,7 +2031,7 @@ void main() {
           ),
         ];
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -2099,7 +2099,7 @@ void main() {
           ),
         ];
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -2159,7 +2159,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -2245,9 +2245,7 @@ void main() {
       await repo.initialize();
       repo.onListItems = (_, _) async =>
           throw StateError('Corrupt folder index');
-      final prefs = PreferencesRepository(
-        service: InMemoryPreferencesService(),
-      );
+      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
       addTearDown(prefs.dispose);
       await prefs.load();
       final batch = BatchImportUseCase(vaultRepository: repo);
@@ -2288,9 +2286,7 @@ void main() {
       await repo.initialize();
       repo.onLoadThumbnail = (_, _) async =>
           throw StateError('Thumbnail decrypt failed');
-      final prefs = PreferencesRepository(
-        service: InMemoryPreferencesService(),
-      );
+      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
       addTearDown(prefs.dispose);
       await prefs.load();
       final batch = BatchImportUseCase(vaultRepository: repo);

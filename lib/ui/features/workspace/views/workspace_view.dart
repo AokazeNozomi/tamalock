@@ -8,8 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../data/services/desktop_drop_service.dart';
-import '../../../../data/services/import_staging_cleaner.dart';
+import '../../../../platform/desktop_drop_service.dart';
+import '../../../../platform/import_staging_cleaner.dart';
 import '../../../../core/models/vault_models.dart';
 import '../../../core/app_dependencies.dart';
 import '../../box_auth/views/create_box_sheet.dart';

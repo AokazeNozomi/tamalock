@@ -15,7 +15,7 @@ import 'package:tamalock/core/storage/vault_blob_repository.dart';
 import 'package:tamalock/core/vault/metadata_log.dart';
 import 'package:tamalock/core/vault/vault_index.dart';
 import 'package:tamalock/data/repositories/local_vault_repository.dart';
-import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
+import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 

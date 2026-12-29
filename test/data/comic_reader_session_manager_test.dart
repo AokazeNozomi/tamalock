@@ -3,27 +3,97 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/data/repositories/comic_reader_session_manager.dart';
-import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
+import 'package:tamalock/platform/generated/apple_media_api.g.dart';
+import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 
 import '../fakes/test_media_fixtures.dart';
+
+class _RecordingAppleMediaApi extends AppleMediaApi {
+  final List<String> calls = [];
+
+  @override
+  Future<HostComicSessionManifest> openComicSession(
+    String boxId,
+    String itemId,
+  ) async {
+    calls.add('openComicSession');
+    throw StateError('Should not be called');
+  }
+
+  @override
+  Future<Uint8List> readComicPage(String sessionId, int pageIndex) async {
+    calls.add('readComicPage');
+    return Uint8List(0);
+  }
+
+  @override
+  Future<void> closeComicSession(String sessionId) async {
+    calls.add('closeComicSession');
+  }
+
+  @override
+  Future<HostPdfDocumentInfo?> pdfOpenFromBytes(Uint8List bytes) async {
+    calls.add('pdfOpenFromBytes');
+    return null;
+  }
+
+  @override
+  Future<Uint8List?> pdfRenderPage(
+    String sessionId,
+    int pageIndex,
+    int maxPixelDimension,
+  ) async {
+    calls.add('pdfRenderPage');
+    return null;
+  }
+
+  @override
+  Future<void> pdfClose(String sessionId) async {
+    calls.add('pdfClose');
+  }
+
+  @override
+  Future<void> setPageContextMenus(
+    List<HostPageContextMenuRegion> regions,
+  ) async {
+    calls.add('setPageContextMenus');
+  }
+
+  @override
+  Future<String> visionPresentOverlay(
+    Uint8List bytes,
+    double x,
+    double y,
+    double width,
+    double height,
+    String mode,
+  ) async {
+    calls.add('visionPresentOverlay');
+    return 'unsupported';
+  }
+
+  @override
+  Future<HostVisionCapabilities> visionDetectCapabilities(
+    Uint8List bytes,
+  ) async {
+    calls.add('visionDetectCapabilities');
+    return HostVisionCapabilities(hasSubject: false, hasText: false);
+  }
+
+  @override
+  Future<void> visionDismissOverlay() async {
+    calls.add('visionDismissOverlay');
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('ComicReaderSessionManager regressions', () {
     test('readPage on closed or unknown session throws StateError without calling native bridge', () async {
-      const channel = MethodChannel('tamalock.test.comic.closed');
-      final nativeCalls = <String>[];
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        nativeCalls.add(call.method);
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-
+      final api = _RecordingAppleMediaApi();
       final manager = ComicReaderSessionManager(
-        bridge: TamalockPlatformBridge(channel: channel),
+        bridge: TamalockPlatformBridge(appleMedia: AppleMediaClient(api: api)),
       );
       addTearDown(manager.dispose);
 
@@ -35,7 +105,7 @@ void main() {
         manager.readPage(sessionId: 'pdfium-99', pageIndex: 0),
         throwsA(isA<StateError>()),
       );
-      expect(nativeCalls, isEmpty);
+      expect(api.calls, isEmpty);
     });
 
     test('CBZ session opens one persistent range reader and closes it on closeSession', () async {
@@ -52,7 +122,11 @@ void main() {
         kind: 'comic',
         mimeType: 'application/vnd.comicbook+zip',
       );
-      final manager = ComicReaderSessionManager(bridge: TamalockPlatformBridge());
+      final manager = ComicReaderSessionManager(
+        bridge: TamalockPlatformBridge(
+          appleMedia: AppleMediaClient(api: _RecordingAppleMediaApi()),
+        ),
+      );
       addTearDown(manager.dispose);
 
       final manifest = await manager.openSession(
@@ -62,8 +136,14 @@ void main() {
       );
       expect(session.openRangeReaderCount, 1);
 
-      final p0 = await manager.readPage(sessionId: manifest.sessionId, pageIndex: 0);
-      final p1 = await manager.readPage(sessionId: manifest.sessionId, pageIndex: 1);
+      final p0 = await manager.readPage(
+        sessionId: manifest.sessionId,
+        pageIndex: 0,
+      );
+      final p1 = await manager.readPage(
+        sessionId: manifest.sessionId,
+        pageIndex: 1,
+      );
       expect(p0, isNotEmpty);
       expect(p1, isNotEmpty);
       expect(session.openRangeReaderCount, 1);
@@ -72,44 +152,39 @@ void main() {
       expect(session.openRangeReaderCount, 0);
     });
 
-    test('corrupt PDF fails cleanly without falling through to native comic open', () async {
-      const channel = MethodChannel('tamalock.test.comic.pdf_fallback');
-      final nativeCalls = <String>[];
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        nativeCalls.add(call.method);
-        if (call.method == 'pdfOpenFromBytes') return null;
-        return null;
-      });
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-
-      final ctx = await createFastTestStore(prefix: 'tamalock_pdf_fail_');
-      final session = await ctx.store.createBox(name: 'Docs', password: 'pw');
-      final item = await ctx.store.importBytes(
-        boxId: session.boxId,
-        bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x00, 0x01]),
-        name: 'corrupt.pdf',
-        kind: 'comic',
-        mimeType: 'application/pdf',
-      );
-      final manager = ComicReaderSessionManager(
-        bridge: TamalockPlatformBridge(channel: channel),
-      );
-      addTearDown(manager.dispose);
-
-      await expectLater(
-        manager.openSession(
-          store: ctx.store,
+    test(
+      'corrupt PDF fails cleanly without falling through to native comic open',
+      () async {
+        final api = _RecordingAppleMediaApi();
+        final ctx = await createFastTestStore(prefix: 'tamalock_pdf_fail_');
+        final session = await ctx.store.createBox(name: 'Docs', password: 'pw');
+        final item = await ctx.store.importBytes(
           boxId: session.boxId,
-          itemId: item.id,
-        ),
-        throwsA(isA<StateError>()),
-      );
-      expect(nativeCalls.contains('openComicSession'), isFalse);
-      if (!Platform.isIOS && !Platform.isMacOS) {
-        expect(nativeCalls, isEmpty);
-      }
-    });
+          bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x00, 0x01]),
+          name: 'corrupt.pdf',
+          kind: 'comic',
+          mimeType: 'application/pdf',
+        );
+        final manager = ComicReaderSessionManager(
+          bridge: TamalockPlatformBridge(
+            appleMedia: AppleMediaClient(api: api),
+          ),
+        );
+        addTearDown(manager.dispose);
+
+        await expectLater(
+          manager.openSession(
+            store: ctx.store,
+            boxId: session.boxId,
+            itemId: item.id,
+          ),
+          throwsA(isA<StateError>()),
+        );
+        expect(api.calls.contains('openComicSession'), isFalse);
+        if (!Platform.isIOS && !Platform.isMacOS) {
+          expect(api.calls, isEmpty);
+        }
+      },
+    );
   });
 }

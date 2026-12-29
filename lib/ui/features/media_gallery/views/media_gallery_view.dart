@@ -5,7 +5,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../data/services/tamalock_platform_bridge.dart';
+import '../../../../platform/tamalock_platform_bridge.dart';
 import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_lockout_guard.dart';

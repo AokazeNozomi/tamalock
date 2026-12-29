@@ -4,7 +4,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../data/services/tamalock_platform_bridge.dart';
+import '../../../../platform/tamalock_platform_bridge.dart';
 
 /// Instance-scoped registry tracking active single-page screen regions on
 /// iOS/iPadOS and syncing them to Apple's native `UIContextMenuInteraction`.

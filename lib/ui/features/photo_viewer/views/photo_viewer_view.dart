@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../data/services/tamalock_platform_bridge.dart';
+import '../../../../platform/tamalock_platform_bridge.dart';
 import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_item_action_dialogs.dart';

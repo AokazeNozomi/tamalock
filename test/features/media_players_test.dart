@@ -214,7 +214,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -255,9 +255,7 @@ void main() {
       final repo = MockVaultRepository(seeded: true);
       addTearDown(repo.dispose);
       await repo.initialize();
-      final prefs = PreferencesRepository(
-        service: InMemoryPreferencesService(),
-      );
+      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
       addTearDown(prefs.dispose);
       await prefs.load();
       final controller = VaultAudioPlaybackController(
@@ -312,9 +310,7 @@ void main() {
       final repo = MockVaultRepository(seeded: true);
       addTearDown(repo.dispose);
       await repo.initialize();
-      final prefs = PreferencesRepository(
-        service: InMemoryPreferencesService(),
-      );
+      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
       addTearDown(prefs.dispose);
       await prefs.load();
 
@@ -336,7 +332,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -369,9 +365,7 @@ void main() {
       final repo = MockVaultRepository(seeded: false);
       await repo.initialize();
       addTearDown(repo.dispose);
-      final prefs = PreferencesRepository(
-        service: InMemoryPreferencesService(),
-      );
+      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
       await prefs.load();
       addTearDown(prefs.dispose);
 
@@ -421,9 +415,7 @@ void main() {
       final repo = MockVaultRepository(seeded: false);
       await repo.initialize();
       addTearDown(repo.dispose);
-      final prefs = PreferencesRepository(
-        service: InMemoryPreferencesService(),
-      );
+      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
       await prefs.load();
       addTearDown(prefs.dispose);
       final box = await repo.createBox(
@@ -483,9 +475,7 @@ void main() {
       final repo = MockVaultRepository(seeded: false);
       await repo.initialize();
       addTearDown(repo.dispose);
-      final prefs = PreferencesRepository(
-        service: InMemoryPreferencesService(),
-      );
+      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
       await prefs.load();
       addTearDown(prefs.dispose);
       final box = await repo.createBox(
@@ -625,9 +615,7 @@ void main() {
       final repo = MockVaultRepository(seeded: true);
       addTearDown(repo.dispose);
       await repo.initialize();
-      final prefs = PreferencesRepository(
-        service: InMemoryPreferencesService(),
-      );
+      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
       addTearDown(prefs.dispose);
       await prefs.load();
       final items = await repo.listItems(boxId: 'box-manga');
@@ -699,7 +687,7 @@ void main() {
         repo.onReadItemPlaintextSize = (_, _) async =>
             throw StateError('Audio blob corrupted');
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -730,7 +718,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();

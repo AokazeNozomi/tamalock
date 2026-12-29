@@ -35,8 +35,9 @@ final class BoxLifecycleStore {
     for (final root in _paths.searchRoots) {
       if (!await root.exists()) continue;
       await for (final entity in root.list(followLinks: false)) {
-        if (entity is! Directory || !entity.path.endsWith('.tamalock'))
+        if (entity is! Directory || !entity.path.endsWith('.tamalock')) {
           continue;
+        }
         final dirName = p
             .basename(entity.path)
             .replaceFirst(RegExp(r'\.tamalock$'), '')

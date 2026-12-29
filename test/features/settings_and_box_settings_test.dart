@@ -26,9 +26,7 @@ void main() {
       final repo = MockVaultRepository(seeded: true);
       addTearDown(repo.dispose);
       await repo.initialize();
-      final prefs = PreferencesRepository(
-        service: InMemoryPreferencesService(),
-      );
+      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
       addTearDown(prefs.dispose);
       await prefs.load();
 
@@ -330,7 +328,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -395,7 +393,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();

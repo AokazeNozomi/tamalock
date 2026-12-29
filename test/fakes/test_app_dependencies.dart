@@ -1,5 +1,5 @@
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/desktop_drop_service.dart';
+import 'package:tamalock/platform/desktop_drop_service.dart';
 import 'package:tamalock/domain/repositories/vault_repository.dart';
 import 'package:tamalock/ui/core/app_dependencies.dart';
 
@@ -18,7 +18,7 @@ AppDependencies createMockAppDependencies({
     vaultRepository: vaultRepository ?? MockVaultRepository(seeded: seeded),
     preferencesRepository:
         preferencesRepository ??
-        PreferencesRepository(service: InMemoryPreferencesService()),
+        PreferencesRepository(store: InMemoryPreferencesService()),
     desktopDropService: desktopDropService,
   );
 }

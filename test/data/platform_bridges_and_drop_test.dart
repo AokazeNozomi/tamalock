@@ -3,16 +3,120 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/desktop_drop_service.dart';
-import 'package:tamalock/data/services/import_staging_cleaner.dart';
-import 'package:tamalock/data/services/share_target_service.dart';
-import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
+import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/models/vault_models.dart';
+import 'package:tamalock/data/repositories/preferences_repository.dart';
+import 'package:tamalock/platform/desktop_drop_service.dart';
+import 'package:tamalock/platform/generated/platform_apis.g.dart';
+import 'package:tamalock/platform/import_staging_cleaner.dart';
+import 'package:tamalock/platform/share_target_service.dart';
+import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 import 'package:tamalock/ui/core/app_dependencies.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
 import '../fakes/mock_vault_repository.dart';
+
+class _FakeBiometricApi extends BiometricKeystoreApi {
+  Uint8List nextSeed = Uint8List.fromList(List<int>.generate(96, (i) => i));
+  PlatformException? errorToThrow;
+
+  @override
+  Future<Uint8List> createSeed96(String account) async {
+    if (errorToThrow != null) throw errorToThrow!;
+    return Uint8List.sublistView(nextSeed);
+  }
+
+  @override
+  Future<Uint8List> fetchSeed96(String account, String reason) async {
+    if (errorToThrow != null) throw errorToThrow!;
+    return Uint8List.sublistView(nextSeed);
+  }
+
+  @override
+  Future<void> deleteSeed96(String account) async {}
+}
+
+class _FakeMediaImportApi extends MediaImportApi {
+  List<HostStagedImportFile> clipboardFiles = const [];
+
+  @override
+  Future<List<HostStagedImportFile>> pickPhotos(bool deleteOriginals) async =>
+      const [];
+  @override
+  Future<List<HostStagedImportFile>> captureFromCamera() async => const [];
+  @override
+  Future<bool> deletePhotoAssets(List<String> assetIds) async => false;
+  @override
+  Future<List<HostStagedImportFile>> pickFiles(bool allowMultiple) async =>
+      const [];
+  @override
+  Future<List<HostStagedImportFile>> readClipboardForImport() async =>
+      clipboardFiles;
+  @override
+  Future<String?> pickBundle() async => null;
+  @override
+  Future<String?> pickSyncedFolder() async => null;
+  @override
+  Future<bool> exportBundle(
+    String sourcePath,
+    String suggestedName,
+    String? authorizedSyncedRoot,
+  ) async => false;
+  @override
+  Future<bool> shareDecryptedFiles(List<HostDecryptedFile> files) async =>
+      false;
+  @override
+  Future<bool> shareStagedFiles(
+    List<String> paths,
+    String cleanupDirPath,
+  ) async => false;
+}
+
+class _FakeSystemIntegrationApi extends SystemIntegrationApi {
+  final List<bool> screenCaptureStates = [];
+  bool throwOnGetLabels = false;
+
+  @override
+  Future<void> syncDomains(List<HostBoxDomain> boxes) async {}
+  @override
+  Future<List<String>?> listUnlockedSessionBoxIds() async => const [];
+  @override
+  Future<void> syncSessionUnlock(
+    String boxId,
+    String boxName,
+    Uint8List masterKeyBytes,
+  ) async {}
+  @override
+  Future<void> syncSessionLock(String boxId, String boxName) async {}
+  @override
+  Future<void> syncSessionLockAll(List<HostBoxDomain> boxes) async {}
+  @override
+  Future<Map<String, String>> getBoxLabels() async {
+    if (throwOnGetLabels) {
+      throw PlatformException(
+        code: 'corrupt_store',
+        message: 'DPAPI decryption failed',
+      );
+    }
+    return const {};
+  }
+
+  @override
+  Future<void> setBoxLabel(String boxId, String name) async {}
+  @override
+  Future<void> deleteBoxLabel(String boxId) async {}
+  @override
+  Future<void> syncHostPreferences(HostSyncedPreferences prefs) async {}
+  @override
+  Future<void> setBlockScreenCapture(bool enabled) async {
+    screenCaptureStates.add(enabled);
+  }
+
+  @override
+  Future<void> updateNowPlaying(HostNowPlayingMetadata metadata) async {}
+  @override
+  Future<void> clearNowPlaying() async {}
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -59,147 +163,134 @@ void main() {
     );
   });
 
-  group('TamalockPlatformBridge', () {
-    test('isolates event handlers by MethodChannel name', () async {
-      final chA = MethodChannel(
-        'com.aokazenozomi.tamalock/test_a_${DateTime.now().microsecondsSinceEpoch}',
-      );
-      final chB = MethodChannel(
-        'com.aokazenozomi.tamalock/test_b_${DateTime.now().microsecondsSinceEpoch}',
-      );
-      final bridgeA = TamalockPlatformBridge(channel: chA);
-      final bridgeB = TamalockPlatformBridge(channel: chB);
+  group('Typed Pigeon Clients', () {
+    test('NativeHostEventsClient isolates handlers per instance and tears down cleanly', () {
+      final eventsA = NativeHostEventsClient(bindMessenger: false);
+      final eventsB = NativeHostEventsClient(bindMessenger: false);
       var aCount = 0;
       var bCount = 0;
-      bridgeA.setVaultStateChangedHandler(() => aCount++);
-      bridgeB.setVaultStateChangedHandler(() => bCount++);
-      addTearDown(() {
-        bridgeA.setVaultStateChangedHandler(null);
-        bridgeB.setVaultStateChangedHandler(null);
-      });
+      String? receivedBoxId;
+      eventsA.setVaultStateChangedHandler(() => aCount++);
+      eventsB.setVaultStateChangedHandler(() => bCount++);
+      eventsA.setUnlockBoxRequestedHandler((id) => receivedBoxId = id);
 
-      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .handlePlatformMessage(
-            chA.name,
-            const StandardMethodCodec().encodeMethodCall(
-              const MethodCall('vaultStateChanged'),
-            ),
-            (_) {},
-          );
+      eventsA.onVaultStateChanged();
+      eventsA.onUnlockBoxRequested('  box-android-42  ');
       expect(aCount, 1);
       expect(bCount, 0);
-    });
-
-    test('getPrefs() and getBoxLabels() survive PlatformException without crashing', () async {
-      const channel = MethodChannel('com.aokazenozomi.tamalock/test_corrupt');
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, (call) async {
-            throw PlatformException(
-              code: 'corrupt_store',
-              message: 'DPAPI decryption failed',
-            );
-          });
-      addTearDown(() {
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(channel, null);
-      });
-
-      final bridge = TamalockPlatformBridge(channel: channel);
-      expect(await bridge.getPrefs(), isEmpty);
-      expect(await bridge.getBoxLabels(), isEmpty);
-    });
-
-    test('dispatches incoming unlockBoxRequested event with boxId', () async {
-      const channel = MethodChannel(
-        'com.aokazenozomi.tamalock/test_unlock_req',
-      );
-      final bridge = TamalockPlatformBridge(channel: channel);
-      String? receivedBoxId;
-      bridge.setUnlockBoxRequestedHandler((id) => receivedBoxId = id);
-      addTearDown(() => bridge.setUnlockBoxRequestedHandler(null));
-
-      const codec = StandardMethodCodec();
-      final encoded = codec.encodeMethodCall(
-        const MethodCall('unlockBoxRequested', {'boxId': 'box-android-42'}),
-      );
-      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .handlePlatformMessage(channel.name, encoded, (_) {});
-
       expect(receivedBoxId, 'box-android-42');
+
+      eventsA.dispose();
+      eventsA.onVaultStateChanged();
+      expect(aCount, 1);
+      eventsB.dispose();
     });
+
+    test(
+      'SystemIntegrationClient.getBoxLabels survives PlatformException',
+      () async {
+        final api = _FakeSystemIntegrationApi()..throwOnGetLabels = true;
+        final client = SystemIntegrationClient(api: api);
+        expect(await client.getBoxLabels(), isEmpty);
+      },
+    );
+
+    test(
+      'BiometricKeystoreClient returns defensive mutable copy and maps errors',
+      () async {
+        final api = _FakeBiometricApi();
+        final client = BiometricKeystoreClient(api: api);
+
+        final created = await client.createSeed96('acct-1');
+        expect(created, hasLength(96));
+        created.fillRange(0, created.length, 0);
+        // Original api seed buffer must remain intact (mutable copy returned).
+        expect(api.nextSeed[1], 1);
+
+        api.errorToThrow = PlatformException(
+          code: 'biometric_key_missing',
+          message: 'missing',
+        );
+        await expectLater(
+          client.fetchSeed96('acct-1', reason: 'Unlock'),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'biometric_key_missing',
+            ),
+          ),
+        );
+
+        api.errorToThrow = PlatformException(
+          code: 'user_cancelled',
+          message: 'cancelled',
+        );
+        await expectLater(
+          client.createSeed96('acct-1'),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'biometric_auth_failed',
+            ),
+          ),
+        );
+      },
+    );
 
     test(
       'AppDependencies propagates blockScreenCapture to platform bridge',
       () async {
-        const channel = MethodChannel('com.aokazenozomi.tamalock/test_capture');
-        final recorded = <bool>[];
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(channel, (call) async {
-              if (call.method == 'setBlockScreenCapture') {
-                recorded.add((call.arguments as Map)['enabled'] as bool);
-              }
-              return null;
-            });
-        addTearDown(() {
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-              .setMockMethodCallHandler(channel, null);
-        });
-
-        final bridge = TamalockPlatformBridge(channel: channel);
+        final systemApi = _FakeSystemIntegrationApi();
+        final bridge = TamalockPlatformBridge(
+          system: SystemIntegrationClient(api: systemApi),
+        );
         final deps = AppDependencies(
           vaultRepository: MockVaultRepository(seeded: false),
           preferencesRepository: PreferencesRepository(
-            service: InMemoryPreferencesService(),
+            store: InMemoryPreferencesService(),
           ),
           platformBridge: bridge,
         );
         addTearDown(deps.dispose);
 
         await deps.initialize();
-        expect(recorded, [true]);
+        expect(systemApi.screenCaptureStates, [true]);
 
         await deps.preferencesRepository.setBlockScreenCapture(false);
-        expect(recorded, [true, false]);
+        expect(systemApi.screenCaptureStates, [true, false]);
       },
     );
 
-    test('readClipboardForImport round-trips staged files and returns [] on MissingPluginException', () async {
-      const channel = MethodChannel('com.aokazenozomi.tamalock/test_clipboard');
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, (call) async {
-            if (call.method == 'readClipboardForImport') {
-              return [
-                {
-                  'path': '/tmp/import_staging/clip.png',
-                  'name': 'clip.png',
-                  'kind': 'photo',
-                  'mimeType': 'image/png',
-                  'deleteAfterImport': true,
-                },
-              ];
-            }
-            return null;
-          });
-      addTearDown(() {
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(channel, null);
-      });
+    test(
+      'MediaImportClient.readClipboardForImport round-trips staged files',
+      () async {
+        final mediaApi = _FakeMediaImportApi()
+          ..clipboardFiles = [
+            HostStagedImportFile(
+              path: '/tmp/import_staging/clip.png',
+              name: 'clip.png',
+              kind: 'photo',
+              mimeType: 'image/png',
+              deleteAfterImport: true,
+            ),
+          ];
+        final bridge = TamalockPlatformBridge(
+          mediaImport: MediaImportClient(api: mediaApi),
+        );
+        final files = await bridge.readClipboardForImport();
+        expect(files, hasLength(1));
+        expect(files.single.path, '/tmp/import_staging/clip.png');
+        expect(files.single.name, 'clip.png');
+        expect(files.single.kind, VaultItemKind.photo);
+        expect(files.single.mimeType, 'image/png');
+        expect(files.single.deleteStagingFileAfterImport, isTrue);
 
-      final bridge = TamalockPlatformBridge(channel: channel);
-      final files = await bridge.readClipboardForImport();
-      expect(files, hasLength(1));
-      expect(files.single.path, '/tmp/import_staging/clip.png');
-      expect(files.single.name, 'clip.png');
-      expect(files.single.kind, VaultItemKind.photo);
-      expect(files.single.mimeType, 'image/png');
-      expect(files.single.deleteStagingFileAfterImport, isTrue);
-
-      const missingChannel = MethodChannel(
-        'com.aokazenozomi.tamalock/test_clipboard_missing',
-      );
-      final missingBridge = TamalockPlatformBridge(channel: missingChannel);
-      expect(await missingBridge.readClipboardForImport(), isEmpty);
-    });
+        final missingBridge = TamalockPlatformBridge();
+        expect(await missingBridge.readClipboardForImport(), isEmpty);
+      },
+    );
   });
 
   group('ShareTargetService', () {
@@ -385,11 +476,9 @@ void main() {
 
         expect(await stagedFile.exists(), isFalse);
         expect(await unrelatedFile.exists(), isTrue);
-        // Symlink was refused and kept intact inside stageDir, so stageDir is non-empty.
         expect(await Link(linkPath).exists(), isTrue);
         await symlink.delete();
 
-        // Now verify empty tamalock_stage_ directory is pruned when all real files are removed.
         final emptyStageDir = await Directory.systemTemp.createTemp(
           'tamalock_stage_',
         );

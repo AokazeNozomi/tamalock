@@ -4,7 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/ui/core/encrypted_media_session.dart';
-import 'package:tamalock/data/services/encrypted_media_server.dart';
+import 'package:tamalock/platform/encrypted_media_server.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 
 import '../fakes/mock_vault_repository.dart';

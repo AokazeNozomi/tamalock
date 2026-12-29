@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/data/services/vault_external_drag_exporter.dart';
+import 'package:tamalock/platform/vault_external_drag_exporter.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/cross_box_transfer_use_case.dart';
 

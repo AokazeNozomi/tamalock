@@ -11,7 +11,7 @@ import '../../core/models/vault_models.dart';
 import '../../core/storage/tamalock_bundle_store.dart';
 import '../../platform/cross_platform_image_decoder.dart';
 import '../../platform/cross_platform_pdf_reader.dart';
-import '../services/tamalock_platform_bridge.dart';
+import '../../platform/tamalock_platform_bridge.dart';
 
 sealed class _ComicSession {
   const _ComicSession(this.boxId);

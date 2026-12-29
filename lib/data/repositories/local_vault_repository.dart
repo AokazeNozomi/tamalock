@@ -14,7 +14,8 @@ import '../../core/vault/vault_index.dart';
 import '../../core/models/vault_models.dart';
 import '../../domain/repositories/vault_repository.dart';
 import '../../core/media/subtitle_parser.dart';
-import '../services/tamalock_platform_bridge.dart';
+import '../../platform/box_label_store.dart';
+import '../../platform/tamalock_platform_bridge.dart';
 import 'comic_reader_session_manager.dart';
 import 'staged_media_metadata_enricher.dart';
 import 'vault_metadata_sync_coordinator.dart';
@@ -24,10 +25,14 @@ import 'vault_metadata_sync_coordinator.dart';
 class LocalVaultRepository extends VaultRepository {
   LocalVaultRepository({
     required TamalockPlatformBridge platformBridge,
+    BoxLabelStore? labelStore,
     this.storeOverride,
     this.initialSyncedFolderPath,
     this.onBoxLocked,
   }) : _bridge = platformBridge,
+       _labelStore =
+           labelStore ??
+           SecureBoxLabelStore(systemClient: platformBridge.system),
        _comicSessions = ComicReaderSessionManager(bridge: platformBridge) {
     _metaSync = VaultMetadataSyncCoordinator(
       getStore: () => _store,
@@ -39,6 +44,7 @@ class LocalVaultRepository extends VaultRepository {
   }
 
   final TamalockPlatformBridge _bridge;
+  final BoxLabelStore _labelStore;
   final TamalockBundleStore? storeOverride;
   final String? initialSyncedFolderPath;
   final VoidCallback? onBoxLocked;
@@ -115,9 +121,10 @@ class LocalVaultRepository extends VaultRepository {
         );
       }
       if (storeOverride == null) {
+        final loadedLabels = await _labelStore.load();
         _cachedBoxLabels
           ..clear()
-          ..addAll(await _bridge.getBoxLabels());
+          ..addAll(loadedLabels.labels);
       }
       await refreshBoxes();
       if (storeOverride == null) {
@@ -147,10 +154,7 @@ class LocalVaultRepository extends VaultRepository {
         if (_cachedBoxLabels[key] != unlocked.header.name) {
           _cachedBoxLabels[key] = unlocked.header.name;
           if (storeOverride == null) {
-            await _bridge.setBoxLabel(
-              boxId: manifest.boxId,
-              name: unlocked.header.name,
-            );
+            await _labelStore.setLabel(manifest.boxId, unlocked.header.name);
           }
         }
       }
@@ -429,7 +433,11 @@ class LocalVaultRepository extends VaultRepository {
   }) async {
     final dir = await _requireStore.paths.locateBundleDir(boxId);
     if (dir == null) return false;
-    return _bridge.exportBundle(sourcePath: dir.path, suggestedName: boxName);
+    return _bridge.exportBundle(
+      sourcePath: dir.path,
+      suggestedName: boxName,
+      authorizedSyncedRoot: _requireStore.paths.syncedRootDir?.path,
+    );
   }
 
   @override
@@ -485,7 +493,7 @@ class LocalVaultRepository extends VaultRepository {
     await _requireStore.deleteBox(boxId);
     _cachedBoxLabels.remove(boxId.toLowerCase());
     if (storeOverride == null) {
-      await _bridge.deleteBoxLabel(boxId);
+      await _labelStore.deleteLabel(boxId);
     }
     await _bridge.syncSessionLock(boxId: boxId, boxName: name);
     await refreshBoxes();

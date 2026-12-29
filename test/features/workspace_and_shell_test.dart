@@ -369,7 +369,7 @@ void main() {
         final vaultRepo = MockVaultRepository(seeded: true);
         addTearDown(vaultRepo.dispose);
         final prefsRepo = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefsRepo.dispose);
         final batchImport = BatchImportUseCase(vaultRepository: vaultRepo);
@@ -421,7 +421,7 @@ void main() {
         );
         addTearDown(vaultRepo.dispose);
         final prefsRepo = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefsRepo.dispose);
         final batchImport = BatchImportUseCase(vaultRepository: vaultRepo);
@@ -464,7 +464,7 @@ void main() {
         final vaultRepo = MockVaultRepository(seeded: true);
         addTearDown(vaultRepo.dispose);
         final prefsRepo = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefsRepo.dispose);
         final batchImport = BatchImportUseCase(vaultRepository: vaultRepo);

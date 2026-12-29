@@ -4,11 +4,11 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../data/repositories/local_vault_repository.dart';
 import '../../data/repositories/preferences_repository.dart';
-import '../../data/services/desktop_drop_service.dart';
-import '../../data/services/preferences_service.dart';
-import '../../data/services/share_target_service.dart';
-import '../../data/services/tamalock_platform_bridge.dart';
-import '../../data/services/vault_external_drag_exporter.dart';
+import '../../platform/desktop_drop_service.dart';
+import '../../platform/preferences_store.dart';
+import '../../platform/share_target_service.dart';
+import '../../platform/tamalock_platform_bridge.dart';
+import '../../platform/vault_external_drag_exporter.dart';
 import '../../domain/repositories/vault_repository.dart';
 import '../../domain/use_cases/batch_import_use_case.dart';
 import '../../domain/use_cases/cross_box_transfer_use_case.dart';
@@ -110,7 +110,7 @@ class AppDependencies {
   factory AppDependencies.production() {
     final bridge = TamalockPlatformBridge();
     final prefsRepo = PreferencesRepository(
-      service: PlatformPreferencesService(bridge),
+      store: SharedPreferencesStore(systemClient: bridge.system),
     );
     final vaultRepo = LocalVaultRepository(
       platformBridge: bridge,
@@ -161,8 +161,10 @@ class AppDependencies {
   Future<void> initialize() async {
     await preferencesRepository.load();
     final prefs = preferencesRepository.preferences;
-    _lastBlockScreenCapture = prefs.blockScreenCapture;
-    await platformBridge?.setBlockScreenCapture(prefs.blockScreenCapture);
+    if (_lastBlockScreenCapture != prefs.blockScreenCapture) {
+      _lastBlockScreenCapture = prefs.blockScreenCapture;
+      await platformBridge?.setBlockScreenCapture(prefs.blockScreenCapture);
+    }
     await vaultRepository.initialize(
       initialSyncedFolderPath: prefs.syncedFolderPath,
     );

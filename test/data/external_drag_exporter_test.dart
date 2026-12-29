@@ -5,8 +5,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/desktop_drop_service.dart';
-import 'package:tamalock/data/services/vault_external_drag_exporter.dart';
+import 'package:tamalock/platform/desktop_drop_service.dart';
+import 'package:tamalock/platform/vault_external_drag_exporter.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/ui/core/app_dependencies.dart';
 
@@ -772,7 +772,7 @@ void main() {
       final deps = AppDependencies(
         vaultRepository: localRepo,
         preferencesRepository: PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         ),
         desktopDropService: dropService,
       );

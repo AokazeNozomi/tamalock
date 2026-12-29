@@ -5,7 +5,7 @@ import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../../core/storage/tamalock_bundle_store.dart';
 import '../../core/models/vault_models.dart';
-import '../services/tamalock_platform_bridge.dart';
+import '../../platform/tamalock_platform_bridge.dart';
 
 /// Coordinates per-box encrypted metadata log watchers, debouncing, snapshots,
 /// revision counters, and coalesced foreground/background sync.

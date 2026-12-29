@@ -9,7 +9,8 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
+import 'package:tamalock/platform/generated/apple_media_api.g.dart';
+import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/theme/app_theme.dart';
 import 'package:tamalock/ui/core/vision_overlay_controller.dart';
@@ -73,7 +74,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -107,9 +108,7 @@ void main() {
     test('debounces rapid manga page turns and flushes on dispose', () async {
       final repo = MockVaultRepository(seeded: true);
       addTearDown(repo.dispose);
-      final prefs = PreferencesRepository(
-        service: InMemoryPreferencesService(),
-      );
+      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
       addTearDown(prefs.dispose);
       final comic = (await repo.listItems(boxId: 'box-manga'))
           .firstWhere((i) => i.id == 'item-cbz-1');
@@ -328,28 +327,11 @@ void main() {
     test(
       'probes capabilities with caching and discards stale rapid-swipe probes',
       () async {
-        const channel = MethodChannel(
-          'com.aokazenozomi.tamalock/test_vision_probe',
-        );
-        var detectCalls = 0;
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(channel, (call) async {
-              if (call.method == 'visionDetectCapabilities') {
-                detectCalls++;
-                return {'hasSubject': true, 'hasText': false};
-              }
-              if (call.method == 'visionDismissOverlay') {
-                return null;
-              }
-              return null;
-            });
-        addTearDown(() {
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-              .setMockMethodCallHandler(channel, null);
-        });
-
+        final api = _FakeVisionAppleMediaApi();
         final controller = VisionOverlayController(
-          platformBridge: TamalockPlatformBridge(channel: channel),
+          platformBridge: TamalockPlatformBridge(
+            appleMedia: AppleMediaClient(api: api),
+          ),
         );
         addTearDown(controller.dispose);
 
@@ -364,11 +346,11 @@ void main() {
         );
         expect(controller.hasSubject, isTrue);
         expect(controller.hasText, isFalse);
-        expect(detectCalls, 1);
+        expect(api.detectCalls, 1);
 
         staleGate.complete(Uint8List.fromList([9, 9, 9]));
         await staleFuture;
-        expect(detectCalls, 1);
+        expect(api.detectCalls, 1);
         expect(controller.hasSubject, isTrue);
 
         controller.clearCache();
@@ -377,34 +359,14 @@ void main() {
           cacheKey: 'img-current',
           loadImageBytes: () async => Uint8List.fromList([1, 2, 3]),
         );
-        expect(detectCalls, 2);
+        expect(api.detectCalls, 2);
       },
     );
 
     testWidgets('toggles lasso and liveText modes and clears on lockout', (
       tester,
     ) async {
-      const channel = MethodChannel(
-        'com.aokazenozomi.tamalock/test_vision_toggle',
-      );
-      var nextStatus = 'active';
-      var dismissCalls = 0;
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, (call) async {
-            if (call.method == 'visionPresentOverlay') {
-              return nextStatus;
-            }
-            if (call.method == 'visionDismissOverlay') {
-              dismissCalls++;
-              return null;
-            }
-            return null;
-          });
-      addTearDown(() {
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(channel, null);
-      });
-
+      final api = _FakeVisionAppleMediaApi();
       final stageKey = GlobalKey();
       await tester.pumpWidget(
         Directionality(
@@ -414,7 +376,9 @@ void main() {
       );
 
       final controller = VisionOverlayController(
-        platformBridge: TamalockPlatformBridge(channel: channel),
+        platformBridge: TamalockPlatformBridge(
+          appleMedia: AppleMediaClient(api: api),
+        ),
       );
       addTearDown(controller.dispose);
 
@@ -438,9 +402,9 @@ void main() {
         isNull,
       );
       expect(controller.isActive, isFalse);
-      expect(dismissCalls, greaterThanOrEqualTo(1));
+      expect(api.dismissCalls, greaterThanOrEqualTo(1));
 
-      nextStatus = 'no_content';
+      api.nextStatus = 'no_content';
       final err = await controller.toggle(
         mode: VisionOverlayMode.liveText,
         stageKey: stageKey,
@@ -449,7 +413,7 @@ void main() {
       expect(err, contains('No selectable text'));
       expect(controller.isLiveTextActive, isFalse);
 
-      nextStatus = 'active';
+      api.nextStatus = 'active';
       await controller.toggle(
         mode: VisionOverlayMode.liveText,
         stageKey: stageKey,
@@ -634,7 +598,7 @@ void main() {
         addTearDown(repo.dispose);
         await repo.initialize();
         final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
+          store: InMemoryPreferencesService(),
         );
         addTearDown(prefs.dispose);
         await prefs.load();
@@ -1088,4 +1052,64 @@ final class _CallbackComicPageSource extends ComicPageSource {
 
   @override
   Future<Uint8List?> loadPageBytes(int pageIndex) => onLoad(pageIndex);
+}
+
+class _FakeVisionAppleMediaApi extends AppleMediaApi {
+  int detectCalls = 0;
+  int dismissCalls = 0;
+  String nextStatus = 'active';
+
+  @override
+  Future<HostComicSessionManifest> openComicSession(
+    String boxId,
+    String itemId,
+  ) async => throw UnimplementedError();
+
+  @override
+  Future<Uint8List> readComicPage(String sessionId, int pageIndex) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> closeComicSession(String sessionId) async {}
+
+  @override
+  Future<HostPdfDocumentInfo?> pdfOpenFromBytes(Uint8List bytes) async => null;
+
+  @override
+  Future<Uint8List?> pdfRenderPage(
+    String sessionId,
+    int pageIndex,
+    int maxPixelDimension,
+  ) async => null;
+
+  @override
+  Future<void> pdfClose(String sessionId) async {}
+
+  @override
+  Future<void> setPageContextMenus(
+    List<HostPageContextMenuRegion> regions,
+  ) async {}
+
+  @override
+  Future<String> visionPresentOverlay(
+    Uint8List bytes,
+    double x,
+    double y,
+    double width,
+    double height,
+    String mode,
+  ) async => nextStatus;
+
+  @override
+  Future<HostVisionCapabilities> visionDetectCapabilities(
+    Uint8List bytes,
+  ) async {
+    detectCalls++;
+    return HostVisionCapabilities(hasSubject: true, hasText: false);
+  }
+
+  @override
+  Future<void> visionDismissOverlay() async {
+    dismissCalls++;
+  }
 }

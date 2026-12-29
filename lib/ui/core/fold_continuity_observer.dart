@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/repositories/preferences_repository.dart';
 import '../../domain/repositories/vault_repository.dart';
-import '../../data/services/tamalock_platform_bridge.dart';
+import '../../platform/tamalock_platform_bridge.dart';
 import '../../domain/use_cases/lock_vault_use_case.dart';
 
 /// Observes application lifecycle, OS session lock events, and foldable window
@@ -154,7 +154,9 @@ class _FoldContinuityObserverState extends State<FoldContinuityObserver>
         widget.vaultRepository.hasAnyUnlockedBox) {
       widget.lockVaultUseCase.lockAll();
     } else if (state == AppLifecycleState.resumed) {
-      unawaited(widget.vaultRepository.syncUnlockedBoxes().catchError((Object _) {}));
+      unawaited(
+        widget.vaultRepository.syncUnlockedBoxes().catchError((Object _) {}),
+      );
     }
   }
 

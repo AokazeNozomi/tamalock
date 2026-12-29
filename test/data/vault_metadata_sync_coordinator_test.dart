@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/data/repositories/vault_metadata_sync_coordinator.dart';
-import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
+import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 
 import '../fakes/test_media_fixtures.dart';
 
@@ -10,7 +10,10 @@ void main() {
   group('VaultMetadataSyncCoordinator regressions', () {
     test('stop(boxId) cancels watcher/snapshot regardless of UUID casing', () async {
       final ctx = await createFastTestStore(prefix: 'tamalock_sync_case_');
-      final session = await ctx.store.createBox(name: 'Case Box', password: 'pw');
+      final session = await ctx.store.createBox(
+        name: 'Case Box',
+        password: 'pw',
+      );
       final coordinator = VaultMetadataSyncCoordinator(
         getStore: () => ctx.store,
         bridge: TamalockPlatformBridge(),
