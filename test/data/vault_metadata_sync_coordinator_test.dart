@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/data/repositories/vault_metadata_sync_coordinator.dart';
+import 'package:tamalock/features/vault/vault_metadata_sync_coordinator.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 
 import '../fakes/test_media_fixtures.dart';

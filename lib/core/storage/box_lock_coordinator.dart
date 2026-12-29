@@ -75,6 +75,15 @@ final class UnlockedBoxSession {
   }
 }
 
+/// Random-access encrypted byte-range reader holding an open handle for
+/// streaming decrypted media in RAM without reopening/re-parsing headers per
+/// chunk.
+abstract interface class VaultItemRangeReader {
+  int get plaintextSize;
+  Future<Uint8List> readRange({required int offset, required int length});
+  Future<void> close();
+}
+
 /// Persistent streaming random-access reader for a single encrypted `.tmi`
 /// item blob.
 ///
@@ -82,7 +91,7 @@ final class UnlockedBoxSession {
 /// per-item [ItemCipherContext] ONCE, and offloads every range decryption to
 /// [CryptoWorker]. Automatically closes and zeroizes its derived keys whenever
 /// the parent [UnlockedBoxSession] is locked or disposed.
-final class TamalockItemRangeReader {
+final class TamalockItemRangeReader implements VaultItemRangeReader {
   TamalockItemRangeReader(
     this._session,
     this._assertSessionActive,
@@ -104,6 +113,7 @@ final class TamalockItemRangeReader {
   bool _rafClosed = false;
   Future<void> _rafQueue = Future<void>.value();
 
+  @override
   int get plaintextSize => _header.plaintextSize;
 
   bool get isClosed => _closed;
@@ -141,6 +151,7 @@ final class TamalockItemRangeReader {
     }
   }
 
+  @override
   Future<Uint8List> readRange({
     required int offset,
     required int length,
@@ -193,6 +204,7 @@ final class TamalockItemRangeReader {
     });
   }
 
+  @override
   Future<void> close() async {
     if (!_closed) {
       _closed = true;

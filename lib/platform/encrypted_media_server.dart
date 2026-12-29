@@ -5,7 +5,39 @@ import 'dart:typed_data';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
-import '../../domain/repositories/vault_repository.dart';
+import '../../core/storage/tamalock_bundle_store.dart'
+    show VaultItemRangeReader;
+
+/// Narrow source contract used by [EncryptedMediaLoopbackServer] to stream
+/// encrypted bytes and auto-close immediately on box lock without depending on
+/// a monolithic repository or feature layer.
+abstract interface class EncryptedMediaSource {
+  bool isBoxUnlocked(String boxId);
+
+  /// Emits the locked `boxId`, or `null` when all boxes are locking.
+  Stream<String?> get onBoxLocked;
+
+  Future<int> readItemPlaintextSize({
+    required String boxId,
+    required String itemId,
+  });
+
+  Future<VaultItemRangeReader> openItemRangeReader({
+    required String boxId,
+    required String itemId,
+  });
+
+  Future<Uint8List> readItemBytes({
+    required String boxId,
+    required String itemId,
+    int? maxPlaintextBytes,
+  });
+
+  Future<Uint8List> readSubtitleBytes({
+    required String boxId,
+    required String subId,
+  });
+}
 
 /// Cross-platform RAM-only localhost HTTP byte-range proxy for `media_kit`
 /// (`libmpv` + `libass`).
@@ -13,7 +45,7 @@ import '../../domain/repositories/vault_repository.dart';
 /// - Binds exclusively to `127.0.0.1` on an ephemeral OS port with a
 ///   256-bit cryptographically random per-session path token.
 /// - Streams decrypted `512 KiB` chunks directly from
-///   `VaultRepository.openItemRangeReader` with full RFC 7233
+///   `EncryptedMediaSource.openItemRangeReader` with full RFC 7233
 ///   `206 Partial Content` seeking.
 /// - Serves encrypted sidecar/imported subtitles (`.ass`, `.ssa`, `.srt`,
 ///   `.vtt`, `.sup`, `.sub`) straight from RAM with their exact filename
@@ -24,15 +56,22 @@ class EncryptedMediaLoopbackServer {
     this._server,
     this._rangeReader,
     this._token, {
-    required this.vaultRepository,
+    required this.source,
     required this.boxId,
     required this.videoItem,
     required this.plaintextSize,
   }) {
-    vaultRepository.addListener(_onVaultChanged);
+    _lockSub = source.onBoxLocked.listen((lockedBoxId) {
+      if (_closed) return;
+      if (lockedBoxId == null ||
+          lockedBoxId == boxId ||
+          !source.isBoxUnlocked(boxId)) {
+        unawaited(close());
+      }
+    });
   }
 
-  final VaultRepository vaultRepository;
+  final EncryptedMediaSource source;
   final String boxId;
   final VaultItem videoItem;
   final int plaintextSize;
@@ -40,6 +79,9 @@ class EncryptedMediaLoopbackServer {
   final VaultItemRangeReader _rangeReader;
   final String _token;
 
+  // Cancelled in close().
+  // ignore: cancel_subscriptions
+  StreamSubscription<String?>? _lockSub;
   final Map<String, VaultItem> _registeredSubtitles = {};
   bool _closed = false;
   int _inFlightRequests = 0;
@@ -50,18 +92,18 @@ class EncryptedMediaLoopbackServer {
   static final RegExp _rangePattern = RegExp(r'^bytes=(\d*)-(\d*)$');
 
   static Future<EncryptedMediaLoopbackServer> start({
-    required VaultRepository vaultRepository,
+    required EncryptedMediaSource source,
     required String boxId,
     required VaultItem videoItem,
   }) async {
-    if (vaultRepository.findBox(boxId)?.isUnlocked != true) {
+    if (!source.isBoxUnlocked(boxId)) {
       throw StateError('Cannot start media loopback server for locked box.');
     }
-    final size = await vaultRepository.readItemPlaintextSize(
+    final size = await source.readItemPlaintextSize(
       boxId: boxId,
       itemId: videoItem.id,
     );
-    if (vaultRepository.findBox(boxId)?.isUnlocked != true) {
+    if (!source.isBoxUnlocked(boxId)) {
       throw StateError('Box locked while starting media loopback server.');
     }
     final token = _generateToken();
@@ -71,7 +113,7 @@ class EncryptedMediaLoopbackServer {
     try {
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.idleTimeout = const Duration(seconds: 30);
-      reader = await vaultRepository.openItemRangeReader(
+      reader = await source.openItemRangeReader(
         boxId: boxId,
         itemId: videoItem.id,
       );
@@ -79,12 +121,12 @@ class EncryptedMediaLoopbackServer {
         server,
         reader,
         token,
-        vaultRepository: vaultRepository,
+        source: source,
         boxId: boxId,
         videoItem: videoItem,
         plaintextSize: size > 0 ? size : videoItem.sizeBytes,
       );
-      if (vaultRepository.findBox(boxId)?.isUnlocked != true) {
+      if (!source.isBoxUnlocked(boxId)) {
         throw StateError('Box locked while starting media loopback server.');
       }
       server.listen(instance._handleRequest);
@@ -101,14 +143,6 @@ class EncryptedMediaLoopbackServer {
         } catch (_) {}
       }
       rethrow;
-    }
-  }
-
-  void _onVaultChanged() {
-    if (_closed) return;
-    final box = vaultRepository.findBox(boxId);
-    if (box == null || !box.isUnlocked) {
-      unawaited(close());
     }
   }
 
@@ -136,7 +170,11 @@ class EncryptedMediaLoopbackServer {
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
-    vaultRepository.removeListener(_onVaultChanged);
+    final sub = _lockSub;
+    _lockSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel());
+    }
     _registeredSubtitles.clear();
     try {
       await _rangeReader.close();
@@ -375,7 +413,7 @@ class EncryptedMediaLoopbackServer {
     try {
       var foundInSubs = true;
       try {
-        bytes = await vaultRepository.readSubtitleBytes(
+        bytes = await source.readSubtitleBytes(
           boxId: boxId,
           subId: subtitleItem.id,
         );
@@ -392,7 +430,7 @@ class EncryptedMediaLoopbackServer {
       if (!foundInSubs || bytes.isEmpty) {
         var itemSize = -1;
         try {
-          itemSize = await vaultRepository.readItemPlaintextSize(
+          itemSize = await source.readItemPlaintextSize(
             boxId: boxId,
             itemId: subtitleItem.id,
           );
@@ -409,7 +447,7 @@ class EncryptedMediaLoopbackServer {
             return;
           }
           try {
-            bytes = await vaultRepository.readItemBytes(
+            bytes = await source.readItemBytes(
               boxId: boxId,
               itemId: subtitleItem.id,
               maxPlaintextBytes: _maxSubtitleBytes,

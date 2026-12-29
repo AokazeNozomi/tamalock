@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/data/repositories/comic_reader_session_manager.dart';
+import 'package:tamalock/features/vault/comic_reader_session_manager.dart';
 import 'package:tamalock/platform/generated/apple_media_api.g.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 

@@ -35,9 +35,10 @@ class AppDependencies {
            desktopDropService ?? DesktopDropService(bindChannel: false),
        shareTargetService =
            shareTargetService ?? ShareTargetService(bindChannel: false) {
+    _dragAdapter = VaultRepositoryPlatformAdapter(vaultRepository);
     this.externalDragExporter =
         externalDragExporter ??
-        VaultExternalDragExporter(vaultRepository: vaultRepository);
+        VaultExternalDragExporter(source: _dragAdapter!);
     this.desktopDropService.setExternalDragHandlers(
       onBegin: ({required boxId, required itemIds}) {
         try {
@@ -143,6 +144,7 @@ class AppDependencies {
   final DesktopDropService desktopDropService;
   final ShareTargetService shareTargetService;
   late final VaultExternalDragExporter externalDragExporter;
+  VaultRepositoryPlatformAdapter? _dragAdapter;
   late final VaultAudioPlaybackController audioPlaybackController;
   late final BatchImportUseCase batchImportUseCase;
   late final CrossBoxTransferUseCase crossBoxTransferUseCase;
@@ -176,6 +178,7 @@ class AppDependencies {
     shareTargetService.dispose();
     desktopDropService.dispose();
     externalDragExporter.dispose();
+    _dragAdapter?.dispose();
     audioPlaybackController.dispose();
     crossBoxTransferUseCase.dispose();
     batchImportUseCase.dispose();

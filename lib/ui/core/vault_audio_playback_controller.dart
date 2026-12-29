@@ -325,13 +325,17 @@ class VaultAudioPlaybackController extends ChangeNotifier {
       if (_disposed || myGen != _loadGeneration) return;
 
       if (enableNativePlayback && plaintextSize > 0) {
+        final adapter = VaultRepositoryPlatformAdapter(vaultRepository);
         final started = await _session.startNative(
-          vaultRepository: vaultRepository,
+          source: adapter,
           boxId: entry.boxId,
           item: entry.item,
           configuration: const PlayerConfiguration(title: 'Tamalock'),
           isCancelled: () => _disposed || myGen != _loadGeneration,
         );
+        if (started == null) {
+          adapter.dispose();
+        }
         if (started != null) {
           final player = started.player;
           final server = started.server;

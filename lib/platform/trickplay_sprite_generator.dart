@@ -5,8 +5,6 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/trickplay_pack.dart';
-import '../../core/models/vault_models.dart';
-import '../../domain/repositories/vault_repository.dart';
 import 'encrypted_media_server.dart';
 
 /// Asynchronously generates and encrypts a bounded `TMTP` video trickplay
@@ -20,9 +18,8 @@ abstract final class TrickplaySpriteGenerator {
   static const int _maxFrameBytes = 256 * 1024; // 256 KiB safety cap per frame
 
   static Future<TrickplayPack?> generateAndPersist({
-    required VaultRepository vaultRepository,
-    required String boxId,
-    required VaultItem item,
+    required bool Function() isBoxUnlocked,
+    required Future<void> Function(Uint8List trickplayBytes) saveTrickplay,
     required EncryptedMediaLoopbackServer mediaServer,
     required double durationSeconds,
     required bool Function() isCancelled,
@@ -46,8 +43,7 @@ abstract final class TrickplaySpriteGenerator {
       if (isCancelled()) return null;
 
       for (var i = 0; i < targetCount; i++) {
-        if (isCancelled() ||
-            vaultRepository.findBox(boxId)?.isUnlocked != true) {
+        if (isCancelled() || !isBoxUnlocked()) {
           return null;
         }
         final fraction = targetCount == 1 ? 0.0 : i / (targetCount - 1);
@@ -61,12 +57,9 @@ abstract final class TrickplaySpriteGenerator {
           includeLibassSubtitles: false,
         );
         if (shot == null || shot.isEmpty) continue;
-        if (isCancelled() ||
-            vaultRepository.findBox(boxId)?.isUnlocked != true ||
-            shot.length > _maxFrameBytes) {
+        if (isCancelled() || !isBoxUnlocked() || shot.length > _maxFrameBytes) {
           PqCrypto.zeroize(shot);
-          if (isCancelled() ||
-              vaultRepository.findBox(boxId)?.isUnlocked != true) {
+          if (isCancelled() || !isBoxUnlocked()) {
             return null;
           }
           continue;
@@ -76,12 +69,8 @@ abstract final class TrickplaySpriteGenerator {
 
       if (frames.isEmpty || isCancelled()) return null;
       encoded = TrickplayPack.encode(frames);
-      await vaultRepository.saveTrickplay(
-        boxId: boxId,
-        itemId: item.id,
-        trickplayBytes: encoded,
-      );
-      if (isCancelled() || vaultRepository.findBox(boxId)?.isUnlocked != true) {
+      await saveTrickplay(encoded);
+      if (isCancelled() || !isBoxUnlocked()) {
         return null;
       }
       final pack = TrickplayPack.decode(encoded);

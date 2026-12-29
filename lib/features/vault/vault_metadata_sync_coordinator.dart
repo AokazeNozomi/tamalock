@@ -16,6 +16,7 @@ final class VaultMetadataSyncCoordinator {
     required this._getBoxes,
     required this._onExternalLock,
     required this._onBoxesChanged,
+    this._onMetadataRevisionBumped,
   });
 
   final TamalockBundleStore? Function() _getStore;
@@ -23,6 +24,7 @@ final class VaultMetadataSyncCoordinator {
   final List<BoxSummary> Function() _getBoxes;
   final Future<void> Function(String boxId) _onExternalLock;
   final Future<void> Function() _onBoxesChanged;
+  final void Function(String boxId)? _onMetadataRevisionBumped;
 
   final Map<String, StreamSubscription<FileSystemEvent>> _metaWatchers = {};
   final Map<String, Timer> _metaSyncDebouncers = {};
@@ -44,6 +46,7 @@ final class VaultMetadataSyncCoordinator {
   void bumpMetadataRevision(String boxId) {
     final key = boxId.toLowerCase();
     _metadataRevisions[key] = (_metadataRevisions[key] ?? 0) + 1;
+    _onMetadataRevisionBumped?.call(boxId);
   }
 
   Future<void> syncAll() {

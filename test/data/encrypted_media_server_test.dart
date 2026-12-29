@@ -1,14 +1,119 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/ui/core/encrypted_media_session.dart';
+import 'package:tamalock/core/crypto/pq_crypto.dart';
+import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/platform/encrypted_media_server.dart';
 import 'package:tamalock/core/models/vault_models.dart';
+import 'package:tamalock/ui/core/encrypted_media_session.dart';
 
-import '../fakes/mock_vault_repository.dart';
 import '../fakes/test_media_fixtures.dart';
+
+final class _MemoryRangeReader implements VaultItemRangeReader {
+  _MemoryRangeReader(this._data, {this.onClose});
+
+  final Uint8List _data;
+  final void Function()? onClose;
+
+  @override
+  int get plaintextSize => _data.length;
+
+  @override
+  Future<Uint8List> readRange({
+    required int offset,
+    required int length,
+  }) async {
+    if (offset >= _data.length) return Uint8List(0);
+    final end = (offset + length).clamp(offset, _data.length);
+    return Uint8List.fromList(_data.sublist(offset, end));
+  }
+
+  @override
+  Future<void> close() async => onClose?.call();
+}
+
+final class _FakeEncryptedMediaSource implements EncryptedMediaSource {
+  final Set<String> unlockedBoxes = {'box-1'};
+  final StreamController<String?> _lockController =
+      StreamController<String?>.broadcast(sync: true);
+  final Map<String, Uint8List> bytesByItem = {};
+  final Map<String, Uint8List> subtitleBytesById = {};
+  final Map<String, int> reportedSizeByItem = {};
+  final Map<String, int> actualSizeByItem = {};
+  bool copyBytesOnRead = false;
+  Future<int> Function(String boxId, String itemId)? onReadItemPlaintextSize;
+  Future<Uint8List> Function(String boxId, String subId)? onReadSubtitleBytes;
+  int rangeReaderOpenedCount = 0;
+  int rangeReaderClosedCount = 0;
+
+  void lockBox(String boxId) {
+    unlockedBoxes.remove(boxId);
+    _lockController.add(boxId);
+  }
+
+  void dispose() => unawaited(_lockController.close());
+
+  @override
+  bool isBoxUnlocked(String boxId) => unlockedBoxes.contains(boxId);
+
+  @override
+  Stream<String?> get onBoxLocked => _lockController.stream;
+
+  @override
+  Future<int> readItemPlaintextSize({
+    required String boxId,
+    required String itemId,
+  }) async {
+    if (onReadItemPlaintextSize != null) {
+      return onReadItemPlaintextSize!(boxId, itemId);
+    }
+    return reportedSizeByItem[itemId] ?? bytesByItem[itemId]?.length ?? 0;
+  }
+
+  @override
+  Future<VaultItemRangeReader> openItemRangeReader({
+    required String boxId,
+    required String itemId,
+  }) async {
+    rangeReaderOpenedCount++;
+    return _MemoryRangeReader(
+      bytesByItem[itemId] ?? Uint8List(0),
+      onClose: () => rangeReaderClosedCount++,
+    );
+  }
+
+  @override
+  Future<Uint8List> readItemBytes({
+    required String boxId,
+    required String itemId,
+    int? maxPlaintextBytes,
+  }) async {
+    final actual = actualSizeByItem[itemId] ?? bytesByItem[itemId]?.length ?? 0;
+    if (maxPlaintextBytes != null && actual > maxPlaintextBytes) {
+      throw const VaultCryptoException(
+        'size_limit_exceeded',
+        'Item exceeds maxPlaintextBytes.',
+      );
+    }
+    final raw = bytesByItem[itemId] ?? Uint8List(0);
+    return copyBytesOnRead ? Uint8List.fromList(raw) : raw;
+  }
+
+  @override
+  Future<Uint8List> readSubtitleBytes({
+    required String boxId,
+    required String subId,
+  }) async {
+    if (onReadSubtitleBytes != null) {
+      return onReadSubtitleBytes!(boxId, subId);
+    }
+    final raw = subtitleBytesById[subId] ?? Uint8List(0);
+    return copyBytesOnRead ? Uint8List.fromList(raw) : raw;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -20,23 +125,11 @@ void main() {
         utf8.encode('[Script Info]\nPlayResY: 720\n'),
       );
       final fixedTimestamp = DateTime.utc(2026, 1, 1);
-      final api = MockVaultRepository(seeded: false);
-      api.onFindBox = (boxId) => boxId == 'box-1'
-          ? BoxSummary(
-              id: 'box-1',
-              name: 'Test Box',
-              unlockPolicy: UnlockPolicy.passwordOnly,
-              storageMode: StorageMode.local,
-              isUnlocked: true,
-              itemCount: 2,
-              createdAt: fixedTimestamp,
-              updatedAt: fixedTimestamp,
-            )
-          : null;
-      api.bytesByItem['vid-1'] = payload;
-      api.bytesByItem['sub-1'] = subBytes;
-      api.copyBytesOnRead = true;
-      addTearDown(api.dispose);
+      final source = _FakeEncryptedMediaSource()
+        ..bytesByItem['vid-1'] = payload
+        ..subtitleBytesById['sub-1'] = subBytes
+        ..copyBytesOnRead = true;
+      addTearDown(source.dispose);
 
       final videoItem = VaultItem(
         id: 'vid-1',
@@ -61,7 +154,7 @@ void main() {
       );
 
       final server = await EncryptedMediaLoopbackServer.start(
-        vaultRepository: api,
+        source: source,
         boxId: 'box-1',
         videoItem: videoItem,
       );
@@ -108,29 +201,40 @@ void main() {
     test(
       'blocks DNS rebinding, CORS, bad Range, and auto-closes on lock',
       () async {
-        final ctx = await createFastTestRepo(prefix: 'tamalock_srv_sec_');
-        final repo = ctx.repo;
-
-        final box = await repo.createBox(
+        final ctx = await createFastTestStore(prefix: 'tamalock_srv_sec_');
+        final session = await ctx.store.createBox(
           name: 'Media Vault',
-          unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw',
         );
         final mediaFile = File('${ctx.root.path}/clip.mp4');
         await mediaFile.writeAsBytes(List<int>.generate(4096, (i) => i & 0xFF));
-        final item = await repo.importStagedFile(
-          boxId: box.id,
-          file: StagedImportFile(
-            path: mediaFile.path,
-            name: 'clip.mp4',
-            kind: VaultItemKind.video,
-            mimeType: 'video/mp4',
+        final rec = await ctx.store.importFile(
+          boxId: session.boxId,
+          sourceFile: mediaFile,
+          name: 'clip.mp4',
+          kind: 'video',
+          mimeType: 'video/mp4',
+        );
+        final lockStream = StreamController<String?>.broadcast(sync: true);
+        addTearDown(lockStream.close);
+        final source = _StoreEncryptedMediaSource(ctx.store, lockStream.stream);
+        final item = VaultItem(
+          id: rec.id,
+          parentFolderId: null,
+          kind: VaultItemKind.video,
+          name: rec.name,
+          mimeType: rec.mimeType,
+          sizeBytes: rec.sizeBytes,
+          createdAt: DateTime.fromMillisecondsSinceEpoch(
+            rec.createdAtMs,
+            isUtc: true,
           ),
+          hasThumbnail: false,
         );
 
         final server = await EncryptedMediaLoopbackServer.start(
-          vaultRepository: repo,
-          boxId: box.id,
+          source: source,
+          boxId: session.boxId,
           videoItem: item,
         );
         await HttpOverrides.runWithHttpOverrides(() async {
@@ -178,7 +282,8 @@ void main() {
               await badRes.drain<void>();
             }
 
-            await repo.lockBox(box.id);
+            ctx.store.lockBox(session.boxId);
+            lockStream.add(session.boxId);
             await Future<void>.delayed(const Duration(milliseconds: 50));
             await expectLater(() async {
               final afterLockReq = await client.getUrl(uri);
@@ -198,14 +303,15 @@ void main() {
       final payload = Uint8List.fromList(
         utf8.encode('1\n00:00:01,000 --> 00:00:03,000\nHello world\n'),
       );
-      final repo = MockVaultRepository(seeded: true)
+      final source = _FakeEncryptedMediaSource()
+        ..unlockedBoxes.add('box-manga')
         ..bytesByItem['item-video-1'] = payload
         ..bytesByItem['sub-fallback-1'] = payload
         ..copyBytesOnRead = true
         ..onReadSubtitleBytes = (boxId, subId) async {
           throw PathNotFoundException(subId, const OSError('No such file', 2));
         };
-      addTearDown(repo.dispose);
+      addTearDown(source.dispose);
 
       final videoItem = VaultItem(
         id: 'item-video-1',
@@ -229,7 +335,7 @@ void main() {
       );
 
       final server = await EncryptedMediaLoopbackServer.start(
-        vaultRepository: repo,
+        source: source,
         boxId: 'box-manga',
         videoItem: videoItem,
       );
@@ -255,8 +361,8 @@ void main() {
           );
           expect(videoResp2.statusCode, HttpStatus.partialContent);
           expect(videoBody2, payload.sublist(16, 32));
-          expect(repo.rangeReaderOpenedCount, 1);
-          expect(repo.rangeReaderClosedCount, 0);
+          expect(source.rangeReaderOpenedCount, 1);
+          expect(source.rangeReaderClosedCount, 0);
 
           final subReq = await client.getUrl(server.subtitleUri(subItem));
           final subResp = await subReq.close();
@@ -271,19 +377,19 @@ void main() {
           await server.close();
         }
       }, RealLoopbackHttpOverrides());
-      expect(repo.rangeReaderClosedCount, 1);
+      expect(source.rangeReaderClosedCount, 1);
     });
 
     test('serves 200 OK empty body for valid 0-byte .tms subtitle with no .tmi item', () async {
-      final repo = MockVaultRepository(seeded: true)
+      final source = _FakeEncryptedMediaSource()
+        ..unlockedBoxes.add('box-manga')
         ..bytesByItem['vid-zero-sub'] = Uint8List(16)
         ..onReadItemPlaintextSize = (boxId, itemId) async {
           if (itemId == 'vid-zero-sub') return 16;
           throw PathNotFoundException(itemId, const OSError('No .tmi item', 2));
         }
         ..onReadSubtitleBytes = (boxId, subId) async => Uint8List(0);
-      addTearDown(repo.dispose);
-      await repo.initialize();
+      addTearDown(source.dispose);
 
       final videoItem = VaultItem(
         id: 'vid-zero-sub',
@@ -307,7 +413,7 @@ void main() {
       );
 
       final server = await EncryptedMediaLoopbackServer.start(
-        vaultRepository: repo,
+        source: source,
         boxId: 'box-manga',
         videoItem: videoItem,
       );
@@ -333,14 +439,8 @@ void main() {
     test(
       'enforces maxPlaintextBytes on subtitles and zeroizes served buffer',
       () async {
-        final repo = MockVaultRepository(seeded: false);
-        await repo.initialize();
-        addTearDown(repo.dispose);
-        final box = await repo.createBox(
-          name: 'MediaSub',
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          password: 'pw',
-        );
+        final source = _FakeEncryptedMediaSource();
+        addTearDown(source.dispose);
         final video = VaultItem(
           id: 'vid-p9',
           parentFolderId: null,
@@ -363,8 +463,8 @@ void main() {
         );
 
         final server = await EncryptedMediaLoopbackServer.start(
-          vaultRepository: repo,
-          boxId: box.id,
+          source: source,
+          boxId: 'box-1',
           videoItem: video,
         );
         addTearDown(server.close);
@@ -373,7 +473,7 @@ void main() {
         final subBuf = Uint8List.fromList(
           utf8.encode('1\n00:00:00,000 --> 00:00:01,000\nHi\n'),
         );
-        repo
+        source
           ..reportedSizeByItem[sub.id] = subBuf.length
           ..bytesByItem[sub.id] = subBuf;
 
@@ -394,7 +494,7 @@ void main() {
             }
             expect(subBuf.every((b) => b == 0), isTrue);
 
-            repo
+            source
               ..reportedSizeByItem[sub.id] = 32
               ..actualSizeByItem[sub.id] = 10 * 1024 * 1024 + 1;
             final bigReq = await client.getUrl(subUrl);
@@ -407,6 +507,7 @@ void main() {
         }, RealLoopbackHttpOverrides());
       },
     );
+
     test('teardownPlayerHandle disposes player even when stop throws sync or async', () async {
       var disposedSync = 0;
       await EncryptedMediaSession.teardownPlayerHandle(
@@ -427,4 +528,45 @@ void main() {
       expect(disposedAsync, 1);
     });
   });
+}
+
+final class _StoreEncryptedMediaSource implements EncryptedMediaSource {
+  const _StoreEncryptedMediaSource(this._store, this.onBoxLocked);
+
+  final TamalockBundleStore _store;
+
+  @override
+  final Stream<String?> onBoxLocked;
+
+  @override
+  bool isBoxUnlocked(String boxId) => _store.isUnlocked(boxId);
+
+  @override
+  Future<int> readItemPlaintextSize({
+    required String boxId,
+    required String itemId,
+  }) => _store.readItemPlaintextSize(boxId: boxId, itemId: itemId);
+
+  @override
+  Future<VaultItemRangeReader> openItemRangeReader({
+    required String boxId,
+    required String itemId,
+  }) => _store.openItemRangeReader(boxId: boxId, itemId: itemId);
+
+  @override
+  Future<Uint8List> readItemBytes({
+    required String boxId,
+    required String itemId,
+    int? maxPlaintextBytes,
+  }) => _store.readItemBytes(
+    boxId: boxId,
+    itemId: itemId,
+    maxPlaintextBytes: maxPlaintextBytes,
+  );
+
+  @override
+  Future<Uint8List> readSubtitleBytes({
+    required String boxId,
+    required String subId,
+  }) => _store.readSubtitleBytes(boxId: boxId, subId: subId);
 }

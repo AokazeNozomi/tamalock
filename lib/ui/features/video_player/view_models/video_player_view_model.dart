@@ -309,8 +309,9 @@ class VideoPlayerViewModel extends ChangeNotifier {
 
       if (enableNativePlayback && plaintextSize > 0) {
         onBeforeNativePlayback?.call();
+        final adapter = VaultRepositoryPlatformAdapter(vaultRepository);
         final started = await _session.startNative(
-          vaultRepository: vaultRepository,
+          source: adapter,
           boxId: boxId,
           item: item,
           configuration: const PlayerConfiguration(
@@ -319,6 +320,9 @@ class VideoPlayerViewModel extends ChangeNotifier {
           ),
           isCancelled: () => _disposed || _boxLockedOut,
         );
+        if (started == null) {
+          adapter.dispose();
+        }
         if (started != null) {
           final player = started.player;
           final server = started.server;
@@ -342,9 +346,13 @@ class VideoPlayerViewModel extends ChangeNotifier {
             if (trickplay == null && !item.hasTrickplay) {
               unawaited(
                 TrickplaySpriteGenerator.generateAndPersist(
-                  vaultRepository: vaultRepository,
-                  boxId: boxId,
-                  item: item,
+                  isBoxUnlocked: () =>
+                      vaultRepository.findBox(boxId)?.isUnlocked == true,
+                  saveTrickplay: (bytes) => vaultRepository.saveTrickplay(
+                    boxId: boxId,
+                    itemId: item.id,
+                    trickplayBytes: bytes,
+                  ),
                   mediaServer: server,
                   durationSeconds: _state.durationSeconds,
                   isCancelled: () => _disposed || _boxLockedOut,

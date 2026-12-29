@@ -16,9 +16,9 @@ import '../../domain/repositories/vault_repository.dart';
 import '../../core/media/subtitle_parser.dart';
 import '../../platform/box_label_store.dart';
 import '../../platform/tamalock_platform_bridge.dart';
-import 'comic_reader_session_manager.dart';
-import 'staged_media_metadata_enricher.dart';
-import 'vault_metadata_sync_coordinator.dart';
+import '../../features/vault/comic_reader_session_manager.dart';
+import '../../features/vault/staged_media_metadata_enricher.dart';
+import '../../features/vault/vault_metadata_sync_coordinator.dart';
 
 /// Production [VaultRepository] backed directly by Dart's PQ v2
 /// [TamalockBundleStore] and the thin [TamalockPlatformBridge] across all 6 OSes.

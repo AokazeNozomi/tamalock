@@ -4,48 +4,202 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/data/repositories/preferences_repository.dart';
+import 'package:tamalock/core/models/vault_models.dart';
+import 'package:tamalock/core/storage/native_file_handles.dart';
+import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/platform/desktop_drop_service.dart';
 import 'package:tamalock/platform/vault_external_drag_exporter.dart';
-import 'package:tamalock/core/models/vault_models.dart';
-import 'package:tamalock/ui/core/app_dependencies.dart';
 
-import '../fakes/in_memory_preferences_service.dart';
-import '../fakes/mock_vault_repository.dart';
 import '../fakes/test_media_fixtures.dart';
+
+final class _FakeExternalDragSource implements ExternalDragVaultSource {
+  final Set<String> unlockedBoxes = {'box-1'};
+  final StreamController<String?> _lockController =
+      StreamController<String?>.broadcast(sync: true);
+  final Map<String?, List<VaultItem>> treeByFolder = {};
+  final Map<String, Uint8List> bytesByItem = {};
+  final Map<String, Completer<void>> itemGates = {};
+  final Set<String> failDecryptBeforeCommitIds = {};
+  void Function()? onDecryptStart;
+
+  void putUtf8(String itemId, String text) {
+    bytesByItem[itemId] = Uint8List.fromList(utf8.encode(text));
+  }
+
+  void lockBox(String boxId) {
+    unlockedBoxes.remove(boxId);
+    _lockController.add(boxId);
+  }
+
+  void dispose() => unawaited(_lockController.close());
+
+  @override
+  bool isBoxUnlocked(String boxId) => unlockedBoxes.contains(boxId);
+
+  @override
+  Stream<String?> get onBoxLocked => _lockController.stream;
+
+  @override
+  VaultItem? findItem(String boxId, String itemId) {
+    for (final list in treeByFolder.values) {
+      for (final item in list) {
+        if (item.id == itemId) return item;
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<List<VaultItem>> listItems({
+    required String boxId,
+    String? parentFolderId,
+  }) async => List<VaultItem>.from(treeByFolder[parentFolderId] ?? const []);
+
+  @override
+  Future<void> decryptItemToFile({
+    required String boxId,
+    required String itemId,
+    required File destFile,
+    bool Function()? isCancelled,
+  }) async {
+    onDecryptStart?.call();
+    if (isCancelled?.call() == true) {
+      throw StateError('Decryption cancelled.');
+    }
+    if (failDecryptBeforeCommitIds.contains(itemId)) {
+      throw StateError('Simulated pre-commit decrypt failure.');
+    }
+    final gate = itemGates[itemId];
+    if (gate != null) {
+      await gate.future;
+    }
+    if (isCancelled?.call() == true) {
+      throw StateError('Decryption cancelled.');
+    }
+    if (await FileSystemEntity.isLink(destFile.path)) {
+      throw StateError('Refusing to overwrite symlink.');
+    }
+    await destFile.parent.create(recursive: true);
+    final bytes = bytesByItem[itemId] ?? Uint8List(0);
+    final tmp = File('${destFile.path}.tmp');
+    final writer = await NativeFileHandles.openExclusivePrivateFile(tmp.path);
+    try {
+      await writer.writeFrom(bytes);
+      await writer.flush();
+    } finally {
+      await writer.close();
+    }
+    await NativeFileHandles.replaceAtomically(tmp, destFile);
+  }
+}
+
+final class _StoreExternalDragSource implements ExternalDragVaultSource {
+  const _StoreExternalDragSource(this._store, this.onBoxLocked);
+
+  final TamalockBundleStore _store;
+
+  @override
+  final Stream<String?> onBoxLocked;
+
+  @override
+  bool isBoxUnlocked(String boxId) => _store.isUnlocked(boxId);
+
+  @override
+  VaultItem? findItem(String boxId, String itemId) {
+    if (!_store.isUnlocked(boxId)) return null;
+    final index = _store.requireUnlocked(boxId).index;
+    final folder = index.folderById(itemId);
+    if (folder != null) {
+      return VaultItem(
+        id: folder.id,
+        parentFolderId: folder.parentFolderId,
+        kind: VaultItemKind.folder,
+        name: folder.name,
+        mimeType: 'inode/directory',
+        sizeBytes: 0,
+        createdAt: DateTime.fromMillisecondsSinceEpoch(
+          folder.createdAtMs,
+          isUtc: true,
+        ),
+        hasThumbnail: false,
+      );
+    }
+    final rec = index.itemById(itemId);
+    if (rec == null) return null;
+    return VaultItem(
+      id: rec.id,
+      parentFolderId: rec.parentFolderId,
+      kind: VaultItemKind.fromWire(rec.kind),
+      name: rec.name,
+      mimeType: rec.mimeType,
+      sizeBytes: rec.sizeBytes,
+      createdAt: DateTime.fromMillisecondsSinceEpoch(
+        rec.createdAtMs,
+        isUtc: true,
+      ),
+      hasThumbnail: rec.hasThumbnail,
+    );
+  }
+
+  @override
+  Future<List<VaultItem>> listItems({
+    required String boxId,
+    String? parentFolderId,
+  }) async {
+    final index = _store.requireUnlocked(boxId).index;
+    return [
+      for (final f in index.childFolders(parentFolderId))
+        findItem(boxId, f.id)!,
+      for (final rec in index.childItems(parentFolderId))
+        findItem(boxId, rec.id)!,
+    ];
+  }
+
+  @override
+  Future<void> decryptItemToFile({
+    required String boxId,
+    required String itemId,
+    required File destFile,
+    bool Function()? isCancelled,
+  }) => _store.decryptItemToFile(
+    boxId: boxId,
+    itemId: itemId,
+    destFile: destFile,
+    isCancelled: isCancelled,
+  );
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('VaultExternalDragExporter', () {
     test('lazily exports folders and aborts on box lock', () async {
-      final ctx = await createFastTestRepo(prefix: 'tamalock_drag_lazy_');
-      final repo = ctx.repo;
-
-      final box = await repo.createBox(
-        name: 'Export',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
+      final ctx = await createFastTestStore(prefix: 'tamalock_drag_lazy_');
+      final session = await ctx.store.createBox(name: 'Export', password: 'pw');
+      final folder = await ctx.store.createFolder(
+        boxId: session.boxId,
+        name: 'Bundle',
       );
-      final folder = await repo.createFolder(boxId: box.id, name: 'Bundle');
       final f1 = File('${ctx.root.path}/a.txt');
       await f1.writeAsBytes(utf8.encode('alpha'));
-      await repo.importStagedFile(
-        boxId: box.id,
-        file: StagedImportFile(
-          path: f1.path,
-          name: 'a.txt',
-          kind: VaultItemKind.file,
-          mimeType: 'text/plain',
-        ),
+      await ctx.store.importFile(
+        boxId: session.boxId,
+        sourceFile: f1,
+        name: 'a.txt',
+        kind: 'file',
+        mimeType: 'text/plain',
         parentFolderId: folder.id,
       );
 
-      final exporter = VaultExternalDragExporter(vaultRepository: repo);
+      final lockStream = StreamController<String?>.broadcast(sync: true);
+      addTearDown(lockStream.close);
+      final exporter = VaultExternalDragExporter(
+        source: _StoreExternalDragSource(ctx.store, lockStream.stream),
+      );
       addTearDown(exporter.dispose);
 
       final dragId = exporter.registerSession(
-        boxId: box.id,
+        boxId: session.boxId,
         itemIds: [folder.id],
       );
       final outDir = '${ctx.root.path}/dropped_bundle';
@@ -57,7 +211,8 @@ void main() {
       expect(ok, isTrue);
       expect(await File('$outDir/a.txt').readAsString(), 'alpha');
 
-      await repo.lockBox(box.id);
+      ctx.store.lockBox(session.boxId);
+      lockStream.add(session.boxId);
       expect(exporter.activeSessionCount, 0);
       final blocked = await exporter.fulfillItem(
         dragId: dragId,
@@ -74,14 +229,8 @@ void main() {
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
-        name: 'Drag',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
+      final source = _FakeExternalDragSource();
+      addTearDown(source.dispose);
 
       final outsideDir = Directory('${tempDir.path}/outside')..createSync();
       final outsideFile = File('${outsideDir.path}/victim.txt')
@@ -111,17 +260,16 @@ void main() {
         createdAt: DateTime.utc(2026),
         hasThumbnail: false,
       );
-      repo
-        ..useTreeOverride = true
+      source
         ..treeByFolder[null] = [folder]
         ..treeByFolder[folder.id] = [childFile]
         ..putUtf8(childFile.id, 'secret');
 
-      final exporter = VaultExternalDragExporter(vaultRepository: repo);
+      final exporter = VaultExternalDragExporter(source: source);
       addTearDown(exporter.dispose);
 
       final dragId = exporter.registerSession(
-        boxId: box.id,
+        boxId: 'box-1',
         itemIds: [folder.id, childFile.id],
       );
 
@@ -164,14 +312,8 @@ void main() {
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
-        name: 'Drag',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
+      final source = _FakeExternalDragSource();
+      addTearDown(source.dispose);
 
       final folder = VaultItem(
         id: 'folder-export',
@@ -206,8 +348,7 @@ void main() {
       final secondStarted = Completer<void>();
       final gate = Completer<void>();
       var decryptCalls = 0;
-      repo
-        ..useTreeOverride = true
+      source
         ..treeByFolder[null] = [folder]
         ..treeByFolder[folder.id] = [first, second]
         ..putUtf8(first.id, 'first')
@@ -220,11 +361,11 @@ void main() {
           }
         };
 
-      final exporter = VaultExternalDragExporter(vaultRepository: repo);
+      final exporter = VaultExternalDragExporter(source: source);
       addTearDown(exporter.dispose);
 
       final dragId = exporter.registerSession(
-        boxId: box.id,
+        boxId: 'box-1',
         itemIds: [folder.id],
       );
       final outPath = '${tempDir.path}/new_folder_export';
@@ -236,7 +377,7 @@ void main() {
 
       await secondStarted.future.timeout(const Duration(seconds: 2));
       expect(File('$outPath/first.txt').existsSync(), isTrue);
-      await repo.lockBox(box.id);
+      source.lockBox('box-1');
       gate.complete();
 
       expect(await exportFuture, isFalse);
@@ -250,14 +391,8 @@ void main() {
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
-        name: 'Export',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
+      final source = _FakeExternalDragSource();
+      addTearDown(source.dispose);
 
       final root = VaultItem(
         id: 'folder-root',
@@ -312,8 +447,7 @@ void main() {
       final blockerStarted = Completer<void>();
       final gate = Completer<void>();
       var decryptCalls = 0;
-      repo
-        ..useTreeOverride = true
+      source
         ..treeByFolder[null] = [root]
         ..treeByFolder[root.id] = [colliding, sub]
         ..treeByFolder[sub.id] = [nested, blocker]
@@ -333,10 +467,10 @@ void main() {
       final collidingFile = File('${destRoot.path}/existing.txt')
         ..writeAsStringSync('old');
 
-      final exporter = VaultExternalDragExporter(vaultRepository: repo);
+      final exporter = VaultExternalDragExporter(source: source);
       addTearDown(exporter.dispose);
       final dragId = exporter.registerSession(
-        boxId: box.id,
+        boxId: 'box-1',
         itemIds: [root.id],
       );
 
@@ -346,7 +480,7 @@ void main() {
         destinationPath: destRoot.path,
       );
       await blockerStarted.future.timeout(const Duration(seconds: 2));
-      await repo.lockBox(box.id);
+      source.lockBox('box-1');
       gate.complete();
 
       expect(await future, isFalse);
@@ -364,14 +498,8 @@ void main() {
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
-        name: 'Drag',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
+      final source = _FakeExternalDragSource();
+      addTearDown(source.dispose);
 
       final singleItem = VaultItem(
         id: 'item-single',
@@ -413,8 +541,7 @@ void main() {
         createdAt: DateTime.utc(2026),
         hasThumbnail: false,
       );
-      repo
-        ..useTreeOverride = true
+      source
         ..treeByFolder[null] = [singleItem, folder]
         ..treeByFolder[folder.id] = [overwritten, preCommitFail]
         ..putUtf8(overwritten.id, 'PLAINTEXT')
@@ -428,10 +555,10 @@ void main() {
       final existingUntouched = File('${destDir.path}/untouched.txt')
         ..writeAsStringSync('user-untouched');
 
-      final exporter = VaultExternalDragExporter(vaultRepository: repo);
+      final exporter = VaultExternalDragExporter(source: source);
       addTearDown(exporter.dispose);
       final dragId = exporter.registerSession(
-        boxId: box.id,
+        boxId: 'box-1',
         itemIds: [singleItem.id, folder.id],
       );
 
@@ -464,14 +591,9 @@ void main() {
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
-        name: 'DragRollback',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
+      final source = _FakeExternalDragSource();
+      addTearDown(source.dispose);
+
       final root = VaultItem(
         id: 'folder-rb',
         parentFolderId: null,
@@ -502,8 +624,7 @@ void main() {
         createdAt: DateTime.utc(2026),
         hasThumbnail: false,
       );
-      repo
-        ..useTreeOverride = true
+      source
         ..treeByFolder[null] = [root]
         ..treeByFolder[root.id] = [newSub]
         ..treeByFolder[newSub.id] = [exportedFile]
@@ -514,10 +635,10 @@ void main() {
       final unrelatedUserFile = File('${preExistingDir.path}/keep_me.txt')
         ..writeAsStringSync('unrelated');
 
-      final exporter = VaultExternalDragExporter(vaultRepository: repo);
+      final exporter = VaultExternalDragExporter(source: source);
       addTearDown(exporter.dispose);
       final dragId = exporter.registerSession(
-        boxId: box.id,
+        boxId: 'box-1',
         itemIds: [root.id],
       );
 
@@ -551,14 +672,9 @@ void main() {
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
-        name: 'DragMeta',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
+      final source = _FakeExternalDragSource();
+      addTearDown(source.dispose);
+
       final root = VaultItem(
         id: 'folder-root',
         parentFolderId: null,
@@ -589,8 +705,7 @@ void main() {
         createdAt: DateTime.utc(2026),
         hasThumbnail: false,
       );
-      repo
-        ..useTreeOverride = true
+      source
         ..treeByFolder[null] = [root]
         ..treeByFolder[root.id] = [sub]
         ..treeByFolder[sub.id] = [file]
@@ -601,10 +716,10 @@ void main() {
       final userFile = File('${preExistingDir.path}/user.txt')
         ..writeAsStringSync('keep-me');
 
-      final exporter = VaultExternalDragExporter(vaultRepository: repo);
+      final exporter = VaultExternalDragExporter(source: source);
       addTearDown(exporter.dispose);
       final dragId = exporter.registerSession(
-        boxId: box.id,
+        boxId: 'box-1',
         itemIds: [root.id],
       );
 
@@ -622,7 +737,7 @@ void main() {
         isTrue,
       );
 
-      await repo.lockBox(box.id);
+      source.lockBox('box-1');
       expect(exporter.activeSessionCount, 0);
       exporter.cancelSession(dragId);
       expect(exporter.uncommittedExportCount, 1);
@@ -652,14 +767,9 @@ void main() {
         addTearDown(() async {
           if (await tempDir.exists()) await tempDir.delete(recursive: true);
         });
-        final repo = MockVaultRepository(seeded: false);
-        await repo.initialize();
-        addTearDown(repo.dispose);
-        final box = await repo.createBox(
-          name: 'DragSib',
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          password: 'pw',
-        );
+        final source = _FakeExternalDragSource();
+        addTearDown(source.dispose);
+
         final item1 = VaultItem(
           id: 'item-1',
           parentFolderId: null,
@@ -690,8 +800,7 @@ void main() {
           createdAt: DateTime.utc(2026),
           hasThumbnail: false,
         );
-        repo
-          ..useTreeOverride = true
+        source
           ..treeByFolder[null] = [item1, item2]
           ..treeByFolder[item2.id] = [nested]
           ..putUtf8(item1.id, 'one')
@@ -702,10 +811,10 @@ void main() {
         final unrelated = File('${dir2.path}/unrelated.txt')
           ..writeAsStringSync('stay');
 
-        final exporter = VaultExternalDragExporter(vaultRepository: repo);
+        final exporter = VaultExternalDragExporter(source: source);
         addTearDown(exporter.dispose);
         final dragId = exporter.registerSession(
-          boxId: box.id,
+          boxId: 'box-1',
           itemIds: [item1.id, item2.id],
         );
 
@@ -734,7 +843,7 @@ void main() {
         );
         expect(exporter.uncommittedExportCount, 1);
 
-        await repo.lockBox(box.id);
+        source.lockBox('box-1');
         exporter.cancelSession(
           dragId,
           rollback: true,
@@ -750,33 +859,38 @@ void main() {
       },
     );
 
-    test('DesktopDropService and AppDependencies route commit and scoped rollback messages', () async {
+    test('DesktopDropService routes commit and scoped rollback messages to exporter', () async {
       final tempDir = await Directory.systemTemp.createTemp(
         'tamalock_drag_ch_',
       );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
-      final localRepo = MockVaultRepository(seeded: false);
-      await localRepo.initialize();
-      final localBox = await localRepo.createBox(
-        name: 'DragCh',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
+      final source = _FakeExternalDragSource();
+      addTearDown(source.dispose);
       const channel = MethodChannel('com.aokazenozomi.tamalock/desktop_drop');
       final dropService = DesktopDropService(
         channel: channel,
         bindChannel: true,
       );
-      final deps = AppDependencies(
-        vaultRepository: localRepo,
-        preferencesRepository: PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        ),
-        desktopDropService: dropService,
+      final exporter = VaultExternalDragExporter(source: source);
+      dropService.setExternalDragHandlers(
+        onBegin: ({required boxId, required itemIds}) =>
+            exporter.registerSession(boxId: boxId, itemIds: itemIds),
+        onFulfill: exporter.fulfillItem,
+        onCommit: exporter.commitItem,
+        onCancel: (dragId, {rollback = false, itemId, destinationPath}) =>
+            exporter.cancelSession(
+              dragId,
+              rollback: rollback,
+              itemId: itemId,
+              destinationPath: destinationPath,
+            ),
       );
-      addTearDown(deps.dispose);
+      addTearDown(() {
+        dropService.dispose();
+        exporter.dispose();
+      });
 
       Future<void> invokeFromNative(
         String method,
@@ -810,16 +924,15 @@ void main() {
         createdAt: DateTime.utc(2026),
         hasThumbnail: false,
       );
-      localRepo
-        ..useTreeOverride = true
+      source
         ..treeByFolder[null] = [item1, item2]
         ..putUtf8(item1.id, 'a')
         ..putUtf8(item2.id, 'b');
 
       final path1 = '${tempDir.path}/a.txt';
       final path2 = '${tempDir.path}/b.txt';
-      final dragId = deps.externalDragExporter.registerSession(
-        boxId: localBox.id,
+      final dragId = exporter.registerSession(
+        boxId: 'box-1',
         itemIds: [item1.id, item2.id],
       );
 
@@ -838,9 +951,9 @@ void main() {
         'itemId': item2.id,
         'destinationPath': path2,
       });
-      expect(deps.externalDragExporter.uncommittedExportCount, 1);
+      expect(exporter.uncommittedExportCount, 1);
 
-      await localRepo.lockBox(localBox.id);
+      source.lockBox('box-1');
       await invokeFromNative('cancelExternalDragSession', {
         'dragId': dragId,
         'rollback': true,
@@ -850,7 +963,7 @@ void main() {
 
       expect(File(path1).readAsStringSync(), 'a');
       expect(File(path2).existsSync(), isFalse);
-      expect(deps.externalDragExporter.uncommittedExportCount, 0);
+      expect(exporter.uncommittedExportCount, 0);
     });
 
     test('fails closed at maxUncommittedExports without evicting rollback metadata', () async {
@@ -860,14 +973,8 @@ void main() {
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
-        name: 'CapBox',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
+      final source = _FakeExternalDragSource();
+      addTearDown(source.dispose);
       final totalItems = VaultExternalDragExporter.maxUncommittedExports + 1;
       final items = List.generate(
         totalItems,
@@ -882,14 +989,12 @@ void main() {
           hasThumbnail: false,
         ),
       );
-      repo
-        ..useTreeOverride = true
-        ..treeByFolder[null] = items;
+      source.treeByFolder[null] = items;
 
-      final exporter = VaultExternalDragExporter(vaultRepository: repo);
+      final exporter = VaultExternalDragExporter(source: source);
       addTearDown(exporter.dispose);
       final dragId = exporter.registerSession(
-        boxId: box.id,
+        boxId: 'box-1',
         itemIds: items.map((e) => e.id).toList(),
       );
 
@@ -937,7 +1042,7 @@ void main() {
         isTrue,
       );
 
-      await repo.lockBox(box.id);
+      source.lockBox('box-1');
       exporter.cancelSession(
         dragId,
         rollback: true,
@@ -955,14 +1060,8 @@ void main() {
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
-        name: 'DupExport',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
+      final source = _FakeExternalDragSource();
+      addTearDown(source.dispose);
       final folder = VaultItem(
         id: 'dup-folder',
         parentFolderId: null,
@@ -994,17 +1093,16 @@ void main() {
         createdAt: DateTime.utc(2026),
         hasThumbnail: false,
       );
-      repo
-        ..useTreeOverride = true
+      source
         ..treeByFolder[null] = [folder]
         ..treeByFolder[folder.id] = [item1, item2]
         ..putUtf8(item1.id, 'one')
         ..putUtf8(item2.id, 'two');
 
-      final exporter = VaultExternalDragExporter(vaultRepository: repo);
+      final exporter = VaultExternalDragExporter(source: source);
       addTearDown(exporter.dispose);
       final dragId = exporter.registerSession(
-        boxId: box.id,
+        boxId: 'box-1',
         itemIds: [folder.id],
       );
       final outDir = Directory('${tempDir.path}/out');

@@ -12,6 +12,8 @@ import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/platform/desktop_drop_service.dart';
 import 'package:tamalock/platform/vault_external_drag_exporter.dart';
 import 'package:tamalock/core/models/vault_models.dart';
+import 'package:tamalock/domain/repositories/vault_repository.dart'
+    show VaultRepositoryPlatformAdapter;
 import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
 import 'package:tamalock/domain/use_cases/move_and_organize_items_use_case.dart';
 import 'package:tamalock/theme/app_theme.dart';
@@ -1290,7 +1292,9 @@ void main() {
           channel: channel,
           bindChannel: true,
         );
-        final exporter = VaultExternalDragExporter(vaultRepository: repo);
+        final dragAdapter = VaultRepositoryPlatformAdapter(repo);
+      addTearDown(dragAdapter.dispose);
+      final exporter = VaultExternalDragExporter(source: dragAdapter);
         addTearDown(dropService.dispose);
         addTearDown(exporter.dispose);
 
@@ -2293,7 +2297,9 @@ void main() {
       addTearDown(batch.dispose);
       final dropService = DesktopDropService();
       addTearDown(dropService.dispose);
-      final exporter = VaultExternalDragExporter(vaultRepository: repo);
+      final dragAdapter = VaultRepositoryPlatformAdapter(repo);
+      addTearDown(dragAdapter.dispose);
+      final exporter = VaultExternalDragExporter(source: dragAdapter);
       addTearDown(exporter.dispose);
 
       await tester.pumpWidget(

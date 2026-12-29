@@ -20,7 +20,11 @@ import 'vault_key_slot_manager.dart';
 import 'vault_metadata_store.dart';
 
 export 'box_lock_coordinator.dart'
-    show ImportedItemResult, TamalockItemRangeReader, UnlockedBoxSession;
+    show
+        ImportedItemResult,
+        TamalockItemRangeReader,
+        UnlockedBoxSession,
+        VaultItemRangeReader;
 
 /// Primary cross-platform Dart `.tamalock` v2 facade composing
 /// [BoxLockCoordinator], [BoxLifecycleStore], [BoxItemStore],

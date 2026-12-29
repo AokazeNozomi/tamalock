@@ -1,11 +1,35 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import '../../core/crypto/pq_crypto.dart';
+import '../../core/models/vault_models.dart';
 import '../../core/storage/export_filename_sanitizer.dart';
 import '../../core/storage/native_file_handles.dart';
-import '../../domain/repositories/vault_repository.dart';
+
+/// Narrow source contract used by [VaultExternalDragExporter] to lazily
+/// decrypt dragged items/folders and abort immediately on box lock.
+abstract interface class ExternalDragVaultSource {
+  bool isBoxUnlocked(String boxId);
+
+  /// Emits the locked `boxId`, or `null` when all boxes are locking.
+  Stream<String?> get onBoxLocked;
+
+  VaultItem? findItem(String boxId, String itemId);
+
+  Future<List<VaultItem>> listItems({
+    required String boxId,
+    String? parentFolderId,
+  });
+
+  Future<void> decryptItemToFile({
+    required String boxId,
+    required String itemId,
+    required File destFile,
+    bool Function()? isCancelled,
+  });
+}
 
 class _ActiveDragSession {
   _ActiveDragSession({
@@ -41,14 +65,23 @@ class _UncommittedExport {
 /// the drop, recursively materializing folders while aborting immediately if
 /// the source box locks or the drag session is cancelled.
 class VaultExternalDragExporter {
-  VaultExternalDragExporter({required this.vaultRepository}) {
-    vaultRepository.addListener(_onVaultChanged);
+  VaultExternalDragExporter({required this.source}) {
+    _lockSub = source.onBoxLocked.listen((lockedBoxId) {
+      if (lockedBoxId == null) {
+        abortAll();
+      } else {
+        abortForBox(lockedBoxId);
+      }
+    });
   }
 
   static const int maxFolderDepth = 64;
   static const int maxUncommittedExports = 256;
 
-  final VaultRepository vaultRepository;
+  final ExternalDragVaultSource source;
+  // Cancelled in dispose().
+  // ignore: cancel_subscriptions
+  StreamSubscription<String?>? _lockSub;
   final Map<String, _ActiveDragSession> _sessions = {};
   final Map<String, _UncommittedExport> _uncommittedExports = {};
   int _inFlightFulfillments = 0;
@@ -100,7 +133,7 @@ class VaultExternalDragExporter {
     required String boxId,
     required List<String> itemIds,
   }) {
-    if (vaultRepository.findBox(boxId)?.isUnlocked != true) {
+    if (!source.isBoxUnlocked(boxId)) {
       throw StateError('Cannot start external drag from a locked box.');
     }
     final dragId = PqCrypto.generateUuidV4();
@@ -180,7 +213,7 @@ class VaultExternalDragExporter {
         !session.itemIds.contains(itemId)) {
       return false;
     }
-    if (vaultRepository.findBox(session.boxId)?.isUnlocked != true) {
+    if (!source.isBoxUnlocked(session.boxId)) {
       abortForBox(session.boxId);
       return false;
     }
@@ -196,10 +229,10 @@ class VaultExternalDragExporter {
       if (await FileSystemEntity.isLink(destinationPath)) {
         return false;
       }
-      final record = vaultRepository.findItem(session.boxId, itemId);
+      final record = source.findItem(session.boxId, itemId);
       if (record == null ||
           session.cancelled ||
-          vaultRepository.findBox(session.boxId)?.isUnlocked != true) {
+          !source.isBoxUnlocked(session.boxId)) {
         return false;
       }
 
@@ -240,9 +273,7 @@ class VaultExternalDragExporter {
           ok = false;
         }
         final valid =
-            ok &&
-            !session.cancelled &&
-            vaultRepository.findBox(session.boxId)?.isUnlocked == true;
+            ok && !session.cancelled && source.isBoxUnlocked(session.boxId);
         if (!valid) {
           for (final filePath in writtenFiles) {
             await _deleteEntityNoFollowAsync(filePath);
@@ -265,13 +296,12 @@ class VaultExternalDragExporter {
       final destFile = File(destinationPath);
       final existedBefore = await destFile.exists();
       try {
-        await vaultRepository.decryptItemToFile(
+        await source.decryptItemToFile(
           boxId: session.boxId,
           itemId: record.id,
           destFile: destFile,
           isCancelled: () =>
-              session.cancelled ||
-              vaultRepository.findBox(session.boxId)?.isUnlocked != true,
+              session.cancelled || !source.isBoxUnlocked(session.boxId),
         );
       } catch (_) {
         if (!existedBefore) {
@@ -279,8 +309,7 @@ class VaultExternalDragExporter {
         }
         return false;
       }
-      if (session.cancelled ||
-          vaultRepository.findBox(session.boxId)?.isUnlocked != true) {
+      if (session.cancelled || !source.isBoxUnlocked(session.boxId)) {
         await _safeDeleteFile(destFile);
         return false;
       }
@@ -311,18 +340,17 @@ class VaultExternalDragExporter {
   }) async {
     if (depth >= maxFolderDepth ||
         session.cancelled ||
-        vaultRepository.findBox(session.boxId)?.isUnlocked != true) {
+        !source.isBoxUnlocked(session.boxId)) {
       return false;
     }
-    final children = await vaultRepository.listItems(
+    final children = await source.listItems(
       boxId: session.boxId,
       parentFolderId: folderId,
     );
     final usedNames = <String>{};
     final nextSuffixByStem = <String, int>{};
     for (final child in children) {
-      if (session.cancelled ||
-          vaultRepository.findBox(session.boxId)?.isUnlocked != true) {
+      if (session.cancelled || !source.isBoxUnlocked(session.boxId)) {
         return false;
       }
       final safeName = _uniqueSanitizedName(
@@ -373,13 +401,12 @@ class VaultExternalDragExporter {
         final destFile = File(childPath);
         final existedBefore = await destFile.exists();
         try {
-          await vaultRepository.decryptItemToFile(
+          await source.decryptItemToFile(
             boxId: session.boxId,
             itemId: child.id,
             destFile: destFile,
             isCancelled: () =>
-                session.cancelled ||
-                vaultRepository.findBox(session.boxId)?.isUnlocked != true,
+                session.cancelled || !source.isBoxUnlocked(session.boxId),
           );
         } catch (_) {
           if (!existedBefore) {
@@ -388,8 +415,7 @@ class VaultExternalDragExporter {
           return false;
         }
         writtenFiles.add(destFile.path);
-        if (session.cancelled ||
-            vaultRepository.findBox(session.boxId)?.isUnlocked != true) {
+        if (session.cancelled || !source.isBoxUnlocked(session.boxId)) {
           await _safeDeleteFile(destFile);
           return false;
         }
@@ -460,18 +486,6 @@ class VaultExternalDragExporter {
     } catch (_) {}
   }
 
-  void _onVaultChanged() {
-    final lockedBoxIds = <String>{};
-    for (final session in _sessions.values) {
-      if (vaultRepository.findBox(session.boxId)?.isUnlocked != true) {
-        lockedBoxIds.add(session.boxId);
-      }
-    }
-    for (final boxId in lockedBoxIds) {
-      abortForBox(boxId);
-    }
-  }
-
   @visibleForTesting
   int get activeSessionCount => _sessions.length;
 
@@ -479,7 +493,11 @@ class VaultExternalDragExporter {
   int get uncommittedExportCount => _uncommittedExports.length;
 
   void dispose() {
-    vaultRepository.removeListener(_onVaultChanged);
+    final sub = _lockSub;
+    _lockSub = null;
+    if (sub != null) {
+      unawaited(sub.cancel());
+    }
     abortAll();
     _uncommittedExports.clear();
   }

@@ -6,7 +6,6 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../platform/encrypted_media_server.dart';
 import '../../core/models/vault_models.dart';
-import '../../domain/repositories/vault_repository.dart';
 import 'media_clip_store.dart';
 
 /// Cohesive media session plumbing shared by [VaultAudioPlaybackController] and
@@ -45,7 +44,7 @@ class EncryptedMediaSession {
   /// tearing both down if [isCancelled] flips true during async startup or on
   /// failure.
   Future<({Player player, EncryptedMediaLoopbackServer server})?> startNative({
-    required VaultRepository vaultRepository,
+    required EncryptedMediaSource source,
     required String boxId,
     required VaultItem item,
     required PlayerConfiguration configuration,
@@ -58,7 +57,7 @@ class EncryptedMediaSession {
       player = Player(configuration: configuration);
       beforeAttach?.call(player);
       server = await EncryptedMediaLoopbackServer.start(
-        vaultRepository: vaultRepository,
+        source: source,
         boxId: boxId,
         videoItem: item,
       );

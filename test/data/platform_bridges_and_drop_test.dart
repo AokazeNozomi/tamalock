@@ -5,16 +5,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/models/vault_models.dart';
-import 'package:tamalock/data/repositories/preferences_repository.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tamalock/features/settings/preferences_controller.dart';
+import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/platform/desktop_drop_service.dart';
 import 'package:tamalock/platform/generated/platform_apis.g.dart';
 import 'package:tamalock/platform/import_staging_cleaner.dart';
 import 'package:tamalock/platform/share_target_service.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
-import 'package:tamalock/ui/core/app_dependencies.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
-import '../fakes/mock_vault_repository.dart';
 
 class _FakeBiometricApi extends BiometricKeystoreApi {
   Uint8List nextSeed = Uint8List.fromList(List<int>.generate(96, (i) => i));
@@ -240,25 +240,27 @@ void main() {
     );
 
     test(
-      'AppDependencies propagates blockScreenCapture to platform bridge',
+      'PreferencesController propagates blockScreenCapture without duplicates',
       () async {
         final systemApi = _FakeSystemIntegrationApi();
         final bridge = TamalockPlatformBridge(
           system: SystemIntegrationClient(api: systemApi),
         );
-        final deps = AppDependencies(
-          vaultRepository: MockVaultRepository(seeded: false),
-          preferencesRepository: PreferencesRepository(
-            store: InMemoryPreferencesService(),
-          ),
-          platformBridge: bridge,
+        final container = ProviderContainer.test(
+          overrides: [
+            platformBridgeProvider.overrideWithValue(bridge),
+            preferencesStoreProvider.overrideWithValue(
+              InMemoryPreferencesService(),
+            ),
+          ],
         );
-        addTearDown(deps.dispose);
 
-        await deps.initialize();
+        await container.read(preferencesControllerProvider.notifier).load();
         expect(systemApi.screenCaptureStates, [true]);
 
-        await deps.preferencesRepository.setBlockScreenCapture(false);
+        await container
+            .read(preferencesControllerProvider.notifier)
+            .setBlockScreenCapture(false);
         expect(systemApi.screenCaptureStates, [true, false]);
       },
     );

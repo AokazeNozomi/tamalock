@@ -1,18 +1,111 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/storage/native_file_handles.dart';
+import '../../core/storage/tamalock_bundle_store.dart'
+    show VaultItemRangeReader;
 import '../../core/models/vault_models.dart';
+import '../../platform/encrypted_media_server.dart' show EncryptedMediaSource;
+import '../../platform/vault_external_drag_exporter.dart'
+    show ExternalDragVaultSource;
 
-/// Random-access encrypted byte-range reader holding an open handle for
-/// streaming decrypted media in RAM without reopening/re-parsing headers per
-/// chunk.
-abstract class VaultItemRangeReader {
-  int get plaintextSize;
-  Future<Uint8List> readRange({required int offset, required int length});
-  Future<void> close();
+export '../../core/storage/tamalock_bundle_store.dart'
+    show VaultItemRangeReader;
+
+/// Temporary Pass 2C.1–2C.3 bridge adapting legacy [VaultRepository] to the
+/// decoupled platform interfaces; deleted in Pass 2C.4.
+final class VaultRepositoryPlatformAdapter
+    implements EncryptedMediaSource, ExternalDragVaultSource {
+  VaultRepositoryPlatformAdapter(this.repository) {
+    repository.addListener(_onChanged);
+  }
+
+  final VaultRepository repository;
+  final StreamController<String?> _lockController =
+      StreamController<String?>.broadcast(sync: true);
+  final Set<String> _knownUnlocked = {};
+
+  void _onChanged() {
+    final currentUnlocked = {
+      for (final b in repository.boxes)
+        if (b.isUnlocked) b.id,
+    };
+    for (final prevId in _knownUnlocked.toList(growable: false)) {
+      if (!currentUnlocked.contains(prevId)) {
+        _lockController.add(prevId);
+      }
+    }
+    _knownUnlocked
+      ..clear()
+      ..addAll(currentUnlocked);
+  }
+
+  @override
+  bool isBoxUnlocked(String boxId) =>
+      repository.findBox(boxId)?.isUnlocked == true;
+
+  @override
+  Stream<String?> get onBoxLocked => _lockController.stream;
+
+  @override
+  VaultItem? findItem(String boxId, String itemId) =>
+      repository.findItem(boxId, itemId);
+
+  @override
+  Future<List<VaultItem>> listItems({
+    required String boxId,
+    String? parentFolderId,
+  }) => repository.listItems(boxId: boxId, parentFolderId: parentFolderId);
+
+  @override
+  Future<void> decryptItemToFile({
+    required String boxId,
+    required String itemId,
+    required File destFile,
+    bool Function()? isCancelled,
+  }) => repository.decryptItemToFile(
+    boxId: boxId,
+    itemId: itemId,
+    destFile: destFile,
+    isCancelled: isCancelled,
+  );
+
+  @override
+  Future<int> readItemPlaintextSize({
+    required String boxId,
+    required String itemId,
+  }) => repository.readItemPlaintextSize(boxId: boxId, itemId: itemId);
+
+  @override
+  Future<VaultItemRangeReader> openItemRangeReader({
+    required String boxId,
+    required String itemId,
+  }) => repository.openItemRangeReader(boxId: boxId, itemId: itemId);
+
+  @override
+  Future<Uint8List> readItemBytes({
+    required String boxId,
+    required String itemId,
+    int? maxPlaintextBytes,
+  }) => repository.readItemBytes(
+    boxId: boxId,
+    itemId: itemId,
+    maxPlaintextBytes: maxPlaintextBytes,
+  );
+
+  @override
+  Future<Uint8List> readSubtitleBytes({
+    required String boxId,
+    required String subId,
+  }) => repository.readSubtitleBytes(boxId: boxId, subId: subId);
+
+  void dispose() {
+    repository.removeListener(_onChanged);
+    unawaited(_lockController.close());
+  }
 }
 
 final class _FallbackVaultItemRangeReader implements VaultItemRangeReader {
