@@ -76,6 +76,9 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
   @override
   Widget build(BuildContext context) {
+    // Keep auto-dispose SettingsController mounted across single-pane and
+    // fold-split layouts until SettingsView unmounts.
+    ref.watch(settingsControllerProvider);
     final fold = widget.postureOverride ?? FoldPostureGeometry.of(context);
     _maybePromoteToEmbedded(context, fold);
     final body = fold.isHalfOpened
@@ -202,6 +205,7 @@ class _SinglePaneSettingsBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final prefs = ref.watch(preferencesControllerProvider);
     final caps = ref.watch(vaultCapabilitiesProvider);
+    ref.watch(settingsControllerProvider);
     final controller = ref.read(settingsControllerProvider.notifier);
     final topSafe = AppTheme.topChromeSafeInset(context);
     final topChromeH = topSafe + 68.0;

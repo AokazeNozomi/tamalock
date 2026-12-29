@@ -414,5 +414,70 @@ void main() {
         await expectLater(env.prefs.setThemeMode(ThemeMode.light), completes);
       },
     );
+
+    testWidgets(
+      'Single-pane SettingsView mutates Appearance, Glass Style, and Lock Screen Media in a fresh ProviderScope after disposal microtasks',
+      (WidgetTester tester) async {
+        final env = createTestVaultEnv();
+
+        tester.view.physicalSize = const Size(430, 1400);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: env.overrides,
+            child: const TamalockMaterialShell(home: SettingsView()),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final scopeContainer = tester.container(of: find.byType(SettingsView));
+
+        await tester.tap(find.text('Light'));
+        await tester.pumpAndSettle();
+        expect(
+          scopeContainer.read(preferencesControllerProvider).themeMode,
+          AppThemeMode.light,
+        );
+        expect(
+          (await tester.runAsync(() => env.prefsStore.load()))!.themeMode,
+          AppThemeMode.light,
+        );
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(find.text('Clear'));
+        await tester.pumpAndSettle();
+        expect(
+          scopeContainer
+              .read(preferencesControllerProvider)
+              .glassOpticalProfile,
+          AppGlassProfile.clear,
+        );
+        expect(tester.takeException(), isNull);
+
+        final lockScreenMediaFinder = find.text(
+          'Show Media Info on Lock Screen',
+        );
+        await tester.scrollUntilVisible(
+          lockScreenMediaFinder,
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(lockScreenMediaFinder);
+        await tester.pumpAndSettle();
+        expect(
+          scopeContainer
+              .read(preferencesControllerProvider)
+              .showMediaInfoOnLockScreen,
+          isTrue,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
