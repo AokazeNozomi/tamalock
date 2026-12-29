@@ -24,6 +24,7 @@ Future<bool?> showSaveToTamalockSheet({
   required BuildContext context,
   required List<StagedImportFile> files,
   String? initialBoxId,
+  VoidCallback? onSaveEnqueued,
 }) {
   return showFoldAwareGlassModal<bool>(
     context: context,
@@ -40,6 +41,7 @@ Future<bool?> showSaveToTamalockSheet({
     builder: (ctx) => _SaveToTamalockContent(
       files: files,
       initialBoxId: initialBoxId,
+      onSaveEnqueued: onSaveEnqueued,
       onCompleted: () => Navigator.of(ctx).pop(true),
     ),
   );
@@ -50,11 +52,13 @@ class _SaveToTamalockContent extends ConsumerStatefulWidget {
     required this.files,
     required this.onCompleted,
     this.initialBoxId,
+    this.onSaveEnqueued,
   });
 
   final List<StagedImportFile> files;
   final VoidCallback onCompleted;
   final String? initialBoxId;
+  final VoidCallback? onSaveEnqueued;
 
   @override
   ConsumerState<_SaveToTamalockContent> createState() =>
@@ -119,7 +123,10 @@ class _SaveToTamalockContentState
   Future<void> _saveItems() async {
     final ok = await ref
         .read(shareTargetControllerProvider(_args).notifier)
-        .saveItems(widget.files);
+        .saveItems(
+          widget.files,
+          onEnqueued: (_) => widget.onSaveEnqueued?.call(),
+        );
     if (ok && mounted) widget.onCompleted();
   }
 
@@ -127,9 +134,16 @@ class _SaveToTamalockContentState
   Widget build(BuildContext context) {
     ref.listen<List<BoxSummary>>(vaultBoxesProvider, (prev, next) {
       final currentState = ref.read(shareTargetControllerProvider(_args));
+      final prevSelected = prev == null
+          ? null
+          : currentState.resolveSelectedBox(prev);
       final currentSelected = currentState.resolveSelectedBox(next);
-      // Clear sensitive password field when box locks out externally.
-      if ((currentSelected == null || !currentSelected.isUnlocked) &&
+      final lockedTransition =
+          prevSelected?.isUnlocked == true &&
+          (currentSelected == null || !currentSelected.isUnlocked);
+      final removedTransition = prevSelected != null && currentSelected == null;
+      // Clear sensitive password field only on lock or removal, never while typing.
+      if ((lockedTransition || removedTransition) &&
           _passwordController.text.isNotEmpty &&
           !currentState.isUnlocking) {
         _passwordController.clear();
@@ -259,32 +273,35 @@ class _SaveToTamalockContentState
         ),
         const SizedBox(height: 10),
         if (!selected.isUnlocked) ...[
-          GlassPasswordField(
-            controller: _passwordController,
-            placeholder: tr.app.common.password,
-            enabled: !s.isUnlocking,
-            shape: _capsuleShape,
-            height: 52,
-            padding: showBio
-                ? const EdgeInsets.fromLTRB(18, 0, 7, 0)
-                : const EdgeInsets.fromLTRB(18, 0, 12, 0),
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) => _unlockWithPassword(),
-            extraTrailing: showBio
-                ? GlassIconButton(
-                    size: 38,
-                    semanticLabel: biometry.localizedName(tr),
-                    surfaceStyle: GlassSurfaceStyle.solid,
-                    icon: AppTheme.biometryIcon(
-                      biometry,
-                      size: 19,
-                      color: colors.labelSecondary,
-                    ),
-                    onPressed: s.isUnlocking
-                        ? null
-                        : controller.unlockWithBiometric,
-                  )
-                : null,
+          AutofillGroup(
+            child: GlassPasswordField(
+              controller: _passwordController,
+              placeholder: tr.app.common.password,
+              enabled: !s.isUnlocking,
+              autofillHints: const [AutofillHints.password],
+              shape: _capsuleShape,
+              height: 52,
+              padding: showBio
+                  ? const EdgeInsets.fromLTRB(18, 0, 7, 0)
+                  : const EdgeInsets.fromLTRB(18, 0, 12, 0),
+              textInputAction: TextInputAction.done,
+              onSubmitted: (_) => _unlockWithPassword(),
+              extraTrailing: showBio
+                  ? GlassIconButton(
+                      size: 38,
+                      semanticLabel: biometry.localizedName(tr),
+                      surfaceStyle: GlassSurfaceStyle.solid,
+                      icon: AppTheme.biometryIcon(
+                        biometry,
+                        size: 19,
+                        color: colors.labelSecondary,
+                      ),
+                      onPressed: s.isUnlocking
+                          ? null
+                          : controller.unlockWithBiometric,
+                    )
+                  : null,
+            ),
           ),
         ] else ...[
           GlassButton.custom(

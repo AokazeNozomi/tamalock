@@ -782,9 +782,11 @@ void main() {
         password: 'pw',
       );
       final payload = List<int>.generate(128, (i) => i);
-      final stagedA = File('${env.root.path}/photo_a.bin')
+      final stageDir = Directory('${env.root.path}/tamalock_stage_dup')
+        ..createSync();
+      final stagedA = File('${stageDir.path}/photo_a.bin')
         ..writeAsBytesSync(payload);
-      final stagedB = File('${env.root.path}/photo_b.bin')
+      final stagedB = File('${stageDir.path}/photo_b.bin')
         ..writeAsBytesSync(payload);
 
       final first = await env.items.importStagedFileDetailed(
@@ -823,6 +825,7 @@ void main() {
       expect(second.item.id, first.item.id);
       expect(second.item.contentSha256, first.item.contentSha256);
       expect(stagedB.existsSync(), isFalse);
+      expect(stageDir.existsSync(), isFalse);
       expect(
         env.container.read(boxSummaryProvider(box.id))?.itemCount,
         countAfterFirst,

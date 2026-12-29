@@ -229,7 +229,7 @@ Future<void> showVaultItemInfoDialog({
         GlassDialogAction(
           label: tr.app.common.done,
           isPrimary: true,
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
         ),
       ],
     ),
@@ -286,7 +286,7 @@ Future<void> showVaultMoveToFolderDialog({
       actions: [
         GlassDialogAction(
           label: tr.app.common.cancel,
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
         ),
       ],
     ),
@@ -349,7 +349,7 @@ Future<void> showVaultCollectionsDialog({
         GlassDialogAction(
           label: tr.app.common.done,
           isPrimary: true,
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
         ),
       ],
     ),

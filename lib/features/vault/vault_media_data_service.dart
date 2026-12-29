@@ -10,6 +10,7 @@ import '../../core/models/vault_models.dart';
 import '../../core/storage/native_file_handles.dart';
 import '../../core/storage/tamalock_bundle_store.dart';
 import '../../platform/encrypted_media_server.dart' show EncryptedMediaSource;
+import '../../platform/import_staging_cleaner.dart';
 import '../../platform/tamalock_platform_bridge.dart';
 import 'box_catalog_controller.dart';
 import 'vault_providers.dart';
@@ -212,10 +213,8 @@ class VaultMediaDataService implements EncryptedMediaSource {
         PqCrypto.zeroize(bytes);
       }
     } finally {
-      if (picked.deleteStagingFileAfterImport && await source.exists()) {
-        try {
-          await source.delete();
-        } catch (_) {}
+      if (picked.deleteStagingFileAfterImport) {
+        await ImportStagingCleaner.cleanupRemainingStagedFiles([picked]);
       }
     }
   }

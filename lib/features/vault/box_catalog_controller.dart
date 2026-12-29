@@ -11,6 +11,7 @@ import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/storage/export_filename_sanitizer.dart';
 import '../../core/storage/tamalock_bundle_store.dart';
+import '../../platform/import_staging_cleaner.dart';
 import '../../platform/tamalock_platform_bridge.dart';
 import 'box_catalog_model.dart';
 import 'comic_reader_session_manager.dart';
@@ -314,7 +315,7 @@ class BoxCatalogController extends _$BoxCatalogController {
     final updated = state.findBox(session.boxId);
     if (updated == null) {
       throw VaultCryptoException(
-        'not_found',
+        'box_not_found',
         t.vault.errors.boxRemovedDuringUnlock(boxId: session.boxId),
       );
     }
@@ -330,6 +331,12 @@ class BoxCatalogController extends _$BoxCatalogController {
         'box_locked',
         'Box ${session.boxId} is locked.',
       );
+    }
+    // Only Apple (File Provider) and Android (DocumentsProvider) maintain
+    // out-of-process providers that need the session Master Key. Avoid sending
+    // raw 32-byte keys to Windows/Linux no-op Pigeon handlers.
+    if (!Platform.isIOS && !Platform.isMacOS && !Platform.isAndroid) {
+      return;
     }
     final bridge = ref.read(platformBridgeProvider);
     final keyCopy = Uint8List.fromList(session.masterKey);
@@ -416,7 +423,7 @@ class BoxCatalogController extends _$BoxCatalogController {
     final updated = state.findBox(boxId);
     if (updated == null) {
       throw VaultCryptoException(
-        'not_found',
+        'box_not_found',
         t.vault.errors.boxNotFound(boxId: boxId),
       );
     }
@@ -439,7 +446,7 @@ class BoxCatalogController extends _$BoxCatalogController {
     final updated = state.findBox(boxId);
     if (updated == null) {
       throw VaultCryptoException(
-        'not_found',
+        'box_not_found',
         t.vault.errors.boxNotFound(boxId: boxId),
       );
     }
@@ -468,7 +475,7 @@ class BoxCatalogController extends _$BoxCatalogController {
     final updated = state.findBox(boxId);
     if (updated == null) {
       throw VaultCryptoException(
-        'not_found',
+        'box_not_found',
         t.vault.errors.boxNotFound(boxId: boxId),
       );
     }
@@ -505,48 +512,21 @@ class BoxCatalogController extends _$BoxCatalogController {
       await refreshBoxes();
       return state.findBox(manifest.boxId);
     } finally {
-      final parent = pickedDir.parent;
-      try {
-        if (!await FileSystemEntity.isLink(parent.path) &&
-            await parent.exists()) {
-          final canonicalTemp = await Directory.systemTemp
-              .resolveSymbolicLinks();
-          final canonicalParent = await parent.resolveSymbolicLinks();
-          final normalizedTemp = ExportFilenameSanitizer.normalizeForCompare(
-            canonicalTemp,
-          );
-          final normalizedParent = ExportFilenameSanitizer.normalizeForCompare(
-            canonicalParent,
-          );
-          final segments = canonicalParent
-              .replaceAll('\\', '/')
-              .split('/')
-              .where((s) => s.isNotEmpty)
-              .toList();
-          final leafName = segments.isEmpty ? '' : segments.last;
-          final isStrictChildOfTemp =
-              ExportFilenameSanitizer.isPathInsideRoot(
-                canonicalParent,
-                canonicalTemp,
-              ) &&
-              normalizedParent != normalizedTemp;
-          if (isStrictChildOfTemp && leafName.startsWith('tamalock_bundle_')) {
-            await parent.delete(recursive: true);
-          }
-        }
-      } catch (_) {}
+      await ImportStagingCleaner.cleanupTempBundleDir(pickedDir);
     }
   }
 
   Future<void> deleteBox(String boxId) async {
+    final store = requireStore;
     final storeOverride = ref.read(vaultStoreOverrideProvider);
     final labelStore = ref.read(boxLabelStoreProvider);
     final name = state.findBox(boxId)?.name ?? t.app.common.boxFallback;
     _boxLockingController.add(boxId);
     ref.read(renderCacheEvictorProvider)();
+    store.lockBox(boxId);
     _metaSync.stop(boxId);
     await _comicSessions.closeForBox(boxId);
-    await requireStore.deleteBox(boxId);
+    await store.deleteBox(boxId);
     _cachedBoxLabels.remove(boxId.toLowerCase());
     if (storeOverride == null) {
       await labelStore.deleteLabel(boxId);

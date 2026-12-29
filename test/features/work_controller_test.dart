@@ -505,5 +505,113 @@ void main() {
       );
       expect(decrypted, equals(payload));
     });
+
+    test('preserves per-box FIFO when multi-box transfer waits on busy box and delivers WorkQueued', () async {
+      final order = <String>[];
+      final aStarted = Completer<void>();
+      final aGate = Completer<void>();
+      final transferStarted = Completer<void>();
+
+      final env = createTestVaultEnv(
+        prefix: 'tamalock_work_multibox_fifo_',
+        extraOverrides: [
+          vaultItemsServiceProvider.overrideWith(
+            (ref) => _ControlledImportItemsService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              onImport: (boxId, file) async {
+                order.add('start:${file.name}');
+                if (file.name == 'a_first.jpg') {
+                  aStarted.complete();
+                  await aGate.future;
+                }
+                order.add('end:${file.name}');
+              },
+            ),
+          ),
+        ],
+      );
+      await env.initialize();
+      final boxA = await env.catalog.createBox(
+        name: 'Box A',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      final boxB = await env.catalog.createBox(
+        name: 'Box B',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      final itemA = await env.importBytes(
+        boxId: boxA.id,
+        name: 'transfer_me.bin',
+        kind: VaultItemKind.file,
+        bytes: Uint8List.fromList([9, 8, 7]),
+      );
+
+      final work = env.container.read(workControllerProvider.notifier);
+      final fa = env.writeTempFile('a_first.jpg', [1, 2]);
+      final fb = env.writeTempFile('b_later.jpg', [3, 4]);
+
+      final hA = work.enqueue(
+        ImportStagedFiles(
+          boxId: boxA.id,
+          files: [
+            StagedImportFile(
+              path: fa.path,
+              name: 'a_first.jpg',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/jpeg',
+            ),
+          ],
+        ),
+      );
+      final seenA = <WorkUpdate<ImportResult>>[];
+      final subA = hA.updates.listen(seenA.add);
+      addTearDown(subA.cancel);
+      await aStarted.future;
+      expect(seenA.first, isA<WorkQueued<ImportResult>>());
+
+      final hTransfer = work.enqueue(
+        TransferItemsBetweenBoxes(
+          sourceBoxId: boxA.id,
+          destinationBoxId: boxB.id,
+          itemIds: [itemA.id],
+        ),
+      );
+      final subT = hTransfer.updates.listen((event) {
+        if (event is WorkProgressUpdate<int> && !transferStarted.isCompleted) {
+          order.add('end:transfer');
+          transferStarted.complete();
+        }
+      });
+      addTearDown(subT.cancel);
+
+      final hB = work.enqueue(
+        ImportStagedFiles(
+          boxId: boxB.id,
+          files: [
+            StagedImportFile(
+              path: fb.path,
+              name: 'b_later.jpg',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/jpeg',
+            ),
+          ],
+        ),
+      );
+
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      expect(
+        order.contains('start:b_later.jpg'),
+        isFalse,
+        reason:
+            'Run3(B) must wait behind earlier queued Run2(A->B) to preserve FIFO on B.',
+      );
+
+      aGate.complete();
+      await Future.wait([hA.result, hTransfer.result, hB.result]);
+      expect(order.indexOf('end:transfer'), lessThan(order.indexOf('start:b_later.jpg')));
+    });
   });
 }

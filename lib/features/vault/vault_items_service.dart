@@ -11,6 +11,7 @@ import '../../core/storage/native_file_handles.dart';
 import '../../platform/tamalock_platform_bridge.dart';
 import '../../platform/vault_external_drag_exporter.dart'
     show ExternalDragVaultSource;
+import '../../platform/import_staging_cleaner.dart';
 import 'box_catalog_controller.dart';
 import 'staged_media_metadata_enricher.dart';
 import 'vault_providers.dart';
@@ -350,10 +351,8 @@ class VaultItemsService implements ExternalDragVaultSource {
       );
     } finally {
       enriched?.dispose();
-      if (file.deleteStagingFileAfterImport && await source.exists()) {
-        try {
-          await source.delete();
-        } catch (_) {}
+      if (file.deleteStagingFileAfterImport) {
+        await ImportStagingCleaner.cleanupRemainingStagedFiles([file]);
       }
     }
   }

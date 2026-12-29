@@ -141,16 +141,22 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
           boxes,
           ref.read(workspaceControllerProvider).selectedBoxId,
         );
+        var saveEnqueued = false;
         try {
           await showSaveToTamalockSheet(
             context: context,
             files: currentBatch,
             initialBoxId: selectedBox?.id,
+            onSaveEnqueued: () => saveEnqueued = true,
           );
         } finally {
-          // Ensure zero plaintext staging files survive if user cancels or an
-          // import fails midway.
-          await ImportStagingCleaner.cleanupRemainingStagedFiles(currentBatch);
+          // Once enqueued, WorkController owns staging cleanup so dismissing
+          // the sheet mid-save never deletes files under a running import.
+          if (!saveEnqueued) {
+            await ImportStagingCleaner.cleanupRemainingStagedFiles(
+              currentBatch,
+            );
+          }
         }
         if (!mounted || _pendingShareBatches.isEmpty) break;
         currentBatch = _pendingShareBatches.removeFirst();

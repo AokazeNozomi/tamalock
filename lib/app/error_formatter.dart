@@ -18,6 +18,9 @@ abstract final class VaultErrorFormatter {
     if (error is PlatformException) {
       return error.message ?? error.code;
     }
+    if (error is StateError) {
+      return error.message;
+    }
     return error.toString().replaceFirst('Exception: ', '');
   }
 }

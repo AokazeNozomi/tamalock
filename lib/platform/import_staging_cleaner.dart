@@ -87,16 +87,18 @@ abstract final class ImportStagingCleaner {
     for (final f in files) {
       if (!f.deleteStagingFileAfterImport) continue;
       final file = File(f.path);
+      final parent = file.parent;
       try {
-        if (await FileSystemEntity.isLink(file.path) || !await file.exists()) {
-          continue;
-        }
-        final parent = file.parent;
         if (!await _isVerifiedStagingDir(
           parent,
           canonicalTemp: canonicalTemp,
           canonicalAndroidNoBackupStaging: canonicalAndroidNoBackupStaging,
         )) {
+          continue;
+        }
+        if (await FileSystemEntity.isLink(file.path) || !await file.exists()) {
+          // Still prune empty staging parent directories left after import.
+          parentDirs.add(parent.path);
           continue;
         }
         final canonicalFile = await file.resolveSymbolicLinks();
@@ -124,5 +126,35 @@ abstract final class ImportStagingCleaner {
         }
       } catch (_) {}
     }
+  }
+
+  /// Removes a temporary `tamalock_bundle_*` extraction directory strictly
+  /// inside the canonical OS temp directory.
+  static Future<void> cleanupTempBundleDir(Directory bundleDir) async {
+    final parent = bundleDir.parent;
+    try {
+      if (await FileSystemEntity.isLink(parent.path) || !await parent.exists()) {
+        return;
+      }
+      final canonicalTemp = await Directory.systemTemp.resolveSymbolicLinks();
+      final canonicalParent = await parent.resolveSymbolicLinks();
+      final normalizedTemp = ExportFilenameSanitizer.normalizeForCompare(
+        canonicalTemp,
+      );
+      final normalizedParent = ExportFilenameSanitizer.normalizeForCompare(
+        canonicalParent,
+      );
+      final segments = _pathSegments(canonicalParent);
+      final leafName = segments.isEmpty ? '' : segments.last;
+      final isStrictChildOfTemp =
+          ExportFilenameSanitizer.isPathInsideRoot(
+            canonicalParent,
+            canonicalTemp,
+          ) &&
+          normalizedParent != normalizedTemp;
+      if (isStrictChildOfTemp && leafName.startsWith('tamalock_bundle_')) {
+        await parent.delete(recursive: true);
+      }
+    } catch (_) {}
   }
 }

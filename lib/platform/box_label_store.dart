@@ -57,6 +57,13 @@ class SecureBoxLabelStore implements BoxLabelStore {
 
   final SystemIntegrationClient? systemClient;
   final FlutterSecureStorage _storage;
+  Future<void> _writeQueue = Future<void>.value();
+
+  Future<void> _enqueueWrite(Future<void> Function() op) {
+    final next = _writeQueue.then((_) => op()).catchError((_) {});
+    _writeQueue = next;
+    return next;
+  }
   final bool useLocalSecureStorage;
 
   @override
@@ -114,13 +121,15 @@ class SecureBoxLabelStore implements BoxLabelStore {
       await systemClient?.setBoxLabel(boxId: boxId, name: name);
       return;
     }
-    try {
-      final current = await load();
-      final next = current.withLabel(boxId, name);
-      await _storage.write(key: storageKey, value: next.toJson());
-    } on PlatformException {
-      // Non-fatal if OS credential store is temporarily unavailable.
-    }
+    await _enqueueWrite(() async {
+      try {
+        final current = await load();
+        final next = current.withLabel(boxId, name);
+        await _storage.write(key: storageKey, value: next.toJson());
+      } on PlatformException {
+        // Non-fatal if OS credential store is temporarily unavailable.
+      }
+    });
   }
 
   @override
@@ -129,12 +138,14 @@ class SecureBoxLabelStore implements BoxLabelStore {
       await systemClient?.deleteBoxLabel(boxId);
       return;
     }
-    try {
-      final current = await load();
-      final next = current.withoutLabel(boxId);
-      await _storage.write(key: storageKey, value: next.toJson());
-    } on PlatformException {
-      // Non-fatal if OS credential store is temporarily unavailable.
-    }
+    await _enqueueWrite(() async {
+      try {
+        final current = await load();
+        final next = current.withoutLabel(boxId);
+        await _storage.write(key: storageKey, value: next.toJson());
+      } on PlatformException {
+        // Non-fatal if OS credential store is temporarily unavailable.
+      }
+    });
   }
 }

@@ -451,7 +451,7 @@ abstract final class BrowserItemActions {
       });
     }
     if (itemsMeta.isEmpty) {
-      exporter.cancelSession(dragId);
+      unawaited(exporter.cancelSession(dragId));
       return;
     }
     Uint8List? previewPng;
@@ -462,7 +462,7 @@ abstract final class BrowserItemActions {
       );
       if (!context.mounted ||
           !ref.read(boxCatalogControllerProvider).isUnlocked(payload.boxId)) {
-        exporter.cancelSession(dragId);
+        unawaited(exporter.cancelSession(dragId));
         return;
       }
       final started = await dropService.startExternalDrag(
@@ -473,10 +473,10 @@ abstract final class BrowserItemActions {
         previewPng: previewPng,
       );
       if (!started) {
-        exporter.cancelSession(dragId);
+        unawaited(exporter.cancelSession(dragId));
       }
     } catch (_) {
-      exporter.cancelSession(dragId);
+      unawaited(exporter.cancelSession(dragId));
     } finally {
       if (previewPng != null) {
         PqCrypto.zeroize(previewPng);

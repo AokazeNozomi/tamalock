@@ -82,8 +82,14 @@ final class _QueuedWorkEntry<T> {
       updatesController.add(WorkCancelled<T>(runId, partialResult));
       unawaited(updatesController.close());
     }
-    if (!completer.isCompleted && partialResult != null) {
-      completer.complete(partialResult);
+    if (!completer.isCompleted) {
+      if (partialResult != null) {
+        completer.complete(partialResult);
+      } else {
+        completer.completeError(
+          StateError('Work cancelled without partial result.'),
+        );
+      }
     }
   }
 
@@ -191,8 +197,13 @@ class WorkController extends _$WorkController {
     );
     _entries[runId] = entry;
     _publishState();
-    updatesController.add(WorkQueued<T>(runId));
-    _reconcile();
+    scheduleMicrotask(() {
+      if (!ref.mounted) return;
+      if (!updatesController.isClosed && _entries.containsKey(runId)) {
+        updatesController.add(WorkQueued<T>(runId));
+      }
+      _reconcile();
+    });
     return WorkHandle<T>(
       runId: runId,
       updates: updatesController.stream,
@@ -346,7 +357,12 @@ class WorkController extends _$WorkController {
       if (runningCount >= limit) break;
       if (entry.status != WorkStatus.queued) continue;
       final conflicts = entry.work.boxIds.any(busyBoxIds.contains);
-      if (conflicts) continue;
+      if (conflicts) {
+        // Reserve all boxes touched by this waiting run so later runs touching
+        // any of them cannot overtake it and break per-box FIFO ordering.
+        busyBoxIds.addAll(entry.work.boxIds);
+        continue;
+      }
       entry.status = WorkStatus.running;
       runningCount++;
       busyBoxIds.addAll(entry.work.boxIds);

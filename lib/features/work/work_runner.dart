@@ -160,6 +160,15 @@ final class VaultWorkExecutor {
             parentFolderId: work.parentFolderId,
             deferRefresh: true,
           );
+          if (token.lockAborted || !itemsService.isBoxUnlocked(work.boxId)) {
+            await ImportStagingCleaner.cleanupRemainingStagedFiles(
+              work.files.sublist(i + 1),
+            );
+            throw VaultCryptoException(
+              'box_locked',
+              'Box ${work.boxId} is locked.',
+            );
+          }
           if (outcome.isDuplicate) {
             duplicateCount++;
           } else {
@@ -433,66 +442,67 @@ final class VaultWorkExecutor {
     Uint8List? thumbnailBytes;
     Uint8List? trickplayBytes;
     try {
-      final ({VaultItem item, bool isDuplicate}) outcome;
       try {
-        sourceReader = await mediaService.openItemRangeReader(
-          boxId: sourceBoxId,
-          itemId: sourceItem.id,
-        );
-        if (!isActive()) return false;
-
-        if (sourceReader.plaintextSize == 0) {
-          assertActive();
-          final emptyAuth = await sourceReader.readRange(offset: 0, length: 0);
-          PqCrypto.zeroize(emptyAuth);
-          assertActive();
-        }
-
-        if (sourceItem.hasThumbnail) {
-          thumbnailBytes = await mediaService.loadThumbnail(
-            sourceBoxId,
-            sourceItem.id,
-          );
-        }
-        if (sourceItem.hasTrickplay) {
-          trickplayBytes = await mediaService.loadTrickplay(
-            sourceBoxId,
-            sourceItem.id,
-          );
-        }
-        if (!isActive()) return false;
-
-        final reader = sourceReader;
-        outcome = await itemsService.importItemFromReaderDetailed(
-          boxId: destinationBoxId,
-          plaintextSize: reader.plaintextSize,
-          readRange: (offset, length) =>
-              reader.readRange(offset: offset, length: length),
-          name: sourceItem.name,
-          kind: sourceItem.kind,
-          mimeType: sourceItem.mimeType,
-          parentFolderId: destinationFolderId,
-          width: sourceItem.width,
-          height: sourceItem.height,
-          durationSeconds: sourceItem.durationSeconds,
-          thumbnailBytes: thumbnailBytes,
-          exif: sourceItem.exif,
-          knownContentSha256: sourceItem.contentSha256,
-          deferRefresh: true,
-          assertActive: assertActive,
-        );
-      } catch (_) {
-        if (!isActive()) return false;
-        rethrow;
-      } finally {
+        final ({VaultItem item, bool isDuplicate}) outcome;
         try {
-          await sourceReader?.close();
-        } catch (_) {}
-        sourceReader = null;
-      }
+          sourceReader = await mediaService.openItemRangeReader(
+            boxId: sourceBoxId,
+            itemId: sourceItem.id,
+          );
+          if (!isActive()) return false;
 
-      if (!isActive()) return false;
-      final target = outcome.item;
+          if (sourceReader.plaintextSize == 0) {
+            assertActive();
+            final emptyAuth = await sourceReader.readRange(
+              offset: 0,
+              length: 0,
+            );
+            PqCrypto.zeroize(emptyAuth);
+            assertActive();
+          }
+
+          if (sourceItem.hasThumbnail) {
+            thumbnailBytes = await mediaService.loadThumbnail(
+              sourceBoxId,
+              sourceItem.id,
+            );
+          }
+          if (sourceItem.hasTrickplay) {
+            trickplayBytes = await mediaService.loadTrickplay(
+              sourceBoxId,
+              sourceItem.id,
+            );
+          }
+          if (!isActive()) return false;
+
+          final reader = sourceReader;
+          outcome = await itemsService.importItemFromReaderDetailed(
+            boxId: destinationBoxId,
+            plaintextSize: reader.plaintextSize,
+            readRange: (offset, length) =>
+                reader.readRange(offset: offset, length: length),
+            name: sourceItem.name,
+            kind: sourceItem.kind,
+            mimeType: sourceItem.mimeType,
+            parentFolderId: destinationFolderId,
+            width: sourceItem.width,
+            height: sourceItem.height,
+            durationSeconds: sourceItem.durationSeconds,
+            thumbnailBytes: thumbnailBytes,
+            exif: sourceItem.exif,
+            knownContentSha256: sourceItem.contentSha256,
+            deferRefresh: true,
+            assertActive: assertActive,
+          );
+        } finally {
+          try {
+            await sourceReader?.close();
+          } catch (_) {}
+          sourceReader = null;
+        }
+
+        if (!isActive()) return false;
+        final target = outcome.item;
 
       // 1. Trickplay sprite pack (.tpt)
       if (trickplayBytes != null && trickplayBytes.isNotEmpty) {
@@ -722,6 +732,10 @@ final class VaultWorkExecutor {
       }
 
       return isActive();
+      } catch (_) {
+        if (!isActive()) return false;
+        rethrow;
+      }
     } finally {
       if (thumbnailBytes != null) PqCrypto.zeroize(thumbnailBytes);
       if (trickplayBytes != null) PqCrypto.zeroize(trickplayBytes);

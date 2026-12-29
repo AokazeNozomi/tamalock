@@ -178,7 +178,10 @@ class ShareTargetController extends _$ShareTargetController {
     }
   }
 
-  Future<bool> saveItems(List<StagedImportFile> files) async {
+  Future<bool> saveItems(
+    List<StagedImportFile> files, {
+    void Function(String runId)? onEnqueued,
+  }) async {
     final box = _selectedBox;
     if (box == null || !box.isUnlocked || state.isSaving) return false;
     final boxId = box.id;
@@ -192,12 +195,14 @@ class ShareTargetController extends _$ShareTargetController {
           files: files,
           parentFolderId: parentFolderId,
         );
+    onEnqueued?.call(handle.runId);
     var cancelled = false;
     final sub = handle.updates.listen((event) {
-      if (!ref.mounted) return;
       switch (event) {
         case WorkProgressUpdate<ImportResult>(:final completed):
-          state = state.copyWith(savedCount: completed);
+          if (ref.mounted) {
+            state = state.copyWith(savedCount: completed);
+          }
         case WorkCancelled<ImportResult>():
           cancelled = true;
         case WorkQueued<ImportResult>():

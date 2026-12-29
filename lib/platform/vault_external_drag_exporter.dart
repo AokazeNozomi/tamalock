@@ -108,12 +108,12 @@ class VaultExternalDragExporter {
     );
   }
 
-  void _rollbackExport(_UncommittedExport entry) {
+  Future<void> _rollbackExportAsync(_UncommittedExport entry) async {
     for (final filePath in entry.writtenFiles) {
-      _deleteEntityNoFollow(filePath);
+      await _deleteEntityNoFollowAsync(filePath);
     }
     for (final dirPath in entry.createdDirs.reversed) {
-      _deleteEntityNoFollow(dirPath);
+      await _deleteEntityNoFollowAsync(dirPath);
     }
   }
 
@@ -145,12 +145,12 @@ class VaultExternalDragExporter {
     return dragId;
   }
 
-  void cancelSession(
+  Future<void> cancelSession(
     String dragId, {
     bool rollback = false,
     String? itemId,
     String? destinationPath,
-  }) {
+  }) async {
     final session = _sessions.remove(dragId);
     if (session != null) {
       session.cancelled = true;
@@ -163,7 +163,7 @@ class VaultExternalDragExporter {
         _uncommittedKey(dragId, itemId, destinationPath),
       );
       if (entry != null) {
-        _rollbackExport(entry);
+        await _rollbackExportAsync(entry);
       }
       return;
     }
@@ -171,11 +171,15 @@ class VaultExternalDragExporter {
         .where((e) => e.value.dragId == dragId)
         .map((e) => e.key)
         .toList(growable: false);
+    final entries = <_UncommittedExport>[];
     for (final key in matchingKeys) {
       final entry = _uncommittedExports.remove(key);
       if (entry != null) {
-        _rollbackExport(entry);
+        entries.add(entry);
       }
+    }
+    for (final entry in entries) {
+      await _rollbackExportAsync(entry);
     }
   }
 
@@ -461,27 +465,6 @@ class VaultExternalDragExporter {
         await dir.delete();
       } else {
         await File(path).delete();
-      }
-    } catch (_) {}
-  }
-
-  void _deleteEntityNoFollow(String path, {int depth = 0}) {
-    if (depth > maxFolderDepth) return;
-    try {
-      if (FileSystemEntity.isLinkSync(path)) {
-        Link(path).deleteSync();
-        return;
-      }
-      final type = FileSystemEntity.typeSync(path, followLinks: false);
-      if (type == FileSystemEntityType.notFound) return;
-      if (type == FileSystemEntityType.directory) {
-        final dir = Directory(path);
-        for (final entry in dir.listSync(followLinks: false)) {
-          _deleteEntityNoFollow(entry.path, depth: depth + 1);
-        }
-        dir.deleteSync();
-      } else {
-        File(path).deleteSync();
       }
     } catch (_) {}
   }

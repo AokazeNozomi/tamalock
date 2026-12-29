@@ -56,7 +56,7 @@ class DesktopDropService {
   ExternalDragBeginHandler? _beginHandler;
   ExternalDragFulfillHandler? _fulfillHandler;
   ExternalDragCommitHandler? _commitHandler;
-  void Function(
+  FutureOr<void> Function(
     String dragId, {
     bool rollback,
     String? itemId,
@@ -79,7 +79,7 @@ class DesktopDropService {
     ExternalDragBeginHandler? onBegin,
     ExternalDragFulfillHandler? onFulfill,
     ExternalDragCommitHandler? onCommit,
-    void Function(
+    FutureOr<void> Function(
       String dragId, {
       bool rollback,
       String? itemId,
@@ -166,7 +166,7 @@ class DesktopDropService {
         final itemId = args['itemId'] as String?;
         final destinationPath = args['destinationPath'] as String?;
         if (dragId != null) {
-          _cancelHandler?.call(
+          await _cancelHandler?.call(
             dragId,
             rollback: rollback,
             itemId: itemId,

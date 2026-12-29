@@ -33,7 +33,11 @@ void evictGlobalRenderCaches() {
 }
 
 @Riverpod(keepAlive: true)
-TamalockPlatformBridge platformBridge(Ref ref) => TamalockPlatformBridge();
+TamalockPlatformBridge platformBridge(Ref ref) {
+  final bridge = TamalockPlatformBridge();
+  ref.onDispose(bridge.dispose);
+  return bridge;
+}
 
 @Riverpod(keepAlive: true)
 VaultEnvironmentClient vaultEnvironmentClient(Ref ref) =>

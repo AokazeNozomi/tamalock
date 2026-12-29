@@ -655,7 +655,7 @@ void main() {
         isTrue,
       );
 
-      exporter.cancelSession(dragId, rollback: true);
+      await exporter.cancelSession(dragId, rollback: true);
       expect(
         File('${preExistingDir.path}/NewSub/secret.txt').existsSync(),
         isFalse,
@@ -739,10 +739,10 @@ void main() {
 
       source.lockBox('box-1');
       expect(exporter.activeSessionCount, 0);
-      exporter.cancelSession(dragId);
+      await exporter.cancelSession(dragId);
       expect(exporter.uncommittedExportCount, 1);
 
-      exporter.cancelSession(
+      await exporter.cancelSession(
         dragId,
         rollback: true,
         itemId: root.id,
@@ -844,7 +844,7 @@ void main() {
         expect(exporter.uncommittedExportCount, 1);
 
         source.lockBox('box-1');
-        exporter.cancelSession(
+        await exporter.cancelSession(
           dragId,
           rollback: true,
           itemId: item2.id,
@@ -1043,7 +1043,7 @@ void main() {
       );
 
       source.lockBox('box-1');
-      exporter.cancelSession(
+      await exporter.cancelSession(
         dragId,
         rollback: true,
         itemId: items.first.id,
