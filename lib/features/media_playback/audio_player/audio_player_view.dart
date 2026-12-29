@@ -7,6 +7,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/vault_models.dart';
+import '../../../app/i18n/strings.g.dart';
 import '../../../app/theme.dart';
 import 'audio_playback_controller.dart';
 import 'audio_player_layouts.dart';
@@ -82,10 +83,8 @@ class _AudioPlayerViewState extends ConsumerState<AudioPlayerView> {
 
   void _showUnavailableTranscriptionNotice() {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'On-device transcription is not available on this device.',
-        ),
+      SnackBar(
+        content: Text(context.t.mediaPlayback.audio.transcriptionUnavailable),
       ),
     );
   }
@@ -160,14 +159,17 @@ class _AudioPlayerViewState extends ConsumerState<AudioPlayerView> {
                             waveformHeights: s.waveformBars,
                             leadingWing: MediaDockWingPill(
                               label: s.pendingMarkStartSeconds != null
-                                  ? 'End A–B'
-                                  : 'Clip',
+                                  ? context.t.mediaPlayback.clips.endAb
+                                  : context.t.mediaPlayback.clips.clip,
                               active: s.pendingMarkStartSeconds != null,
                               onTap: controller.toggleMarkRangeClip,
                             ),
                             trailingWing: MediaDockWingPill(
-                              label:
-                                  '${s.playbackRate.toStringAsFixed(s.playbackRate % 1 == 0 ? 0 : 2)}×',
+                              label: context.t.app.common.rateFormat(
+                                rate: s.playbackRate.toStringAsFixed(
+                                  s.playbackRate % 1 == 0 ? 0 : 2,
+                                ),
+                              ),
                               active: (s.playbackRate - 1.0).abs() > 0.05,
                               onTap: controller.cyclePlaybackRate,
                             ),

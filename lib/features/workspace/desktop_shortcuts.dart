@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/i18n/strings.g.dart';
+
 class _NewBoxIntent extends Intent {
   const _NewBoxIntent();
 }
@@ -132,15 +134,16 @@ class TamalockDesktopShell extends StatelessWidget {
     );
 
     if (defaultTargetPlatform == TargetPlatform.macOS) {
+      final tr = context.t;
       body = PlatformMenuBar(
         menus: [
           PlatformMenu(
-            label: 'Tamalock',
+            label: tr.app.appName,
             menus: [
               PlatformMenuItemGroup(
                 members: [
                   PlatformMenuItem(
-                    label: 'Settings…',
+                    label: tr.workspace.menu.settingsEllipsis,
                     shortcut: const SingleActivator(
                       LogicalKeyboardKey.comma,
                       meta: true,
@@ -164,12 +167,12 @@ class TamalockDesktopShell extends StatelessWidget {
             ],
           ),
           PlatformMenu(
-            label: 'File',
+            label: tr.workspace.menu.file,
             menus: [
               PlatformMenuItemGroup(
                 members: [
                   PlatformMenuItem(
-                    label: 'New Box…',
+                    label: tr.workspace.menu.newBoxEllipsis,
                     shortcut: const SingleActivator(
                       LogicalKeyboardKey.keyN,
                       meta: true,
@@ -177,7 +180,7 @@ class TamalockDesktopShell extends StatelessWidget {
                     onSelected: onNewBox,
                   ),
                   PlatformMenuItem(
-                    label: 'Open Existing…',
+                    label: tr.workspace.openExistingEllipsis,
                     shortcut: const SingleActivator(
                       LogicalKeyboardKey.keyO,
                       meta: true,
@@ -189,7 +192,7 @@ class TamalockDesktopShell extends StatelessWidget {
               PlatformMenuItemGroup(
                 members: [
                   PlatformMenuItem(
-                    label: 'Lock Box',
+                    label: tr.app.common.lockBox,
                     shortcut: const SingleActivator(
                       LogicalKeyboardKey.keyL,
                       meta: true,
@@ -197,7 +200,7 @@ class TamalockDesktopShell extends StatelessWidget {
                     onSelected: canLockActiveBox ? onLockActiveBox : null,
                   ),
                   PlatformMenuItem(
-                    label: 'Lock All Boxes',
+                    label: tr.workspace.menu.lockAllBoxes,
                     shortcut: const SingleActivator(
                       LogicalKeyboardKey.keyL,
                       meta: true,
@@ -210,10 +213,10 @@ class TamalockDesktopShell extends StatelessWidget {
             ],
           ),
           PlatformMenu(
-            label: 'View',
+            label: tr.workspace.menu.view,
             menus: [
               PlatformMenuItem(
-                label: 'Toggle Sidebar',
+                label: tr.workspace.menu.toggleSidebar,
                 shortcut: const SingleActivator(
                   LogicalKeyboardKey.backslash,
                   meta: true,
@@ -221,7 +224,7 @@ class TamalockDesktopShell extends StatelessWidget {
                 onSelected: onToggleSidebar,
               ),
               PlatformMenuItem(
-                label: 'Search Box',
+                label: tr.workspace.menu.searchBox,
                 shortcut: const SingleActivator(
                   LogicalKeyboardKey.keyF,
                   meta: true,

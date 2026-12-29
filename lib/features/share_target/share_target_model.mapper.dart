@@ -35,13 +35,12 @@ class ShareTargetStateMapper extends ClassMapperBase<ShareTargetState> {
     _$selectedFolderId,
     opt: true,
   );
-  static String _$selectedFolderLabel(ShareTargetState v) =>
-      v.selectedFolderLabel;
-  static const Field<ShareTargetState, String> _f$selectedFolderLabel = Field(
-    'selectedFolderLabel',
-    _$selectedFolderLabel,
+  static String? _$selectedFolderName(ShareTargetState v) =>
+      v.selectedFolderName;
+  static const Field<ShareTargetState, String> _f$selectedFolderName = Field(
+    'selectedFolderName',
+    _$selectedFolderName,
     opt: true,
-    def: 'Root',
   );
   static List<VaultFolderNode> _$folderTree(ShareTargetState v) => v.folderTree;
   static const Field<ShareTargetState, List<VaultFolderNode>> _f$folderTree =
@@ -85,7 +84,7 @@ class ShareTargetStateMapper extends ClassMapperBase<ShareTargetState> {
   final MappableFields<ShareTargetState> fields = const {
     #selectedBoxId: _f$selectedBoxId,
     #selectedFolderId: _f$selectedFolderId,
-    #selectedFolderLabel: _f$selectedFolderLabel,
+    #selectedFolderName: _f$selectedFolderName,
     #folderTree: _f$folderTree,
     #folderPickerOpen: _f$folderPickerOpen,
     #isUnlocking: _f$isUnlocking,
@@ -98,7 +97,7 @@ class ShareTargetStateMapper extends ClassMapperBase<ShareTargetState> {
     return ShareTargetState(
       selectedBoxId: data.dec(_f$selectedBoxId),
       selectedFolderId: data.dec(_f$selectedFolderId),
-      selectedFolderLabel: data.dec(_f$selectedFolderLabel),
+      selectedFolderName: data.dec(_f$selectedFolderName),
       folderTree: data.dec(_f$folderTree),
       folderPickerOpen: data.dec(_f$folderPickerOpen),
       isUnlocking: data.dec(_f$isUnlocking),
@@ -161,7 +160,7 @@ abstract class ShareTargetStateCopyWith<$R, $In extends ShareTargetState, $Out>
   $R call({
     String? selectedBoxId,
     String? selectedFolderId,
-    String? selectedFolderLabel,
+    String? selectedFolderName,
     List<VaultFolderNode>? folderTree,
     bool? folderPickerOpen,
     bool? isUnlocking,
@@ -197,7 +196,7 @@ class _ShareTargetStateCopyWithImpl<$R, $Out>
   $R call({
     Object? selectedBoxId = $none,
     Object? selectedFolderId = $none,
-    String? selectedFolderLabel,
+    Object? selectedFolderName = $none,
     List<VaultFolderNode>? folderTree,
     bool? folderPickerOpen,
     bool? isUnlocking,
@@ -208,8 +207,7 @@ class _ShareTargetStateCopyWithImpl<$R, $Out>
     FieldCopyWithData({
       if (selectedBoxId != $none) #selectedBoxId: selectedBoxId,
       if (selectedFolderId != $none) #selectedFolderId: selectedFolderId,
-      if (selectedFolderLabel != null)
-        #selectedFolderLabel: selectedFolderLabel,
+      if (selectedFolderName != $none) #selectedFolderName: selectedFolderName,
       if (folderTree != null) #folderTree: folderTree,
       if (folderPickerOpen != null) #folderPickerOpen: folderPickerOpen,
       if (isUnlocking != null) #isUnlocking: isUnlocking,
@@ -222,9 +220,9 @@ class _ShareTargetStateCopyWithImpl<$R, $Out>
   ShareTargetState $make(CopyWithData data) => ShareTargetState(
     selectedBoxId: data.get(#selectedBoxId, or: $value.selectedBoxId),
     selectedFolderId: data.get(#selectedFolderId, or: $value.selectedFolderId),
-    selectedFolderLabel: data.get(
-      #selectedFolderLabel,
-      or: $value.selectedFolderLabel,
+    selectedFolderName: data.get(
+      #selectedFolderName,
+      or: $value.selectedFolderName,
     ),
     folderTree: data.get(#folderTree, or: $value.folderTree),
     folderPickerOpen: data.get(#folderPickerOpen, or: $value.folderPickerOpen),

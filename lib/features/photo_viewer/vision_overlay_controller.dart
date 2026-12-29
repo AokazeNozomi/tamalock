@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../platform/tamalock_platform_bridge.dart';
 import '../vault/box_catalog_controller.dart';
@@ -140,7 +141,7 @@ class VisionOverlayController extends _$VisionOverlayController {
 
     final renderBox = stageKey.currentContext?.findRenderObject() as RenderBox?;
     if (renderBox == null || !renderBox.hasSize) {
-      return 'Unable to locate image bounds.';
+      return t.photoViewer.vision.boundsNotFound;
     }
     final origin = renderBox.localToGlobal(Offset.zero);
     final bounds = origin & renderBox.size;
@@ -148,7 +149,7 @@ class VisionOverlayController extends _$VisionOverlayController {
     final bytes = await loadImageBytes();
     if (!ref.mounted) return null;
     if (bytes == null || bytes.isEmpty) {
-      return 'No image bytes available for VisionKit.';
+      return t.photoViewer.vision.noImageBytes;
     }
 
     final modeWire = mode == VisionOverlayMode.subjectLift
@@ -174,14 +175,14 @@ class VisionOverlayController extends _$VisionOverlayController {
       case 'no_content':
         state = state.copyWith(activeMode: null);
         return mode == VisionOverlayMode.subjectLift
-            ? 'No liftable subjects detected.'
-            : 'No selectable text detected.';
+            ? t.photoViewer.vision.noSubjects
+            : t.photoViewer.vision.noText;
       case 'unsupported':
         state = state.copyWith(activeMode: null);
-        return 'VisionKit requires a supported Apple device.';
+        return t.photoViewer.vision.unsupported;
       default:
         state = state.copyWith(activeMode: null);
-        return 'Could not analyze image with VisionKit.';
+        return t.photoViewer.vision.analyzeFailed;
     }
   }
 

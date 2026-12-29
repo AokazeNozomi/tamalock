@@ -1,6 +1,7 @@
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
 import '../box_browser/browser_nested_folder_picker.dart';
 import 'box_modal_lockout.dart';
@@ -17,7 +18,7 @@ Future<bool?> showBoxAlertConfirmation({
   required String title,
   String? message,
   required String confirmLabel,
-  String cancelLabel = 'Cancel',
+  String? cancelLabel,
   bool destructive = false,
   bool useRootNavigator = true,
 }) {
@@ -34,7 +35,7 @@ Future<bool?> showBoxAlertConfirmation({
       useRootNavigator: useRootNavigator,
       actions: [
         GlassDialogAction(
-          label: cancelLabel,
+          label: cancelLabel ?? t.app.common.cancel,
           onPressed: () => navigator.pop(false),
         ),
         GlassDialogAction(
@@ -58,8 +59,8 @@ Future<String?> showBoxTextPromptDialog({
   String? message,
   String placeholder = '',
   String initialValue = '',
-  String confirmLabel = 'Save',
-  String cancelLabel = 'Cancel',
+  String? confirmLabel,
+  String? cancelLabel,
   bool useRootNavigator = true,
 }) {
   final colors = GlassTheme.colorsOf(context);
@@ -81,11 +82,11 @@ Future<String?> showBoxTextPromptDialog({
       ),
       actions: [
         GlassDialogAction(
-          label: cancelLabel,
+          label: cancelLabel ?? t.app.common.cancel,
           onPressed: () => navigator.pop(null),
         ),
         GlassDialogAction(
-          label: confirmLabel,
+          label: confirmLabel ?? t.app.common.save,
           isPrimary: true,
           tintColor: colors.accent,
           onPressed: () => navigator.pop(currentText),
@@ -152,7 +153,7 @@ Future<String?> showVaultRenameDialog({
     title: title,
     placeholder: currentName,
     initialValue: currentName,
-    confirmLabel: 'Rename',
+    confirmLabel: context.t.app.common.rename,
   );
 }
 
@@ -169,7 +170,7 @@ Future<bool> showVaultDeleteDialog({
     boxId: boxId,
     title: title,
     message: message,
-    confirmLabel: 'Delete',
+    confirmLabel: context.t.app.common.delete,
     destructive: true,
   );
   return ok == true;
@@ -181,6 +182,7 @@ Future<void> showVaultItemInfoDialog({
   required String boxId,
   required VaultItem item,
 }) {
+  final tr = context.t;
   return showBoxScopedDialog<void>(
     context: context,
     boxIds: {boxId},
@@ -193,24 +195,39 @@ Future<void> showVaultItemInfoDialog({
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _VaultInfoLine(label: 'Type', value: item.kind.name.toUpperCase()),
+            _VaultInfoLine(
+              label: tr.app.common.type,
+              value: item.kind.name.toUpperCase(),
+            ),
             if (!item.isFolder)
-              _VaultInfoLine(label: 'Size', value: item.formattedSize),
+              _VaultInfoLine(
+                label: tr.app.common.size,
+                value: item.formattedSize,
+              ),
             if (item.width != null && item.height != null)
               _VaultInfoLine(
-                label: 'Dimensions',
-                value: '${item.width} × ${item.height}',
+                label: tr.app.common.dimensions,
+                value: tr.app.common.dimensionsFormat(
+                  width: item.width!,
+                  height: item.height!,
+                ),
               ),
             if (item.formattedDuration != null)
-              _VaultInfoLine(label: 'Duration', value: item.formattedDuration!),
+              _VaultInfoLine(
+                label: tr.app.common.duration,
+                value: item.formattedDuration!,
+              ),
             if (item.extension.isNotEmpty)
-              _VaultInfoLine(label: 'Format', value: item.extension),
+              _VaultInfoLine(
+                label: tr.app.common.format,
+                value: item.extension,
+              ),
           ],
         ),
       ),
       actions: [
         GlassDialogAction(
-          label: 'Done',
+          label: tr.app.common.done,
           isPrimary: true,
           onPressed: () => Navigator.of(context).pop(),
         ),
@@ -228,6 +245,7 @@ Future<void> showVaultMoveToFolderDialog({
   required String title,
   required ValueChanged<String?> onSelectFolder,
 }) async {
+  final tr = context.t;
   var currentTree = await itemsService.listFolderTree(boxId);
   if (!context.mounted) return;
   await showBoxScopedDialog<void>(
@@ -238,7 +256,7 @@ Future<void> showVaultMoveToFolderDialog({
       title: title,
       content: StatefulBuilder(
         builder: (ctx, setDialogState) => BrowserNestedFolderPicker(
-          headerTitle: 'Destination',
+          headerTitle: tr.vault.destination,
           folderTree: currentTree,
           onSelectFolder: (folderId) {
             Navigator.of(ctx).pop();
@@ -248,9 +266,9 @@ Future<void> showVaultMoveToFolderDialog({
             final name = await showBoxTextPromptDialog(
               context: ctx,
               boxId: boxId,
-              title: 'New Folder',
-              placeholder: 'Folder Name',
-              confirmLabel: 'Create',
+              title: tr.app.common.newFolder,
+              placeholder: tr.app.common.folderName,
+              confirmLabel: tr.app.common.create,
             );
             if (name == null ||
                 name.trim().isEmpty ||
@@ -267,7 +285,7 @@ Future<void> showVaultMoveToFolderDialog({
       ),
       actions: [
         GlassDialogAction(
-          label: 'Cancel',
+          label: tr.app.common.cancel,
           onPressed: () => Navigator.of(context).pop(),
         ),
       ],
@@ -284,12 +302,13 @@ Future<void> showVaultCollectionsDialog({
   required String itemId,
   required Future<void> Function(String collectionId) onToggleCollection,
 }) {
+  final tr = context.t;
   return showBoxScopedDialog<void>(
     context: context,
     boxIds: {boxId},
     show: () => GlassDialog.show<void>(
       context: context,
-      title: 'Collections',
+      title: tr.app.common.collections,
       content: StatefulBuilder(
         builder: (ctx, setDialogState) {
           final collections = itemsService.collectionsForBox(boxId);
@@ -305,9 +324,9 @@ Future<void> showVaultCollectionsDialog({
               final name = await showBoxTextPromptDialog(
                 context: ctx,
                 boxId: boxId,
-                title: 'New Collection',
-                placeholder: 'Collection Name',
-                confirmLabel: 'Create',
+                title: tr.app.common.newCollection,
+                placeholder: tr.app.common.collectionName,
+                confirmLabel: tr.app.common.create,
               );
               if (name == null ||
                   name.trim().isEmpty ||
@@ -328,7 +347,7 @@ Future<void> showVaultCollectionsDialog({
       ),
       actions: [
         GlassDialogAction(
-          label: 'Done',
+          label: tr.app.common.done,
           isPrimary: true,
           onPressed: () => Navigator.of(context).pop(),
         ),

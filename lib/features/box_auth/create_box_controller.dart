@@ -1,6 +1,7 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../app/error_formatter.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
 import '../vault/box_catalog_controller.dart';
 import 'create_box_model.dart';
@@ -38,13 +39,11 @@ class CreateBoxController extends _$CreateBoxController {
     if (state.isSubmitting) return null;
     final trimmed = name.trim();
     if (trimmed.isEmpty) {
-      state = state.copyWith(errorMessage: 'Enter a box name');
+      state = state.copyWith(errorMessage: t.boxAuth.enterBoxName);
       return null;
     }
     if (password.length < 6) {
-      state = state.copyWith(
-        errorMessage: 'Password must be at least 6 characters',
-      );
+      state = state.copyWith(errorMessage: t.boxAuth.passwordTooShort);
       return null;
     }
 

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/models/app_preferences.dart';
 import '../core/models/vault_models.dart';
+import 'i18n/strings.g.dart';
 
 /// UI-layer conversions between pure-Dart core preference enums and Flutter /
 /// `liquid_glass_suite` runtime types.
@@ -62,20 +63,21 @@ class AppTheme {
 
   /// Localized human-readable label for on-device storage (deduplicated across sheets).
   static String localDeviceLabel(BuildContext context) {
-    if (kIsWeb) return 'On This Device';
+    final labels = context.t.app.localDevice;
+    if (kIsWeb) return labels.device;
     return switch (defaultTargetPlatform) {
-      TargetPlatform.macOS => 'On This Mac',
+      TargetPlatform.macOS => labels.mac,
       TargetPlatform.iOS =>
         MediaQuery.sizeOf(context).shortestSide >= 600
-            ? 'On This iPad'
-            : 'On This iPhone',
+            ? labels.iPad
+            : labels.iPhone,
       TargetPlatform.android =>
         MediaQuery.sizeOf(context).shortestSide >= 600
-            ? 'On This Tablet'
-            : 'On This Phone',
-      TargetPlatform.windows => 'On This PC',
-      TargetPlatform.linux => 'On This Computer',
-      TargetPlatform.fuchsia => 'On This Device',
+            ? labels.tablet
+            : labels.phone,
+      TargetPlatform.windows => labels.pc,
+      TargetPlatform.linux => labels.computer,
+      TargetPlatform.fuchsia => labels.device,
     };
   }
 

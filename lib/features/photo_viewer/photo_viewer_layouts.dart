@@ -3,6 +3,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import '../vault/vault_item_action_dialogs.dart';
 import 'photo_viewer_model.dart';
@@ -122,7 +123,10 @@ class FlatPhotoLayout extends StatelessWidget {
               child: IgnorePointer(
                 child: Center(
                   child: Text(
-                    '${data.displayIndex + 1} / ${data.displayTotal}',
+                    context.t.app.common.indexCounter(
+                      current: data.displayIndex + 1,
+                      total: data.displayTotal,
+                    ),
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -181,7 +185,7 @@ class FoldSplitPhotoLayout extends StatelessWidget {
     final labelSecondary = colors.labelSecondary;
     final labelTertiary = colors.labelTertiary;
     final valueStyle = TextStyle(fontSize: 14.5, color: labelSecondary);
-    final exifRows = extractPhotoExifRows(data.current.exif);
+    final exifRows = extractPhotoExifRows(data.current.exif, context.t);
 
     return HingeSplitDeckLayout(
       postureOverride: fold,
@@ -245,10 +249,10 @@ class FoldSplitPhotoLayout extends StatelessWidget {
                     children: [
                       GlassGroupedSection(
                         margin: EdgeInsets.zero,
-                        header: const Text('DETAILS'),
+                        header: Text(context.t.photoViewer.detailsHeader),
                         children: [
                           GlassListTile(
-                            title: const Text('Name'),
+                            title: Text(context.t.app.common.name),
                             trailing: Text(
                               data.current.name,
                               style: valueStyle,
@@ -257,24 +261,27 @@ class FoldSplitPhotoLayout extends StatelessWidget {
                           if (data.current.width != null &&
                               data.current.height != null)
                             GlassListTile(
-                              title: const Text('Dimensions'),
+                              title: Text(context.t.app.common.dimensions),
                               trailing: Text(
-                                '${data.current.width} × ${data.current.height}',
+                                context.t.app.common.dimensionsFormat(
+                                  width: data.current.width!,
+                                  height: data.current.height!,
+                                ),
                                 style: valueStyle,
                               ),
                             ),
                           GlassListTile(
-                            title: const Text('Size'),
+                            title: Text(context.t.app.common.size),
                             trailing: Text(
                               data.current.formattedSize,
                               style: valueStyle,
                             ),
                           ),
                           GlassListTile(
-                            title: const Text('Format'),
+                            title: Text(context.t.app.common.format),
                             trailing: Text(
                               data.current.extension.isEmpty
-                                  ? 'PHOTO'
+                                  ? context.t.photoViewer.photoFallbackFormat
                                   : data.current.extension,
                               style: valueStyle,
                             ),
@@ -290,7 +297,7 @@ class FoldSplitPhotoLayout extends StatelessWidget {
                         const SizedBox(height: 16),
                         GlassGroupedSection(
                           margin: EdgeInsets.zero,
-                          header: const Text('COLLECTIONS'),
+                          header: Text(context.t.photoViewer.collectionsHeader),
                           children: [
                             for (final name in data.collectionNames)
                               GlassListTile(title: Text(name)),
@@ -308,7 +315,7 @@ class FoldSplitPhotoLayout extends StatelessWidget {
                   children: [
                     GlassIconButton(
                       size: 44,
-                      semanticLabel: 'Previous',
+                      semanticLabel: context.t.photoViewer.previous,
                       icon: GlassIcon.chevronLeft(
                         size: 17,
                         color: data.hasPrevious ? labelPrimary : labelTertiary,
@@ -318,7 +325,10 @@ class FoldSplitPhotoLayout extends StatelessWidget {
                     Expanded(
                       child: Center(
                         child: Text(
-                          '${data.displayIndex + 1} / ${data.displayTotal}',
+                          context.t.app.common.indexCounter(
+                            current: data.displayIndex + 1,
+                            total: data.displayTotal,
+                          ),
                           style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w600,
@@ -330,7 +340,7 @@ class FoldSplitPhotoLayout extends StatelessWidget {
                     ),
                     GlassIconButton(
                       size: 44,
-                      semanticLabel: 'Next',
+                      semanticLabel: context.t.photoViewer.next,
                       icon: Icon(
                         Icons.chevron_right_rounded,
                         size: 20,
@@ -377,7 +387,7 @@ class PhotoTopHudBar extends StatelessWidget {
       child: Row(
         children: [
           GlassIconButton(
-            semanticLabel: 'Back',
+            semanticLabel: context.t.app.common.back,
             icon: GlassIcon.chevronLeft(size: 18, color: Colors.white),
             onPressed: actions.onBack,
           ),
@@ -387,7 +397,9 @@ class PhotoTopHudBar extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: GlassTitlePill(
                 title: current.name,
-                semanticLabel: '${current.name} details',
+                semanticLabel: context.t.photoViewer.detailsLabel(
+                  name: current.name,
+                ),
                 clear: true,
                 popoverWidth: 276,
                 popoverBorderRadius: 26,
@@ -408,13 +420,13 @@ class PhotoTopHudBar extends StatelessWidget {
             ),
             items: [
               GlassButtonGroupItem(
-                label: 'Share',
+                label: context.t.app.common.share,
                 enabled: !isSharing,
                 icon: GlassIcon.share(size: 17, color: Colors.white),
                 onPressed: isSharing ? null : actions.onShare,
               ),
               GlassButtonGroupItem(
-                label: 'Delete',
+                label: context.t.app.common.delete,
                 icon: GlassIcon.trash(size: 17, color: AppTheme.destructive),
                 onPressed: actions.onDelete,
               ),
@@ -427,13 +439,13 @@ class PhotoTopHudBar extends StatelessWidget {
             menuAlignment: GlassMenuAlignment.bottomRight,
             useRootOverlay: true,
             triggerBuilder: (_, toggle) => GlassIconButton(
-              semanticLabel: 'Photo Actions',
+              semanticLabel: context.t.photoViewer.actions,
               icon: GlassIcon.ellipsis(size: 17, color: Colors.white),
               onPressed: toggle,
             ),
             items: [
               GlassMenuItem(
-                title: 'Rotate 90°',
+                title: context.t.photoViewer.rotate90,
                 icon: Icon(
                   Icons.rotate_right_rounded,
                   size: 16,
@@ -442,7 +454,9 @@ class PhotoTopHudBar extends StatelessWidget {
                 onTap: actions.onRotate,
               ),
               GlassMenuItem(
-                title: isSlideshowPlaying ? 'Stop Slideshow' : 'Slideshow',
+                title: isSlideshowPlaying
+                    ? context.t.photoViewer.stopSlideshow
+                    : context.t.photoViewer.slideshow,
                 icon: Icon(
                   isSlideshowPlaying
                       ? Icons.pause_rounded
@@ -453,17 +467,17 @@ class PhotoTopHudBar extends StatelessWidget {
                 onTap: actions.onToggleSlideshow,
               ),
               GlassMenuItem(
-                title: 'Rename…',
+                title: context.t.app.common.renameEllipsis,
                 icon: Icon(kVaultRenameIcon, size: 16, color: labelPrimary),
                 onTap: actions.onRename,
               ),
               GlassMenuItem(
-                title: 'Move to Folder…',
+                title: context.t.photoViewer.moveToFolderEllipsis,
                 icon: GlassIcon.folder(size: 15, color: labelPrimary),
                 onTap: actions.onMove,
               ),
               GlassMenuItem(
-                title: 'Collections…',
+                title: context.t.photoViewer.collectionsEllipsis,
                 icon: GlassIcon.library(size: 15, color: labelPrimary),
                 onTap: actions.onCollections,
               ),
@@ -476,7 +490,10 @@ class PhotoTopHudBar extends StatelessWidget {
 }
 
 /// Extracts ordered `(label, value)` EXIF display rows for photo metadata.
-List<(String, String)> extractPhotoExifRows(Map<String, dynamic> exif) {
+List<(String, String)> extractPhotoExifRows(
+  Map<String, dynamic> exif,
+  Translations t,
+) {
   final rows = <(String, String)>[];
   void addIfPresent(String key, String label) {
     final value = exif[key];
@@ -485,12 +502,12 @@ List<(String, String)> extractPhotoExifRows(Map<String, dynamic> exif) {
     }
   }
 
-  addIfPresent('dateTaken', 'Date');
-  addIfPresent('camera', 'Camera');
-  addIfPresent('lens', 'Lens');
-  addIfPresent('aperture', 'Aperture');
-  addIfPresent('shutterSpeed', 'Shutter');
-  addIfPresent('iso', 'ISO');
+  addIfPresent('dateTaken', t.photoViewer.exif.date);
+  addIfPresent('camera', t.photoViewer.exif.camera);
+  addIfPresent('lens', t.photoViewer.exif.lens);
+  addIfPresent('aperture', t.photoViewer.exif.aperture);
+  addIfPresent('shutterSpeed', t.photoViewer.exif.shutter);
+  addIfPresent('iso', t.photoViewer.exif.iso);
   return rows;
 }
 
@@ -508,7 +525,7 @@ class PhotoInfoPopoverBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = GlassTheme.colorsOf(context);
-    final exifRows = extractPhotoExifRows(item.exif);
+    final exifRows = extractPhotoExifRows(item.exif, context.t);
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -528,20 +545,28 @@ class PhotoInfoPopoverBody extends StatelessWidget {
           const SizedBox(height: 8),
           if (item.width != null && item.height != null)
             _PopoverMetaRow(
-              label: 'Dimensions',
-              value: '${item.width} × ${item.height}',
+              label: context.t.app.common.dimensions,
+              value: context.t.app.common.dimensionsFormat(
+                width: item.width!,
+                height: item.height!,
+              ),
             ),
-          _PopoverMetaRow(label: 'Size', value: item.formattedSize),
           _PopoverMetaRow(
-            label: 'Format',
-            value: item.extension.isEmpty ? 'PHOTO' : item.extension,
+            label: context.t.app.common.size,
+            value: item.formattedSize,
+          ),
+          _PopoverMetaRow(
+            label: context.t.app.common.format,
+            value: item.extension.isEmpty
+                ? context.t.photoViewer.photoFallbackFormat
+                : item.extension,
           ),
           for (final (label, value) in exifRows)
             _PopoverMetaRow(label: label, value: value),
           if (collectionNames.isNotEmpty)
             _PopoverMetaRow(
-              label: 'Collections',
-              value: collectionNames.join(', '),
+              label: context.t.app.common.collections,
+              value: collectionNames.join(context.t.photoViewer.listSeparator),
             ),
         ],
       ),

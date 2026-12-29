@@ -1,0 +1,30 @@
+{
+  "boxesTitle": "Boxes",
+  "boxSettingsLabel": "$boxName settings",
+  "boxOptionsLabel": "$boxName options",
+  "searchBoxes": "Search Boxes",
+  "boxActions": "Box actions",
+  "boxesAndLockMenu": "Boxes & Lock Menu",
+  "openExistingEllipsis": "Open Existing…",
+  "openExistingBox": "Open Existing Box",
+  "lockAll": "Lock All ($count)",
+  "switchBox": "Switch Box",
+  "welcome": {
+    "subtitle": "Post-quantum encrypted storage for photos, videos, audio, and manga."
+  },
+  "menu": {
+    "settingsEllipsis": "Settings…",
+    "file": "File",
+    "newBoxEllipsis": "New Box…",
+    "lockAllBoxes": "Lock All Boxes",
+    "view": "View",
+    "toggleSidebar": "Toggle Sidebar",
+    "searchBox": "Search Box"
+  },
+  "createBoxFirstToImport": "Create a box first to import files.",
+  "moveToBox": {
+    "title": "Move to \"$boxName\"?",
+    "message": "Items will be re-encrypted in \"$boxName\" and removed from the source box."
+  },
+  "loadVaultError": "Unable to Load Vault"
+}

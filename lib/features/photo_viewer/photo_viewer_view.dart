@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import '../vault/vault_item_action_dialogs.dart';
 import '../vault/vault_items_service.dart';
@@ -198,8 +199,8 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
     final ok = await showVaultDeleteDialog(
       context: context,
       boxId: widget.boxId,
-      title: 'Delete Photo?',
-      message: '"${item.name}" will be permanently removed from this box.',
+      title: context.t.photoViewer.deleteTitle,
+      message: context.t.photoViewer.deleteMessage(name: item.name),
     );
     if (!ok || !mounted) return;
     final empty = await _controller.deleteCurrent();
@@ -217,7 +218,7 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
     final next = await showVaultRenameDialog(
       context: context,
       boxId: widget.boxId,
-      title: 'Rename Photo',
+      title: context.t.photoViewer.renameTitle,
       currentName: item.name,
     );
     if (!mounted || next == null || next.trim().isEmpty) return;
@@ -228,7 +229,7 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
     context: context,
     itemsService: ref.read(vaultItemsServiceProvider),
     boxId: widget.boxId,
-    title: 'Move Photo',
+    title: context.t.photoViewer.moveTitle,
     onSelectFolder: _controller.moveCurrentToFolder,
   );
 

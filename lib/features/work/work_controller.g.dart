@@ -118,7 +118,7 @@ final class WorkControllerProvider
   }
 }
 
-String _$workControllerHash() => r'96d4c6e6ae9a8f0c67701b08531962f0923c5434';
+String _$workControllerHash() => r'6dccdf95de3daab2b8e91829123b521511230d97';
 
 /// Declarative, strictly RAM-only work reconciler & queue.
 ///

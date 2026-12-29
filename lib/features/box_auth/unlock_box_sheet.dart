@@ -4,6 +4,8 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
+import '../../app/localized_labels.dart';
 import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
 import 'box_unlock_helper.dart';
@@ -25,7 +27,7 @@ Future<BoxSummary?> showUnlockBoxSheet({
         child: GlassEmptyState(
           emblem: GlassIcon.solidLock(size: 32, color: colors.labelPrimary),
           title: box.name,
-          subtitle: 'Locked Box',
+          subtitle: ctx.t.app.common.lockedBox,
         ),
       );
     },
@@ -93,9 +95,9 @@ class _LockedBoxGateViewState extends ConsumerState<LockedBoxGateView> {
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: GlassEmptyState(
               emblem: GlassIcon.solidLock(size: 32, color: labelPrimary),
-              title: 'Box Locked',
+              title: context.t.boxAuth.boxLocked,
               subtitle: widget.box.name,
-              linkActionLabel: 'View Contents',
+              linkActionLabel: context.t.boxAuth.viewContents,
               onLinkAction: _openUnlock,
             ),
           ),
@@ -105,7 +107,7 @@ class _LockedBoxGateViewState extends ConsumerState<LockedBoxGateView> {
             top: topPad + 12,
             left: 16,
             child: GlassIconButton(
-              semanticLabel: 'Show Sidebar',
+              semanticLabel: context.t.app.common.showSidebar,
               useOwnLayer: true,
               icon: GlassIcon.sidebarLeft(size: 18, color: labelPrimary),
               onPressed: widget.onShowSidebar,
@@ -174,10 +176,11 @@ class _UnlockBoxFormViewState extends ConsumerState<_UnlockBoxFormView> {
     final canEnrollBiometricOnUnlock =
         !activeBox.unlockPolicy.usesBiometric && biometry.isAvailable;
 
+    final tr = context.t;
     final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
-    final bioName = biometry.displayName;
+    final bioName = biometry.localizedName(tr);
     final showFaceId = canUnlockWithBiometric || canEnrollBiometricOnUnlock;
     final faceIdSelected =
         canEnrollBiometricOnUnlock && s.enableBiometricOnUnlock;
@@ -212,7 +215,7 @@ class _UnlockBoxFormViewState extends ConsumerState<_UnlockBoxFormView> {
         AutofillGroup(
           child: GlassPasswordField(
             controller: _passwordController,
-            placeholder: 'Password',
+            placeholder: tr.app.common.password,
             enabled: !s.isUnlocking,
             shape: _capsuleShape,
             height: 52,
@@ -226,7 +229,7 @@ class _UnlockBoxFormViewState extends ConsumerState<_UnlockBoxFormView> {
                 ? GlassIconButton(
                     size: 38,
                     semanticLabel: canEnrollBiometricOnUnlock
-                        ? 'Enable $bioName'
+                        ? tr.boxAuth.enableBiometry(biometry: bioName)
                         : bioName,
                     surfaceStyle: GlassSurfaceStyle.solid,
                     tintColor: faceIdSelected
@@ -276,9 +279,9 @@ class _UnlockBoxFormViewState extends ConsumerState<_UnlockBoxFormView> {
                     color: Colors.white,
                   ),
                 )
-              : const Text(
-                  'Unlock',
-                  style: TextStyle(
+              : Text(
+                  tr.app.common.unlock,
+                  style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w600,
                     color: Colors.white,

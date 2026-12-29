@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/encrypted_cbz_reader.dart';
 import '../../core/models/vault_models.dart';
@@ -125,9 +126,9 @@ final class ComicReaderSessionManager {
         itemId: itemId,
       );
       if (pdfSize > maxPdfBytes) {
-        throw const VaultCryptoException(
+        throw VaultCryptoException(
           'corrupted_container',
-          'PDF document exceeds maximum safe size (256 MiB).',
+          t.vault.errors.pdfTooLarge,
         );
       }
       final bytes = await store.readItemBytes(
@@ -153,7 +154,9 @@ final class ComicReaderSessionManager {
             final rawPages = (pdfMap['pages'] as List<dynamic>?) ?? const [];
             return ComicSessionManifest(
               sessionId: sid,
-              title: rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ?? 'PDF',
+              title:
+                  rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ??
+                  t.vault.pdfFallbackTitle,
               format: 'PDF',
               pageCount:
                   (pdfMap['pageCount'] as num?)?.toInt() ?? rawPages.length,
@@ -175,7 +178,9 @@ final class ComicReaderSessionManager {
           ownershipTransferred = true;
           return ComicSessionManifest(
             sessionId: sid,
-            title: rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ?? 'PDF',
+            title:
+                rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ??
+                t.vault.pdfFallbackTitle,
             format: 'PDF',
             pageCount: pdfium.pageCount,
             pages: pdfium.pages,
@@ -186,7 +191,7 @@ final class ComicReaderSessionManager {
           PqCrypto.zeroize(bytes);
         }
       }
-      throw StateError('Unable to open PDF document.');
+      throw StateError(t.vault.errors.pdfOpenFailed);
     }
 
     // 3. Cross-platform RAM-only CBR (RAR/RAR5) & CB7 (7z) via libarchive FFI
@@ -197,9 +202,9 @@ final class ComicReaderSessionManager {
         itemId: itemId,
       );
       if (totalSize > TamalockArchiveFfi.maxArchiveBytes) {
-        throw const VaultCryptoException(
+        throw VaultCryptoException(
           'corrupted_container',
-          'Comic archive exceeds maximum safe size (256 MiB).',
+          t.vault.errors.comicTooLarge,
         );
       }
       final archiveBytes = await store.readItemBytes(
@@ -233,7 +238,9 @@ final class ComicReaderSessionManager {
         _sessions[sid] = _FfiArchiveComicSession(boxId, pages);
         return ComicSessionManifest(
           sessionId: sid,
-          title: rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ?? 'Comic',
+          title:
+              rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ??
+              t.vault.comicFallbackTitle,
           format: ext.toUpperCase(),
           pageCount: pages.length,
           pages: [
@@ -269,7 +276,9 @@ final class ComicReaderSessionManager {
       case _PdfiumComicSession(:final reader):
         final data = await reader.renderPagePng(pageIndex);
         if (data == null) {
-          throw StateError('Failed to render PDF page $pageIndex.');
+          throw StateError(
+            t.vault.errors.pdfRenderFailed(pageIndex: pageIndex),
+          );
         }
         return data;
       case _FfiArchiveComicSession(:final pages):
@@ -289,7 +298,9 @@ final class ComicReaderSessionManager {
           pageIndex: pageIndex,
         );
         if (data == null) {
-          throw StateError('Failed to render PDF page $pageIndex.');
+          throw StateError(
+            t.vault.errors.pdfRenderFailed(pageIndex: pageIndex),
+          );
         }
         return data;
       case _NativeComicSession():

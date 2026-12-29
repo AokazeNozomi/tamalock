@@ -3,6 +3,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import '../vault/vault_item_action_dialogs.dart';
 
@@ -41,20 +42,21 @@ class BrowserCollectionsControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
+    final allLabel = context.t.app.common.all;
     final activeLabel = activeCollectionId == null
-        ? 'All'
+        ? allLabel
         : collections
                   .where((c) => c.id == activeCollectionId)
                   .firstOrNull
                   ?.name ??
-              'All';
+              allLabel;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         final availW = constraints.maxWidth;
         final visible = <VaultCollection>[];
         if (useInlineBar && collections.isNotEmpty && availW >= 220) {
-          var usedW = _estimateSegmentWidth('All') + 12.0;
+          var usedW = _estimateSegmentWidth(allLabel) + 12.0;
           // GlassSegmentedControl supports up to 6 fixed segments (All + 5).
           final maxInline = collections.length > 5 ? 5 : collections.length;
           for (var i = 0; i < maxInline; i++) {
@@ -87,7 +89,7 @@ class BrowserCollectionsControl extends StatelessWidget {
             }
           }
           final segments = [
-            const GlassSegment(label: 'All'),
+            GlassSegment(label: allLabel),
             for (final c in visible) GlassSegment(label: c.name),
           ];
           final activeVisibleIdx = activeCollectionId == null
@@ -149,7 +151,7 @@ class BrowserCollectionsControl extends StatelessWidget {
                   menuAlignment: GlassMenuAlignment.bottomLeft,
                   useRootOverlay: true,
                   triggerBuilder: (_, toggle) => GlassIconButton(
-                    semanticLabel: 'More Collections',
+                    semanticLabel: context.t.boxBrowser.moreCollections,
                     icon: Icon(
                       Icons.keyboard_arrow_down_rounded,
                       size: 18,
@@ -167,7 +169,9 @@ class BrowserCollectionsControl extends StatelessWidget {
                       ),
                     if (activeCollection != null && onRenameCollection != null)
                       GlassMenuItem(
-                        title: 'Rename "${activeCollection.name}"…',
+                        title: context.t.boxBrowser.renameNamed(
+                          name: activeCollection.name,
+                        ),
                         icon: Icon(
                           kVaultRenameIcon,
                           size: 15,
@@ -177,7 +181,9 @@ class BrowserCollectionsControl extends StatelessWidget {
                       ),
                     if (activeCollection != null && onDeleteCollection != null)
                       GlassMenuItem(
-                        title: 'Delete "${activeCollection.name}"',
+                        title: context.t.boxBrowser.deleteNamed(
+                          name: activeCollection.name,
+                        ),
                         icon: GlassIcon.trash(
                           size: 15,
                           color: AppTheme.destructive,
@@ -186,7 +192,7 @@ class BrowserCollectionsControl extends StatelessWidget {
                         onTap: () => onDeleteCollection!(activeCollection),
                       ),
                     GlassMenuItem(
-                      title: 'New Collection',
+                      title: context.t.app.common.newCollection,
                       icon: const Icon(
                         Icons.add_rounded,
                         size: 17,
@@ -213,7 +219,7 @@ class BrowserCollectionsControl extends StatelessWidget {
             onTap: toggle,
             child: Semantics(
               button: true,
-              label: 'Collection: $activeLabel',
+              label: context.t.boxBrowser.collectionLabel(label: activeLabel),
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 12, 0),
                 child: Row(
@@ -243,7 +249,7 @@ class BrowserCollectionsControl extends StatelessWidget {
           ),
           items: [
             GlassMenuItem(
-              title: 'All',
+              title: allLabel,
               icon: GlassIcon.library(size: 16, color: labelPrimary),
               isSelected: activeCollectionId == null,
               onTap: () => onSelect(null),
@@ -256,7 +262,7 @@ class BrowserCollectionsControl extends StatelessWidget {
                 onTap: () => onSelect(c.id),
               ),
             GlassMenuItem(
-              title: 'New Collection',
+              title: context.t.app.common.newCollection,
               icon: const Icon(
                 Icons.add_rounded,
                 size: 17,
@@ -270,13 +276,13 @@ class BrowserCollectionsControl extends StatelessWidget {
               )) ...[
                 if (onRenameCollection != null)
                   GlassMenuItem(
-                    title: 'Rename "${c.name}"…',
+                    title: context.t.boxBrowser.renameNamed(name: c.name),
                     icon: Icon(kVaultRenameIcon, size: 15, color: labelPrimary),
                     onTap: () => onRenameCollection!(c),
                   ),
                 if (onDeleteCollection != null)
                   GlassMenuItem(
-                    title: 'Delete "${c.name}"',
+                    title: context.t.boxBrowser.deleteNamed(name: c.name),
                     icon: GlassIcon.trash(
                       size: 15,
                       color: AppTheme.destructive,

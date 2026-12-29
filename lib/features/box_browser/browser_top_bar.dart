@@ -3,6 +3,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import 'box_browser_model.dart';
 import 'browser_action_platter.dart';
@@ -96,7 +97,7 @@ class BrowserTopBar extends StatelessWidget {
             children: [
               if (showSidebarButton && onShowSidebar != null) ...[
                 GlassIconButton(
-                  semanticLabel: 'Show Sidebar',
+                  semanticLabel: context.t.app.common.showSidebar,
                   icon: GlassIcon.sidebarLeft(size: 18, color: labelPrimary),
                   onPressed: onShowSidebar,
                 ),
@@ -111,7 +112,9 @@ class BrowserTopBar extends StatelessWidget {
               if (state.isSelectionMode) ...[
                 Expanded(
                   child: Text(
-                    '${state.selectedIds.length} Selected',
+                    context.t.boxBrowser.selectedCount(
+                      count: state.selectedIds.length,
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -123,7 +126,7 @@ class BrowserTopBar extends StatelessWidget {
                   ),
                 ),
                 GlassIconButton(
-                  semanticLabel: 'Done',
+                  semanticLabel: context.t.app.common.done,
                   icon: GlassIcon.close(size: 16, color: labelPrimary),
                   onPressed: onClearSelection,
                 ),
@@ -222,7 +225,7 @@ class _FolderBreadcrumbLeading extends StatelessWidget {
     return Row(
       children: [
         GlassIconButton(
-          semanticLabel: 'Back',
+          semanticLabel: context.t.app.common.back,
           icon: GlassIcon.chevronLeft(size: 18, color: labelPrimary),
           onPressed: onBack,
         ),
@@ -238,7 +241,7 @@ class _FolderBreadcrumbLeading extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     _DroppableCrumb(
-                      label: 'Box Root',
+                      label: context.t.boxBrowser.boxRoot,
                       boxId: boxId,
                       targetFolderId: null,
                       textColor: labelSecondary,
@@ -247,7 +250,7 @@ class _FolderBreadcrumbLeading extends StatelessWidget {
                     ),
                     for (var i = 0; i < folderStack.length - 1; i++) ...[
                       Text(
-                        ' › ',
+                        context.t.app.common.breadcrumbSeparator,
                         style: TextStyle(fontSize: 11.5, color: labelSecondary),
                       ),
                       _DroppableCrumb(
@@ -370,31 +373,31 @@ class _ImportMenuButton extends StatelessWidget {
       menuAlignment: GlassMenuAlignment.bottomRight,
       useRootOverlay: true,
       triggerBuilder: (_, toggle) => GlassIconButton(
-        semanticLabel: 'Import or New Folder',
+        semanticLabel: context.t.boxBrowser.importOrNewFolder,
         icon: GlassIcon.photoLibrary(size: 18, color: labelPrimary),
         onPressed: toggle,
       ),
       items: [
         if (supportsPhotoLibrary)
           GlassMenuItem(
-            title: 'Photo Library',
+            title: context.t.app.common.photoLibrary,
             icon: GlassIcon.photoLibrary(size: 17, color: labelPrimary),
             onTap: onImportPhotos,
           ),
         if (supportsCamera && onImportFromCamera != null)
           GlassMenuItem(
-            title: 'Camera',
+            title: context.t.app.common.camera,
             icon: GlassIcon.camera(size: 17, color: labelPrimary),
             onTap: onImportFromCamera!,
           ),
         GlassMenuItem(
-          title: 'Files',
+          title: context.t.app.common.files,
           icon: GlassIcon.document(size: 17, color: labelPrimary),
           onTap: onImportFiles,
         ),
         if (onPasteFromClipboard != null)
           GlassMenuItem(
-            title: 'Paste',
+            title: context.t.boxBrowser.paste,
             icon: Icon(
               Icons.content_paste_rounded,
               size: 17,
@@ -403,7 +406,7 @@ class _ImportMenuButton extends StatelessWidget {
             onTap: onPasteFromClipboard!,
           ),
         GlassMenuItem(
-          title: 'New Folder',
+          title: context.t.app.common.newFolder,
           icon: GlassIcon.folder(size: 17, color: labelPrimary),
           onTap: onCreateFolder,
         ),

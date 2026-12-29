@@ -9,6 +9,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
 import '../../platform/desktop_drop_service.dart';
+import '../../app/i18n/strings.g.dart';
+import '../../app/localized_labels.dart';
 import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/vault_providers.dart';
@@ -644,7 +646,7 @@ class _BrowserProgressOverlay extends ConsumerWidget {
       child: Center(
         child: GlassFloatingProgressPill(
           visible: active != null,
-          label: active?.label ?? '',
+          label: active?.localizedLabel(context.t) ?? '',
           progress: active?.fraction ?? 0.0,
           onCancel: active != null
               ? () => ref
@@ -674,7 +676,9 @@ class _ExternalDropOverlay extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final boxName = ref.watch(boxSummaryProvider(boxId))?.name ?? 'Box';
+    final boxName =
+        ref.watch(boxSummaryProvider(boxId))?.name ??
+        context.t.app.common.boxFallback;
     return ValueListenableBuilder<bool>(
       valueListenable: dropService.isDragging,
       builder: (ctx, dragging, _) {
@@ -696,8 +700,10 @@ class _ExternalDropOverlay extends ConsumerWidget {
                         size: 26,
                         color: AppTheme.accentBlue,
                       ),
-                      title: 'Drop to Encrypt in $boxName',
-                      subtitle: 'Drop onto a folder tile to file directly, or here for the current view.',
+                      title: context.t.boxBrowser.dropZone.title(
+                        boxName: boxName,
+                      ),
+                      subtitle: context.t.boxBrowser.dropZone.subtitle,
                     ),
                   ),
                 ),

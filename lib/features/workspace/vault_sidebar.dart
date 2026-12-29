@@ -5,6 +5,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import 'vault_boxes_menu.dart';
 
@@ -105,7 +106,7 @@ class VaultSidebar extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 6),
                   child: Text(
-                    'Tamalock',
+                    context.t.app.appName,
                     style: TextStyle(
                       fontSize: 25,
                       fontWeight: FontWeight.w700,
@@ -188,7 +189,7 @@ class _SidebarLeadingPill extends StatelessWidget {
           else
             Semantics(
               button: true,
-              label: 'Hide Sidebar',
+              label: context.t.app.common.hideSidebar,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: onToggleSidebar,
@@ -209,7 +210,7 @@ class _SidebarLeadingPill extends StatelessWidget {
           Semantics(
             button: true,
             selected: settingsSelected,
-            label: 'Settings',
+            label: context.t.app.common.settings,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: onOpenSettings,
@@ -253,6 +254,7 @@ class _SidebarBoxRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tr = context.t;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
@@ -271,13 +273,13 @@ class _SidebarBoxRow extends StatelessWidget {
         GlassContextMenuAction(
           icon: GlassIcon.gear(size: 15, color: labelPrimary),
           onPressed: onOpenBoxSettings,
-          child: const Text('Box Settings'),
+          child: Text(tr.app.common.boxSettings),
         ),
         if (box.isUnlocked)
           GlassContextMenuAction(
             icon: GlassIcon.solidLock(size: 15, color: labelPrimary),
             onPressed: onLockBox,
-            child: const Text('Lock Box'),
+            child: Text(tr.app.common.lockBox),
           ),
       ],
       child: Semantics(
@@ -344,7 +346,7 @@ class _SidebarBoxRow extends StatelessWidget {
                   useRootOverlay: true,
                   triggerBuilder: (_, toggle) => Semantics(
                     button: true,
-                    label: '${box.name} options',
+                    label: tr.workspace.boxOptionsLabel(boxName: box.name),
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: toggle,
@@ -362,13 +364,13 @@ class _SidebarBoxRow extends StatelessWidget {
                   ),
                   items: [
                     GlassMenuItem(
-                      title: 'Box Settings',
+                      title: tr.app.common.boxSettings,
                       icon: GlassIcon.gear(size: 15, color: labelPrimary),
                       onTap: onOpenBoxSettings,
                     ),
                     if (box.isUnlocked)
                       GlassMenuItem(
-                        title: 'Lock Box',
+                        title: tr.app.common.lockBox,
                         icon: GlassIcon.solidLock(
                           size: 15,
                           color: labelPrimary,

@@ -6,6 +6,7 @@ import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/i18n/strings.g.dart';
 import '../../../app/theme.dart';
 import 'audio_playback_controller.dart';
 import 'audio_playback_model.dart';
@@ -57,7 +58,11 @@ class AudioQueueControlStrip extends ConsumerWidget {
       AudioRepeatMode.all => Icons.repeat_rounded,
       AudioRepeatMode.one => Icons.repeat_one_rounded,
     };
-    final sleepLabel = sleepLeft == null ? null : '${(sleepLeft / 60).ceil()}m';
+    final sleepLabel = sleepLeft == null
+        ? null
+        : context.t.mediaPlayback.audio.sleepTimerBadge(
+            minutes: (sleepLeft / 60).ceil(),
+          );
 
     return GlassLayer(
       role: GlassSurfaceRole.chrome,
@@ -68,7 +73,7 @@ class AudioQueueControlStrip extends ConsumerWidget {
         children: [
           GlassIconButton(
             size: 36,
-            semanticLabel: 'Shuffle',
+            semanticLabel: context.t.mediaPlayback.audio.shuffle,
             icon: Icon(
               Icons.shuffle_rounded,
               size: 17,
@@ -82,7 +87,7 @@ class AudioQueueControlStrip extends ConsumerWidget {
             const SizedBox(width: 4),
             GlassIconButton(
               size: 36,
-              semanticLabel: 'Previous Track',
+              semanticLabel: context.t.mediaPlayback.audio.previousTrack,
               icon: Icon(
                 Icons.skip_previous_rounded,
                 size: 19,
@@ -93,7 +98,7 @@ class AudioQueueControlStrip extends ConsumerWidget {
             const SizedBox(width: 4),
             GlassIconButton(
               size: 36,
-              semanticLabel: 'Next Track',
+              semanticLabel: context.t.mediaPlayback.audio.nextTrack,
               icon: Icon(
                 Icons.skip_next_rounded,
                 size: 19,
@@ -105,7 +110,13 @@ class AudioQueueControlStrip extends ConsumerWidget {
           const SizedBox(width: 4),
           GlassIconButton(
             size: 36,
-            semanticLabel: 'Repeat: ${state.repeatMode.name}',
+            semanticLabel: context.t.mediaPlayback.repeat.label(
+              mode: switch (state.repeatMode) {
+                AudioRepeatMode.off => context.t.mediaPlayback.repeat.off,
+                AudioRepeatMode.all => context.t.mediaPlayback.repeat.all,
+                AudioRepeatMode.one => context.t.mediaPlayback.repeat.one,
+              },
+            ),
             icon: Icon(
               repeatIcon,
               size: 17,
@@ -122,10 +133,10 @@ class AudioQueueControlStrip extends ConsumerWidget {
               popoverWidth: 268,
               popoverBorderRadius: 28,
               alignment: GlassMenuAlignment.topCenter,
-              semanticLabel: 'Up Next',
+              semanticLabel: context.t.mediaPlayback.audio.upNext,
               triggerBuilder: (_, toggle) => GlassIconButton(
                 size: 36,
-                semanticLabel: 'Up Next',
+                semanticLabel: context.t.mediaPlayback.audio.upNext,
                 icon: Icon(
                   Icons.queue_music_rounded,
                   size: 18,
@@ -145,7 +156,7 @@ class AudioQueueControlStrip extends ConsumerWidget {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
-                            'Up Next',
+                            context.t.mediaPlayback.audio.upNext,
                             style: TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w700,
@@ -220,15 +231,19 @@ class AudioQueueControlStrip extends ConsumerWidget {
               ),
             ),
             items: [
-              const GlassMenuSectionHeader(title: 'Sleep Timer'),
+              GlassMenuSectionHeader(
+                title: context.t.mediaPlayback.audio.sleepTimer,
+              ),
               GlassMenuItem(
-                title: 'Off',
+                title: context.t.app.common.off,
                 isSelected: sleepLeft == null,
                 onTap: () => controller.setSleepTimerMinutes(null),
               ),
               for (final minutes in const [15, 30, 60])
                 GlassMenuItem(
-                  title: '$minutes min',
+                  title: context.t.mediaPlayback.audio.sleepTimerMinutes(
+                    minutes: minutes,
+                  ),
                   onTap: () => controller.setSleepTimerMinutes(minutes),
                 ),
             ],
@@ -269,7 +284,7 @@ class AudioTopChrome extends StatelessWidget {
       child: Row(
         children: [
           GlassIconButton(
-            semanticLabel: 'Close',
+            semanticLabel: context.t.app.common.close,
             icon: GlassIcon.close(size: 16, color: labelPrimary),
             onPressed: onClose,
           ),
@@ -311,7 +326,7 @@ class _AudioTitlePill extends StatelessWidget {
 
     return GlassTitlePill(
       title: state.title,
-      semanticLabel: '${state.title} info',
+      semanticLabel: context.t.mediaPlayback.infoLabel(title: state.title),
       leading: _AudioMiniArtworkCircle(bytes: state.artworkBytes),
       popoverWidth: 268,
       popoverBorderRadius: 28,
@@ -346,8 +361,10 @@ class _AudioTitlePill extends StatelessWidget {
             ],
             const SizedBox(height: 8),
             Text(
-              '${MediaTimeFormat.format(state.durationSeconds.round())} · '
-              '${state.clips.length} ${state.clips.length == 1 ? 'Clip' : 'Clips'}',
+              context.t.mediaPlayback.audio.summary(
+                duration: MediaTimeFormat.format(state.durationSeconds.round()),
+                count: state.clips.length,
+              ),
               style: TextStyle(
                 fontSize: 12,
                 color: labelTertiary,
@@ -416,7 +433,9 @@ class AudioActionPlatter extends ConsumerWidget {
       onPlaybackRateChanged: controller.setPlaybackRate,
       overflowActions: [
         MediaOverflowAction(
-          label: sleepLeft == null ? 'Sleep Timer (15m)' : 'Cancel Sleep Timer',
+          label: sleepLeft == null
+              ? context.t.mediaPlayback.audio.sleepTimer15
+              : context.t.mediaPlayback.audio.cancelSleepTimer,
           onSelected: () =>
               controller.setSleepTimerMinutes(sleepLeft == null ? 15 : null),
         ),
@@ -770,7 +789,7 @@ class _AudioHeroAndClipsStage extends StatelessWidget {
                 const SizedBox(height: 18),
                 GlassGroupedSection(
                   margin: EdgeInsets.zero,
-                  header: const Text('CLIPS'),
+                  header: Text(context.t.mediaPlayback.clips.header),
                   children: [
                     for (final clip in state.clips)
                       GlassListTile(
@@ -805,7 +824,9 @@ class _AudioHeroAndClipsStage extends StatelessWidget {
                                   ),
                                   alignment: Alignment.center,
                                   child: Text(
-                                    clip.isLooping ? 'Loop' : 'A–B',
+                                    clip.isLooping
+                                        ? context.t.mediaPlayback.clips.loop
+                                        : context.t.mediaPlayback.clips.ab,
                                     style: TextStyle(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w600,

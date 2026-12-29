@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
 import '../workspace/workspace_controller.dart';
@@ -147,7 +148,7 @@ class _SettingsHeaderBar extends StatelessWidget {
       children: [
         if (embedded && onToggleSidebar != null) ...[
           GlassIconButton(
-            semanticLabel: 'Show Sidebar',
+            semanticLabel: context.t.app.common.showSidebar,
             useOwnLayer: true,
             icon: GlassIcon.sidebarLeft(size: 18, color: labelPrimary),
             onPressed: onToggleSidebar,
@@ -161,7 +162,7 @@ class _SettingsHeaderBar extends StatelessWidget {
           ),
         ] else if (!embedded) ...[
           GlassIconButton(
-            semanticLabel: 'Back',
+            semanticLabel: context.t.app.common.back,
             useOwnLayer: true,
             icon: GlassIcon.chevronLeft(size: 18, color: labelPrimary),
             onPressed: onBack ?? () => Navigator.of(context).maybePop(),
@@ -169,7 +170,7 @@ class _SettingsHeaderBar extends StatelessWidget {
           const SizedBox(width: 12),
         ],
         Text(
-          'Settings',
+          context.t.app.common.settings,
           style: TextStyle(
             fontSize: 28,
             fontWeight: FontWeight.w700,
@@ -329,7 +330,7 @@ class _FoldSplitSettingsBody extends ConsumerWidget {
                     child: Semantics(
                       button: true,
                       selected: selectedCategory == cat,
-                      label: cat.label,
+                      label: cat.localizedLabel(context.t),
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTap: () => controller.selectCategory(cat),
@@ -347,7 +348,7 @@ class _FoldSplitSettingsBody extends ConsumerWidget {
                             children: [
                               Expanded(
                                 child: Text(
-                                  cat.label,
+                                  cat.localizedLabel(context.t),
                                   style: TextStyle(
                                     fontSize: 15.5,
                                     fontWeight: selectedCategory == cat

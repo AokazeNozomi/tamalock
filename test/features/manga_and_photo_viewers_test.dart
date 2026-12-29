@@ -32,6 +32,7 @@ import 'package:tamalock/features/vault/vault_media_data_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/platform/generated/apple_media_api.g.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
+import 'package:tamalock/app/i18n/strings.g.dart';
 import 'package:tamalock/app/theme.dart';
 
 import '../fakes/test_media_fixtures.dart';
@@ -101,18 +102,20 @@ Widget _wrapContainerGlass(
         );
   return UncontrolledProviderScope(
     container: container,
-    child: GlassTheme(
-      data: const GlassThemeData(
-        profile: GlassOpticalProfile.regular,
-        respectSystemAccessibility: true,
-        accentColor: AppTheme.accentBlue,
-      ),
-      child: MaterialApp(
-        navigatorKey: navigatorKey,
-        themeMode: ThemeMode.dark,
-        theme: AppTheme.lightTheme(),
-        darkTheme: AppTheme.darkTheme(),
-        home: home,
+    child: TranslationProvider(
+      child: GlassTheme(
+        data: const GlassThemeData(
+          profile: GlassOpticalProfile.regular,
+          respectSystemAccessibility: true,
+          accentColor: AppTheme.accentBlue,
+        ),
+        child: MaterialApp(
+          navigatorKey: navigatorKey,
+          themeMode: ThemeMode.dark,
+          theme: AppTheme.lightTheme(),
+          darkTheme: AppTheme.darkTheme(),
+          home: home,
+        ),
       ),
     ),
   );

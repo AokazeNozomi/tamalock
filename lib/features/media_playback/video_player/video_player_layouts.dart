@@ -4,6 +4,7 @@ import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../app/i18n/strings.g.dart';
 import '../../../app/theme.dart';
 import 'video_player_controller.dart';
 import 'video_player_model.dart';
@@ -97,7 +98,8 @@ class FullscreenVideoLayout extends StatelessWidget {
                         actions.onPreviousVideo != null) ...[
                       GlassIconButton(
                         size: 42,
-                        semanticLabel: 'Previous Video',
+                        semanticLabel:
+                            context.t.mediaPlayback.video.previousVideo,
                         icon: const Icon(
                           Icons.skip_previous_rounded,
                           size: 22,
@@ -109,7 +111,7 @@ class FullscreenVideoLayout extends StatelessWidget {
                     ],
                     GlassIconButton(
                       size: 46,
-                      semanticLabel: 'Back 10s',
+                      semanticLabel: context.t.mediaPlayback.video.back10s,
                       icon: const Icon(
                         Icons.replay_10_rounded,
                         size: 22,
@@ -120,7 +122,9 @@ class FullscreenVideoLayout extends StatelessWidget {
                     const SizedBox(width: 14),
                     GlassIconButton(
                       size: 62,
-                      semanticLabel: state.isPlaying ? 'Pause' : 'Play',
+                      semanticLabel: state.isPlaying
+                          ? context.t.mediaPlayback.video.pause
+                          : context.t.mediaPlayback.video.play,
                       icon: Icon(
                         state.isPlaying
                             ? Icons.pause_rounded
@@ -133,7 +137,7 @@ class FullscreenVideoLayout extends StatelessWidget {
                     const SizedBox(width: 14),
                     GlassIconButton(
                       size: 46,
-                      semanticLabel: 'Forward 10s',
+                      semanticLabel: context.t.mediaPlayback.video.forward10s,
                       icon: const Icon(
                         Icons.forward_10_rounded,
                         size: 22,
@@ -145,7 +149,7 @@ class FullscreenVideoLayout extends StatelessWidget {
                       const SizedBox(width: 8),
                       GlassIconButton(
                         size: 42,
-                        semanticLabel: 'Next Video',
+                        semanticLabel: context.t.mediaPlayback.video.nextVideo,
                         icon: const Icon(
                           Icons.skip_next_rounded,
                           size: 22,
@@ -184,7 +188,11 @@ class FullscreenVideoLayout extends StatelessWidget {
                           ),
                           const Spacer(),
                           Text(
-                            '${state.playbackRate.toStringAsFixed(state.playbackRate % 1 == 0 ? 0 : 2)}×',
+                            context.t.app.common.rateFormat(
+                              rate: state.playbackRate.toStringAsFixed(
+                                state.playbackRate % 1 == 0 ? 0 : 2,
+                              ),
+                            ),
                             style: const TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w600,
@@ -361,7 +369,9 @@ class FoldSplitVideoLayout extends StatelessWidget {
                     onSkipBackward: () => controller.skipBy(-10),
                     onSkipForward: () => controller.skipBy(10),
                     leadingWing: MediaDockWingPill(
-                      label: clipActive ? 'End A–B' : 'Clip',
+                      label: clipActive
+                          ? context.t.mediaPlayback.clips.endAb
+                          : context.t.mediaPlayback.clips.clip,
                       active: clipActive,
                       onTap: controller.toggleMarkRangeClip,
                     ),
@@ -400,7 +410,7 @@ class VideoTopHudBar extends StatelessWidget {
       child: Row(
         children: [
           GlassIconButton(
-            semanticLabel: 'Close',
+            semanticLabel: context.t.app.common.close,
             icon: GlassIcon.close(size: 16, color: Colors.white),
             onPressed: actions.onClose,
           ),
@@ -437,7 +447,7 @@ class VideoTitlePill extends StatelessWidget {
 
     return GlassTitlePill(
       title: state.title,
-      semanticLabel: '${state.title} info',
+      semanticLabel: context.t.mediaPlayback.infoLabel(title: state.title),
       clear: true,
       popoverWidth: 264,
       popoverBorderRadius: 26,
@@ -461,8 +471,8 @@ class VideoTitlePill extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               '${MediaTimeFormat.format(state.durationSeconds.round())} · '
-              '${state.clips.length} ${state.clips.length == 1 ? 'Clip' : 'Clips'} · '
-              '${state.tracks.length} ${state.tracks.length == 1 ? 'Track' : 'Tracks'}',
+              '${context.t.mediaPlayback.video.clipCount(count: state.clips.length)} · '
+              '${context.t.mediaPlayback.video.trackCount(count: state.tracks.length)}',
               style: TextStyle(
                 fontSize: 12.5,
                 color: colors.labelSecondary,
@@ -522,12 +532,12 @@ class VideoTopRightCluster extends StatelessWidget {
       },
       overflowActions: [
         MediaOverflowAction(
-          label: 'Export…',
+          label: context.t.app.common.exportEllipsis,
           icon: GlassIcon.share(size: 15, color: labelPrimary),
           onSelected: actions.onExport,
         ),
         MediaOverflowAction(
-          label: 'Delete',
+          label: context.t.app.common.delete,
           icon: GlassIcon.trash(size: 15, color: AppTheme.destructive),
           isDestructive: true,
           onSelected: actions.onDelete,

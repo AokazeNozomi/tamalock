@@ -8,6 +8,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import 'box_browser_controller.dart';
 import 'box_browser_model.dart';
@@ -110,10 +111,10 @@ class BrowserGridContent extends ConsumerWidget {
           padding: const EdgeInsets.symmetric(horizontal: 28),
           child: GlassEmptyState(
             emblem: GlassIcon.folder(size: 32, color: colors.labelSecondary),
-            title: 'Unable to Load Items',
+            title: context.t.boxBrowser.unableToLoadItems,
             subtitle: state.errorMessage!,
             action: GlassButton(
-              label: 'Retry',
+              label: context.t.app.common.retry,
               style: GlassButtonStyle.prominent,
               height: 44,
               shape: const LiquidRoundedSuperellipse(borderRadius: 22),
@@ -193,7 +194,7 @@ class BrowserGridContent extends ConsumerWidget {
                 folderItemCount: folderCount,
                 folderPreviewItemIds: previewIds,
                 searchFolderPath: pathParts.isNotEmpty
-                    ? pathParts.join(' › ')
+                    ? pathParts.join(context.t.app.common.breadcrumbSeparator)
                     : null,
                 loadThumbnail: controller.loadThumbnail,
                 onToggleSelect: () => controller.toggleSelection(item.id),
@@ -346,9 +347,12 @@ class _BrowserErrorBanner extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
-              child: const Text(
-                'Retry',
-                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              child: Text(
+                context.t.app.common.retry,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
@@ -420,8 +424,10 @@ class EmptyBoxContent extends StatelessWidget {
       emblem: isFolder
           ? GlassIcon.folder(size: 32, color: colors.labelPrimary)
           : GlassIcon.photoLibrary(size: 32, color: colors.labelPrimary),
-      title: isFolder ? 'Empty Folder' : 'Empty Box',
-      subtitle: isDesktop ? 'Drop or paste files here' : null,
+      title: isFolder
+          ? context.t.boxBrowser.emptyFolder
+          : context.t.boxBrowser.emptyBox,
+      subtitle: isDesktop ? context.t.boxBrowser.dropOrPasteHere : null,
       action: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 320),
         child: GlassLayer(
@@ -433,7 +439,7 @@ class EmptyBoxContent extends StatelessWidget {
             children: [
               if (supportsPhotoLibrary) ...[
                 GlassButton(
-                  label: 'Photo Library',
+                  label: context.t.app.common.photoLibrary,
                   icon: GlassIcon.photoLibrary(size: 18, color: Colors.white),
                   style: GlassButtonStyle.prominent,
                   height: 48,
@@ -447,7 +453,7 @@ class EmptyBoxContent extends StatelessWidget {
                       ? [
                           Expanded(
                             child: GlassButton(
-                              label: 'Camera',
+                              label: context.t.app.common.camera,
                               icon: GlassIcon.camera(
                                 size: 17,
                                 color: colors.labelPrimary,
@@ -462,7 +468,7 @@ class EmptyBoxContent extends StatelessWidget {
                           const SizedBox(width: 10),
                           Expanded(
                             child: GlassButton(
-                              label: 'Files',
+                              label: context.t.app.common.files,
                               icon: GlassIcon.document(
                                 size: 17,
                                 color: colors.labelPrimary,
@@ -478,7 +484,7 @@ class EmptyBoxContent extends StatelessWidget {
                       : [
                           Expanded(
                             child: GlassButton(
-                              label: 'Files',
+                              label: context.t.app.common.files,
                               icon: GlassIcon.document(
                                 size: 17,
                                 color: colors.labelPrimary,
@@ -493,7 +499,7 @@ class EmptyBoxContent extends StatelessWidget {
                           const SizedBox(width: 10),
                           Expanded(
                             child: GlassButton(
-                              label: 'New Folder',
+                              label: context.t.app.common.newFolder,
                               icon: GlassIcon.folder(
                                 size: 17,
                                 color: colors.labelPrimary,
@@ -509,7 +515,7 @@ class EmptyBoxContent extends StatelessWidget {
                 ),
               ] else ...[
                 GlassButton(
-                  label: 'Files',
+                  label: context.t.app.common.files,
                   icon: GlassIcon.document(size: 18, color: Colors.white),
                   style: GlassButtonStyle.prominent,
                   height: 48,
@@ -519,7 +525,7 @@ class EmptyBoxContent extends StatelessWidget {
                 ),
                 const SizedBox(height: 10),
                 GlassButton(
-                  label: 'New Folder',
+                  label: context.t.app.common.newFolder,
                   icon: GlassIcon.folder(size: 17, color: colors.labelPrimary),
                   height: 44,
                   width: double.infinity,

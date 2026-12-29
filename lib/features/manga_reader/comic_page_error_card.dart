@@ -5,6 +5,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/i18n/strings.g.dart';
 import 'vault_comic_page_source.dart';
 
 /// View-layer adapter wrapping a [ComicPageSource] to render decrypted RAM page
@@ -116,10 +117,12 @@ class _ComicPageContentState extends State<_ComicPageContent> {
                 size: 28,
                 color: colors.labelSecondary,
               ),
-              title: 'Failed to load page ${widget.pageIndex + 1}',
-              subtitle: 'Unable to decrypt or decode this page.',
+              title: context.t.mangaReader.pageLoadFailed(
+                page: widget.pageIndex + 1,
+              ),
+              subtitle: context.t.mangaReader.pageDecodeFailed,
               action: GlassButton(
-                label: 'Retry',
+                label: context.t.app.common.retry,
                 style: GlassButtonStyle.prominent,
                 height: 40,
                 shape: const LiquidRoundedSuperellipse(borderRadius: 20),

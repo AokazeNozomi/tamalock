@@ -4,6 +4,8 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
+import '../../app/localized_labels.dart';
 import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
 import 'create_box_controller.dart';
@@ -22,7 +24,7 @@ Future<BoxSummary?> showCreateBoxSheet({
       return Center(
         child: GlassEmptyState(
           emblem: GlassIcon.newKey(size: 32, color: colors.labelPrimary),
-          title: 'New Box',
+          title: ctx.t.app.common.newBox,
         ),
       );
     },
@@ -78,10 +80,13 @@ class _CreateBoxFormViewState extends ConsumerState<_CreateBoxFormView> {
     final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
+    final tr = context.t;
     final localDeviceLabel = AppTheme.localDeviceLabel(context);
     final biometry = caps.biometryKind;
+    final bioName = biometry.localizedName(tr);
+    final syncLabel = caps.localizedSyncStorageLabel(tr);
     final isSynced = s.storageMode.isSynced;
-    final locationLabel = isSynced ? caps.syncStorageLabel : localDeviceLabel;
+    final locationLabel = isSynced ? syncLabel : localDeviceLabel;
     final syncedIcon = caps.syncStorageMode == StorageMode.icloud
         ? GlassIcon.cloud(size: 16, color: labelPrimary)
         : GlassIcon.folderSync(size: 16, color: labelPrimary);
@@ -94,7 +99,7 @@ class _CreateBoxFormViewState extends ConsumerState<_CreateBoxFormView> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'New Box',
+          tr.app.common.newBox,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 21,
@@ -106,7 +111,7 @@ class _CreateBoxFormViewState extends ConsumerState<_CreateBoxFormView> {
         const SizedBox(height: 16),
         GlassTextField(
           controller: _nameController,
-          placeholder: 'Name',
+          placeholder: tr.app.common.name,
           enabled: !s.isSubmitting,
           shape: _capsuleShape,
           height: 52,
@@ -117,7 +122,7 @@ class _CreateBoxFormViewState extends ConsumerState<_CreateBoxFormView> {
         AutofillGroup(
           child: GlassPasswordField(
             controller: _passwordController,
-            placeholder: 'Password',
+            placeholder: tr.app.common.password,
             enabled: !s.isSubmitting,
             shape: _capsuleShape,
             height: 52,
@@ -130,7 +135,7 @@ class _CreateBoxFormViewState extends ConsumerState<_CreateBoxFormView> {
             extraTrailing: biometry.isAvailable
                 ? GlassIconButton(
                     size: 38,
-                    semanticLabel: biometry.displayName,
+                    semanticLabel: bioName,
                     surfaceStyle: GlassSurfaceStyle.solid,
                     tintColor: s.enableBiometric
                         ? AppTheme.accentBlue.withValues(alpha: 0.24)
@@ -163,7 +168,9 @@ class _CreateBoxFormViewState extends ConsumerState<_CreateBoxFormView> {
               onTap: toggle,
               child: Semantics(
                 button: true,
-                label: 'Storage location: $locationLabel',
+                label: tr.boxAuth.storageLocationLabel(
+                  locationLabel: locationLabel,
+                ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 18),
                   child: Row(
@@ -194,7 +201,7 @@ class _CreateBoxFormViewState extends ConsumerState<_CreateBoxFormView> {
             ),
             items: [
               GlassMenuItem(
-                title: caps.syncStorageLabel,
+                title: syncLabel,
                 icon: syncedIcon,
                 isSelected: isSynced,
                 onTap: () => controller.setStorageMode(caps.syncStorageMode),
@@ -238,9 +245,9 @@ class _CreateBoxFormViewState extends ConsumerState<_CreateBoxFormView> {
                     color: Colors.white,
                   ),
                 )
-              : const Text(
-                  'Create Box',
-                  style: TextStyle(
+              : Text(
+                  tr.boxAuth.createBox,
+                  style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w600,
                     color: Colors.white,

@@ -1,0 +1,19 @@
+{
+  "title": "Save to Tamalock",
+  "rootFolder": "Root",
+  "destinationFolder": "Destination Folder",
+  "noBoxesYet": "No Boxes Yet",
+  "noBoxesBody": "Create a box in Tamalock before saving files.",
+  "itemsReadyToEncrypt(plural, param=count)": {
+    "one": "$count item ready to encrypt",
+    "other": "$count items ready to encrypt"
+  },
+  "itemCount(plural, param=count)": {
+    "one": "$count item",
+    "other": "$count items"
+  },
+  "saveItems(plural, param=count)": {
+    "one": "Save $count Item",
+    "other": "Save $count Items"
+  }
+}

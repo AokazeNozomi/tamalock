@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/storage/export_filename_sanitizer.dart';
@@ -141,13 +142,13 @@ class VaultItemsService implements ExternalDragVaultSource {
     if (itemIds.isEmpty) return;
     if (targetFolderId != null) {
       if (itemIds.contains(targetFolderId)) {
-        throw StateError('Cannot move a folder into itself.');
+        throw StateError(t.vault.errors.moveFolderIntoSelf);
       }
       final tree = await listFolderTree(boxId);
       final ancestors = _ancestorsOf(tree, targetFolderId);
       for (final id in itemIds) {
         if (ancestors.contains(id)) {
-          throw StateError('Cannot move a folder into one of its subfolders.');
+          throw StateError(t.vault.errors.moveFolderIntoSubfolder);
         }
       }
     }

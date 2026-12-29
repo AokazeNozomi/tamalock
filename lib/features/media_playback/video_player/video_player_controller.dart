@@ -10,6 +10,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../app/error_formatter.dart';
+import '../../../app/i18n/strings.g.dart';
 import '../../../core/crypto/pq_crypto.dart';
 import '../../../core/media/trickplay_pack.dart';
 import '../../../core/models/vault_models.dart';
@@ -208,9 +209,9 @@ class VideoPlayerController extends _$VideoPlayerController {
           source: _mediaService,
           boxId: boxId,
           item: item,
-          configuration: const PlayerConfiguration(
+          configuration: PlayerConfiguration(
             libass: true,
-            title: 'Tamalock',
+            title: t.app.appName,
           ),
           isCancelled: () => !ref.mounted || _boxLockedOut,
         );
@@ -344,11 +345,14 @@ class VideoPlayerController extends _$VideoPlayerController {
       args.item.id,
     );
     final options = <CaptionTrackOption>[
-      for (final t in _embeddedSubtitles)
+      for (final sub in _embeddedSubtitles)
         CaptionTrackOption(
-          id: 'embedded:${t.id}',
-          label: t.title ?? t.language ?? 'Track ${t.id}',
-          formatBadge: 'EMB',
+          id: 'embedded:${sub.id}',
+          label:
+              sub.title ??
+              sub.language ??
+              t.mediaPlayback.video.embeddedTrackFallback(id: sub.id),
+          formatBadge: t.mediaPlayback.video.embeddedBadge,
         ),
       for (final v in vaultTracks)
         CaptionTrackOption(
@@ -362,7 +366,10 @@ class VideoPlayerController extends _$VideoPlayerController {
       for (final a in _embeddedAudioTracks)
         VideoAudioTrackOption(
           id: a.id,
-          label: a.title ?? a.language ?? 'Audio ${a.id}',
+          label:
+              a.title ??
+              a.language ??
+              t.mediaPlayback.video.embeddedAudioFallback(id: a.id),
         ),
     ];
 
@@ -453,7 +460,7 @@ class VideoPlayerController extends _$VideoPlayerController {
         await player.setSubtitleTrack(
           SubtitleTrack.data(
             utf8.decode(bytes, allowMalformed: true),
-            title: track?.label ?? 'Subtitles',
+            title: track?.label ?? t.mediaPlayback.video.subtitlesFallback,
             language: track?.languageCode,
           ),
         );

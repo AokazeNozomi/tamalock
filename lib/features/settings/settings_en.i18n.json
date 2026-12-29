@@ -1,0 +1,69 @@
+{
+  "categories": {
+    "general": "General",
+    "security": "Security",
+    "about": "About"
+  },
+  "sections": {
+    "general": "GENERAL",
+    "security": "SECURITY",
+    "about": "ABOUT"
+  },
+  "appearance": {
+    "title": "Appearance",
+    "system": "System",
+    "dark": "Dark",
+    "light": "Light"
+  },
+  "glassStyle": {
+    "title": "Glass Style",
+    "clear": "Clear",
+    "regular": "Regular"
+  },
+  "deleteOriginals": {
+    "title": "Delete Originals After Import",
+    "subtitle": "Moves Photos to Recently Deleted"
+  },
+  "syncedFolder": {
+    "title": "Synced Folder",
+    "subtitleUnset": "Syncthing, OneDrive, Nextcloud, or iCloud Drive",
+    "change": "Change",
+    "choose": "Choose…",
+    "disconnect": "Disconnect Synced Folder"
+  },
+  "iCloud": {
+    "title": "iCloud"
+  },
+  "lockOnBackground": {
+    "title": "Lock on Background"
+  },
+  "lockOnFold": {
+    "title": "Lock on Fold",
+    "subtitle": "Locks boxes when folding shut to cover display"
+  },
+  "blockScreenshots": {
+    "title": "Block Screenshots & Capture",
+    "subtitle": "Hides window from screenshots, screen sharing, and task switcher"
+  },
+  "lockScreenMedia": {
+    "title": "Show Media Info on Lock Screen",
+    "subtitle": "Redacts audio titles & artwork when off"
+  },
+  "encryptionValue": "Post-Quantum v2",
+  "keyDerivation": {
+    "title": "Key Derivation",
+    "value": "Argon2id + ML-KEM-1024"
+  },
+  "biometrics": {
+    "title": "Biometrics",
+    "hybridValue": "$biometry · Hybrid PQ"
+  },
+  "acknowledgements": {
+    "title": "Acknowledgements",
+    "value": "Aidoku"
+  },
+  "version": {
+    "title": "Version",
+    "value": "Tamalock 0.5.3"
+  }
+}

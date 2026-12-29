@@ -7,6 +7,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/error_formatter.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
 import '../../app/theme.dart';
@@ -37,11 +38,13 @@ abstract final class BrowserItemActions {
         !ref.read(boxCatalogControllerProvider).isUnlocked(targetBoxId)) {
       return;
     }
+    final t = context.t;
     final message = res.importedItems.isEmpty
-        ? (res.duplicateCount == 1
-              ? 'Already in this box.'
-              : '${res.duplicateCount} duplicates skipped.')
-        : 'Imported ${res.importedItems.length} · ${res.duplicateCount} ${res.duplicateCount == 1 ? 'duplicate' : 'duplicates'} skipped.';
+        ? t.boxBrowser.duplicatesSkipped(count: res.duplicateCount)
+        : t.boxBrowser.importedWithDuplicates(
+            importedCount: res.importedItems.length,
+            count: res.duplicateCount,
+          );
     ScaffoldMessenger.maybeOf(context)
       ?..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
@@ -135,8 +138,8 @@ abstract final class BrowserItemActions {
               ScaffoldMessenger.maybeOf(context)
                 ?..hideCurrentSnackBar()
                 ..showSnackBar(
-                  const SnackBar(
-                    content: Text('No image or file on clipboard.'),
+                  SnackBar(
+                    content: Text(context.t.boxBrowser.noClipboardContent),
                   ),
                 );
               return;
@@ -161,7 +164,7 @@ abstract final class BrowserItemActions {
     final nextName = await showVaultRenameDialog(
       context: context,
       boxId: boxId,
-      title: 'Rename',
+      title: context.t.app.common.rename,
       currentName: item.name,
     );
     if (nextName != null && nextName.trim().isNotEmpty && context.mounted) {
@@ -180,7 +183,7 @@ abstract final class BrowserItemActions {
     final nextName = await showVaultRenameDialog(
       context: context,
       boxId: boxId,
-      title: 'Rename Collection',
+      title: context.t.boxBrowser.renameCollection,
       currentName: collection.name,
     );
     if (nextName != null && nextName.trim().isNotEmpty && context.mounted) {
@@ -199,8 +202,10 @@ abstract final class BrowserItemActions {
     final ok = await showVaultDeleteDialog(
       context: context,
       boxId: boxId,
-      title: 'Delete "${collection.name}"?',
-      message: 'Items remain in the box.',
+      title: context.t.boxBrowser.deleteCollectionConfirm.title(
+        name: collection.name,
+      ),
+      message: context.t.boxBrowser.deleteCollectionConfirm.message,
     );
     if (ok && context.mounted) {
       await ref
@@ -217,9 +222,9 @@ abstract final class BrowserItemActions {
     final name = await showBoxTextPromptDialog(
       context: context,
       boxId: boxId,
-      title: 'New Folder',
-      placeholder: 'Folder Name',
-      confirmLabel: 'Create',
+      title: context.t.app.common.newFolder,
+      placeholder: context.t.app.common.folderName,
+      confirmLabel: context.t.app.common.create,
     );
     if (name != null && name.trim().isNotEmpty && context.mounted) {
       await ref
@@ -236,9 +241,9 @@ abstract final class BrowserItemActions {
     final name = await showBoxTextPromptDialog(
       context: context,
       boxId: boxId,
-      title: 'New Collection',
-      placeholder: 'Collection Name',
-      confirmLabel: 'Create',
+      title: context.t.app.common.newCollection,
+      placeholder: context.t.app.common.collectionName,
+      confirmLabel: context.t.app.common.create,
     );
     if (name != null && name.trim().isNotEmpty && context.mounted) {
       await ref
@@ -260,8 +265,8 @@ abstract final class BrowserItemActions {
     final ok = await showVaultDeleteDialog(
       context: context,
       boxId: boxId,
-      title: 'Delete $count ${count == 1 ? 'Item' : 'Items'}?',
-      message: 'Selected items and nested folder contents will be permanently removed.',
+      title: context.t.boxBrowser.deleteSelectedTitle(count: count),
+      message: context.t.boxBrowser.deleteSelectedMessage,
     );
     if (ok && context.mounted) {
       await ref
@@ -333,6 +338,7 @@ abstract final class BrowserItemActions {
     required Offset globalPosition,
     required void Function(VaultItem item, List<VaultItem> siblings) onOpenItem,
   }) async {
+    final t = context.t;
     final state = ref.read(boxBrowserControllerProvider(boxId));
     final controller = ref.read(boxBrowserControllerProvider(boxId).notifier);
     final isSelected = state.selectedIds.contains(item.id);
@@ -343,7 +349,7 @@ abstract final class BrowserItemActions {
         context: context,
         actions: [
           GlassConfirmationDialogAction(
-            label: 'Open',
+            label: t.app.common.open,
             icon: item.isFolder
                 ? GlassIcon.folder(size: 16)
                 : GlassIcon.photoLibrary(size: 16),
@@ -356,17 +362,17 @@ abstract final class BrowserItemActions {
             },
           ),
           GlassConfirmationDialogAction(
-            label: isSelected ? 'Deselect' : 'Select',
+            label: isSelected ? t.boxBrowser.deselect : t.boxBrowser.select,
             icon: GlassIcon.checkmark(size: 15),
             onPressed: () => controller.toggleSelection(item.id),
           ),
           GlassConfirmationDialogAction(
-            label: 'Rename…',
+            label: t.app.common.renameEllipsis,
             icon: const Icon(kVaultRenameIcon, size: 15),
             onPressed: () => promptRenameItem(context, ref, boxId, item),
           ),
           GlassConfirmationDialogAction(
-            label: 'Info',
+            label: t.app.common.info,
             icon: GlassIcon.document(size: 15),
             onPressed: () => showVaultItemInfoDialog(
               context: context,
@@ -376,28 +382,28 @@ abstract final class BrowserItemActions {
           ),
           if (state.sortMode == BrowserSortMode.manual)
             GlassConfirmationDialogAction(
-              label: 'Move to Front',
+              label: t.boxBrowser.moveToFront,
               icon: GlassIcon.filterSort(size: 15),
               onPressed: () => controller.moveItemToFront(item.id),
             ),
           if (!item.isFolder)
             GlassConfirmationDialogAction(
-              label: 'Export…',
+              label: t.app.common.exportEllipsis,
               icon: GlassIcon.share(size: 16),
               onPressed: () => controller.exportItem(item.id),
             ),
           GlassConfirmationDialogAction(
-            label: 'Delete',
+            label: t.app.common.delete,
             icon: GlassIcon.trash(size: 16, color: AppTheme.destructive),
             isDestructive: true,
             onPressed: () async {
               final ok = await showVaultDeleteDialog(
                 context: context,
                 boxId: boxId,
-                title: 'Delete "${item.name}"?',
+                title: t.boxBrowser.deleteNamedConfirm.title(name: item.name),
                 message: item.isFolder
-                    ? 'This folder and all nested contents will be permanently removed.'
-                    : 'This item will be permanently removed from the box.',
+                    ? t.boxBrowser.deleteNamedConfirm.folderMessage
+                    : t.boxBrowser.deleteNamedConfirm.itemMessage,
               );
               if (ok && context.mounted) await controller.deleteItem(item.id);
             },

@@ -6,6 +6,7 @@ import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../core/media/offline_document_sanitizer.dart';
 
 /// Strictly offline HTML `WidgetFactory` blocking all remote (`http`/`https`),
@@ -48,14 +49,14 @@ class OfflineVaultHtmlWidgetFactory extends WidgetFactory {
           fit: BoxFit.contain,
         );
       }
-      return const _BlockedMediaBadge(label: 'Invalid inline SVG');
+      return _BlockedMediaBadge(label: t.fileViewer.invalidInlineSvg);
     }
     if (lower.startsWith('data:image/')) {
       return super.buildImageWidget(tree, src);
     }
 
     onBlockedExternalMedia?.call(src.url);
-    return const _BlockedMediaBadge(label: 'External media blocked');
+    return _BlockedMediaBadge(label: t.fileViewer.externalMediaBlocked);
   }
 }
 

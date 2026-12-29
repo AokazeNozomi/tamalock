@@ -4,6 +4,8 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
+import '../../app/localized_labels.dart';
 import '../../app/theme.dart';
 
 /// Grouped `[Filter/Sort | Search | •••]` Liquid Glass pill that morphs
@@ -128,14 +130,24 @@ class _BrowserActionPlatterState extends State<BrowserActionPlatter> {
     }
   }
 
-  static const _filterOptions = <(VaultItemKind?, String)>[
-    (null, 'All'),
-    (VaultItemKind.photo, 'Photos'),
-    (VaultItemKind.video, 'Videos'),
-    (VaultItemKind.audio, 'Audio'),
-    (VaultItemKind.comic, 'Comics'),
-    (VaultItemKind.file, 'Files'),
+  static const _filterKinds = <VaultItemKind?>[
+    null,
+    VaultItemKind.photo,
+    VaultItemKind.video,
+    VaultItemKind.audio,
+    VaultItemKind.comic,
+    VaultItemKind.file,
   ];
+
+  static String _filterLabel(VaultItemKind? kind, Translations t) =>
+      switch (kind) {
+        null => t.app.common.all,
+        VaultItemKind.photo => t.boxBrowser.filters.photos,
+        VaultItemKind.video => t.boxBrowser.filters.videos,
+        VaultItemKind.audio => t.boxBrowser.filters.audio,
+        VaultItemKind.comic => t.boxBrowser.filters.comics,
+        VaultItemKind.file || VaultItemKind.folder => t.app.common.files,
+      };
 
   static Widget _sortIcon(BrowserSortMode mode, Color color) => switch (mode) {
     BrowserSortMode.newest => Icon(
@@ -256,7 +268,7 @@ class _BrowserActionPlatterState extends State<BrowserActionPlatter> {
                     errorBorder: InputBorder.none,
                     focusedErrorBorder: InputBorder.none,
                     contentPadding: EdgeInsets.zero,
-                    hintText: 'Search box…',
+                    hintText: context.t.boxBrowser.search.hint,
                     hintStyle: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w400,
@@ -271,7 +283,7 @@ class _BrowserActionPlatterState extends State<BrowserActionPlatter> {
           if (_hasText)
             Semantics(
               button: true,
-              label: 'Clear search',
+              label: context.t.boxBrowser.search.clear,
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: _handleClearSearch,
@@ -316,10 +328,10 @@ class _BrowserActionPlatterState extends State<BrowserActionPlatter> {
                 menuBorderRadius: 30,
                 menuAlignment: GlassMenuAlignment.bottomRight,
                 useRootOverlay: true,
-                semanticLabel: 'Filter & Sort',
+                semanticLabel: context.t.boxBrowser.filterAndSort,
                 triggerBuilder: (_, toggle) => Semantics(
                   button: true,
-                  label: 'Filter & Sort',
+                  label: context.t.boxBrowser.filterAndSort,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: toggle,
@@ -339,7 +351,7 @@ class _BrowserActionPlatterState extends State<BrowserActionPlatter> {
               ),
               Semantics(
                 button: true,
-                label: 'Search',
+                label: context.t.boxBrowser.search.label,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
                   onTap: widget.onOpenSearch,
@@ -362,10 +374,10 @@ class _BrowserActionPlatterState extends State<BrowserActionPlatter> {
                 menuBorderRadius: 30,
                 menuAlignment: GlassMenuAlignment.bottomRight,
                 useRootOverlay: true,
-                semanticLabel: 'More',
+                semanticLabel: context.t.boxBrowser.more,
                 triggerBuilder: (_, toggle) => Semantics(
                   button: true,
-                  label: 'More',
+                  label: context.t.boxBrowser.more,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: toggle,
@@ -401,19 +413,19 @@ class _BrowserActionPlatterState extends State<BrowserActionPlatter> {
     final filterColor = isFilteredOrSorted ? AppTheme.accentBlue : labelPrimary;
 
     final filterSortItems = <Widget>[
-      const GlassMenuSectionHeader(title: 'Sort'),
+      GlassMenuSectionHeader(title: context.t.boxBrowser.sortHeader),
       for (final mode in BrowserSortMode.values)
         GlassMenuItem(
-          title: mode.label,
+          title: mode.localizedLabel(context.t),
           icon: _sortIcon(mode, labelPrimary),
           isSelected: widget.sortMode == mode,
           onTap: () => widget.onSortChanged(mode),
         ),
       const GlassMenuDivider(),
-      const GlassMenuSectionHeader(title: 'Filter'),
-      for (final (kind, label) in _filterOptions)
+      GlassMenuSectionHeader(title: context.t.boxBrowser.filterHeader),
+      for (final kind in _filterKinds)
         GlassMenuItem(
-          title: label,
+          title: _filterLabel(kind, context.t),
           icon: _filterIcon(kind, labelPrimary),
           isSelected: widget.typeFilter == kind,
           onTap: () => widget.onTypeFilterChanged(kind),
@@ -422,12 +434,12 @@ class _BrowserActionPlatterState extends State<BrowserActionPlatter> {
 
     final moreItems = [
       GlassMenuItem(
-        title: 'Box Settings',
+        title: context.t.app.common.boxSettings,
         icon: GlassIcon.gear(size: 16, color: labelPrimary),
         onTap: widget.onOpenBoxSettings,
       ),
       GlassMenuItem(
-        title: 'Lock Box',
+        title: context.t.app.common.lockBox,
         icon: GlassIcon.solidLock(size: 15, color: labelPrimary),
         onTap: widget.onLockBox,
       ),
@@ -484,7 +496,7 @@ class _BrowserActionPlatterState extends State<BrowserActionPlatter> {
                   padding: const EdgeInsets.only(left: 8),
                   child: GlassIconButton(
                     size: 44,
-                    semanticLabel: 'Close search',
+                    semanticLabel: context.t.boxBrowser.search.close,
                     icon: GlassIcon.close(size: 16, color: labelPrimary),
                     onPressed: _handleCloseSearch,
                   ),

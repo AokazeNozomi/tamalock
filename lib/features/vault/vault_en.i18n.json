@@ -1,0 +1,18 @@
+{
+  "destination": "Destination",
+  "errors": {
+    "boxRemovedDuringUnlock": "Box $boxId was removed during unlock.",
+    "boxNotFound": "Box $boxId not found.",
+    "itemNotFound": "Item $itemId not found.",
+    "moveFolderIntoSelf": "Cannot move a folder into itself.",
+    "moveFolderIntoSubfolder": "Cannot move a folder into one of its subfolders.",
+    "subtitleTooLarge": "Subtitle file exceeds maximum allowed size (10 MiB).",
+    "subtitleUnreadable": "Refusing to read missing, symlinked, or non-regular subtitle file: $message",
+    "pdfTooLarge": "PDF document exceeds maximum safe size (256 MiB).",
+    "pdfOpenFailed": "Unable to open PDF document.",
+    "comicTooLarge": "Comic archive exceeds maximum safe size (256 MiB).",
+    "pdfRenderFailed": "Failed to render PDF page $pageIndex."
+  },
+  "pdfFallbackTitle": "PDF",
+  "comicFallbackTitle": "Comic"
+}

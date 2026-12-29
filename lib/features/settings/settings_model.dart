@@ -1,15 +1,20 @@
 import 'package:dart_mappable/dart_mappable.dart';
 
+import '../../app/i18n/strings.g.dart';
+
 part 'settings_model.mapper.dart';
 
 /// App Settings categories shown in the adaptive Settings view.
 enum SettingsCategory {
-  general('General'),
-  security('Security'),
-  about('About');
+  general,
+  security,
+  about;
 
-  const SettingsCategory(this.label);
-  final String label;
+  String localizedLabel(Translations t) => switch (this) {
+    SettingsCategory.general => t.settings.categories.general,
+    SettingsCategory.security => t.settings.categories.security,
+    SettingsCategory.about => t.settings.categories.about,
+  };
 }
 
 @MappableClass(

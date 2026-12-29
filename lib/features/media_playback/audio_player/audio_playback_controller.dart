@@ -9,6 +9,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../app/error_formatter.dart';
+import '../../../app/i18n/strings.g.dart';
 import '../../../core/crypto/pq_crypto.dart';
 import '../../../core/models/vault_models.dart';
 import '../../settings/preferences_controller.dart';
@@ -186,7 +187,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
           source: mediaService,
           boxId: entry.boxId,
           item: entry.item,
-          configuration: const PlayerConfiguration(title: 'Tamalock'),
+          configuration: PlayerConfiguration(title: t.app.appName),
           isCancelled: () => !ref.mounted || myGen != _loadGeneration,
         );
         if (started != null) {
@@ -730,8 +731,10 @@ class AudioPlaybackController extends _$AudioPlaybackController {
         .read(preferencesControllerProvider)
         .showMediaInfoOnLockScreen;
     _transport.syncNowPlaying(
-      title: showReal ? state.title : 'Tamalock Audio',
-      artist: showReal ? state.artist : 'Encrypted Vault',
+      title: showReal ? state.title : t.mediaPlayback.nowPlaying.privacyTitle,
+      artist: showReal
+          ? state.artist
+          : t.mediaPlayback.nowPlaying.privacyArtist,
       durationSeconds: state.durationSeconds,
       isPlaying: state.isPlaying,
       playbackRate: state.playbackRate,

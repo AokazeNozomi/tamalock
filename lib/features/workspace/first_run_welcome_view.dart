@@ -2,6 +2,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 
 /// First-Run Welcome screen when zero `.tamalock` vaults exist:
@@ -21,6 +22,7 @@ class FirstRunWelcomeView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tr = context.t;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
     final linkColor = isDark
@@ -33,8 +35,8 @@ class FirstRunWelcomeView extends StatelessWidget {
     final emblemBlock = GlassEmptyState(
       emblem: GlassIcon.solidLock(size: 36, color: labelPrimary),
       emblemSize: 88,
-      title: 'Tamalock',
-      subtitle: 'Post-quantum encrypted storage for photos, videos, audio, and manga.',
+      title: tr.app.appName,
+      subtitle: tr.workspace.welcome.subtitle,
     );
     final actionsBlock = ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 340),
@@ -49,9 +51,9 @@ class FirstRunWelcomeView extends StatelessWidget {
             tintColor: AppTheme.accentBlue,
             useOwnLayer: true,
             onTap: onCreateBox,
-            child: const Text(
-              'Create Box',
-              style: TextStyle(
+            child: Text(
+              tr.boxAuth.createBox,
+              style: const TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
                 color: Colors.white,
@@ -61,7 +63,7 @@ class FirstRunWelcomeView extends StatelessWidget {
           const SizedBox(height: 14),
           Semantics(
             button: true,
-            label: 'Open Existing Box',
+            label: tr.workspace.openExistingBox,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: onOpenExisting,
@@ -71,7 +73,7 @@ class FirstRunWelcomeView extends StatelessWidget {
                   vertical: 8,
                 ),
                 child: Text(
-                  'Open Existing…',
+                  tr.workspace.openExistingEllipsis,
                   style: TextStyle(
                     fontSize: 15.5,
                     fontWeight: FontWeight.w500,
@@ -135,7 +137,7 @@ class FirstRunWelcomeView extends StatelessWidget {
           top: topSafe + 12,
           right: 16,
           child: GlassIconButton(
-            semanticLabel: 'Settings',
+            semanticLabel: tr.app.common.settings,
             useOwnLayer: true,
             icon: GlassIcon.gear(size: 18, color: labelPrimary),
             onPressed: onOpenSettings,

@@ -1,6 +1,7 @@
 import 'package:dart_mappable/dart_mappable.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
 
 part 'share_target_model.mapper.dart';
@@ -41,7 +42,7 @@ class ShareTargetState with ShareTargetStateMappable {
   const ShareTargetState({
     this.selectedBoxId,
     this.selectedFolderId,
-    this.selectedFolderLabel = 'Root',
+    this.selectedFolderName,
     this.folderTree = const [],
     this.folderPickerOpen = false,
     this.isUnlocking = false,
@@ -52,13 +53,16 @@ class ShareTargetState with ShareTargetStateMappable {
 
   final String? selectedBoxId;
   final String? selectedFolderId;
-  final String selectedFolderLabel;
+  final String? selectedFolderName;
   final List<VaultFolderNode> folderTree;
   final bool folderPickerOpen;
   final bool isUnlocking;
   final bool isSaving;
   final int savedCount;
   final String? error;
+
+  String get selectedFolderLabel =>
+      selectedFolderName ?? t.shareTarget.rootFolder;
 
   BoxSummary? resolveSelectedBox(List<BoxSummary> boxes) {
     if (boxes.isEmpty) return null;

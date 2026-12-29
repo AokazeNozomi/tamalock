@@ -8,6 +8,7 @@ import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import '../photo_viewer/vision_overlay_controller.dart';
 import '../photo_viewer/vision_overlay_model.dart';
@@ -165,7 +166,7 @@ class _MangaReaderViewState extends ConsumerState<MangaReaderView> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  s.errorMessage ?? 'Unable to open comic archive.',
+                  s.errorMessage ?? context.t.mangaReader.openArchiveFailed,
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: AppTheme.labelPrimary,
@@ -180,11 +181,11 @@ class _MangaReaderViewState extends ConsumerState<MangaReaderView> {
                   tintColor: AppTheme.accentBlue,
                   useOwnLayer: true,
                   onTap: () => Navigator.of(context).maybePop(),
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 24),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
                     child: Text(
-                      'Close',
-                      style: TextStyle(
+                      context.t.app.common.close,
+                      style: const TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.w600,
                         color: Colors.white,

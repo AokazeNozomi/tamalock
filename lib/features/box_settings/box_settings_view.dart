@@ -5,6 +5,8 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
+import '../../app/localized_labels.dart';
 import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/vault_item_action_dialogs.dart';
@@ -51,13 +53,14 @@ class _BoxSettingsViewState extends ConsumerState<BoxSettingsView> {
   }
 
   Future<void> _promptRename(BoxSummary activeBox) async {
+    final tr = context.t;
     final next = await showBoxTextPromptDialog(
       context: context,
       boxId: activeBox.id,
-      title: 'Rename Box',
-      placeholder: 'Box Name',
+      title: tr.boxSettings.renameBox,
+      placeholder: tr.boxSettings.boxName,
       initialValue: activeBox.name,
-      confirmLabel: 'Save',
+      confirmLabel: tr.app.common.save,
     );
     if (next != null && next.trim().isNotEmpty && mounted) {
       await ref
@@ -67,6 +70,7 @@ class _BoxSettingsViewState extends ConsumerState<BoxSettingsView> {
   }
 
   Future<void> _openChangePassword() async {
+    final tr = context.t;
     final controller = ref.read(
       boxSettingsControllerProvider(widget.box.id).notifier,
     );
@@ -76,18 +80,20 @@ class _BoxSettingsViewState extends ConsumerState<BoxSettingsView> {
       onSubmit: controller.changePassword,
     );
     if (changed == true && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Password updated')));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr.boxSettings.passwordUpdated)));
     }
   }
 
   Future<void> _confirmDelete(BoxSummary activeBox) async {
+    final tr = context.t;
     final confirmed = await showBoxAlertConfirmation(
       context: context,
       boxId: activeBox.id,
-      title: 'Delete "${activeBox.name}"?',
-      message: 'Permanently deletes this encrypted box and all items inside. This cannot be undone.',
-      confirmLabel: 'Delete Box',
+      title: tr.boxSettings.deleteBoxConfirm.title(boxName: activeBox.name),
+      message: tr.boxSettings.deleteBoxConfirm.message,
+      confirmLabel: tr.boxSettings.deleteBox,
       destructive: true,
     );
     if (confirmed == true && mounted) {
@@ -119,7 +125,7 @@ class _BoxSettingsViewState extends ConsumerState<BoxSettingsView> {
       box: activeBox,
       sizeBytes: s.sizeBytes,
       localLabel: localLabel,
-      syncStorageLabel: caps.syncStorageLabel,
+      syncStorageLabel: caps.localizedSyncStorageLabel(context.t),
       onRename: activeBox.isUnlocked ? () => _promptRename(activeBox) : null,
       onToggleStorage: activeBox.isUnlocked && caps.hasSyncedStorage
           ? () => controller.setStorageMode(
@@ -279,7 +285,7 @@ class _BoxSettingsHeader extends StatelessWidget {
     return Row(
       children: [
         GlassIconButton(
-          semanticLabel: 'Back',
+          semanticLabel: context.t.app.common.back,
           useOwnLayer: true,
           icon: GlassIcon.chevronLeft(size: 18, color: labelPrimary),
           onPressed: () => Navigator.of(context).maybePop(),
@@ -330,12 +336,13 @@ class _BoxGeneralCard extends StatelessWidget {
         ? syncStorageLabel
         : localLabel;
 
+    final tr = context.t;
     return GlassGroupedSection(
       margin: EdgeInsets.zero,
-      header: const Text('GENERAL'),
+      header: Text(tr.boxSettings.sections.general),
       children: [
         GlassListTile(
-          title: const Text('Name'),
+          title: Text(tr.app.common.name),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -353,7 +360,7 @@ class _BoxGeneralCard extends StatelessWidget {
           onTap: onRename,
         ),
         GlassListTile(
-          title: const Text('Location'),
+          title: Text(tr.boxSettings.location),
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -367,9 +374,11 @@ class _BoxGeneralCard extends StatelessWidget {
           onTap: onToggleStorage,
         ),
         GlassListTile(
-          title: const Text('Size'),
+          title: Text(tr.app.common.size),
           trailing: Text(
-            sizeBytes != null ? formatByteSize(sizeBytes!) : '—',
+            sizeBytes != null
+                ? formatByteSize(sizeBytes!)
+                : tr.app.common.unknownDash,
             style: valueStyle,
           ),
         ),
@@ -397,12 +406,13 @@ class _BoxSecurityCard extends StatelessWidget {
     final labelSecondary = colors.labelSecondary;
     final labelTertiary = colors.labelTertiary;
 
+    final tr = context.t;
     return GlassGroupedSection(
       margin: EdgeInsets.zero,
-      header: const Text('SECURITY'),
+      header: Text(tr.boxSettings.sections.security),
       children: [
         GlassListTile(
-          title: const Text('Change Password'),
+          title: Text(tr.boxSettings.changePassword),
           trailing: Icon(
             Icons.chevron_right_rounded,
             size: 18,
@@ -412,7 +422,7 @@ class _BoxSecurityCard extends StatelessWidget {
         ),
         if (biometry.isAvailable)
           GlassListTile(
-            title: Text(biometry.displayName),
+            title: Text(biometry.localizedName(tr)),
             trailing: GlassSwitch(
               value: box.unlockPolicy.usesBiometric,
               onChanged: onBiometricChanged,
@@ -422,9 +432,9 @@ class _BoxSecurityCard extends StatelessWidget {
                 : null,
           ),
         GlassListTile(
-          title: const Text('Encryption'),
+          title: Text(tr.app.common.encryption),
           trailing: Text(
-            'Post-Quantum',
+            tr.boxSettings.encryptionValue,
             style: TextStyle(fontSize: 14.5, color: labelSecondary),
           ),
         ),
@@ -448,11 +458,12 @@ class _BoxActionsCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final labelTertiary = GlassTheme.colorsOf(context).labelTertiary;
 
+    final tr = context.t;
     return GlassGroupedSection(
       margin: EdgeInsets.zero,
       children: [
         GlassListTile(
-          title: const Text('Export Box'),
+          title: Text(tr.boxSettings.exportBox),
           enabled: !isBusy,
           trailing: isBusy
               ? const SizedBox(
@@ -468,9 +479,9 @@ class _BoxActionsCard extends StatelessWidget {
           onTap: isBusy ? null : onExport,
         ),
         GlassListTile(
-          title: const Text(
-            'Delete Box',
-            style: TextStyle(
+          title: Text(
+            tr.boxSettings.deleteBox,
+            style: const TextStyle(
               color: AppTheme.destructive,
               fontWeight: FontWeight.w500,
             ),

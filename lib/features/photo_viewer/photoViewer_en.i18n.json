@@ -1,0 +1,35 @@
+{
+  "detailsHeader": "DETAILS",
+  "collectionsHeader": "COLLECTIONS",
+  "photoFallbackFormat": "PHOTO",
+  "previous": "Previous",
+  "next": "Next",
+  "detailsLabel": "$name details",
+  "actions": "Photo Actions",
+  "rotate90": "Rotate 90°",
+  "slideshow": "Slideshow",
+  "stopSlideshow": "Stop Slideshow",
+  "moveToFolderEllipsis": "Move to Folder…",
+  "collectionsEllipsis": "Collections…",
+  "listSeparator": ", ",
+  "exif": {
+    "date": "Date",
+    "camera": "Camera",
+    "lens": "Lens",
+    "aperture": "Aperture",
+    "shutter": "Shutter",
+    "iso": "ISO"
+  },
+  "deleteTitle": "Delete Photo?",
+  "deleteMessage": "\"$name\" will be permanently removed from this box.",
+  "renameTitle": "Rename Photo",
+  "moveTitle": "Move Photo",
+  "vision": {
+    "boundsNotFound": "Unable to locate image bounds.",
+    "noImageBytes": "No image bytes available for VisionKit.",
+    "noSubjects": "No liftable subjects detected.",
+    "noText": "No selectable text detected.",
+    "unsupported": "VisionKit requires a supported Apple device.",
+    "analyzeFailed": "Could not analyze image with VisionKit."
+  }
+}

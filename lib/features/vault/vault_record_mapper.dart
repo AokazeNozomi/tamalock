@@ -1,3 +1,4 @@
+import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/vault_manifest.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/storage/tamalock_bundle_store.dart';
@@ -28,7 +29,7 @@ abstract final class VaultRecordMapper {
       name:
           session?.header.name ??
           cachedBoxLabels[manifest.boxId.toLowerCase()] ??
-          'Locked Box',
+          t.app.common.lockedBox,
       unlockPolicy: policy,
       storageMode: storage,
       isUnlocked: session != null,

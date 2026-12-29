@@ -45,7 +45,7 @@ final class CreateBoxControllerProvider
 }
 
 String _$createBoxControllerHash() =>
-    r'e21a244aab98f05f1dc71a531c2bcea26984d66b';
+    r'24cd1005d17f1e50b8f91c4914895b0fb6554429';
 
 /// Riverpod controller for creating a new Post-Quantum v2 `.tamalock` vault.
 

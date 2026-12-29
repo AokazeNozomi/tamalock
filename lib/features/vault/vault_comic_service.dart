@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
 import 'box_catalog_controller.dart';
@@ -58,7 +59,10 @@ class VaultComicService {
     final session = store.requireUnlocked(boxId);
     final rec = session.index.itemById(itemId);
     if (rec == null) {
-      throw VaultCryptoException('not_found', 'Item $itemId not found.');
+      throw VaultCryptoException(
+        'not_found',
+        t.vault.errors.itemNotFound(itemId: itemId),
+      );
     }
     _catalog.bumpMetadataRevision(boxId);
     return VaultRecordMapper.itemFromRecord(rec, session.index);

@@ -4,6 +4,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import '../vault/vault_thumbnail_image_provider.dart';
 
@@ -121,8 +122,8 @@ class _BrowserMasonryTileState extends State<BrowserMasonryTile> {
             child: Semantics(
               button: true,
               label: widget.selected
-                  ? 'Deselect ${item.name}'
-                  : 'Select ${item.name}',
+                  ? context.t.boxBrowser.deselectNamed(name: item.name)
+                  : context.t.boxBrowser.selectNamed(name: item.name),
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onToggleSelect,

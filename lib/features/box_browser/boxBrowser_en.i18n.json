@@ -1,0 +1,72 @@
+{
+  "dropZone": {
+    "title": "Drop to Encrypt in $boxName",
+    "subtitle": "Drop onto a folder tile to file directly, or here for the current view."
+  },
+  "filters": {
+    "photos": "Photos",
+    "videos": "Videos",
+    "audio": "Audio",
+    "comics": "Comics"
+  },
+  "search": {
+    "hint": "Search box…",
+    "clear": "Clear search",
+    "label": "Search",
+    "close": "Close search"
+  },
+  "filterAndSort": "Filter & Sort",
+  "more": "More",
+  "sortHeader": "Sort",
+  "filterHeader": "Filter",
+  "moreCollections": "More Collections",
+  "renameNamed": "Rename \"$name\"…",
+  "deleteNamed": "Delete \"$name\"",
+  "collectionLabel": "Collection: $label",
+  "unableToLoadItems": "Unable to Load Items",
+  "emptyFolder": "Empty Folder",
+  "emptyBox": "Empty Box",
+  "dropOrPasteHere": "Drop or paste files here",
+  "noClipboardContent": "No image or file on clipboard.",
+  "duplicatesSkipped(plural, param=count)": {
+    "one": "Already in this box.",
+    "other": "$count duplicates skipped."
+  },
+  "importedWithDuplicates(plural, param=count)": {
+    "one": "Imported $importedCount · $count duplicate skipped.",
+    "other": "Imported $importedCount · $count duplicates skipped."
+  },
+  "renameCollection": "Rename Collection",
+  "deleteCollectionConfirm": {
+    "title": "Delete \"$name\"?",
+    "message": "Items remain in the box."
+  },
+  "deleteSelectedTitle(plural, param=count)": {
+    "one": "Delete $count Item?",
+    "other": "Delete $count Items?"
+  },
+  "deleteSelectedMessage": "Selected items and nested folder contents will be permanently removed.",
+  "select": "Select",
+  "deselect": "Deselect",
+  "selectNamed": "Select $name",
+  "deselectNamed": "Deselect $name",
+  "moveToFront": "Move to Front",
+  "deleteNamedConfirm": {
+    "title": "Delete \"$name\"?",
+    "folderMessage": "This folder and all nested contents will be permanently removed.",
+    "itemMessage": "This item will be permanently removed from the box."
+  },
+  "boxRoot": "Box Root",
+  "noCollectionsYet": "No collections yet",
+  "moveSelectedItems": "Move selected items",
+  "moveItemsHeader(plural, param=count)": {
+    "one": "Move $count Item",
+    "other": "Move $count Items"
+  },
+  "assignCollections": "Assign collections",
+  "exportSelected": "Export selected",
+  "deleteSelected": "Delete selected",
+  "selectedCount": "$count Selected",
+  "importOrNewFolder": "Import or New Folder",
+  "paste": "Paste"
+}

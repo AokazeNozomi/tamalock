@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../app/error_formatter.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/storage/export_filename_sanitizer.dart';
@@ -301,7 +302,7 @@ class BoxCatalogController extends _$BoxCatalogController {
     if (updated == null) {
       throw VaultCryptoException(
         'not_found',
-        'Box ${session.boxId} was removed during unlock.',
+        t.vault.errors.boxRemovedDuringUnlock(boxId: session.boxId),
       );
     }
     return updated;
@@ -343,7 +344,7 @@ class BoxCatalogController extends _$BoxCatalogController {
   /// native IPC work.
   Future<void> lockBox(String boxId) async {
     final store = requireStore;
-    final name = state.findBox(boxId)?.name ?? 'Box';
+    final name = state.findBox(boxId)?.name ?? t.app.common.boxFallback;
     _boxLockingController.add(boxId);
     ref.read(renderCacheEvictorProvider)();
     store.lockBox(boxId);
@@ -401,7 +402,10 @@ class BoxCatalogController extends _$BoxCatalogController {
     await refreshBoxes();
     final updated = state.findBox(boxId);
     if (updated == null) {
-      throw VaultCryptoException('not_found', 'Box $boxId not found.');
+      throw VaultCryptoException(
+        'not_found',
+        t.vault.errors.boxNotFound(boxId: boxId),
+      );
     }
     return updated;
   }
@@ -421,7 +425,10 @@ class BoxCatalogController extends _$BoxCatalogController {
     await refreshBoxes();
     final updated = state.findBox(boxId);
     if (updated == null) {
-      throw VaultCryptoException('not_found', 'Box $boxId not found.');
+      throw VaultCryptoException(
+        'not_found',
+        t.vault.errors.boxNotFound(boxId: boxId),
+      );
     }
     return updated;
   }
@@ -447,7 +454,10 @@ class BoxCatalogController extends _$BoxCatalogController {
     await refreshBoxes();
     final updated = state.findBox(boxId);
     if (updated == null) {
-      throw VaultCryptoException('not_found', 'Box $boxId not found.');
+      throw VaultCryptoException(
+        'not_found',
+        t.vault.errors.boxNotFound(boxId: boxId),
+      );
     }
     return updated;
   }
@@ -518,7 +528,7 @@ class BoxCatalogController extends _$BoxCatalogController {
   Future<void> deleteBox(String boxId) async {
     final storeOverride = ref.read(vaultStoreOverrideProvider);
     final labelStore = ref.read(boxLabelStoreProvider);
-    final name = state.findBox(boxId)?.name ?? 'Box';
+    final name = state.findBox(boxId)?.name ?? t.app.common.boxFallback;
     _boxLockingController.add(boxId);
     ref.read(renderCacheEvictorProvider)();
     _metaSync.stop(boxId);

@@ -65,7 +65,7 @@ final class VideoPlayerControllerProvider
 }
 
 String _$videoPlayerControllerHash() =>
-    r'f25f838f221518c0b6653788675a98205d861cf6';
+    r'a3b4151db593f1f4574b049f00f02609416d7374';
 
 /// Encrypted Riverpod Video Player controller backed by [MediaTransportBinding],
 /// [MediaClipStore], and [VaultMediaDataService].

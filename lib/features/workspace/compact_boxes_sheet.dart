@@ -2,6 +2,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
 import 'vault_boxes_menu.dart';
 
@@ -48,6 +49,7 @@ class _CompactBoxesPopoverContentState
 
   @override
   Widget build(BuildContext context) {
+    final tr = context.t;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
@@ -73,7 +75,7 @@ class _CompactBoxesPopoverContentState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Boxes',
+          tr.workspace.boxesTitle,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 20,
@@ -151,7 +153,9 @@ class _CompactBoxesPopoverContentState
                             ),
                           Semantics(
                             button: true,
-                            label: '${box.name} settings',
+                            label: tr.workspace.boxSettingsLabel(
+                              boxName: box.name,
+                            ),
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
                               onTap: () => widget.onOpenBoxSettings(box),
@@ -182,7 +186,7 @@ class _CompactBoxesPopoverContentState
             Expanded(
               child: GlassTextField(
                 controller: _searchCtrl,
-                placeholder: 'Search Boxes',
+                placeholder: tr.workspace.searchBoxes,
                 height: 44,
                 shape: const LiquidRoundedSuperellipse(borderRadius: 22),
                 padding: const EdgeInsets.symmetric(
@@ -196,7 +200,7 @@ class _CompactBoxesPopoverContentState
             const SizedBox(width: 10),
             VaultBoxesMenuButton(
               size: 44,
-              semanticLabel: 'Box actions',
+              semanticLabel: tr.workspace.boxActions,
               unlockedCount: widget.unlockedCount,
               onCreateBox: widget.onCreateBox,
               onOpenExisting: widget.onOpenExisting,

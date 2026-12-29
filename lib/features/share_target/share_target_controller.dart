@@ -40,14 +40,14 @@ class ShareTargetController extends _$ShareTargetController {
   void _resetFolderSelection() {
     if (state.folderTree.isEmpty &&
         state.selectedFolderId == null &&
-        state.selectedFolderLabel == 'Root' &&
+        state.selectedFolderName == null &&
         !state.folderPickerOpen) {
       return;
     }
     state = state.copyWith(
       folderTree: const [],
       selectedFolderId: null,
-      selectedFolderLabel: 'Root',
+      selectedFolderName: null,
       folderPickerOpen: false,
     );
   }
@@ -56,7 +56,7 @@ class ShareTargetController extends _$ShareTargetController {
     state = state.copyWith(
       selectedBoxId: boxId,
       selectedFolderId: null,
-      selectedFolderLabel: 'Root',
+      selectedFolderName: null,
       folderTree: const [],
       folderPickerOpen: false,
       error: null,
@@ -71,7 +71,7 @@ class ShareTargetController extends _$ShareTargetController {
   void selectFolder(String? folderId) {
     state = state.copyWith(
       selectedFolderId: folderId,
-      selectedFolderLabel: _findFolderName(state.folderTree, folderId),
+      selectedFolderName: _findFolderName(state.folderTree, folderId),
       folderPickerOpen: false,
     );
   }
@@ -170,7 +170,7 @@ class ShareTargetController extends _$ShareTargetController {
       }
       state = state.copyWith(
         selectedFolderId: created.id,
-        selectedFolderLabel: created.name,
+        selectedFolderName: created.name,
       );
     } catch (e) {
       if (!ref.mounted) return;
@@ -221,13 +221,13 @@ class ShareTargetController extends _$ShareTargetController {
     }
   }
 
-  String _findFolderName(List<VaultFolderNode> nodes, String? id) {
-    if (id == null) return 'Root';
+  String? _findFolderName(List<VaultFolderNode> nodes, String? id) {
+    if (id == null) return null;
     for (final n in nodes) {
       if (n.id == id) return n.name;
       final nested = _findFolderName(n.children, id);
-      if (nested != 'Root') return nested;
+      if (nested != null) return nested;
     }
-    return 'Root';
+    return null;
   }
 }

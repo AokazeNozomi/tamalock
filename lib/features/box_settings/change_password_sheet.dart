@@ -1,6 +1,7 @@
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import '../vault/box_modal_lockout.dart';
 
@@ -78,6 +79,7 @@ class _ChangePasswordFormState extends State<_ChangePasswordForm> {
 
   @override
   Widget build(BuildContext context) {
+    final tr = context.t;
     final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
 
     return Column(
@@ -85,7 +87,7 @@ class _ChangePasswordFormState extends State<_ChangePasswordForm> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Change Password',
+          tr.boxSettings.changePassword,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 20,
@@ -100,7 +102,7 @@ class _ChangePasswordFormState extends State<_ChangePasswordForm> {
             children: [
               GlassPasswordField(
                 controller: _currentCtrl,
-                placeholder: 'Current Password',
+                placeholder: tr.boxSettings.currentPassword,
                 enabled: !_submitting,
                 shape: _capsuleShape,
                 padding: const EdgeInsets.symmetric(
@@ -113,7 +115,7 @@ class _ChangePasswordFormState extends State<_ChangePasswordForm> {
               const SizedBox(height: 10),
               GlassPasswordField(
                 controller: _newCtrl,
-                placeholder: 'New Password',
+                placeholder: tr.boxSettings.newPassword,
                 enabled: !_submitting,
                 shape: _capsuleShape,
                 padding: const EdgeInsets.symmetric(
@@ -126,7 +128,7 @@ class _ChangePasswordFormState extends State<_ChangePasswordForm> {
               const SizedBox(height: 10),
               GlassPasswordField(
                 controller: _confirmCtrl,
-                placeholder: 'Confirm Password',
+                placeholder: tr.boxSettings.confirmPassword,
                 enabled: !_submitting,
                 shape: _capsuleShape,
                 padding: const EdgeInsets.symmetric(
@@ -170,9 +172,9 @@ class _ChangePasswordFormState extends State<_ChangePasswordForm> {
                     color: Colors.white,
                   ),
                 )
-              : const Text(
-                  'Update Password',
-                  style: TextStyle(
+              : Text(
+                  tr.boxSettings.updatePassword,
+                  style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w600,
                     color: Colors.white,

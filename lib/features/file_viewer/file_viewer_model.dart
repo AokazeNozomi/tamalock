@@ -1,6 +1,7 @@
 import 'package:dart_mappable/dart_mappable.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
 
 part 'file_viewer_model.mapper.dart';
@@ -41,6 +42,12 @@ enum SvgBackdropStyle {
 
   const SvgBackdropStyle(this.label);
   final String label;
+
+  String localizedLabel(Translations t) => switch (this) {
+    SvgBackdropStyle.dark => t.fileViewer.backdrop.dark,
+    SvgBackdropStyle.light => t.fileViewer.backdrop.light,
+    SvgBackdropStyle.checkerboard => t.fileViewer.backdrop.grid,
+  };
 }
 
 @MappableClass(

@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/subtitle_parser.dart';
 import '../../core/models/vault_models.dart';
@@ -176,14 +177,14 @@ class VaultMediaDataService implements EncryptedMediaSource {
         );
       } on BoundedFileReadException catch (e) {
         if (e.kind == BoundedReadErrorKind.tooLarge) {
-          throw const VaultCryptoException(
+          throw VaultCryptoException(
             'invalid_argument',
-            'Subtitle file exceeds maximum allowed size (10 MiB).',
+            t.vault.errors.subtitleTooLarge,
           );
         }
         throw VaultCryptoException(
           'corrupted_container',
-          'Refusing to read missing, symlinked, or non-regular subtitle file: ${e.message}',
+          t.vault.errors.subtitleUnreadable(message: e.message),
         );
       }
       try {

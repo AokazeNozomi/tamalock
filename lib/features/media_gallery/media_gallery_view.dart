@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
@@ -180,7 +181,10 @@ class _MediaGalleryViewState extends ConsumerState<MediaGalleryView> {
             boxId: widget.boxId,
             item: item,
             topSafe: topSafe,
-            counterLabel: '${index + 1} / ${_items.length}',
+            counterLabel: context.t.app.common.indexCounter(
+              current: index + 1,
+              total: _items.length,
+            ),
             onBack: () => Navigator.of(context).maybePop(),
             onPlay: () => setState(() => _activeVideoItemId = item.id),
           );
@@ -288,7 +292,9 @@ class _VideoPosterSlideState extends ConsumerState<_VideoPosterSlide> {
             useBackdropGroup: true,
             child: GlassIconButton(
               size: 68,
-              semanticLabel: 'Play ${widget.item.displayTitle}',
+              semanticLabel: context.t.mediaGallery.playItem(
+                title: widget.item.displayTitle,
+              ),
               icon: const Icon(
                 Icons.play_arrow_rounded,
                 size: 38,
@@ -308,7 +314,7 @@ class _VideoPosterSlideState extends ConsumerState<_VideoPosterSlide> {
             child: Row(
               children: [
                 GlassIconButton(
-                  semanticLabel: 'Back',
+                  semanticLabel: context.t.app.common.back,
                   icon: GlassIcon.chevronLeft(size: 18, color: Colors.white),
                   onPressed: widget.onBack,
                 ),

@@ -22,6 +22,7 @@ import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/platform/desktop_drop_service.dart';
 import 'package:tamalock/platform/share_target_service.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
+import 'package:tamalock/app/i18n/strings.g.dart';
 import 'package:tamalock/app/theme.dart';
 
 import 'in_memory_preferences_service.dart';
@@ -748,5 +749,8 @@ Widget wrapRiverpodGlass(
       child: app,
     );
   }
-  return ProviderScope(overrides: overrides, child: app);
+  return ProviderScope(
+    overrides: overrides,
+    child: TranslationProvider(child: app),
+  );
 }

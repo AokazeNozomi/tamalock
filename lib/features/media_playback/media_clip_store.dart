@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:liquid_glass_media/liquid_glass_media.dart';
 
+import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/subtitle_parser.dart';
 import '../vault/vault_media_data_service.dart';
@@ -42,7 +43,11 @@ class MediaClipStore {
       boxId: boxId,
       itemId: itemId,
       startMs: (positionSeconds * 1000).round(),
-      label: label ?? 'Mark ${MediaTimeFormat.format(positionSeconds.round())}',
+      label:
+          label ??
+          t.mediaPlayback.clips.markDefault(
+            time: MediaTimeFormat.format(positionSeconds.round()),
+          ),
     );
     return created.id;
   }
@@ -60,7 +65,7 @@ class MediaClipStore {
       itemId: itemId,
       startMs: (a * 1000).round(),
       endMs: endMs,
-      label: 'Clip ${existingClipCount + 1}',
+      label: t.mediaPlayback.clips.rangeDefault(number: existingClipCount + 1),
       isLooping: endMs != null,
     );
     return created.id;

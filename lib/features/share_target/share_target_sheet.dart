@@ -4,6 +4,8 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
+import '../../app/localized_labels.dart';
 import '../../app/theme.dart';
 import '../box_browser/browser_nested_folder_picker.dart';
 import '../vault/box_catalog_controller.dart';
@@ -30,9 +32,8 @@ Future<bool?> showSaveToTamalockSheet({
       return Center(
         child: GlassEmptyState(
           emblem: GlassIcon.solidLock(size: 32, color: colors.labelPrimary),
-          title: 'Save to Tamalock',
-          subtitle:
-              '${files.length} ${files.length == 1 ? 'item' : 'items'} ready to encrypt',
+          title: ctx.t.shareTarget.title,
+          subtitle: ctx.t.shareTarget.itemsReadyToEncrypt(count: files.length),
         ),
       );
     },
@@ -101,12 +102,13 @@ class _SaveToTamalockContentState
   }
 
   Future<void> _createFolder(String boxId) async {
+    final tr = context.t;
     final name = await showBoxTextPromptDialog(
       context: context,
       boxId: boxId,
-      title: 'New Folder',
-      placeholder: 'Folder Name',
-      confirmLabel: 'Create',
+      title: tr.app.common.newFolder,
+      placeholder: tr.app.common.folderName,
+      confirmLabel: tr.app.common.create,
     );
     if (!mounted || name == null || name.trim().isEmpty) return;
     await ref
@@ -141,6 +143,7 @@ class _SaveToTamalockContentState
     final s = ref.watch(shareTargetControllerProvider(_args));
     final controller = ref.read(shareTargetControllerProvider(_args).notifier);
     final selected = s.resolveSelectedBox(boxes);
+    final tr = context.t;
     final colors = GlassTheme.colorsOf(context);
     final count = widget.files.length;
 
@@ -151,7 +154,7 @@ class _SaveToTamalockContentState
           GlassIcon.solidLock(size: 28, color: colors.labelPrimary),
           const SizedBox(height: 10),
           Text(
-            'No Boxes Yet',
+            tr.shareTarget.noBoxesYet,
             style: TextStyle(
               fontSize: 19,
               fontWeight: FontWeight.w700,
@@ -160,7 +163,7 @@ class _SaveToTamalockContentState
           ),
           const SizedBox(height: 6),
           Text(
-            'Create a box in Tamalock before saving files.',
+            tr.shareTarget.noBoxesBody,
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 14, color: colors.labelSecondary),
           ),
@@ -175,7 +178,7 @@ class _SaveToTamalockContentState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Save to Tamalock',
+          tr.shareTarget.title,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontSize: 20,
@@ -186,7 +189,7 @@ class _SaveToTamalockContentState
         ),
         const SizedBox(height: 4),
         Text(
-          '$count ${count == 1 ? 'item' : 'items'}',
+          tr.shareTarget.itemCount(count: count),
           textAlign: TextAlign.center,
           style: TextStyle(fontSize: 13, color: colors.labelSecondary),
         ),
@@ -258,7 +261,7 @@ class _SaveToTamalockContentState
         if (!selected.isUnlocked) ...[
           GlassPasswordField(
             controller: _passwordController,
-            placeholder: 'Password',
+            placeholder: tr.app.common.password,
             enabled: !s.isUnlocking,
             shape: _capsuleShape,
             height: 52,
@@ -270,7 +273,7 @@ class _SaveToTamalockContentState
             extraTrailing: showBio
                 ? GlassIconButton(
                     size: 38,
-                    semanticLabel: biometry.displayName,
+                    semanticLabel: biometry.localizedName(tr),
                     surfaceStyle: GlassSurfaceStyle.solid,
                     icon: AppTheme.biometryIcon(
                       biometry,
@@ -325,7 +328,7 @@ class _SaveToTamalockContentState
             SizedBox(
               height: 220,
               child: BrowserNestedFolderPicker(
-                headerTitle: 'Destination Folder',
+                headerTitle: tr.shareTarget.destinationFolder,
                 folderTree: s.folderTree,
                 onSelectFolder: controller.selectFolder,
                 onCreateFolder: () => _createFolder(selected.id),
@@ -365,10 +368,15 @@ class _SaveToTamalockContentState
                 )
               : Text(
                   !selected.isUnlocked
-                      ? 'Unlock'
+                      ? tr.app.common.unlock
                       : (s.isSaving
-                            ? 'Encrypting ${s.savedCount < count ? s.savedCount + 1 : count} of $count…'
-                            : 'Save $count ${count == 1 ? 'Item' : 'Items'}'),
+                            ? tr.app.progress.encrypting(
+                                current: s.savedCount < count
+                                    ? s.savedCount + 1
+                                    : count,
+                                total: count,
+                              )
+                            : tr.shareTarget.saveItems(count: count)),
                   style: const TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w600,

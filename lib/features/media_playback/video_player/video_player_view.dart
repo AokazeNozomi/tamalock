@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../../core/models/vault_models.dart';
+import '../../../app/i18n/strings.g.dart';
 import '../../../app/theme.dart';
 import '../../vault/vault_item_action_dialogs.dart';
 import 'video_player_controller.dart';
@@ -184,9 +185,10 @@ class _VideoPlayerViewState extends ConsumerState<VideoPlayerView> {
     final ok = await showVaultDeleteDialog(
       context: context,
       boxId: widget.boxId,
-      title: 'Delete Video?',
-      message:
-          '"${_activeItem.name}" will be permanently removed from this box.',
+      title: context.t.mediaPlayback.video.deleteTitle,
+      message: context.t.mediaPlayback.video.deleteMessage(
+        name: _activeItem.name,
+      ),
     );
     if (!ok || !mounted) return;
     await _controller.deleteCurrent();
@@ -200,9 +202,7 @@ class _VideoPlayerViewState extends ConsumerState<VideoPlayerView> {
 
   void _showUnavailableTranscriptionNotice() {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Import an .srt, .vtt, or .ass subtitle track below.'),
-      ),
+      SnackBar(content: Text(context.t.mediaPlayback.video.importSubtitleHint)),
     );
   }
 
@@ -386,15 +386,15 @@ class _EncryptedVideoStageState extends State<_EncryptedVideoStage> {
                 ),
               ),
               if (widget.state.isHoldingFastForward)
-                const Positioned(
+                Positioned(
                   top: 72,
                   left: 0,
                   right: 0,
                   child: IgnorePointer(
                     child: Center(
                       child: Text(
-                        '2×',
-                        style: TextStyle(
+                        context.t.mediaPlayback.video.fastForward2x,
+                        style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
                           color: Colors.white,
@@ -421,8 +421,12 @@ class _EncryptedVideoStageState extends State<_EncryptedVideoStage> {
                       ),
                       child: Text(
                         widget.seekFeedbackDeltaSeconds > 0
-                            ? '+${widget.seekFeedbackDeltaSeconds}s'
-                            : '${widget.seekFeedbackDeltaSeconds}s',
+                            ? context.t.mediaPlayback.video.seekForward(
+                                seconds: widget.seekFeedbackDeltaSeconds,
+                              )
+                            : context.t.mediaPlayback.video.seekBackward(
+                                seconds: widget.seekFeedbackDeltaSeconds,
+                              ),
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,

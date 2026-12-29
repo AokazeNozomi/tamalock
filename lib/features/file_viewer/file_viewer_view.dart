@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/offline_document_sanitizer.dart';
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import '../vault/vault_item_action_dialogs.dart';
 import 'file_viewer_controller.dart';
@@ -71,7 +72,7 @@ class _FileViewerViewState extends ConsumerState<FileViewerView> {
     final next = await showVaultRenameDialog(
       context: context,
       boxId: widget.boxId,
-      title: 'Rename File',
+      title: context.t.fileViewer.renameTitle,
       currentName: s.item.name,
     );
     if (!mounted) return;
@@ -86,8 +87,8 @@ class _FileViewerViewState extends ConsumerState<FileViewerView> {
     final ok = await showVaultDeleteDialog(
       context: context,
       boxId: widget.boxId,
-      title: 'Delete File?',
-      message: '"${s.item.name}" will be permanently removed from this box.',
+      title: context.t.fileViewer.deleteTitle,
+      message: context.t.fileViewer.deleteMessage(name: s.item.name),
     );
     if (!ok || !mounted) return;
     await ref
@@ -102,10 +103,9 @@ class _FileViewerViewState extends ConsumerState<FileViewerView> {
     final ok = await showBoxAlertConfirmation(
       context: context,
       boxId: widget.boxId,
-      title: 'External Link',
-      message:
-          'This file is offline. Confirm you want to leave Tamalock to inspect:\n$trimmed',
-      confirmLabel: 'Copy URL',
+      title: context.t.fileViewer.externalLink.title,
+      message: context.t.fileViewer.externalLink.message(url: trimmed),
+      confirmLabel: context.t.fileViewer.externalLink.copyUrl,
     );
     if (ok == true) {
       await Clipboard.setData(ClipboardData(text: trimmed));
@@ -274,7 +274,7 @@ class _FileViewerTopBar extends StatelessWidget {
       child: Row(
         children: [
           GlassIconButton(
-            semanticLabel: 'Back',
+            semanticLabel: context.t.app.common.back,
             icon: GlassIcon.chevronLeft(size: 18, color: fg),
             onPressed: onBack,
           ),
@@ -284,7 +284,9 @@ class _FileViewerTopBar extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: GlassTitlePill(
                 title: state.item.name,
-                semanticLabel: '${state.item.name} info',
+                semanticLabel: context.t.fileViewer.infoLabel(
+                  name: state.item.name,
+                ),
                 popoverWidth: 248,
                 popoverBorderRadius: 24,
                 popoverBuilder: (_, _) => Padding(
@@ -303,7 +305,12 @@ class _FileViewerTopBar extends StatelessWidget {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '${state.item.formattedSize} · ${state.item.extension.isEmpty ? 'FILE' : state.item.extension}',
+                        context.t.fileViewer.metaSummary(
+                          size: state.item.formattedSize,
+                          ext: state.item.extension.isEmpty
+                              ? context.t.fileViewer.fileFallbackFormat
+                              : state.item.extension,
+                        ),
                         style: TextStyle(
                           fontSize: 12.5,
                           color: colors.labelSecondary,
@@ -325,7 +332,9 @@ class _FileViewerTopBar extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),
                 child: Text(
-                  state.showRaw ? 'Preview' : 'Raw',
+                  state.showRaw
+                      ? context.t.fileViewer.preview
+                      : context.t.fileViewer.raw,
                   style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -338,7 +347,7 @@ class _FileViewerTopBar extends StatelessWidget {
           if (canFind) ...[
             const SizedBox(width: 6),
             GlassIconButton(
-              semanticLabel: 'Find in File',
+              semanticLabel: context.t.fileViewer.findInFile,
               icon: GlassIcon.search(
                 size: 16,
                 color: state.findVisible ? AppTheme.accentBlue : fg,
@@ -356,7 +365,7 @@ class _FileViewerTopBar extends StatelessWidget {
             ),
             items: [
               GlassButtonGroupItem(
-                label: 'Export',
+                label: context.t.app.common.export,
                 icon: GlassIcon.share(size: 16, color: fg),
                 onPressed: onExport,
               ),
@@ -369,16 +378,18 @@ class _FileViewerTopBar extends StatelessWidget {
             menuAlignment: GlassMenuAlignment.bottomRight,
             useRootOverlay: true,
             triggerBuilder: (_, toggle) => GlassIconButton(
-              semanticLabel: 'File Options',
+              semanticLabel: context.t.fileViewer.fileOptions,
               icon: GlassIcon.ellipsis(size: 17, color: fg),
               onPressed: toggle,
             ),
             items: [
               if (state.mode == FileViewerMode.svg && !state.showRaw) ...[
-                const GlassMenuSectionHeader(title: 'Backdrop'),
+                GlassMenuSectionHeader(
+                  title: context.t.fileViewer.backdrop.header,
+                ),
                 for (final bg in SvgBackdropStyle.values)
                   GlassMenuItem(
-                    title: bg.label,
+                    title: bg.localizedLabel(context.t),
                     isSelected: state.svgBackdrop == bg,
                     onTap: () => onSetSvgBackdrop(bg),
                   ),
@@ -387,16 +398,18 @@ class _FileViewerTopBar extends StatelessWidget {
                   state.mode == FileViewerMode.json ||
                   state.showRaw)
                 GlassMenuItem(
-                  title: state.wordWrap ? 'Disable Word Wrap' : 'Word Wrap',
+                  title: state.wordWrap
+                      ? context.t.fileViewer.disableWordWrap
+                      : context.t.fileViewer.wordWrap,
                   onTap: onToggleWordWrap,
                 ),
               GlassMenuItem(
-                title: 'Rename…',
+                title: context.t.app.common.renameEllipsis,
                 icon: Icon(kVaultRenameIcon, size: 16, color: fg),
                 onTap: onRename,
               ),
               GlassMenuItem(
-                title: 'Delete',
+                title: context.t.app.common.delete,
                 icon: GlassIcon.trash(size: 15, color: AppTheme.destructive),
                 isDestructive: true,
                 onTap: onDelete,
@@ -433,7 +446,12 @@ class _FileFindBar extends StatelessWidget {
     final colors = GlassTheme.colorsOf(context);
     final counter = controller.text.trim().isEmpty
         ? ''
-        : (matchCount == 0 ? '0' : '${activeIndex + 1} / $matchCount');
+        : (matchCount == 0
+              ? context.t.fileViewer.matchZero
+              : context.t.app.common.indexCounter(
+                  current: activeIndex + 1,
+                  total: matchCount,
+                ));
 
     return GlassContainer(
       shape: const LiquidRoundedSuperellipse(borderRadius: 22),
@@ -452,7 +470,7 @@ class _FileFindBar extends StatelessWidget {
                 decoration: InputDecoration(
                   isDense: true,
                   border: InputBorder.none,
-                  hintText: 'Find in file…',
+                  hintText: context.t.fileViewer.findInFileHint,
                   hintStyle: TextStyle(color: colors.labelSecondary),
                 ),
               ),
@@ -470,7 +488,7 @@ class _FileFindBar extends StatelessWidget {
             ],
             GlassIconButton(
               size: 30,
-              semanticLabel: 'Previous Match',
+              semanticLabel: context.t.fileViewer.previousMatch,
               icon: Icon(
                 Icons.keyboard_arrow_up_rounded,
                 size: 18,
@@ -480,7 +498,7 @@ class _FileFindBar extends StatelessWidget {
             ),
             GlassIconButton(
               size: 30,
-              semanticLabel: 'Next Match',
+              semanticLabel: context.t.fileViewer.nextMatch,
               icon: Icon(
                 Icons.keyboard_arrow_down_rounded,
                 size: 18,
@@ -490,7 +508,7 @@ class _FileFindBar extends StatelessWidget {
             ),
             GlassIconButton(
               size: 30,
-              semanticLabel: 'Close Find',
+              semanticLabel: context.t.fileViewer.closeFind,
               icon: GlassIcon.close(size: 14, color: colors.labelSecondary),
               onPressed: onClose,
             ),
@@ -642,10 +660,15 @@ class _FileViewerBodyState extends State<_FileViewerBody> {
               ),
               title: state.item.name,
               subtitle: state.exceedsPreviewLimit
-                  ? '${state.item.formattedSize} exceeds the 16 MiB in-RAM preview limit.'
-                  : '${state.item.formattedSize} · ${state.item.mimeType}',
+                  ? context.t.fileViewer.exceedsPreviewLimit(
+                      size: state.item.formattedSize,
+                    )
+                  : context.t.fileViewer.metaSummary(
+                      size: state.item.formattedSize,
+                      ext: state.item.mimeType,
+                    ),
               action: GlassButton(
-                label: 'Export…',
+                label: context.t.app.common.exportEllipsis,
                 icon: GlassIcon.share(size: 16, color: Colors.white),
                 style: GlassButtonStyle.prominent,
                 height: 44,

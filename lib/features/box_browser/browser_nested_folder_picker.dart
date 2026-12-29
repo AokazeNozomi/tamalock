@@ -3,6 +3,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 
 /// Deeply nested collapsible folder tree rendered inside a `GlassPopover` for
@@ -100,7 +101,7 @@ class _BrowserNestedFolderPickerState extends State<BrowserNestedFolderPicker> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _FolderTreeRow(
-                    label: 'Box Root',
+                    label: context.t.boxBrowser.boxRoot,
                     depth: 0,
                     itemCount: 0,
                     hasChildren: widget.folderTree.isNotEmpty,
@@ -121,7 +122,7 @@ class _BrowserNestedFolderPickerState extends State<BrowserNestedFolderPicker> {
           const SizedBox(height: 6),
           _PopoverFooterAction(
             icon: Icon(Icons.add_rounded, size: 17, color: AppTheme.accentBlue),
-            label: 'New Folder',
+            label: context.t.app.common.newFolder,
             onTap: widget.onCreateFolder,
           ),
         ],
@@ -249,7 +250,7 @@ class BrowserCollectionsMultiSelectPopover extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
               child: Text(
-                'No collections yet',
+                context.t.boxBrowser.noCollectionsYet,
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13.5, color: labelSecondary),
               ),
@@ -317,7 +318,7 @@ class BrowserCollectionsMultiSelectPopover extends StatelessWidget {
           const SizedBox(height: 6),
           _PopoverFooterAction(
             icon: Icon(Icons.add_rounded, size: 17, color: AppTheme.accentBlue),
-            label: 'New Collection',
+            label: context.t.app.common.newCollection,
             onTap: onCreateCollection,
           ),
         ],

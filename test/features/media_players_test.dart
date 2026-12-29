@@ -25,6 +25,7 @@ import 'package:tamalock/features/settings/preferences_controller.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
 import 'package:tamalock/features/vault/vault_media_data_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
+import 'package:tamalock/app/i18n/strings.g.dart';
 import 'package:tamalock/app/theme.dart';
 
 import '../fakes/test_media_fixtures.dart';
@@ -61,7 +62,9 @@ Widget _wrapContainerApp(
       respectSystemAccessibility: true,
       accentColor: AppTheme.accentBlue,
     ),
-    child: MaterialApp(theme: AppTheme.darkTheme(), home: child),
+    child: TranslationProvider(
+      child: MaterialApp(theme: AppTheme.darkTheme(), home: child),
+    ),
   ),
 );
 

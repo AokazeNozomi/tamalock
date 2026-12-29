@@ -7,6 +7,7 @@ import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../app/error_formatter.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/app_preferences.dart';
 import '../../core/models/vault_models.dart';
@@ -228,7 +229,7 @@ class MangaReaderController extends _$MangaReaderController {
       return [
         ComicChapter(
           id: 'ch-0',
-          title: 'Pages 1–$totalPages',
+          title: t.mangaReader.pagesRange(totalPages: totalPages),
           startPageIndex: 0,
           pageCount: totalPages,
         ),
@@ -262,7 +263,9 @@ class MangaReaderController extends _$MangaReaderController {
         ComicPageBookmark(
           id: b.id,
           pageIndex: b.pageIndex,
-          title: b.chapterLabel ?? 'Page ${b.pageIndex + 1}',
+          title:
+              b.chapterLabel ??
+              t.mangaReader.pageFallback(page: b.pageIndex + 1),
           note: b.note,
           createdAt: b.updatedAt,
         ),

@@ -12,6 +12,7 @@ import '../features/vault/vault_providers.dart';
 import '../features/workspace/workspace_item_router.dart';
 import '../platform/tamalock_platform_bridge.dart';
 import 'app_router.dart';
+import 'i18n/strings.g.dart';
 import 'theme.dart';
 
 /// Root application widget initializing preferences, vault catalog, and pending
@@ -78,13 +79,13 @@ class TamalockMaterialShell extends ConsumerWidget {
     this.home,
     this.themeModeOverride,
     this.glassOpticalProfileOverride,
-    this.title = 'Tamalock',
+    this.title,
   });
 
   final Widget? home;
   final ThemeMode? themeModeOverride;
   final GlassOpticalProfile? glassOpticalProfileOverride;
-  final String title;
+  final String? title;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -112,41 +113,62 @@ class TamalockMaterialShell extends ConsumerWidget {
       );
     }
 
-    final Widget app;
-    if (home == null) {
-      final routerConfig = ref.watch(appRouterConfigProvider);
-      app = MaterialApp.router(
-        title: title,
-        debugShowCheckedModeBanner: false,
-        themeMode:
-            themeModeOverride ?? appearance.themeMode.toFlutterThemeMode(),
-        theme: AppTheme.lightTheme(),
-        darkTheme: AppTheme.darkTheme(),
-        routerConfig: routerConfig,
-        builder: wrapBuilder,
-      );
-    } else {
-      app = MaterialApp(
-        title: title,
-        debugShowCheckedModeBanner: false,
-        themeMode:
-            themeModeOverride ?? appearance.themeMode.toFlutterThemeMode(),
-        theme: AppTheme.lightTheme(),
-        darkTheme: AppTheme.darkTheme(),
-        navigatorObservers: [modalObserver],
-        builder: wrapBuilder,
-        home: home,
+    Widget buildShell(BuildContext shellContext) {
+      final resolvedTitle = title ?? shellContext.t.app.appName;
+      final locale = TranslationProvider.of(shellContext).flutterLocale;
+      final Widget app;
+      if (home == null) {
+        final routerConfig = ref.watch(appRouterConfigProvider);
+        app = MaterialApp.router(
+          title: resolvedTitle,
+          debugShowCheckedModeBanner: false,
+          locale: locale,
+          supportedLocales: AppLocaleUtils.supportedLocales,
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          themeMode:
+              themeModeOverride ?? appearance.themeMode.toFlutterThemeMode(),
+          theme: AppTheme.lightTheme(),
+          darkTheme: AppTheme.darkTheme(),
+          routerConfig: routerConfig,
+          builder: wrapBuilder,
+        );
+      } else {
+        app = MaterialApp(
+          title: resolvedTitle,
+          debugShowCheckedModeBanner: false,
+          locale: locale,
+          supportedLocales: AppLocaleUtils.supportedLocales,
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          themeMode:
+              themeModeOverride ?? appearance.themeMode.toFlutterThemeMode(),
+          theme: AppTheme.lightTheme(),
+          darkTheme: AppTheme.darkTheme(),
+          navigatorObservers: [modalObserver],
+          builder: wrapBuilder,
+          home: home,
+        );
+      }
+
+      return GlassTheme(
+        data: GlassThemeData(
+          profile: glassProfile,
+          respectSystemAccessibility: true,
+          accentColor: AppTheme.accentBlue,
+        ),
+        child: FoldContinuityObserver(child: app),
       );
     }
 
-    return GlassTheme(
-      data: GlassThemeData(
-        profile: glassProfile,
-        respectSystemAccessibility: true,
-        accentColor: AppTheme.accentBlue,
-      ),
-      child: FoldContinuityObserver(child: app),
-    );
+    final hasProvider =
+        context
+            .dependOnInheritedWidgetOfExactType<
+              InheritedLocaleData<AppLocale, Translations>
+            >() !=
+        null;
+    if (!hasProvider) {
+      return TranslationProvider(child: Builder(builder: buildShell));
+    }
+    return buildShell(context);
   }
 }
 

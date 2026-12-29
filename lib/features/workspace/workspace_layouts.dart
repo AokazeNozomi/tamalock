@@ -8,6 +8,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import '../box_auth/unlock_box_sheet.dart';
 import '../box_browser/box_browser_view.dart';
@@ -156,7 +157,7 @@ class SidebarWorkspaceLayout extends StatelessWidget {
           child: sidebarVisible
               ? Semantics(
                   button: true,
-                  label: 'Hide Sidebar',
+                  label: context.t.app.common.hideSidebar,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
                     onTap: actions.onToggleSidebar,
@@ -170,7 +171,7 @@ class SidebarWorkspaceLayout extends StatelessWidget {
                 )
               : GlassIconButton(
                   size: 40,
-                  semanticLabel: 'Show Sidebar',
+                  semanticLabel: context.t.app.common.showSidebar,
                   useOwnLayer: true,
                   icon: GlassIcon.sidebarLeft(size: 17, color: labelPrimary),
                   onPressed: actions.onToggleSidebar,
@@ -363,7 +364,7 @@ class _CompactDockWorkspaceLayoutState
                           popoverWidth: effectiveDockW,
                           popoverBorderRadius: 30,
                           alignment: GlassMenuAlignment.topLeft,
-                          semanticLabel: 'Switch Box',
+                          semanticLabel: context.t.workspace.switchBox,
                           onOpen: () {
                             if (mounted) {
                               setState(() => _boxesPopoverOpen = true);
@@ -477,7 +478,7 @@ class _CompactDockWorkspaceLayoutState
                           ignoring: _boxesPopoverOpen,
                           child: GlassIconButton(
                             size: dockH,
-                            semanticLabel: 'Settings',
+                            semanticLabel: context.t.app.common.settings,
                             icon: GlassIcon.gear(size: 19, color: labelPrimary),
                             onPressed: widget.actions.onOpenSettings,
                           ),

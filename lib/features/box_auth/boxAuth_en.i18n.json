@@ -1,0 +1,9 @@
+{
+  "createBox": "Create Box",
+  "enterBoxName": "Enter a box name",
+  "passwordTooShort": "Password must be at least 6 characters",
+  "storageLocationLabel": "Storage location: $locationLabel",
+  "boxLocked": "Box Locked",
+  "viewContents": "View Contents",
+  "enableBiometry": "Enable $biometry"
+}

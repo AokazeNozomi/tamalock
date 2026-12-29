@@ -9,6 +9,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/error_formatter.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
 import '../../platform/desktop_drop_service.dart';
 import '../../platform/import_staging_cleaner.dart';
@@ -185,9 +186,7 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
         ScaffoldMessenger.maybeOf(context)
           ?..hideCurrentSnackBar()
           ..showSnackBar(
-            const SnackBar(
-              content: Text('Create a box first to import files.'),
-            ),
+            SnackBar(content: Text(context.t.workspace.createBoxFirstToImport)),
           );
       }
       return;
@@ -240,15 +239,16 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
     final work = ref.read(workControllerProvider.notifier);
     try {
       if (moveInsteadOfCopy) {
+        final tr = context.t;
         final confirmed = await showBoxScopedDialog<bool>(
           context: context,
           boxIds: {payload.boxId, targetBox.id},
           show: () => showGlassAlertConfirmation(
             context: context,
-            title: 'Move to "${targetBox.name}"?',
-            message:
-                'Items will be re-encrypted in "${targetBox.name}" and removed from the source box.',
-            confirmLabel: 'Move',
+            title: tr.workspace.moveToBox.title(boxName: targetBox.name),
+            message: tr.workspace.moveToBox.message(boxName: targetBox.name),
+            confirmLabel: tr.app.common.move,
+            cancelLabel: tr.app.common.cancel,
           ),
         );
         if (confirmed != true || !mounted) return;
@@ -341,10 +341,10 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
                         size: 34,
                         color: labelSecondary,
                       ),
-                      title: 'Unable to Load Vault',
+                      title: context.t.workspace.loadVaultError,
                       subtitle: errorMessage,
                       action: GlassButton(
-                        label: 'Retry',
+                        label: context.t.app.common.retry,
                         style: GlassButtonStyle.prominent,
                         height: 44,
                         shape: const LiquidRoundedSuperellipse(

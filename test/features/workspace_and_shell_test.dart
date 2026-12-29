@@ -23,6 +23,7 @@ import 'package:tamalock/features/workspace/workspace_model.dart';
 import 'package:tamalock/features/workspace/workspace_view.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 import 'package:tamalock/app/app_shell.dart';
+import 'package:tamalock/app/i18n/strings.g.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
 import '../fakes/test_media_fixtures.dart';
@@ -305,11 +306,13 @@ void main() {
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: env.container,
-            child: GlassTheme(
-              data: const GlassThemeData(),
-              child: MaterialApp(
-                navigatorKey: navKey,
-                home: const WorkspaceView(),
+            child: TranslationProvider(
+              child: GlassTheme(
+                data: const GlassThemeData(),
+                child: MaterialApp(
+                  navigatorKey: navKey,
+                  home: const WorkspaceView(),
+                ),
               ),
             ),
           ),
@@ -535,23 +538,25 @@ void main() {
       (tester) async {
         String? result;
         await tester.pumpWidget(
-          GlassTheme(
-            data: const GlassThemeData(),
-            child: MaterialApp(
-              home: Builder(
-                builder: (ctx) => Scaffold(
-                  body: Center(
-                    child: TextButton(
-                      onPressed: () async {
-                        result = await showGlassTextPromptDialog(
-                          context: ctx,
-                          title: 'New Folder',
-                          placeholder: 'Folder Name',
-                          initialValue: 'Manga',
-                          confirmLabel: 'Create',
-                        );
-                      },
-                      child: const Text('Open Prompt'),
+          TranslationProvider(
+            child: GlassTheme(
+              data: const GlassThemeData(),
+              child: MaterialApp(
+                home: Builder(
+                  builder: (ctx) => Scaffold(
+                    body: Center(
+                      child: TextButton(
+                        onPressed: () async {
+                          result = await showGlassTextPromptDialog(
+                            context: ctx,
+                            title: 'New Folder',
+                            placeholder: 'Folder Name',
+                            initialValue: 'Manga',
+                            confirmLabel: 'Create',
+                          );
+                        },
+                        child: const Text('Open Prompt'),
+                      ),
                     ),
                   ),
                 ),
@@ -687,12 +692,14 @@ void main() {
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: env.container,
-            child: Consumer(
-              builder: (_, ref, _) => MaterialApp(
-                navigatorObservers: [
-                  ref.watch(boxModalLockoutObserverProvider),
-                ],
-                home: const Scaffold(body: Text('ROOT')),
+            child: TranslationProvider(
+              child: Consumer(
+                builder: (_, ref, _) => MaterialApp(
+                  navigatorObservers: [
+                    ref.watch(boxModalLockoutObserverProvider),
+                  ],
+                  home: const Scaffold(body: Text('ROOT')),
+                ),
               ),
             ),
           ),
@@ -793,18 +800,20 @@ void main() {
         required bool hasUnlockedBoxes,
       }) async {
         await tester.pumpWidget(
-          MaterialApp(
-            home: TamalockDesktopShell(
-              canLockActiveBox: canLockActiveBox,
-              hasUnlockedBoxes: hasUnlockedBoxes,
-              onNewBox: () => calls.add('new'),
-              onOpenExisting: () => calls.add('open'),
-              onLockActiveBox: () => calls.add('lock'),
-              onLockAllBoxes: () => calls.add('lockAll'),
-              onOpenSettings: () => calls.add('settings'),
-              onToggleSidebar: () => calls.add('sidebar'),
-              onFocusSearch: () => calls.add('search'),
-              child: const Scaffold(body: Text('DESKTOP_BODY')),
+          TranslationProvider(
+            child: MaterialApp(
+              home: TamalockDesktopShell(
+                canLockActiveBox: canLockActiveBox,
+                hasUnlockedBoxes: hasUnlockedBoxes,
+                onNewBox: () => calls.add('new'),
+                onOpenExisting: () => calls.add('open'),
+                onLockActiveBox: () => calls.add('lock'),
+                onLockAllBoxes: () => calls.add('lockAll'),
+                onOpenSettings: () => calls.add('settings'),
+                onToggleSidebar: () => calls.add('sidebar'),
+                onFocusSearch: () => calls.add('search'),
+                child: const Scaffold(body: Text('DESKTOP_BODY')),
+              ),
             ),
           ),
         );
@@ -850,18 +859,20 @@ void main() {
       (tester) async {
         final calls = <String>[];
         await tester.pumpWidget(
-          MaterialApp(
-            home: TamalockDesktopShell(
-              canLockActiveBox: true,
-              hasUnlockedBoxes: true,
-              onNewBox: () => calls.add('new'),
-              onOpenExisting: () => calls.add('open'),
-              onLockActiveBox: () => calls.add('lock'),
-              onLockAllBoxes: () => calls.add('lockAll'),
-              onOpenSettings: () => calls.add('settings'),
-              onToggleSidebar: () => calls.add('sidebar'),
-              onFocusSearch: () => calls.add('search'),
-              child: const Scaffold(body: Text('WIN_BODY')),
+          TranslationProvider(
+            child: MaterialApp(
+              home: TamalockDesktopShell(
+                canLockActiveBox: true,
+                hasUnlockedBoxes: true,
+                onNewBox: () => calls.add('new'),
+                onOpenExisting: () => calls.add('open'),
+                onLockActiveBox: () => calls.add('lock'),
+                onLockAllBoxes: () => calls.add('lockAll'),
+                onOpenSettings: () => calls.add('settings'),
+                onToggleSidebar: () => calls.add('sidebar'),
+                onFocusSearch: () => calls.add('search'),
+                child: const Scaffold(body: Text('WIN_BODY')),
+              ),
             ),
           ),
         );
@@ -922,17 +933,19 @@ void main() {
       'macOS PlatformMenuBar uses Tamalock label instead of Lock Box',
       (WidgetTester tester) async {
         await tester.pumpWidget(
-          MaterialApp(
-            home: TamalockDesktopShell(
-              canLockActiveBox: true,
-              hasUnlockedBoxes: true,
-              onNewBox: () {},
-              onOpenExisting: () {},
-              onLockActiveBox: () {},
-              onLockAllBoxes: () {},
-              onOpenSettings: () {},
-              onToggleSidebar: () {},
-              child: const Scaffold(body: Text('MAC_BODY')),
+          TranslationProvider(
+            child: MaterialApp(
+              home: TamalockDesktopShell(
+                canLockActiveBox: true,
+                hasUnlockedBoxes: true,
+                onNewBox: () {},
+                onOpenExisting: () {},
+                onLockActiveBox: () {},
+                onLockAllBoxes: () {},
+                onOpenSettings: () {},
+                onToggleSidebar: () {},
+                child: const Scaffold(body: Text('MAC_BODY')),
+              ),
             ),
           ),
         );

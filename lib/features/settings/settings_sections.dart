@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/app_preferences.dart';
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
+import '../../app/localized_labels.dart';
 import '../../app/theme.dart';
 import 'settings_model.dart';
 
@@ -84,18 +86,9 @@ class _GeneralSettingsCard extends StatelessWidget {
   final VoidCallback? onClearSyncedFolder;
 
   static const _modes = [ThemeMode.system, ThemeMode.dark, ThemeMode.light];
-  static const _segments = [
-    GlassSegment(label: 'System'),
-    GlassSegment(label: 'Dark'),
-    GlassSegment(label: 'Light'),
-  ];
   static const _glassProfiles = [
     GlassOpticalProfile.clear,
     GlassOpticalProfile.regular,
-  ];
-  static const _glassSegments = [
-    GlassSegment(label: 'Clear'),
-    GlassSegment(label: 'Regular'),
   ];
 
   static String _shortFolderName(String fullPath) {
@@ -108,10 +101,20 @@ class _GeneralSettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tr = context.t;
     final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
     final labelTertiary = colors.labelTertiary;
+    final segments = [
+      GlassSegment(label: tr.settings.appearance.system),
+      GlassSegment(label: tr.settings.appearance.dark),
+      GlassSegment(label: tr.settings.appearance.light),
+    ];
+    final glassSegments = [
+      GlassSegment(label: tr.settings.glassStyle.clear),
+      GlassSegment(label: tr.settings.glassStyle.regular),
+    ];
     final selectedIdx = _modes
         .indexOf(preferences.themeMode.toFlutterThemeMode())
         .clamp(0, 2);
@@ -123,7 +126,7 @@ class _GeneralSettingsCard extends StatelessWidget {
 
     return GlassGroupedSection(
       margin: EdgeInsets.zero,
-      header: const Text('GENERAL'),
+      header: Text(tr.settings.sections.general),
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
@@ -131,7 +134,7 @@ class _GeneralSettingsCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Appearance',
+                tr.settings.appearance.title,
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w500,
@@ -141,7 +144,7 @@ class _GeneralSettingsCard extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               GlassSegmentedControl(
-                segments: _segments,
+                segments: segments,
                 selectedIndex: selectedIdx,
                 height: 36,
                 onSegmentSelected: (i) => onThemeModeChanged(_modes[i]),
@@ -155,7 +158,7 @@ class _GeneralSettingsCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Glass Style',
+                tr.settings.glassStyle.title,
                 style: TextStyle(
                   fontSize: 15,
                   fontWeight: FontWeight.w500,
@@ -165,7 +168,7 @@ class _GeneralSettingsCard extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               GlassSegmentedControl(
-                segments: _glassSegments,
+                segments: glassSegments,
                 selectedIndex: glassIdx,
                 height: 36,
                 onSegmentSelected: (i) =>
@@ -176,8 +179,8 @@ class _GeneralSettingsCard extends StatelessWidget {
         ),
         if (capabilities.supportsDeletePhotoOriginals)
           GlassListTile(
-            title: const Text('Delete Originals After Import'),
-            subtitle: const Text('Moves Photos to Recently Deleted'),
+            title: Text(tr.settings.deleteOriginals.title),
+            subtitle: Text(tr.settings.deleteOriginals.subtitle),
             trailing: GlassSwitch(
               value: preferences.deleteOriginalsByDefault,
               onChanged: onDeleteOriginalsChanged,
@@ -187,17 +190,19 @@ class _GeneralSettingsCard extends StatelessWidget {
           ),
         if (capabilities.supportsSyncedFolderConfig) ...[
           GlassListTile(
-            title: const Text('Synced Folder'),
+            title: Text(tr.settings.syncedFolder.title),
             subtitle: Text(
               syncedPath != null
                   ? _shortFolderName(syncedPath)
-                  : 'Syncthing, OneDrive, Nextcloud, or iCloud Drive',
+                  : tr.settings.syncedFolder.subtitleUnset,
             ),
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  syncedPath != null ? 'Change' : 'Choose…',
+                  syncedPath != null
+                      ? tr.settings.syncedFolder.change
+                      : tr.settings.syncedFolder.choose,
                   style: TextStyle(fontSize: 14.5, color: labelSecondary),
                 ),
                 const SizedBox(width: 4),
@@ -212,9 +217,9 @@ class _GeneralSettingsCard extends StatelessWidget {
           ),
           if (syncedPath != null && onClearSyncedFolder != null)
             GlassListTile(
-              title: const Text(
-                'Disconnect Synced Folder',
-                style: TextStyle(
+              title: Text(
+                tr.settings.syncedFolder.disconnect,
+                style: const TextStyle(
                   color: AppTheme.destructive,
                   fontWeight: FontWeight.w500,
                 ),
@@ -223,9 +228,11 @@ class _GeneralSettingsCard extends StatelessWidget {
             ),
         ] else
           GlassListTile(
-            title: const Text('iCloud'),
+            title: Text(tr.settings.iCloud.title),
             trailing: Text(
-              capabilities.isICloudAvailable ? 'Available' : 'Unavailable',
+              capabilities.isICloudAvailable
+                  ? tr.app.common.available
+                  : tr.app.common.unavailable,
               style: TextStyle(fontSize: 14.5, color: labelSecondary),
             ),
           ),
@@ -253,15 +260,16 @@ class _SecuritySettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tr = context.t;
     final labelSecondary = GlassTheme.colorsOf(context).labelSecondary;
     final valueStyle = TextStyle(fontSize: 14.5, color: labelSecondary);
 
     return GlassGroupedSection(
       margin: EdgeInsets.zero,
-      header: const Text('SECURITY'),
+      header: Text(tr.settings.sections.security),
       children: [
         GlassListTile(
-          title: const Text('Lock on Background'),
+          title: Text(tr.settings.lockOnBackground.title),
           trailing: GlassSwitch(
             value: preferences.autoLockOnBackground,
             onChanged: onAutoLockBackgroundChanged,
@@ -271,10 +279,8 @@ class _SecuritySettingsCard extends StatelessWidget {
         ),
         if (capabilities.supportsFoldPostures)
           GlassListTile(
-            title: const Text('Lock on Fold'),
-            subtitle: const Text(
-              'Locks boxes when folding shut to cover display',
-            ),
+            title: Text(tr.settings.lockOnFold.title),
+            subtitle: Text(tr.settings.lockOnFold.subtitle),
             trailing: GlassSwitch(
               value: preferences.lockOnFold,
               onChanged: onLockOnFoldChanged,
@@ -283,10 +289,8 @@ class _SecuritySettingsCard extends StatelessWidget {
           ),
         if (capabilities.supportsScreenCaptureBlock)
           GlassListTile(
-            title: const Text('Block Screenshots & Capture'),
-            subtitle: const Text(
-              'Hides window from screenshots, screen sharing, and task switcher',
-            ),
+            title: Text(tr.settings.blockScreenshots.title),
+            subtitle: Text(tr.settings.blockScreenshots.subtitle),
             trailing: GlassSwitch(
               value: preferences.blockScreenCapture,
               onChanged: onBlockScreenCaptureChanged,
@@ -295,8 +299,8 @@ class _SecuritySettingsCard extends StatelessWidget {
                 onBlockScreenCaptureChanged(!preferences.blockScreenCapture),
           ),
         GlassListTile(
-          title: const Text('Show Media Info on Lock Screen'),
-          subtitle: const Text('Redacts audio titles & artwork when off'),
+          title: Text(tr.settings.lockScreenMedia.title),
+          subtitle: Text(tr.settings.lockScreenMedia.subtitle),
           trailing: GlassSwitch(
             value: preferences.showMediaInfoOnLockScreen,
             onChanged: onShowMediaInfoChanged,
@@ -305,19 +309,21 @@ class _SecuritySettingsCard extends StatelessWidget {
               onShowMediaInfoChanged(!preferences.showMediaInfoOnLockScreen),
         ),
         GlassListTile(
-          title: const Text('Encryption'),
-          trailing: Text('Post-Quantum v2', style: valueStyle),
+          title: Text(tr.app.common.encryption),
+          trailing: Text(tr.settings.encryptionValue, style: valueStyle),
         ),
         GlassListTile(
-          title: const Text('Key Derivation'),
-          trailing: Text('Argon2id + ML-KEM-1024', style: valueStyle),
+          title: Text(tr.settings.keyDerivation.title),
+          trailing: Text(tr.settings.keyDerivation.value, style: valueStyle),
         ),
         GlassListTile(
-          title: const Text('Biometrics'),
+          title: Text(tr.settings.biometrics.title),
           trailing: Text(
             capabilities.biometryKind.isAvailable
-                ? '${capabilities.biometryKind.displayName} · Hybrid PQ'
-                : 'Unavailable',
+                ? tr.settings.biometrics.hybridValue(
+                    biometry: capabilities.biometryKind.localizedName(tr),
+                  )
+                : tr.app.common.unavailable,
             style: valueStyle,
           ),
         ),
@@ -331,21 +337,22 @@ class _AboutSettingsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tr = context.t;
     final valueStyle = TextStyle(
       fontSize: 14.5,
       color: GlassTheme.colorsOf(context).labelSecondary,
     );
     return GlassGroupedSection(
       margin: EdgeInsets.zero,
-      header: const Text('ABOUT'),
+      header: Text(tr.settings.sections.about),
       children: [
         GlassListTile(
-          title: const Text('Acknowledgements'),
-          trailing: Text('Aidoku', style: valueStyle),
+          title: Text(tr.settings.acknowledgements.title),
+          trailing: Text(tr.settings.acknowledgements.value, style: valueStyle),
         ),
         GlassListTile(
-          title: const Text('Version'),
-          trailing: Text('Tamalock 0.5.3', style: valueStyle),
+          title: Text(tr.settings.version.title),
+          trailing: Text(tr.settings.version.value, style: valueStyle),
         ),
       ],
     );

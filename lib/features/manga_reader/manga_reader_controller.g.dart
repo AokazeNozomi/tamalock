@@ -80,7 +80,7 @@ final class MangaReaderControllerProvider
 }
 
 String _$mangaReaderControllerHash() =>
-    r'f089f36fe99d56bae9405eed976695ec3e3ae0b9';
+    r'a25a604fcde305c349d506003bc200a9549fbfab';
 
 /// Riverpod controller for Tamalock's encrypted Manga Reader:
 /// - Persists **global LG1 reader defaults** (Backdrop, Filter, Pillarbox,

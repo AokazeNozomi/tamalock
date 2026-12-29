@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../app/error_formatter.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
 import '../vault/box_catalog_controller.dart';
 import 'box_settings_model.dart';
@@ -86,11 +87,13 @@ class BoxSettingsController extends _$BoxSettingsController {
     required String newPassword,
     required String confirmPassword,
   }) async {
-    if (currentPassword.isEmpty) return 'Enter your current password.';
+    if (currentPassword.isEmpty) return t.boxSettings.enterCurrentPassword;
     if (newPassword.length < 6) {
-      return 'New password must be at least 6 characters.';
+      return t.boxSettings.newPasswordTooShort;
     }
-    if (newPassword != confirmPassword) return 'Passwords do not match.';
+    if (newPassword != confirmPassword) {
+      return t.boxSettings.passwordsDoNotMatch;
+    }
 
     try {
       await ref

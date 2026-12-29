@@ -3,6 +3,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
+import '../../app/i18n/strings.g.dart';
 import '../../app/theme.dart';
 import 'browser_nested_folder_picker.dart';
 
@@ -67,7 +68,7 @@ class _BrowserSelectionDockState extends State<BrowserSelectionDock> {
                 GlassIcon.folder(size: 16, color: labelPrimary),
                 const SizedBox(width: 6),
                 Text(
-                  'Move',
+                  context.t.app.common.move,
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -85,7 +86,7 @@ class _BrowserSelectionDockState extends State<BrowserSelectionDock> {
                 GlassIcon.library(size: 16, color: labelPrimary),
                 const SizedBox(width: 6),
                 Text(
-                  'Collections',
+                  context.t.app.common.collections,
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -148,7 +149,7 @@ class _BrowserSelectionDockState extends State<BrowserSelectionDock> {
                         alignment: GlassMenuAlignment.topCenter,
                         triggerBuilder: (_, toggle) => Semantics(
                           button: true,
-                          label: 'Move selected items',
+                          label: context.t.boxBrowser.moveSelectedItems,
                           excludeSemantics: true,
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
@@ -167,7 +168,7 @@ class _BrowserSelectionDockState extends State<BrowserSelectionDock> {
                                   ),
                                   const SizedBox(width: 6),
                                   Text(
-                                    'Move',
+                                    context.t.app.common.move,
                                     style: TextStyle(
                                       fontSize: 14,
                                       fontWeight: FontWeight.w600,
@@ -180,8 +181,9 @@ class _BrowserSelectionDockState extends State<BrowserSelectionDock> {
                           ),
                         ),
                         contentBuilder: (_, close) => BrowserNestedFolderPicker(
-                          headerTitle:
-                              'Move ${widget.selectedCount} ${widget.selectedCount == 1 ? 'Item' : 'Items'}',
+                          headerTitle: context.t.boxBrowser.moveItemsHeader(
+                            count: widget.selectedCount,
+                          ),
                           folderTree: widget.folderTree,
                           onSelectFolder: (folderId) {
                             close();
@@ -204,7 +206,7 @@ class _BrowserSelectionDockState extends State<BrowserSelectionDock> {
                         alignment: GlassMenuAlignment.topCenter,
                         triggerBuilder: (_, toggle) => Semantics(
                           button: true,
-                          label: 'Assign collections',
+                          label: context.t.boxBrowser.assignCollections,
                           excludeSemantics: true,
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
@@ -223,7 +225,7 @@ class _BrowserSelectionDockState extends State<BrowserSelectionDock> {
                                   ),
                                   const SizedBox(width: 6),
                                   Text(
-                                    'Collections',
+                                    context.t.app.common.collections,
                                     style: TextStyle(
                                       fontSize: 14,
                                       fontWeight: FontWeight.w600,
@@ -248,7 +250,7 @@ class _BrowserSelectionDockState extends State<BrowserSelectionDock> {
                       ),
                       Semantics(
                         button: true,
-                        label: 'Export selected',
+                        label: context.t.boxBrowser.exportSelected,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: widget.onExport,
@@ -266,7 +268,7 @@ class _BrowserSelectionDockState extends State<BrowserSelectionDock> {
                       ),
                       Semantics(
                         button: true,
-                        label: 'Delete selected',
+                        label: context.t.boxBrowser.deleteSelected,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: widget.onDelete,

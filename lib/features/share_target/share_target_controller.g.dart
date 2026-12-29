@@ -71,7 +71,7 @@ final class ShareTargetControllerProvider
 }
 
 String _$shareTargetControllerHash() =>
-    r'5d4ca4e6996fe5909976e081147b35bc10d5043c';
+    r'1a2461d049e55a2cabce31d98105d625aa1e88bd';
 
 /// Riverpod controller managing the **Save to Tamalock** Share Target flow:
 /// box selection, inline unlock (password / biometric), nested destination

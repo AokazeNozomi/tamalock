@@ -23,6 +23,7 @@ import 'package:tamalock/features/vault/vault_media_data_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/features/work/work_controller.dart';
 import 'package:tamalock/features/workspace/workspace_view.dart';
+import 'package:tamalock/app/i18n/strings.g.dart';
 import 'package:tamalock/app/theme.dart';
 
 import '../fakes/test_media_fixtures.dart';
@@ -184,11 +185,13 @@ void main() {
 
   Widget wrapEnv(TestVaultEnv env, Widget child) => UncontrolledProviderScope(
     container: env.container,
-    child: GlassTheme(
-      data: const GlassThemeData(),
-      child: MaterialApp(
-        theme: AppTheme.darkTheme(),
-        home: Scaffold(body: child),
+    child: TranslationProvider(
+      child: GlassTheme(
+        data: const GlassThemeData(),
+        child: MaterialApp(
+          theme: AppTheme.darkTheme(),
+          home: Scaffold(body: child),
+        ),
       ),
     ),
   );
@@ -196,9 +199,11 @@ void main() {
   Widget wrapEnvNoScaffold(TestVaultEnv env, Widget child) =>
       UncontrolledProviderScope(
         container: env.container,
-        child: GlassTheme(
-          data: const GlassThemeData(),
-          child: MaterialApp(theme: AppTheme.darkTheme(), home: child),
+        child: TranslationProvider(
+          child: GlassTheme(
+            data: const GlassThemeData(),
+            child: MaterialApp(theme: AppTheme.darkTheme(), home: child),
+          ),
         ),
       );
 
@@ -2142,17 +2147,19 @@ void main() {
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: env.container,
-            child: GlassTheme(
-              data: const GlassThemeData(),
-              child: MaterialApp(
-                navigatorKey: navKey,
-                theme: AppTheme.darkTheme(),
-                home: Scaffold(
-                  body: BoxBrowserView(
-                    boxId: boxId,
-                    onOpenItem: (_, _) {},
-                    onOpenBoxSettings: () {},
-                    onLockBox: () {},
+            child: TranslationProvider(
+              child: GlassTheme(
+                data: const GlassThemeData(),
+                child: MaterialApp(
+                  navigatorKey: navKey,
+                  theme: AppTheme.darkTheme(),
+                  home: Scaffold(
+                    body: BoxBrowserView(
+                      boxId: boxId,
+                      onOpenItem: (_, _) {},
+                      onOpenBoxSettings: () {},
+                      onLockBox: () {},
+                    ),
                   ),
                 ),
               ),

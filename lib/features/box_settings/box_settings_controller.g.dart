@@ -68,7 +68,7 @@ final class BoxSettingsControllerProvider
 }
 
 String _$boxSettingsControllerHash() =>
-    r'66555e4766ab3117fae0e9eaa5b385805fbb6814';
+    r'b1bcc1d62df0a33b1b2c5da27581079e50a07c10';
 
 /// Riverpod controller for per-box General & Security settings (rename, storage
 /// location, bundle size, instant password rotation, PQ biometric toggle,
