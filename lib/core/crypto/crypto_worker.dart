@@ -74,18 +74,21 @@ final class CryptoWorker {
       );
     }
 
-    final result = await _sendRequest(port, (id) => (
-      'encrypt_chunks',
-      id,
-      TransferableTypedData.fromList([fileKey]),
-      TransferableTypedData.fromList([noncePrefix]),
-      TransferableTypedData.fromList([uuidBytes]),
-      TransferableTypedData.fromList([plaintext]),
-      chunkSize,
-      startChunkIndex,
-      totalChunks,
-      isEmptyFile,
-    ));
+    final result = await _sendRequest(
+      port,
+      (id) => (
+        'encrypt_chunks',
+        id,
+        TransferableTypedData.fromList([fileKey]),
+        TransferableTypedData.fromList([noncePrefix]),
+        TransferableTypedData.fromList([uuidBytes]),
+        TransferableTypedData.fromList([plaintext]),
+        chunkSize,
+        startChunkIndex,
+        totalChunks,
+        isEmptyFile,
+      ),
+    );
     return (result as TransferableTypedData).materialize().asUint8List();
   }
 
@@ -122,21 +125,24 @@ final class CryptoWorker {
       );
     }
 
-    final result = await _sendRequest(port, (id) => (
-      'decrypt_chunks',
-      id,
-      TransferableTypedData.fromList([fileKey]),
-      TransferableTypedData.fromList([noncePrefix]),
-      TransferableTypedData.fromList([uuidBytes]),
-      TransferableTypedData.fromList([encryptedBlocks]),
-      chunkSize,
-      plaintextSize,
-      firstChunk,
-      lastChunk,
-      totalChunks,
-      sliceOffsetInFirstChunk,
-      outputLength,
-    ));
+    final result = await _sendRequest(
+      port,
+      (id) => (
+        'decrypt_chunks',
+        id,
+        TransferableTypedData.fromList([fileKey]),
+        TransferableTypedData.fromList([noncePrefix]),
+        TransferableTypedData.fromList([uuidBytes]),
+        TransferableTypedData.fromList([encryptedBlocks]),
+        chunkSize,
+        plaintextSize,
+        firstChunk,
+        lastChunk,
+        totalChunks,
+        sliceOffsetInFirstChunk,
+        outputLength,
+      ),
+    );
     return (result as TransferableTypedData).materialize().asUint8List();
   }
 
@@ -160,17 +166,20 @@ final class CryptoWorker {
       );
     }
 
-    final result = await _sendRequest(port, (id) => (
-      'seal_meta',
-      id,
-      TransferableTypedData.fromList([masterKey]),
-      canonicalDeviceId,
-      TransferableTypedData.fromList([aad]),
-      logJson,
-      nonceOverride != null
-          ? TransferableTypedData.fromList([nonceOverride])
-          : null,
-    ));
+    final result = await _sendRequest(
+      port,
+      (id) => (
+        'seal_meta',
+        id,
+        TransferableTypedData.fromList([masterKey]),
+        canonicalDeviceId,
+        TransferableTypedData.fromList([aad]),
+        logJson,
+        nonceOverride != null
+            ? TransferableTypedData.fromList([nonceOverride])
+            : null,
+      ),
+    );
     return (result as TransferableTypedData).materialize().asUint8List();
   }
 
@@ -192,14 +201,17 @@ final class CryptoWorker {
       );
     }
 
-    final result = await _sendRequest(port, (id) => (
-      'open_meta',
-      id,
-      TransferableTypedData.fromList([sealedBytes]),
-      TransferableTypedData.fromList([masterKey]),
-      canonicalDeviceId,
-      TransferableTypedData.fromList([aad]),
-    ));
+    final result = await _sendRequest(
+      port,
+      (id) => (
+        'open_meta',
+        id,
+        TransferableTypedData.fromList([sealedBytes]),
+        TransferableTypedData.fromList([masterKey]),
+        canonicalDeviceId,
+        TransferableTypedData.fromList([aad]),
+      ),
+    );
     return result as Map<String, dynamic>;
   }
 
@@ -613,14 +625,8 @@ void _cryptoWorkerEntryPoint(SendPort replyPort) {
           String,
           TransferableTypedData,
         )) {
-      final (
-        op,
-        id,
-        sealedBytesTtd,
-        masterKeyTtd,
-        canonicalDeviceId,
-        aadTtd,
-      ) = message;
+      final (op, id, sealedBytesTtd, masterKeyTtd, canonicalDeviceId, aadTtd) =
+          message;
       if (op != 'open_meta') return;
       final sealedBytes = sealedBytesTtd.materialize().asUint8List();
       final masterKey = masterKeyTtd.materialize().asUint8List();
@@ -651,7 +657,11 @@ Uint8List _chunkNonce(Uint8List noncePrefix, int chunkIndex) {
   return nonce;
 }
 
-Uint8List _chunkAad(Uint8List uuidBytes, int chunkIndex, {required bool isFinal}) {
+Uint8List _chunkAad(
+  Uint8List uuidBytes,
+  int chunkIndex, {
+  required bool isFinal,
+}) {
   final aad = Uint8List(25);
   aad.setRange(0, 16, uuidBytes);
   ByteData.sublistView(aad).setUint64(16, chunkIndex, Endian.big);
@@ -701,7 +711,11 @@ Future<Uint8List> _encryptChunksLocal({
           isFinal: chunkIndex == totalChunks - 1,
         ),
       );
-      out.setRange(writeCursor, writeCursor + box.cipherText.length, box.cipherText);
+      out.setRange(
+        writeCursor,
+        writeCursor + box.cipherText.length,
+        box.cipherText,
+      );
       writeCursor += box.cipherText.length;
       out.setRange(writeCursor, writeCursor + 16, box.mac.bytes);
       writeCursor += 16;
@@ -756,7 +770,8 @@ Future<Uint8List> _decryptChunksLocal({
     final result = Uint8List(outputLength);
     var inCursor = 0;
     var outCursor = 0;
-    final rangeEnd = firstChunk * chunkSize + sliceOffsetInFirstChunk + outputLength;
+    final rangeEnd =
+        firstChunk * chunkSize + sliceOffsetInFirstChunk + outputLength;
 
     for (var chunkIndex = firstChunk; chunkIndex <= lastChunk; chunkIndex++) {
       final chunkPlainStart = chunkIndex * chunkSize;
@@ -776,7 +791,11 @@ Future<Uint8List> _decryptChunksLocal({
       try {
         decryptedRaw = await _workerAesGcm.decrypt(
           SecretBox(
-            Uint8List.sublistView(encryptedBlocks, inCursor, inCursor + chunkPlainLen),
+            Uint8List.sublistView(
+              encryptedBlocks,
+              inCursor,
+              inCursor + chunkPlainLen,
+            ),
             nonce: _chunkNonce(noncePrefix, chunkIndex),
             mac: Mac(
               Uint8List.sublistView(
@@ -806,13 +825,20 @@ Future<Uint8List> _decryptChunksLocal({
           ? decryptedRaw
           : Uint8List.fromList(decryptedRaw);
       try {
-        final sliceStart = chunkIndex == firstChunk ? sliceOffsetInFirstChunk : 0;
+        final sliceStart = chunkIndex == firstChunk
+            ? sliceOffsetInFirstChunk
+            : 0;
         final sliceEnd = chunkIndex == lastChunk
             ? rangeEnd - chunkPlainStart
             : chunkPlainLen;
         final copyLen = sliceEnd - sliceStart;
         if (copyLen > 0) {
-          result.setRange(outCursor, outCursor + copyLen, decrypted, sliceStart);
+          result.setRange(
+            outCursor,
+            outCursor + copyLen,
+            decrypted,
+            sliceStart,
+          );
           outCursor += copyLen;
         }
       } finally {

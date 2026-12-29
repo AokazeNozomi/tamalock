@@ -77,25 +77,28 @@ void main() {
       expect(bytesToHex(rejected), v['implicitRejectSecretHex']);
     });
 
-    test('Argon2id (RFC 9106) single-lane and multi-lane (p=4) vectors', () async {
-      final v = vectors['argon2id'] as Map<String, dynamic>;
-      final password = v['password'] as String;
-      final salt = hexToBytes(v['saltHex'] as String);
-      final cases = (v['cases'] as List).cast<Map<String, dynamic>>();
+    test(
+      'Argon2id (RFC 9106) single-lane and multi-lane (p=4) vectors',
+      () async {
+        final v = vectors['argon2id'] as Map<String, dynamic>;
+        final password = v['password'] as String;
+        final salt = hexToBytes(v['saltHex'] as String);
+        final cases = (v['cases'] as List).cast<Map<String, dynamic>>();
 
-      for (final c in cases) {
-        final derived = await PqCrypto.derivePasswordKey(
-          password: password,
-          salt: salt,
-          params: Argon2idParams(
-            memoryKiB: c['memoryKiB'] as int,
-            iterations: c['iterations'] as int,
-            parallelism: c['parallelism'] as int,
-          ),
-        );
-        expect(bytesToHex(derived), c['expectedHex']);
-      }
-    });
+        for (final c in cases) {
+          final derived = await PqCrypto.derivePasswordKey(
+            password: password,
+            salt: salt,
+            params: Argon2idParams(
+              memoryKiB: c['memoryKiB'] as int,
+              iterations: c['iterations'] as int,
+              parallelism: c['parallelism'] as int,
+            ),
+          );
+          expect(bytesToHex(derived), c['expectedHex']);
+        }
+      },
+    );
 
     test('HKDF-SHA-512 domain-separated subkey hierarchy vectors', () async {
       final v = vectors['hkdfSha512Subkeys'] as Map<String, dynamic>;
@@ -115,7 +118,9 @@ void main() {
         v['thumbKeyHex'],
       );
       expect(
-        bytesToHex(await PqCrypto.deriveSubtitleKey(mk, v['subUuid'] as String)),
+        bytesToHex(
+          await PqCrypto.deriveSubtitleKey(mk, v['subUuid'] as String),
+        ),
         v['subKeyHex'],
       );
       expect(
@@ -125,96 +130,105 @@ void main() {
       expect(bytesToHex(await PqCrypto.deriveHeaderKey(mk)), v['headerKeyHex']);
     });
 
-    test('Hybrid ML-KEM-1024 + X25519 master key wrap & unwrap vector', () async {
-      final v = vectors['hybridPqWrap'] as Map<String, dynamic>;
-      final mk = hexToBytes(v['masterKeyHex'] as String);
-      final seed96 = hexToBytes(v['recipientSeed96Hex'] as String);
-      final kp = await PqCrypto.generateHybridPqKeyPair(seed96: seed96);
-      expect(bytesToHex(kp.x25519PublicKey), v['recipientX25519PubHex']);
+    test(
+      'Hybrid ML-KEM-1024 + X25519 master key wrap & unwrap vector',
+      () async {
+        final v = vectors['hybridPqWrap'] as Map<String, dynamic>;
+        final mk = hexToBytes(v['masterKeyHex'] as String);
+        final seed96 = hexToBytes(v['recipientSeed96Hex'] as String);
+        final kp = await PqCrypto.generateHybridPqKeyPair(seed96: seed96);
+        expect(bytesToHex(kp.x25519PublicKey), v['recipientX25519PubHex']);
 
-      final wrapped = await PqCrypto.wrapMasterKeyHybridPq(
-        masterKey: mk,
-        recipientPqEk: kp.mlKem.encapsulationKey,
-        recipientX25519Pub: kp.x25519PublicKey,
-        boxId: v['boxId'] as String,
-        slotId: v['slotId'] as String,
-        saltOverride: hexToBytes(v['saltHex'] as String),
-        pqRandomM32Override: hexToBytes(v['pqRandomM32Hex'] as String),
-        x25519EphemeralSeed32Override: hexToBytes(
-          v['x25519EphemeralSeed32Hex'] as String,
-        ),
-        wrapNonceOverride: hexToBytes(v['wrapNonceHex'] as String),
-      );
-      expect(base64Encode(wrapped.pqCiphertext), v['pqCiphertextB64']);
-      expect(
-        bytesToHex(wrapped.x25519EphemeralPublicKey),
-        v['x25519EphemeralPubHex'],
-      );
-      expect(base64Encode(wrapped.wrappedMasterKey), v['wrappedMasterKeyB64']);
+        final wrapped = await PqCrypto.wrapMasterKeyHybridPq(
+          masterKey: mk,
+          recipientPqEk: kp.mlKem.encapsulationKey,
+          recipientX25519Pub: kp.x25519PublicKey,
+          boxId: v['boxId'] as String,
+          slotId: v['slotId'] as String,
+          saltOverride: hexToBytes(v['saltHex'] as String),
+          pqRandomM32Override: hexToBytes(v['pqRandomM32Hex'] as String),
+          x25519EphemeralSeed32Override: hexToBytes(
+            v['x25519EphemeralSeed32Hex'] as String,
+          ),
+          wrapNonceOverride: hexToBytes(v['wrapNonceHex'] as String),
+        );
+        expect(base64Encode(wrapped.pqCiphertext), v['pqCiphertextB64']);
+        expect(
+          bytesToHex(wrapped.x25519EphemeralPublicKey),
+          v['x25519EphemeralPubHex'],
+        );
+        expect(
+          base64Encode(wrapped.wrappedMasterKey),
+          v['wrappedMasterKeyB64'],
+        );
 
-      final unwrapped = await PqCrypto.unwrapMasterKeyHybridPq(
-        recipientSeed96: seed96,
-        pqCiphertext: wrapped.pqCiphertext,
-        x25519EphemeralPublicKey: wrapped.x25519EphemeralPublicKey,
-        salt: wrapped.salt,
-        wrappedMasterKey: wrapped.wrappedMasterKey,
-        boxId: v['boxId'] as String,
-        slotId: v['slotId'] as String,
-      );
-      expect(unwrapped, mk);
-    });
+        final unwrapped = await PqCrypto.unwrapMasterKeyHybridPq(
+          recipientSeed96: seed96,
+          pqCiphertext: wrapped.pqCiphertext,
+          x25519EphemeralPublicKey: wrapped.x25519EphemeralPublicKey,
+          salt: wrapped.salt,
+          wrappedMasterKey: wrapped.wrappedMasterKey,
+          boxId: v['boxId'] as String,
+          slotId: v['slotId'] as String,
+        );
+        expect(unwrapped, mk);
+      },
+    );
 
-    test('ChunkedCipherV2 multi-chunk, byte-range & tamper rejection', () async {
-      final v = vectors['chunkedCipherV2'] as Map<String, dynamic>;
-      final mk = hexToBytes(v['masterKeyHex'] as String);
-      final itemUuid = v['itemUuid'] as String;
-      final plain = base64Decode(v['plaintextB64'] as String);
-      final expectedEnc = base64Decode(v['encryptedB64'] as String);
+    test(
+      'ChunkedCipherV2 multi-chunk, byte-range & tamper rejection',
+      () async {
+        final v = vectors['chunkedCipherV2'] as Map<String, dynamic>;
+        final mk = hexToBytes(v['masterKeyHex'] as String);
+        final itemUuid = v['itemUuid'] as String;
+        final plain = base64Decode(v['plaintextB64'] as String);
+        final expectedEnc = base64Decode(v['encryptedB64'] as String);
 
-      final enc = await ChunkedCipherV2.encryptBytes(
-        plaintext: plain,
-        masterKey: mk,
-        itemUuid: itemUuid,
-        chunkSize: v['chunkSize'] as int,
-      );
-      expect(enc, expectedEnc);
+        final enc = await ChunkedCipherV2.encryptBytes(
+          plaintext: plain,
+          masterKey: mk,
+          itemUuid: itemUuid,
+          chunkSize: v['chunkSize'] as int,
+        );
+        expect(enc, expectedEnc);
 
-      final dec = await ChunkedCipherV2.decryptBytes(
-        encrypted: enc,
-        masterKey: mk,
-      );
-      expect(dec, plain);
+        final dec = await ChunkedCipherV2.decryptBytes(
+          encrypted: enc,
+          masterKey: mk,
+        );
+        expect(dec, plain);
 
-      // Tampering a ciphertext byte must fail authentication.
-      final tampered = Uint8List.fromList(enc);
-      tampered[ChunkedHeaderV2.headerSize + 10] ^= 0x01;
-      await expectLater(
-        ChunkedCipherV2.decryptBytes(encrypted: tampered, masterKey: mk),
-        throwsA(isA<VaultCryptoException>()),
-      );
+        // Tampering a ciphertext byte must fail authentication.
+        final tampered = Uint8List.fromList(enc);
+        tampered[ChunkedHeaderV2.headerSize + 10] ^= 0x01;
+        await expectLater(
+          ChunkedCipherV2.decryptBytes(encrypted: tampered, masterKey: mk),
+          throwsA(isA<VaultCryptoException>()),
+        );
 
-      // Truncating trailing chunk must fail container validation.
-      final truncated = Uint8List.sublistView(enc, 0, enc.length - 10);
-      await expectLater(
-        ChunkedCipherV2.decryptBytes(encrypted: truncated, masterKey: mk),
-        throwsA(isA<VaultCryptoException>()),
-      );
+        // Truncating trailing chunk must fail container validation.
+        final truncated = Uint8List.sublistView(enc, 0, enc.length - 10);
+        await expectLater(
+          ChunkedCipherV2.decryptBytes(encrypted: truncated, masterKey: mk),
+          throwsA(isA<VaultCryptoException>()),
+        );
 
-      // File random-access byte-range across chunk boundaries.
-      final tmpDir = await Directory.systemTemp.createTemp('tml2_vec_');
-      addTearDown(() async {
-        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
-      });
-      final f = File('${tmpDir.path}/item.tmi');
-      await f.writeAsBytes(enc);
-      final slice = await ChunkedCipherV2.readRangeFromFile(
-        encryptedFile: f,
-        masterKey: mk,
-        offset: v['rangeOffset'] as int,
-        length: v['rangeLength'] as int,
-      );
-      expect(base64Encode(slice), v['rangeExpectedB64']);
-    });
+        // File random-access byte-range across chunk boundaries.
+        final tmpDir = await Directory.systemTemp.createTemp('tml2_vec_');
+        addTearDown(() async {
+          if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+        });
+        final f = File('${tmpDir.path}/item.tmi');
+        await f.writeAsBytes(enc);
+        final slice = await ChunkedCipherV2.readRangeFromFile(
+          encryptedFile: f,
+          masterKey: mk,
+          offset: v['rangeOffset'] as int,
+          length: v['rangeLength'] as int,
+        );
+        expect(base64Encode(slice), v['rangeExpectedB64']);
+      },
+    );
 
     test('ManifestV2 unlocks via password and hybrid PQ & CRDT logs merge', () async {
       final mv = vectors['manifestV2'] as Map<String, dynamic>;
@@ -254,10 +268,12 @@ void main() {
       index.rebuildFromLogs([logB, logA]);
       expect(index.folderById('folder-kyoto')?.name, cv['expectedFolderName']);
       expect(
-        index.readingProgress(
-          (vectors['chunkedCipherV2'] as Map<String, dynamic>)['itemUuid']
-              as String,
-        )?.pageIndex,
+        index
+            .readingProgress(
+              (vectors['chunkedCipherV2'] as Map<String, dynamic>)['itemUuid']
+                  as String,
+            )
+            ?.pageIndex,
         cv['expectedPageIndex'],
       );
       final clips = index.clipBookmarksForItem(
@@ -270,25 +286,30 @@ void main() {
   });
 
   group('Argon2id & Native Parity', () {
-    test('PqCrypto uses native C11 Argon2id in Isolate and unlocks cleanly', () async {
-      final salt = PqCrypto.randomBytes(32);
-      final key = await PqCrypto.derivePasswordKey(
-        password: 'cross-platform-pq-password',
-        salt: salt,
-        params: Argon2idParams.testing,
-      );
-      expect(key.length, 32);
-      if (TamalockNativeArgon2id.isAvailable) {
-        final direct = await TamalockNativeArgon2id.deriveKey(
-          password: Uint8List.fromList(utf8.encode('cross-platform-pq-password')),
+    test(
+      'PqCrypto uses native C11 Argon2id in Isolate and unlocks cleanly',
+      () async {
+        final salt = PqCrypto.randomBytes(32);
+        final key = await PqCrypto.derivePasswordKey(
+          password: 'cross-platform-pq-password',
           salt: salt,
-          memoryKiB: Argon2idParams.testing.memoryKiB,
-          iterations: Argon2idParams.testing.iterations,
-          parallelism: Argon2idParams.testing.parallelism,
+          params: Argon2idParams.testing,
         );
-        expect(direct, key);
-      }
-    });
+        expect(key.length, 32);
+        if (TamalockNativeArgon2id.isAvailable) {
+          final direct = await TamalockNativeArgon2id.deriveKey(
+            password: Uint8List.fromList(
+              utf8.encode('cross-platform-pq-password'),
+            ),
+            salt: salt,
+            memoryKiB: Argon2idParams.testing.memoryKiB,
+            iterations: Argon2idParams.testing.iterations,
+            parallelism: Argon2idParams.testing.parallelism,
+          );
+          expect(direct, key);
+        }
+      },
+    );
 
     test('Argon2idParams rejects hostile DoS and weak parameters', () {
       expect(
@@ -411,49 +432,54 @@ void main() {
       );
     });
 
-    test('encryptFile aborts on assertActive and deletes temporary files', () async {
-      final root = await Directory.systemTemp.createTemp('tamalock_enc_abort_');
-      addTearDown(() async {
-        if (await root.exists()) await root.delete(recursive: true);
-      });
-      final src = File('${root.path}/source.bin');
-      await src.writeAsBytes(Uint8List(200 * 1024));
-      final dst = File('${root.path}/out.tmi');
-      final mk = PqCrypto.generateMasterKey();
-      final itemId = PqCrypto.generateUuidV4();
-      var calls = 0;
+    test(
+      'encryptFile aborts on assertActive and deletes temporary files',
+      () async {
+        final root = await Directory.systemTemp.createTemp(
+          'tamalock_enc_abort_',
+        );
+        addTearDown(() async {
+          if (await root.exists()) await root.delete(recursive: true);
+        });
+        final src = File('${root.path}/source.bin');
+        await src.writeAsBytes(Uint8List(200 * 1024));
+        final dst = File('${root.path}/out.tmi');
+        final mk = PqCrypto.generateMasterKey();
+        final itemId = PqCrypto.generateUuidV4();
+        var calls = 0;
 
-      await expectLater(
-        () => ChunkedCipherV2.encryptFile(
-          sourceFile: src,
-          destFile: dst,
-          masterKey: mk,
-          itemUuid: itemId,
-          assertActive: () {
-            calls++;
-            if (calls >= 4) {
-              throw const VaultCryptoException(
-                'box_locked',
-                'Box locked mid-encryption.',
-              );
-            }
-          },
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'box_locked',
+        await expectLater(
+          () => ChunkedCipherV2.encryptFile(
+            sourceFile: src,
+            destFile: dst,
+            masterKey: mk,
+            itemUuid: itemId,
+            assertActive: () {
+              calls++;
+              if (calls >= 4) {
+                throw const VaultCryptoException(
+                  'box_locked',
+                  'Box locked mid-encryption.',
+                );
+              }
+            },
           ),
-        ),
-      );
-      expect(await dst.exists(), isFalse);
-      final leftovers = await root
-          .list()
-          .where((e) => e.path.contains('.tmp.'))
-          .toList();
-      expect(leftovers, isEmpty);
-    });
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'box_locked',
+            ),
+          ),
+        );
+        expect(await dst.exists(), isFalse);
+        final leftovers = await root
+            .list()
+            .where((e) => e.path.contains('.tmp.'))
+            .toList();
+        expect(leftovers, isEmpty);
+      },
+    );
 
     test('encryptFile rejects symlink and POSIX FIFO without blocking and encrypts regular file', () async {
       final tempDir = await Directory.systemTemp.createTemp('tamalock_enc_fd_');
@@ -533,104 +559,113 @@ void main() {
       expect(fifoDest.existsSync(), isFalse);
     });
 
-    test('readHeaderFromFile and readRangeFromFile reject POSIX FIFO immediately', () async {
-      if (Platform.isWindows) {
-        markTestSkipped('POSIX FIFO checks require non-Windows host.');
-        return;
-      }
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_fifo_hdr_');
-      addTearDown(() async {
-        if (await tempDir.exists()) await tempDir.delete(recursive: true);
-      });
-      final fifoPath = '${tempDir.path}/pipe.tmi';
-      expect(Process.runSync('mkfifo', [fifoPath]).exitCode, 0);
-      final masterKey = Uint8List.fromList(List.generate(32, (i) => i + 5));
-      const itemUuid = '66666666-6666-4666-8666-666666666666';
+    test(
+      'readHeaderFromFile and readRangeFromFile reject POSIX FIFO immediately',
+      () async {
+        if (Platform.isWindows) {
+          markTestSkipped('POSIX FIFO checks require non-Windows host.');
+          return;
+        }
+        final tempDir = await Directory.systemTemp.createTemp(
+          'tamalock_fifo_hdr_',
+        );
+        addTearDown(() async {
+          if (await tempDir.exists()) await tempDir.delete(recursive: true);
+        });
+        final fifoPath = '${tempDir.path}/pipe.tmi';
+        expect(Process.runSync('mkfifo', [fifoPath]).exitCode, 0);
+        final masterKey = Uint8List.fromList(List.generate(32, (i) => i + 5));
+        const itemUuid = '66666666-6666-4666-8666-666666666666';
 
-      final sw = Stopwatch()..start();
-      await expectLater(
-        ChunkedCipherV2.readHeaderFromFile(
-          File(fifoPath),
-          expectedItemUuid: itemUuid,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
+        final sw = Stopwatch()..start();
+        await expectLater(
+          ChunkedCipherV2.readHeaderFromFile(
+            File(fifoPath),
+            expectedItemUuid: itemUuid,
           ),
-        ),
-      );
-      await expectLater(
-        ChunkedCipherV2.readRangeFromFile(
-          encryptedFile: File(fifoPath),
-          masterKey: masterKey,
-          offset: 0,
-          length: 16,
-          expectedItemUuid: itemUuid,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
           ),
-        ),
-      );
-      sw.stop();
-      expect(sw.elapsedMilliseconds, lessThan(500));
-    });
+        );
+        await expectLater(
+          ChunkedCipherV2.readRangeFromFile(
+            encryptedFile: File(fifoPath),
+            masterKey: masterKey,
+            offset: 0,
+            length: 16,
+            expectedItemUuid: itemUuid,
+          ),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
+          ),
+        );
+        sw.stop();
+        expect(sw.elapsedMilliseconds, lessThan(500));
+      },
+    );
 
-    test('Streaming O(1) random-access seeking across 8 MiB encrypted blob', () async {
-      final tmp = await Directory.systemTemp.createTemp('tml2_seek_');
-      addTearDown(() async {
-        if (await tmp.exists()) await tmp.delete(recursive: true);
-      });
-      const sizeBytes = 8 * 1024 * 1024 + 137;
-      final srcFile = File('${tmp.path}/source.bin');
-      final encFile = File('${tmp.path}/blob.tmi');
-      final pattern = Uint8List(sizeBytes);
-      for (var i = 0; i < sizeBytes; i++) {
-        pattern[i] = (i * 31 + 17) & 0xFF;
-      }
-      await srcFile.writeAsBytes(pattern);
+    test(
+      'Streaming O(1) random-access seeking across 8 MiB encrypted blob',
+      () async {
+        final tmp = await Directory.systemTemp.createTemp('tml2_seek_');
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        const sizeBytes = 8 * 1024 * 1024 + 137;
+        final srcFile = File('${tmp.path}/source.bin');
+        final encFile = File('${tmp.path}/blob.tmi');
+        final pattern = Uint8List(sizeBytes);
+        for (var i = 0; i < sizeBytes; i++) {
+          pattern[i] = (i * 31 + 17) & 0xFF;
+        }
+        await srcFile.writeAsBytes(pattern);
 
-      final mk = PqCrypto.generateMasterKey();
-      final itemUuid = PqCrypto.generateUuidV4();
-      final header = await ChunkedCipherV2.encryptFile(
-        sourceFile: srcFile,
-        destFile: encFile,
-        masterKey: mk,
-        itemUuid: itemUuid,
-      );
-      expect(header.chunkSize, 65536);
-      expect(header.chunkCount, 129);
-
-      final probes = [
-        (offset: 0, len: 4096),
-        (offset: 4 * 1024 * 1024 - 123, len: 5000),
-        (offset: sizeBytes - 70000, len: 70000),
-      ];
-      final rssBefore = ProcessInfo.currentRss;
-      for (final p in probes) {
-        final slice = await ChunkedCipherV2.readRangeFromFile(
-          encryptedFile: encFile,
+        final mk = PqCrypto.generateMasterKey();
+        final itemUuid = PqCrypto.generateUuidV4();
+        final header = await ChunkedCipherV2.encryptFile(
+          sourceFile: srcFile,
+          destFile: encFile,
           masterKey: mk,
-          offset: p.offset,
-          length: p.len,
+          itemUuid: itemUuid,
         );
+        expect(header.chunkSize, 65536);
+        expect(header.chunkCount, 129);
+
+        final probes = [
+          (offset: 0, len: 4096),
+          (offset: 4 * 1024 * 1024 - 123, len: 5000),
+          (offset: sizeBytes - 70000, len: 70000),
+        ];
+        final rssBefore = ProcessInfo.currentRss;
+        for (final p in probes) {
+          final slice = await ChunkedCipherV2.readRangeFromFile(
+            encryptedFile: encFile,
+            masterKey: mk,
+            offset: p.offset,
+            length: p.len,
+          );
+          expect(
+            slice,
+            Uint8List.sublistView(pattern, p.offset, p.offset + p.len),
+          );
+        }
+        final rssDeltaBytes = ProcessInfo.currentRss - rssBefore;
         expect(
-          slice,
-          Uint8List.sublistView(pattern, p.offset, p.offset + p.len),
+          rssDeltaBytes,
+          lessThan(16 * 1024 * 1024),
+          reason:
+              'Random-access seeking should keep delta RAM well under 16 MB',
         );
-      }
-      final rssDeltaBytes = ProcessInfo.currentRss - rssBefore;
-      expect(
-        rssDeltaBytes,
-        lessThan(16 * 1024 * 1024),
-        reason: 'Random-access seeking should keep delta RAM well under 16 MB',
-      );
-    });
+      },
+    );
   });
 
   group('Unmodifiable Platform Buffer Zeroize Safety', () {
@@ -668,10 +703,15 @@ void main() {
       addTearDown(() async {
         if (await dir.exists()) await dir.delete(recursive: true);
       });
-      final masterKey = Uint8List.fromList(List.generate(32, (i) => (i * 7) & 0xFF));
+      final masterKey = Uint8List.fromList(
+        List.generate(32, (i) => (i * 7) & 0xFF),
+      );
       final itemUuid = VaultUuid.generateV4();
-      final payload = Uint8List.fromList(List.generate(200 * 1024 + 13, (i) => i % 251));
-      final srcFile = File('${dir.path}/src.bin')..writeAsBytesSync(payload, flush: true);
+      final payload = Uint8List.fromList(
+        List.generate(200 * 1024 + 13, (i) => i % 251),
+      );
+      final srcFile = File('${dir.path}/src.bin')
+        ..writeAsBytesSync(payload, flush: true);
       final fileEnc = File('${dir.path}/file.tmi');
       final readerEnc = File('${dir.path}/reader.tmi');
 
@@ -734,7 +774,10 @@ void main() {
           assertActive: () {
             calls++;
             if (calls >= 3) {
-              throw const VaultCryptoException('operation_cancelled', 'Cancelled');
+              throw const VaultCryptoException(
+                'operation_cancelled',
+                'Cancelled',
+              );
             }
           },
         ),

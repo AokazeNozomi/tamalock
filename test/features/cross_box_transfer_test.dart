@@ -4,38 +4,104 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/platform/vault_external_drag_exporter.dart';
 import 'package:tamalock/core/models/vault_models.dart';
-import 'package:tamalock/domain/repositories/vault_repository.dart'
-    show VaultRepositoryPlatformAdapter;
-import 'package:tamalock/domain/use_cases/cross_box_transfer_use_case.dart';
+import 'package:tamalock/features/vault/box_catalog_controller.dart';
+import 'package:tamalock/features/vault/vault_batch_operations.dart';
+import 'package:tamalock/features/vault/vault_items_service.dart';
+import 'package:tamalock/features/vault/vault_media_data_service.dart';
+import 'package:tamalock/features/vault/vault_providers.dart';
+import 'package:tamalock/platform/vault_external_drag_exporter.dart';
 
-import '../fakes/mock_vault_repository.dart';
-import '../fakes/test_media_fixtures.dart';
+import '../fakes/test_vault_harness.dart';
+
+class _GatedMediaDataService extends VaultMediaDataService {
+  const _GatedMediaDataService({
+    required super.catalog,
+    required super.bridge,
+    required this.gates,
+    required this.onDecryptStart,
+  });
+
+  final Map<String, Completer<void>> gates;
+  final void Function() onDecryptStart;
+
+  @override
+  Future<void> decryptItemToFile({
+    required String boxId,
+    required String itemId,
+    required File destFile,
+    bool Function()? isCancelled,
+  }) async {
+    onDecryptStart();
+    final gate = gates[itemId];
+    if (gate != null) {
+      await gate.future;
+    }
+    return super.decryptItemToFile(
+      boxId: boxId,
+      itemId: itemId,
+      destFile: destFile,
+      isCancelled: isCancelled,
+    );
+  }
+}
+
+class _CyclicFolderVaultItemsService extends VaultItemsService {
+  _CyclicFolderVaultItemsService({
+    required super.catalog,
+    required super.bridge,
+    required this.treeByFolder,
+    required this.deletedItemIds,
+  });
+
+  String? sourceBoxId;
+  final Map<String?, List<VaultItem>> treeByFolder;
+  final List<String> deletedItemIds;
+
+  @override
+  Future<List<VaultItem>> listItems({
+    required String boxId,
+    String? parentFolderId,
+  }) async {
+    if (sourceBoxId != null && boxId == sourceBoxId) {
+      return treeByFolder[parentFolderId] ?? const [];
+    }
+    return super.listItems(boxId: boxId, parentFolderId: parentFolderId);
+  }
+
+  @override
+  Future<void> deleteItems({
+    required String boxId,
+    required List<String> itemIds,
+  }) async {
+    deletedItemIds.addAll(itemIds);
+    return super.deleteItems(boxId: boxId, itemIds: itemIds);
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('CrossBoxTransferUseCase', () {
+  group('CrossBoxTransferController', () {
     test(
       'copies by default, moves when requested, and aborts on lock',
       () async {
-        final ctx = await createFastTestRepo(prefix: 'tamalock_xfer_basic_');
-        final repo = ctx.repo;
+        final env = createTestVaultEnv(prefix: 'tamalock_xfer_basic_');
+        await env.initialize();
 
-        final src = await repo.createBox(
+        final src = await env.catalog.createBox(
           name: 'Source',
           unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw1',
         );
-        final dst = await repo.createBox(
+        final dst = await env.catalog.createBox(
           name: 'Dest',
           unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw2',
         );
-        final file = File('${ctx.root.path}/note.txt');
+        final file = File('${env.root.path}/note.txt');
         await file.writeAsBytes(utf8.encode('secret hello'));
-        final item = await repo.importStagedFile(
+        final item = await env.items.importStagedFile(
           boxId: src.id,
           file: StagedImportFile(
             path: file.path,
@@ -45,8 +111,14 @@ void main() {
           ),
         );
 
-        final transfer = CrossBoxTransferUseCase(vaultRepository: repo);
-        addTearDown(transfer.dispose);
+        final transferSub = env.container.listen(
+          crossBoxTransferControllerProvider,
+          (_, _) {},
+        );
+        addTearDown(transferSub.close);
+        final transfer = env.container.read(
+          crossBoxTransferControllerProvider.notifier,
+        );
 
         final copied = await transfer.copyItems(
           sourceBoxId: src.id,
@@ -54,8 +126,8 @@ void main() {
           itemIds: [item.id],
         );
         expect(copied, 1);
-        expect((await repo.listItems(boxId: src.id)).length, 1);
-        expect((await repo.listItems(boxId: dst.id)).length, 1);
+        expect((await env.items.listItems(boxId: src.id)).length, 1);
+        expect((await env.items.listItems(boxId: dst.id)).length, 1);
 
         final moved = await transfer.moveItems(
           sourceBoxId: src.id,
@@ -63,36 +135,39 @@ void main() {
           itemIds: [item.id],
         );
         expect(moved, 1);
-        expect((await repo.listItems(boxId: src.id)).isEmpty, isTrue);
+        expect((await env.items.listItems(boxId: src.id)).isEmpty, isTrue);
         // Moving identical content already present in dst deduplicates cleanly.
-        expect((await repo.listItems(boxId: dst.id)).length, 1);
+        expect((await env.items.listItems(boxId: dst.id)).length, 1);
 
-        await repo.lockBox(dst.id);
+        await env.catalog.lockBox(dst.id);
         transfer.abortForBox(dst.id);
-        expect(transfer.progress.value, isNull);
+        expect(env.container.read(crossBoxTransferControllerProvider), isNull);
       },
     );
 
     test(
       'moving both folder F and child C succeeds and preserves C inside F',
       () async {
-        final ctx = await createFastTestRepo(prefix: 'tamalock_xfer_nested_');
-        final repo = ctx.repo;
+        final env = createTestVaultEnv(prefix: 'tamalock_xfer_nested_');
+        await env.initialize();
 
-        final srcBox = await repo.createBox(
+        final srcBox = await env.catalog.createBox(
           name: 'Source',
           unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw',
         );
-        final dstBox = await repo.createBox(
+        final dstBox = await env.catalog.createBox(
           name: 'Dest',
           unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw',
         );
-        final folder = await repo.createFolder(boxId: srcBox.id, name: 'Album');
-        final srcFile = File('${ctx.root.path}/pic.bin')
+        final folder = await env.items.createFolder(
+          boxId: srcBox.id,
+          name: 'Album',
+        );
+        final srcFile = File('${env.root.path}/pic.bin')
           ..writeAsBytesSync([1, 2, 3, 4]);
-        final child = await repo.importStagedFile(
+        final child = await env.items.importStagedFile(
           boxId: srcBox.id,
           parentFolderId: folder.id,
           file: StagedImportFile(
@@ -103,8 +178,14 @@ void main() {
           ),
         );
 
-        final transfer = CrossBoxTransferUseCase(vaultRepository: repo);
-        addTearDown(transfer.dispose);
+        final transferSub = env.container.listen(
+          crossBoxTransferControllerProvider,
+          (_, _) {},
+        );
+        addTearDown(transferSub.close);
+        final transfer = env.container.read(
+          crossBoxTransferControllerProvider.notifier,
+        );
 
         final count = await transfer.moveItems(
           sourceBoxId: srcBox.id,
@@ -112,13 +193,13 @@ void main() {
           itemIds: [folder.id, child.id],
         );
         expect(count, 2);
-        expect(await repo.listItems(boxId: srcBox.id), isEmpty);
+        expect(await env.items.listItems(boxId: srcBox.id), isEmpty);
 
-        final dstRoots = await repo.listItems(boxId: dstBox.id);
+        final dstRoots = await env.items.listItems(boxId: dstBox.id);
         expect(dstRoots, hasLength(1));
         expect(dstRoots.single.isFolder, isTrue);
         expect(dstRoots.single.name, 'Album');
-        final dstChildren = await repo.listItems(
+        final dstChildren = await env.items.listItems(
           boxId: dstBox.id,
           parentFolderId: dstRoots.single.id,
         );
@@ -128,39 +209,42 @@ void main() {
     );
 
     test('abortForBox immediately removes active tamalock_transfer_* staging directory', () async {
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final src = await repo.createBox(
+      final gates = <String, Completer<void>>{};
+      final decryptStarted = Completer<void>();
+      final env = createTestVaultEnv(
+        prefix: 'tamalock_xfer_abort_',
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith(
+            (ref) => _GatedMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              gates: gates,
+              onDecryptStart: () {
+                if (!decryptStarted.isCompleted) decryptStarted.complete();
+              },
+            ),
+          ),
+        ],
+      );
+      await env.initialize();
+
+      final src = await env.catalog.createBox(
         name: 'Src',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw1',
       );
-      final dst = await repo.createBox(
+      final dst = await env.catalog.createBox(
         name: 'Dst',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw2',
       );
-      final item = VaultItem(
-        id: 'item-slow',
-        parentFolderId: null,
-        kind: VaultItemKind.file,
+      final item = await env.importUtf8(
+        boxId: src.id,
         name: 'secret.txt',
-        mimeType: 'text/plain',
-        sizeBytes: 6,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: false,
+        text: 'secret',
       );
       final gate = Completer<void>();
-      final decryptStarted = Completer<void>();
-      repo
-        ..useTreeOverride = true
-        ..treeByFolder[null] = [item]
-        ..putUtf8(item.id, 'secret')
-        ..itemGates[item.id] = gate
-        ..onDecryptStart = () {
-          if (!decryptStarted.isCompleted) decryptStarted.complete();
-        };
+      gates[item.id] = gate;
 
       final beforeDirs = Directory.systemTemp
           .listSync(followLinks: false)
@@ -169,8 +253,14 @@ void main() {
           .where((p) => p.contains('tamalock_transfer_'))
           .toSet();
 
-      final transfer = CrossBoxTransferUseCase(vaultRepository: repo);
-      addTearDown(transfer.dispose);
+      final transferSub = env.container.listen(
+        crossBoxTransferControllerProvider,
+        (_, _) {},
+      );
+      addTearDown(transferSub.close);
+      final transfer = env.container.read(
+        crossBoxTransferControllerProvider.notifier,
+      );
       final future = transfer.copyItems(
         sourceBoxId: src.id,
         destinationBoxId: dst.id,
@@ -206,48 +296,57 @@ void main() {
         addTearDown(() async {
           if (await tempDir.exists()) await tempDir.delete(recursive: true);
         });
-        final repo = MockVaultRepository(seeded: false);
-        await repo.initialize();
-        addTearDown(repo.dispose);
-        final src = await repo.createBox(
+        final treeByFolder = <String?, List<VaultItem>>{};
+        final deletedItemIds = <String>[];
+        late final _CyclicFolderVaultItemsService cyclicItems;
+
+        final env = createTestVaultEnv(
+          prefix: 'tamalock_xfer_cyc_env_',
+          extraOverrides: [
+            vaultItemsServiceProvider.overrideWith((ref) {
+              cyclicItems = _CyclicFolderVaultItemsService(
+                catalog: ref.watch(boxCatalogControllerProvider.notifier),
+                bridge: ref.watch(platformBridgeProvider),
+                treeByFolder: treeByFolder,
+                deletedItemIds: deletedItemIds,
+              );
+              return cyclicItems;
+            }),
+          ],
+        );
+        await env.initialize();
+        final src = await env.catalog.createBox(
           name: 'CycleSrc',
           unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw1',
         );
-        final dst = await repo.createBox(
+        final dst = await env.catalog.createBox(
           name: 'CycleDst',
           unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw2',
         );
 
-        final folderA = VaultItem(
-          id: 'folder-a',
-          parentFolderId: null,
-          kind: VaultItemKind.folder,
-          name: 'A',
-          mimeType: 'inode/directory',
-          sizeBytes: 0,
-          createdAt: DateTime.utc(2026),
-          hasThumbnail: false,
-        );
-        final folderB = VaultItem(
-          id: 'folder-b',
-          parentFolderId: folderA.id,
-          kind: VaultItemKind.folder,
+        final folderA = await env.items.createFolder(boxId: src.id, name: 'A');
+        final folderB = await env.items.createFolder(
+          boxId: src.id,
           name: 'B',
-          mimeType: 'inode/directory',
-          sizeBytes: 0,
-          createdAt: DateTime.utc(2026),
-          hasThumbnail: false,
+          parentFolderId: folderA.id,
         );
-        repo
-          ..useTreeOverride = true
-          ..treeByFolder[null] = [folderA]
-          ..treeByFolder[folderA.id] = [folderB]
-          ..treeByFolder[folderB.id] = [folderA];
 
-        final transfer = CrossBoxTransferUseCase(vaultRepository: repo);
-        addTearDown(transfer.dispose);
+        treeByFolder[null] = [folderA];
+        treeByFolder[folderA.id] = [folderB];
+        treeByFolder[folderB.id] = [folderA];
+        cyclicItems.sourceBoxId = src.id;
+
+        final transferSub = env.container.listen(
+          crossBoxTransferControllerProvider,
+          (_, _) {},
+        );
+        addTearDown(transferSub.close);
+        final transfer = env.container.read(
+          crossBoxTransferControllerProvider.notifier,
+        );
+
         final copied = await transfer.copyItems(
           sourceBoxId: src.id,
           destinationBoxId: dst.id,
@@ -263,7 +362,7 @@ void main() {
           ),
           throwsStateError,
         );
-        expect(repo.deletedItemIds, isEmpty);
+        expect(deletedItemIds, isEmpty);
 
         await expectLater(
           transfer.moveItems(
@@ -273,11 +372,9 @@ void main() {
           ),
           throwsStateError,
         );
-        expect(repo.deletedItemIds, isEmpty);
+        expect(deletedItemIds, isEmpty);
 
-        final dragAdapter = VaultRepositoryPlatformAdapter(repo);
-        addTearDown(dragAdapter.dispose);
-        final exporter = VaultExternalDragExporter(source: dragAdapter);
+        final exporter = VaultExternalDragExporter(source: cyclicItems);
         addTearDown(exporter.dispose);
         final dragId = exporter.registerSession(
           boxId: src.id,
@@ -294,15 +391,15 @@ void main() {
     );
 
     test('moveItems merges missing trickplay and deduped subtitles on duplicate destination item', () async {
-      final ctx = await createFastTestRepo(prefix: 'tamalock_xfer_dup_merge_');
-      final repo = ctx.repo;
+      final env = createTestVaultEnv(prefix: 'tamalock_xfer_dup_merge_');
+      await env.initialize();
 
-      final src = await repo.createBox(
+      final src = await env.catalog.createBox(
         name: 'Source',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw1',
       );
-      final dst = await repo.createBox(
+      final dst = await env.catalog.createBox(
         name: 'Dest',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw2',
@@ -311,12 +408,12 @@ void main() {
       final videoBytes = Uint8List.fromList(
         List.generate(2048, (i) => i & 0xFF),
       );
-      final srcVideoFile = File('${ctx.root.path}/src_clip.mp4')
+      final srcVideoFile = File('${env.root.path}/src_clip.mp4')
         ..writeAsBytesSync(videoBytes);
-      final dstVideoFile = File('${ctx.root.path}/dst_clip.mp4')
+      final dstVideoFile = File('${env.root.path}/dst_clip.mp4')
         ..writeAsBytesSync(videoBytes);
 
-      final srcVideo = await repo.importStagedFile(
+      final srcVideo = await env.items.importStagedFile(
         boxId: src.id,
         file: StagedImportFile(
           path: srcVideoFile.path,
@@ -326,7 +423,7 @@ void main() {
           durationSeconds: 30,
         ),
       );
-      final dstVideo = await repo.importStagedFile(
+      final dstVideo = await env.items.importStagedFile(
         boxId: dst.id,
         file: StagedImportFile(
           path: dstVideoFile.path,
@@ -345,12 +442,12 @@ void main() {
         utf8.encode('1\n00:00:01,000 --> 00:00:03,000\nこんにちは世界\n'),
       );
 
-      await repo.saveTrickplay(
+      await env.media.saveTrickplay(
         boxId: src.id,
         itemId: srcVideo.id,
         trickplayBytes: trickplayBytes,
       );
-      await repo.attachSubtitleBytes(
+      await env.media.attachSubtitleBytes(
         boxId: src.id,
         itemId: srcVideo.id,
         subtitleBytes: enSrt,
@@ -358,7 +455,7 @@ void main() {
         languageCode: 'en',
         format: 'srt',
       );
-      await repo.attachSubtitleBytes(
+      await env.media.attachSubtitleBytes(
         boxId: src.id,
         itemId: srcVideo.id,
         subtitleBytes: jaSrt,
@@ -366,7 +463,7 @@ void main() {
         languageCode: 'ja',
         format: 'srt',
       );
-      await repo.attachSubtitleBytes(
+      await env.media.attachSubtitleBytes(
         boxId: dst.id,
         itemId: dstVideo.id,
         subtitleBytes: enSrt,
@@ -375,8 +472,14 @@ void main() {
         format: 'srt',
       );
 
-      final transfer = CrossBoxTransferUseCase(vaultRepository: repo);
-      addTearDown(transfer.dispose);
+      final transferSub = env.container.listen(
+        crossBoxTransferControllerProvider,
+        (_, _) {},
+      );
+      addTearDown(transferSub.close);
+      final transfer = env.container.read(
+        crossBoxTransferControllerProvider.notifier,
+      );
 
       // Copy first: must not duplicate existing English subtitle, should merge trickplay + Japanese.
       final copied = await transfer.copyItems(
@@ -386,17 +489,20 @@ void main() {
       );
       expect(copied, 1);
 
-      var dstItems = await repo.listItems(boxId: dst.id);
+      var dstItems = await env.items.listItems(boxId: dst.id);
       expect(dstItems, hasLength(1));
-      var dstTracks = repo.subtitleTracksForItem(dst.id, dstItems.single.id);
+      var dstTracks = env.media.subtitleTracksForItem(
+        dst.id,
+        dstItems.single.id,
+      );
       expect(dstTracks, hasLength(2));
       expect(dstTracks.map((t) => t.languageCode).toSet(), {'en', 'ja'});
       expect(dstItems.single.hasTrickplay, isTrue);
       expect(
-        await repo.loadTrickplay(dst.id, dstItems.single.id),
+        await env.media.loadTrickplay(dst.id, dstItems.single.id),
         trickplayBytes,
       );
-      expect(await repo.listItems(boxId: src.id), hasLength(1));
+      expect(await env.items.listItems(boxId: src.id), hasLength(1));
 
       // Move next: still 1 video, 2 unique subtitles, trickplay intact, and source deleted.
       final moved = await transfer.moveItems(
@@ -406,17 +512,17 @@ void main() {
       );
       expect(moved, 1);
 
-      dstItems = await repo.listItems(boxId: dst.id);
+      dstItems = await env.items.listItems(boxId: dst.id);
       expect(dstItems, hasLength(1));
-      dstTracks = repo.subtitleTracksForItem(dst.id, dstItems.single.id);
+      dstTracks = env.media.subtitleTracksForItem(dst.id, dstItems.single.id);
       expect(dstTracks, hasLength(2));
       expect(dstTracks.map((t) => t.languageCode).toSet(), {'en', 'ja'});
       expect(dstItems.single.hasTrickplay, isTrue);
       expect(
-        await repo.loadTrickplay(dst.id, dstItems.single.id),
+        await env.media.loadTrickplay(dst.id, dstItems.single.id),
         trickplayBytes,
       );
-      expect(await repo.listItems(boxId: src.id), isEmpty);
+      expect(await env.items.listItems(boxId: src.id), isEmpty);
     });
   });
 }

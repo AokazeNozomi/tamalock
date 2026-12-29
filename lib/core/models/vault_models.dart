@@ -16,11 +16,10 @@ enum UnlockPolicy {
   const UnlockPolicy(this.wireValue);
   final String wireValue;
 
-  static UnlockPolicy fromWire(String value) =>
-      UnlockPolicy.values.firstWhere(
-        (e) => e.wireValue == value,
-        orElse: () => UnlockPolicy.passwordOnly,
-      );
+  static UnlockPolicy fromWire(String value) => UnlockPolicy.values.firstWhere(
+    (e) => e.wireValue == value,
+    orElse: () => UnlockPolicy.passwordOnly,
+  );
 
   String label(BiometryKind biometry) {
     final bio = biometry.displayName;
@@ -52,11 +51,10 @@ enum StorageMode {
   const StorageMode(this.wireValue);
   final String wireValue;
 
-  static StorageMode fromWire(String value) =>
-      StorageMode.values.firstWhere(
-        (e) => e.wireValue == value,
-        orElse: () => StorageMode.local,
-      );
+  static StorageMode fromWire(String value) => StorageMode.values.firstWhere(
+    (e) => e.wireValue == value,
+    orElse: () => StorageMode.local,
+  );
 
   bool get isSynced =>
       this == StorageMode.icloud || this == StorageMode.syncedFolder;
@@ -103,11 +101,10 @@ enum BiometryKind {
   const BiometryKind(this.wireValue);
   final String wireValue;
 
-  static BiometryKind fromWire(String value) =>
-      BiometryKind.values.firstWhere(
-        (e) => e.wireValue == value,
-        orElse: () => BiometryKind.none,
-      );
+  static BiometryKind fromWire(String value) => BiometryKind.values.firstWhere(
+    (e) => e.wireValue == value,
+    orElse: () => BiometryKind.none,
+  );
 
   bool get isAvailable => this != BiometryKind.none;
 
@@ -262,12 +259,7 @@ class MediaPlaybackProgress with MediaPlaybackProgressMappable {
 }
 
 @MappableEnum()
-enum VaultSearchMatchReason {
-  itemName,
-  folderName,
-  collection,
-  bookmark,
-}
+enum VaultSearchMatchReason { itemName, folderName, collection, bookmark }
 
 @MappableClass()
 class VaultSearchHit with VaultSearchHitMappable {
@@ -471,10 +463,7 @@ class ComicPageEntry with ComicPageEntryMappable {
 
 @MappableClass()
 class ComicChapterEntry with ComicChapterEntryMappable {
-  const ComicChapterEntry({
-    required this.title,
-    required this.startPageIndex,
-  });
+  const ComicChapterEntry({required this.title, required this.startPageIndex});
 
   final String title;
   final int startPageIndex;
@@ -597,7 +586,8 @@ List<VaultItem> sortVaultItems(
   final sorted = List<VaultItem>.from(items);
   if (sorted.length <= 1) return sorted;
 
-  final manualRank = sortMode == BrowserSortMode.manual && manualOrder.isNotEmpty
+  final manualRank =
+      sortMode == BrowserSortMode.manual && manualOrder.isNotEmpty
       ? <String, int>{
           for (var i = 0; i < manualOrder.length; i++) manualOrder[i]: i,
         }

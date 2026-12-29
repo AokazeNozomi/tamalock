@@ -4,42 +4,69 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/media/trickplay_pack.dart';
-import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/core/models/vault_models.dart';
+import 'package:tamalock/features/media_playback/audio_player/audio_playback_controller.dart';
+import 'package:tamalock/features/media_playback/audio_player/audio_playback_model.dart';
+import 'package:tamalock/features/media_playback/audio_player/audio_player_view.dart';
+import 'package:tamalock/features/media_playback/audio_player/audio_sleep_timer_controller.dart';
+import 'package:tamalock/features/media_playback/media_clip_store.dart';
+import 'package:tamalock/features/media_playback/video_player/video_player_controller.dart';
+import 'package:tamalock/features/media_playback/video_player/video_player_model.dart';
+import 'package:tamalock/features/media_playback/video_player/video_player_view.dart';
+import 'package:tamalock/features/settings/preferences_controller.dart';
+import 'package:tamalock/features/vault/box_catalog_controller.dart';
+import 'package:tamalock/features/vault/vault_media_data_service.dart';
+import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/theme/app_theme.dart';
-import 'package:tamalock/ui/core/media_clip_store.dart';
-import 'package:tamalock/ui/core/vault_audio_playback_controller.dart';
-import 'package:tamalock/ui/features/audio_player/views/audio_player_view.dart';
-import 'package:tamalock/ui/features/video_player/view_models/video_player_view_model.dart';
-import 'package:tamalock/ui/features/video_player/views/video_player_view.dart';
 
-import '../fakes/in_memory_preferences_service.dart';
-import '../fakes/mock_vault_repository.dart';
+import '../fakes/test_media_fixtures.dart';
+import '../fakes/test_vault_harness.dart';
 
-Future<void> _waitUntil(
-  ChangeNotifier notifier,
-  bool Function() predicate,
+Future<T> _waitUntilState<T>(
+  ProviderContainer container,
+  ProviderListenable<T> provider,
+  bool Function(T state) predicate,
 ) async {
-  if (predicate()) return;
-  final c = Completer<void>();
-  void listener() {
-    if (predicate() && !c.isCompleted) {
-      notifier.removeListener(listener);
-      c.complete();
+  final current = container.read(provider);
+  if (predicate(current)) return current;
+  final c = Completer<T>();
+  final sub = container.listen<T>(provider, (_, next) {
+    if (predicate(next) && !c.isCompleted) {
+      c.complete(next);
     }
+  });
+  try {
+    return await c.future.timeout(const Duration(seconds: 2));
+  } finally {
+    sub.close();
   }
-
-  notifier.addListener(listener);
-  await c.future.timeout(const Duration(seconds: 2));
 }
 
+Widget _wrapContainerApp(
+  Widget child, {
+  required ProviderContainer container,
+}) => UncontrolledProviderScope(
+  container: container,
+  child: GlassTheme(
+    data: const GlassThemeData(
+      profile: GlassOpticalProfile.regular,
+      respectSystemAccessibility: true,
+      accentColor: AppTheme.accentBlue,
+    ),
+    child: MaterialApp(theme: AppTheme.darkTheme(), home: child),
+  ),
+);
+
 void main() {
-  group('MediaClipAndTranscriptHelper', () {
+  group('MediaClipStore', () {
     test('shouldLoopBack enforces looping range bounds', () {
       const point = MediaClipBookmark(id: 'p', title: 'Mark', startSeconds: 10);
       const nonLoopRange = MediaClipBookmark(
@@ -57,107 +84,90 @@ void main() {
         isLooping: true,
       );
 
-      expect(MediaClipAndTranscriptHelper.shouldLoopBack(null, 25), isFalse);
-      expect(MediaClipAndTranscriptHelper.shouldLoopBack(point, 25), isFalse);
-      expect(
-        MediaClipAndTranscriptHelper.shouldLoopBack(nonLoopRange, 25),
-        isFalse,
-      );
-      expect(
-        MediaClipAndTranscriptHelper.shouldLoopBack(loopRange, 19.9),
-        isFalse,
-      );
-      expect(
-        MediaClipAndTranscriptHelper.shouldLoopBack(loopRange, 20.0),
-        isTrue,
-      );
-      expect(
-        MediaClipAndTranscriptHelper.shouldLoopBack(loopRange, 22.5),
-        isTrue,
-      );
+      expect(MediaClipStore.shouldLoopBack(null, 25), isFalse);
+      expect(MediaClipStore.shouldLoopBack(point, 25), isFalse);
+      expect(MediaClipStore.shouldLoopBack(nonLoopRange, 25), isFalse);
+      expect(MediaClipStore.shouldLoopBack(loopRange, 19.9), isFalse);
+      expect(MediaClipStore.shouldLoopBack(loopRange, 20.0), isTrue);
+      expect(MediaClipStore.shouldLoopBack(loopRange, 22.5), isTrue);
     });
 
     test('performs CRUD for point/range clips and toggleLoopClip', () async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
+      final env = createTestVaultEnv();
+      final seeded = await seedTestVault(env);
 
-      final emptyRepo = MockVaultRepository(seeded: false);
-      addTearDown(emptyRepo.dispose);
-      final helper = MediaClipAndTranscriptHelper(
-        vaultRepository: emptyRepo,
+      final emptyEnv = createTestVaultEnv();
+      final emptyStore = MediaClipStore(
+        mediaService: emptyEnv.media,
         boxId: 'unused',
         itemId: 'unused',
       );
-      expect(helper.loadClips(), isEmpty);
+      expect(emptyStore.loadClips(), isEmpty);
 
-      final realHelper = MediaClipAndTranscriptHelper(
-        vaultRepository: repo,
-        boxId: 'box-manga',
-        itemId: 'item-video-1',
+      final realStore = MediaClipStore(
+        mediaService: env.media,
+        boxId: seeded.primaryBox.id,
+        itemId: seeded.video.id,
       );
-      final initialCount = realHelper.loadClips().length;
+      final initialCount = realStore.loadClips().length;
 
-      final pointId = await realHelper.markPointClip(
+      final pointId = await realStore.markPointClip(
         positionSeconds: 33,
         label: 'Key Line',
       );
-      final point = realHelper.loadClips().singleWhere((c) => c.id == pointId);
+      final point = realStore.loadClips().singleWhere((c) => c.id == pointId);
       expect(point.isRange, isFalse);
-      expect(await realHelper.toggleLoopClip(point), isFalse);
+      expect(await realStore.toggleLoopClip(point), isFalse);
 
       // Swapped A/B bounds normalize cleanly to [12, 28].
-      final rangeId = await realHelper.createRangeClip(
+      final rangeId = await realStore.createRangeClip(
         startSeconds: 28,
         endSeconds: 12,
         existingClipCount: initialCount,
       );
-      final range = realHelper.loadClips().singleWhere((c) => c.id == rangeId);
+      final range = realStore.loadClips().singleWhere((c) => c.id == rangeId);
       expect(range.isRange, isTrue);
       expect(range.startSeconds, 12);
       expect(range.endSeconds, 28);
       expect(range.isLooping, isTrue);
 
-      expect(await realHelper.toggleLoopClip(range), isFalse);
+      expect(await realStore.toggleLoopClip(range), isFalse);
       expect(
-        realHelper.loadClips().singleWhere((c) => c.id == rangeId).isLooping,
+        realStore.loadClips().singleWhere((c) => c.id == rangeId).isLooping,
         isFalse,
       );
 
       // Too-short span (<0.5s) degrades to point clip.
-      final tinyId = await realHelper.createRangeClip(
+      final tinyId = await realStore.createRangeClip(
         startSeconds: 40,
         endSeconds: 40.2,
         existingClipCount: initialCount + 1,
       );
       expect(
-        realHelper.loadClips().singleWhere((c) => c.id == tinyId).isRange,
+        realStore.loadClips().singleWhere((c) => c.id == tinyId).isRange,
         isFalse,
       );
 
-      await realHelper.deleteClip(range);
-      expect(realHelper.loadClips().any((c) => c.id == rangeId), isFalse);
+      await realStore.deleteClip(range);
+      expect(realStore.loadClips().any((c) => c.id == rangeId), isFalse);
     });
 
     test('mergeDualVaultTracks performs two-pointer merge with zeroized source buffers', () async {
-      final repo = MockVaultRepository(seeded: false);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final box = await repo.createBox(
+      final env = createTestVaultEnv();
+      await env.initialize();
+      final box = await env.catalog.createBox(
         name: 'Subs',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw',
       );
-      final video = await repo.importStagedFile(
+      final video = await env.importBytes(
         boxId: box.id,
-        file: const StagedImportFile(
-          path: '/mock/ep.mp4',
-          name: 'ep.mp4',
-          kind: VaultItemKind.video,
-          mimeType: 'video/mp4',
-        ),
+        name: 'ep.mp4',
+        bytes: List<int>.filled(64, 1),
+        kind: VaultItemKind.video,
+        mimeType: 'video/mp4',
       );
-      final primary = await repo.attachSubtitleBytes(
+      final primary = await env.media.attachSubtitleBytes(
         boxId: box.id,
         itemId: video.id,
         subtitleBytes: Uint8List.fromList(
@@ -171,7 +181,7 @@ void main() {
         languageCode: 'en',
         format: 'srt',
       );
-      final secondary = await repo.attachSubtitleBytes(
+      final secondary = await env.media.attachSubtitleBytes(
         boxId: box.id,
         itemId: video.id,
         subtitleBytes: Uint8List.fromList(
@@ -185,12 +195,12 @@ void main() {
         format: 'srt',
       );
 
-      final helper = MediaClipAndTranscriptHelper(
-        vaultRepository: repo,
+      final store = MediaClipStore(
+        mediaService: env.media,
         boxId: box.id,
         itemId: video.id,
       );
-      final merged = await helper.mergeDualVaultTracks(
+      final merged = await store.mergeDualVaultTracks(
         primarySubId: primary!.subId,
         secondarySubId: secondary!.subId,
         idPrefix: 'v',
@@ -206,203 +216,244 @@ void main() {
     });
   });
 
-  group('VaultAudioPlaybackController', () {
+  group('AudioPlaybackController', () {
     test(
       'loads dual lyrics, loops A–B clip, and respects lock privacy',
       () async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
+        final env = createTestVaultEnv();
+        final seeded = await seedTestVault(env);
+        await env.media.attachSubtitleBytes(
+          boxId: seeded.primaryBox.id,
+          itemId: seeded.audio.id,
+          subtitleBytes: Uint8List.fromList(
+            utf8.encode('1\n00:00:01,000 --> 00:00:04,000\nPrimary lyric\n'),
+          ),
+          label: 'EN',
+          languageCode: 'en',
+          format: 'srt',
         );
-        addTearDown(prefs.dispose);
-        await prefs.load();
+        await env.media.attachSubtitleBytes(
+          boxId: seeded.primaryBox.id,
+          itemId: seeded.audio.id,
+          subtitleBytes: Uint8List.fromList(
+            utf8.encode('1\n00:00:00,500 --> 00:00:04,500\nSecondary lyric\n'),
+          ),
+          label: 'JA',
+          languageCode: 'ja',
+          format: 'srt',
+        );
+        await env.media.upsertClipBookmark(
+          boxId: seeded.primaryBox.id,
+          itemId: seeded.audio.id,
+          startMs: 10000,
+          endMs: 25000,
+          label: 'Chorus',
+          isLooping: false,
+        );
+        await env.media.upsertClipBookmark(
+          boxId: seeded.primaryBox.id,
+          itemId: seeded.audio.id,
+          startMs: 40000,
+          label: 'Bridge',
+        );
 
-        final audio = (await repo.listItems(boxId: 'box-manga'))
-            .firstWhere((i) => i.isAudio);
-        final vm = VaultAudioPlaybackController(
-          vaultRepository: repo,
-          preferencesRepository: prefs,
-          enableNativePlayback: false,
+        final controller = env.container.read(
+          audioPlaybackControllerProvider.notifier,
         );
-        addTearDown(vm.dispose);
-        await vm.playQueue(
-          boxId: 'box-manga',
-          items: [audio],
+        await controller.playQueue(
+          boxId: seeded.primaryBox.id,
+          items: [seeded.audio],
           initialIndex: 0,
           autoPlay: false,
         );
-        await _waitUntil(vm, () => !vm.state.isLoading);
+        final state = await _waitUntilState(
+          env.container,
+          audioPlaybackControllerProvider,
+          (s) => !s.isLoading,
+        );
 
-        expect(vm.state.tracks.length, 2);
-        expect(vm.state.cues, isNotEmpty);
-        expect(vm.state.cues.first.secondaryText, isNotNull);
-        expect(vm.state.clips.length, 2);
+        expect(state.tracks.length, 2);
+        expect(state.cues, isNotEmpty);
+        expect(state.cues.first.secondaryText, isNotNull);
+        expect(state.clips.length, 2);
 
-        await vm.toggleLoopClip(vm.state.clips.first);
-        expect(vm.state.selectedClip?.isLooping, isTrue);
-        expect(vm.state.selectedClipStartFraction, isNotNull);
-        expect(vm.state.selectedClipEndFraction, isNotNull);
+        final rangeClip = state.clips.firstWhere((c) => c.isRange);
+        await controller.toggleLoopClip(rangeClip);
+        final afterLoop = env.container.read(audioPlaybackControllerProvider);
+        expect(afterLoop.selectedClip?.isLooping, isTrue);
+        expect(afterLoop.selectedClipStartFraction, isNotNull);
+        expect(afterLoop.selectedClipEndFraction, isNotNull);
 
-        expect(prefs.preferences.showMediaInfoOnLockScreen, isFalse);
-        await prefs.setShowMediaInfoOnLockScreen(true);
-        expect(prefs.preferences.showMediaInfoOnLockScreen, isTrue);
+        expect(
+          env.container
+              .read(preferencesControllerProvider)
+              .showMediaInfoOnLockScreen,
+          isFalse,
+        );
+        await env.prefs.setShowMediaInfoOnLockScreen(true);
+        expect(
+          env.container
+              .read(preferencesControllerProvider)
+              .showMediaInfoOnLockScreen,
+          isTrue,
+        );
       },
     );
 
     test('supports queue navigation, repeat/shuffle, video-pause guard, and lockout teardown', () async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      await prefs.load();
-      final controller = VaultAudioPlaybackController(
-        vaultRepository: repo,
-        preferencesRepository: prefs,
-        enableNativePlayback: false,
-      );
-      addTearDown(controller.dispose);
-
-      final baseAudio = (await repo.listItems(boxId: 'box-manga'))
-          .firstWhere((i) => i.isAudio);
-      final secondAudio = VaultItem(
-        id: 'audio-2',
-        parentFolderId: baseAudio.parentFolderId,
-        kind: VaultItemKind.audio,
+      final env = createTestVaultEnv();
+      final seeded = await seedTestVault(env);
+      final secondAudio = await env.importBytes(
+        boxId: seeded.primaryBox.id,
         name: 'Track 2.mp3',
-        mimeType: baseAudio.mimeType,
-        sizeBytes: baseAudio.sizeBytes,
-        createdAt: baseAudio.createdAt,
-        hasThumbnail: false,
+        bytes: List<int>.filled(128, 6),
+        kind: VaultItemKind.audio,
+        mimeType: 'audio/mpeg',
+        durationSeconds: 180,
+      );
+      final controller = env.container.read(
+        audioPlaybackControllerProvider.notifier,
       );
 
       await controller.playQueue(
-        boxId: 'box-manga',
-        items: [baseAudio, secondAudio],
+        boxId: seeded.primaryBox.id,
+        items: [seeded.audio, secondAudio],
         initialIndex: 0,
         autoPlay: true,
       );
-      expect(controller.state.hasActiveTrack, isTrue);
-      expect(controller.state.isPlaying, isTrue);
-      expect(controller.state.hasNext, isTrue);
+      final started = env.container.read(audioPlaybackControllerProvider);
+      expect(started.hasActiveTrack, isTrue);
+      expect(started.isPlaying, isTrue);
+      expect(started.hasNext, isTrue);
 
       await controller.skipNext();
-      expect(controller.state.currentIndex, 1);
+      expect(
+        env.container.read(audioPlaybackControllerProvider).currentIndex,
+        1,
+      );
 
       controller.cycleRepeatMode();
-      expect(controller.state.repeatMode, AudioRepeatMode.all);
+      expect(
+        env.container.read(audioPlaybackControllerProvider).repeatMode,
+        AudioRepeatMode.all,
+      );
       controller.toggleShuffle();
-      expect(controller.state.shuffleEnabled, isTrue);
+      expect(
+        env.container.read(audioPlaybackControllerProvider).shuffleEnabled,
+        isTrue,
+      );
 
       controller.pauseForVideoPlayback();
-      expect(controller.state.isPlaying, isFalse);
+      expect(
+        env.container.read(audioPlaybackControllerProvider).isPlaying,
+        isFalse,
+      );
 
-      await repo.lockBox('box-manga');
-      expect(controller.state.hasActiveTrack, isFalse);
-      expect(controller.state.isPlaying, isFalse);
+      await env.catalog.lockBox(seeded.primaryBox.id);
+      final locked = env.container.read(audioPlaybackControllerProvider);
+      expect(locked.hasActiveTrack, isFalse);
+      expect(locked.isPlaying, isFalse);
     });
 
     testWidgets('setPlaybackRate(1.75) updates directly without looping', (
       tester,
     ) async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      await prefs.load();
+      final env = createTestVaultEnv();
+      await tester.runAsync(() => env.initialize());
 
-      final controller = VaultAudioPlaybackController(
-        vaultRepository: repo,
-        preferencesRepository: prefs,
-        enableNativePlayback: false,
+      final controller = env.container.read(
+        audioPlaybackControllerProvider.notifier,
       );
-      addTearDown(controller.dispose);
 
       await controller.setPlaybackRate(1.75);
-      expect(controller.state.playbackRate, 1.75);
+      expect(
+        env.container.read(audioPlaybackControllerProvider).playbackRate,
+        1.75,
+      );
     });
 
     testWidgets(
       'sleep timer expiring while paused clears remaining seconds and notifies',
       (tester) async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
+        final env = createTestVaultEnv();
+        await tester.runAsync(() => env.initialize());
 
-        final controller = VaultAudioPlaybackController(
-          vaultRepository: repo,
-          preferencesRepository: prefs,
-          enableNativePlayback: false,
+        final controller = env.container.read(
+          audioPlaybackControllerProvider.notifier,
         );
-        addTearDown(controller.dispose);
 
         var notifications = 0;
-        controller.addListener(() => notifications++);
+        final sub = env.container.listen<int?>(
+          audioSleepTimerControllerProvider,
+          (_, _) => notifications++,
+        );
+        addTearDown(sub.close);
 
         controller.setSleepTimerMinutes(1);
-        expect(controller.state.sleepTimerRemainingSeconds, 60);
-        expect(controller.state.isPlaying, isFalse);
+        expect(env.container.read(audioSleepTimerControllerProvider), 60);
+        expect(
+          env.container.read(audioPlaybackControllerProvider).isPlaying,
+          isFalse,
+        );
 
         final beforeExpiry = notifications;
         for (var i = 0; i < 60; i++) {
           await tester.pump(const Duration(seconds: 1));
         }
 
-        expect(controller.state.sleepTimerRemainingSeconds, isNull);
+        expect(env.container.read(audioSleepTimerControllerProvider), isNull);
         expect(notifications, greaterThan(beforeExpiry));
       },
     );
 
     testWidgets('zeroizes artworkBytes on stopAll', (tester) async {
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
-      await prefs.load();
-      addTearDown(prefs.dispose);
-
-      final box = await repo.createBox(
-        name: 'Audio',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
       final artwork = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3]);
-      repo.defaultThumbnailBytes = artwork;
-
-      final track = VaultItem(
-        id: 'audio-1',
-        parentFolderId: null,
-        kind: VaultItemKind.audio,
-        name: 'song.mp3',
-        mimeType: 'audio/mpeg',
-        sizeBytes: 64,
-        durationSeconds: 120,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: true,
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith(
+            (ref) => _FaultyVaultMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              defaultThumbnailBytes: artwork,
+            ),
+          ),
+        ],
       );
-      repo.bytesByItem[track.id] = Uint8List(64);
+      final data = await tester.runAsync(() async {
+        await env.initialize();
+        final box = await env.catalog.createBox(
+          name: 'Audio',
+          unlockPolicy: UnlockPolicy.passwordOnly,
+          password: 'pw',
+        );
+        final track = await env.items.importStagedFile(
+          boxId: box.id,
+          file: StagedImportFile(
+            path: env.writeTempFile('song.mp3', List<int>.filled(64, 1)).path,
+            name: 'song.mp3',
+            kind: VaultItemKind.audio,
+            mimeType: 'audio/mpeg',
+            durationSeconds: 120,
+            thumbnailBytes: Uint8List.fromList(kTestPng1x1),
+          ),
+        );
+        return (boxId: box.id, track: track);
+      });
 
-      final controller = VaultAudioPlaybackController(
-        vaultRepository: repo,
-        preferencesRepository: prefs,
-        enableNativePlayback: false,
+      final controller = env.container.read(
+        audioPlaybackControllerProvider.notifier,
       );
-      addTearDown(controller.dispose);
-
-      await controller.playQueue(
-        boxId: box.id,
-        items: [track],
-        initialIndex: 0,
+      await tester.runAsync(
+        () => controller.playQueue(
+          boxId: data!.boxId,
+          items: [data.track],
+          initialIndex: 0,
+        ),
       );
-      expect(controller.state.artworkBytes, same(artwork));
+      expect(
+        env.container.read(audioPlaybackControllerProvider).artworkBytes,
+        same(artwork),
+      );
 
       controller.stopAll();
       await tester.pump();
@@ -412,111 +463,127 @@ void main() {
     testWidgets('zeroizes track 1 artwork when switching to track 2', (
       tester,
     ) async {
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
-      await prefs.load();
-      addTearDown(prefs.dispose);
-      final box = await repo.createBox(
-        name: 'Audio',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
       final art1 = Uint8List.fromList([1, 2, 3, 4, 5]);
       final art2 = Uint8List.fromList([9, 8, 7, 6, 5]);
-      final t1 = VaultItem(
-        id: 'a1',
-        parentFolderId: null,
-        kind: VaultItemKind.audio,
-        name: 'one.mp3',
-        mimeType: 'audio/mpeg',
-        sizeBytes: 32,
-        durationSeconds: 60,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: true,
+      final thumbsByItem = <String, Uint8List>{};
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith(
+            (ref) => _FaultyVaultMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              thumbsByItem: thumbsByItem,
+            ),
+          ),
+        ],
       );
-      final t2 = VaultItem(
-        id: 'a2',
-        parentFolderId: null,
-        kind: VaultItemKind.audio,
-        name: 'two.mp3',
-        mimeType: 'audio/mpeg',
-        sizeBytes: 32,
-        durationSeconds: 60,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: true,
-      );
-      repo
-        ..thumbsByItem[t1.id] = art1
-        ..thumbsByItem[t2.id] = art2;
+      final data = await tester.runAsync(() async {
+        await env.initialize();
+        final box = await env.catalog.createBox(
+          name: 'Audio',
+          unlockPolicy: UnlockPolicy.passwordOnly,
+          password: 'pw',
+        );
+        final t1 = await env.items.importStagedFile(
+          boxId: box.id,
+          file: StagedImportFile(
+            path: env.writeTempFile('one.mp3', List<int>.filled(32, 1)).path,
+            name: 'one.mp3',
+            kind: VaultItemKind.audio,
+            mimeType: 'audio/mpeg',
+            durationSeconds: 60,
+            thumbnailBytes: Uint8List.fromList(kTestPng1x1),
+          ),
+        );
+        final t2 = await env.items.importStagedFile(
+          boxId: box.id,
+          file: StagedImportFile(
+            path: env.writeTempFile('two.mp3', List<int>.filled(32, 2)).path,
+            name: 'two.mp3',
+            kind: VaultItemKind.audio,
+            mimeType: 'audio/mpeg',
+            durationSeconds: 60,
+            thumbnailBytes: Uint8List.fromList(kTestPng1x1),
+          ),
+        );
+        thumbsByItem[t1.id] = art1;
+        thumbsByItem[t2.id] = art2;
+        return (boxId: box.id, t1: t1, t2: t2);
+      });
 
-      final controller = VaultAudioPlaybackController(
-        vaultRepository: repo,
-        preferencesRepository: prefs,
-        enableNativePlayback: false,
+      final controller = env.container.read(
+        audioPlaybackControllerProvider.notifier,
       );
-      addTearDown(controller.dispose);
-
-      await controller.playQueue(
-        boxId: box.id,
-        items: [t1, t2],
-        initialIndex: 0,
+      await tester.runAsync(
+        () => controller.playQueue(
+          boxId: data!.boxId,
+          items: [data.t1, data.t2],
+          initialIndex: 0,
+        ),
       );
       expect(art1.any((b) => b != 0), isTrue);
 
-      await controller.playTrackAtIndex(1);
+      await tester.runAsync(() => controller.playTrackAtIndex(1));
       await tester.pump();
       expect(art1.every((b) => b == 0), isTrue);
-      expect(controller.state.artworkBytes, same(art2));
+      expect(
+        env.container.read(audioPlaybackControllerProvider).artworkBytes,
+        same(art2),
+      );
     });
 
     test('zeroizes pending artwork when cue reload throws', () async {
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
-      await prefs.load();
-      addTearDown(prefs.dispose);
-      final box = await repo.createBox(
+      final thumbsByItem = <String, Uint8List>{};
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith(
+            (ref) => _FaultyVaultMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              thumbsByItem: thumbsByItem,
+              onSubtitleTracksForItem: (_, itemId) => [
+                VaultSubtitleTrack(
+                  subId: 'sub-1',
+                  itemId: itemId,
+                  label: 'EN',
+                  languageCode: 'en',
+                  format: 'srt',
+                  source: 'imported',
+                ),
+              ],
+              onReadSubtitleBytes: (_, _) async {
+                throw const VaultCryptoException(
+                  'box_locked',
+                  'Box locked mid-load.',
+                );
+              },
+            ),
+          ),
+        ],
+      );
+      await env.initialize();
+      final box = await env.catalog.createBox(
         name: 'Audio',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw',
       );
       final thumb = Uint8List.fromList([0xAA, 0xBB, 0xCC, 0xDD]);
-      final track = VaultItem(
-        id: 'audio-err',
-        parentFolderId: null,
-        kind: VaultItemKind.audio,
-        name: 'song.mp3',
-        mimeType: 'audio/mpeg',
-        sizeBytes: 32,
-        durationSeconds: 60,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: true,
-      );
-      repo.thumbsByItem[track.id] = thumb;
-      repo.onSubtitleTracksForItem = (_, itemId) => [
-        VaultSubtitleTrack(
-          subId: 'sub-1',
-          itemId: itemId,
-          label: 'EN',
-          languageCode: 'en',
-          format: 'srt',
-          source: 'imported',
+      final track = await env.items.importStagedFile(
+        boxId: box.id,
+        file: StagedImportFile(
+          path: env.writeTempFile('song.mp3', List<int>.filled(32, 1)).path,
+          name: 'song.mp3',
+          kind: VaultItemKind.audio,
+          mimeType: 'audio/mpeg',
+          durationSeconds: 60,
+          thumbnailBytes: Uint8List.fromList(kTestPng1x1),
         ),
-      ];
-      repo.onReadSubtitleBytes = (_, _) async {
-        throw const VaultCryptoException('box_locked', 'Box locked mid-load.');
-      };
-
-      final controller = VaultAudioPlaybackController(
-        vaultRepository: repo,
-        preferencesRepository: prefs,
-        enableNativePlayback: false,
       );
-      addTearDown(controller.dispose);
+      thumbsByItem[track.id] = thumb;
 
+      final controller = env.container.read(
+        audioPlaybackControllerProvider.notifier,
+      );
       await controller.playQueue(
         boxId: box.id,
         items: [track],
@@ -526,83 +593,130 @@ void main() {
     });
   });
 
-  group('VideoPlayerViewModel', () {
+  group('VideoPlayerController', () {
     test('manages dual subtitle tracks and A–B clip markers', () async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final video = (await repo.listItems(boxId: 'box-manga'))
-          .firstWhere((i) => i.isVideo);
+      final env = createTestVaultEnv();
+      final seeded = await seedTestVault(env);
+      await env.media.attachSubtitleBytes(
+        boxId: seeded.primaryBox.id,
+        itemId: seeded.video.id,
+        subtitleBytes: Uint8List.fromList(
+          utf8.encode('1\n00:00:01,000 --> 00:00:03,000\nSub 1\n'),
+        ),
+        label: 'EN',
+        languageCode: 'en',
+        format: 'srt',
+      );
+      await env.media.attachSubtitleBytes(
+        boxId: seeded.primaryBox.id,
+        itemId: seeded.video.id,
+        subtitleBytes: Uint8List.fromList(
+          utf8.encode('1\n00:00:01,000 --> 00:00:03,000\nSub 2\n'),
+        ),
+        label: 'JA',
+        languageCode: 'ja',
+        format: 'srt',
+      );
 
-      final vm = VideoPlayerViewModel(
-        vaultRepository: repo,
-        boxId: 'box-manga',
-        item: video,
+      final args = VideoPlayerArgs(
+        boxId: seeded.primaryBox.id,
+        item: seeded.video,
         enableNativePlayback: false,
       );
-      addTearDown(vm.dispose);
-      await _waitUntil(vm, () => !vm.state.isInitializing);
+      final sub = env.container.listen(
+        videoPlayerControllerProvider(args),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      final controller = env.container.read(
+        videoPlayerControllerProvider(args).notifier,
+      );
+      final initial = await _waitUntilState(
+        env.container,
+        videoPlayerControllerProvider(args),
+        (s) => !s.isInitializing,
+      );
 
-      expect(vm.state.tracks.length, 2);
-      expect(vm.state.primaryTrackId, isNotNull);
-      await vm.toggleSecondaryTrack(vm.state.tracks[1].id);
-      expect(vm.state.secondaryTrackId, vm.state.tracks[1].id);
+      expect(initial.tracks.length, 2);
+      expect(initial.primaryTrackId, isNotNull);
+      await controller.toggleSecondaryTrack(initial.tracks[1].id);
+      expect(
+        env.container
+            .read(videoPlayerControllerProvider(args))
+            .secondaryTrackId,
+        initial.tracks[1].id,
+      );
 
-      await vm.seekToSeconds(10);
-      await vm.toggleMarkRangeClip();
-      expect(vm.state.pendingMarkStartSeconds, 10);
-      await vm.seekToSeconds(22);
-      await vm.toggleMarkRangeClip();
-      expect(vm.state.selectedScrubberClip?.isLooping, isTrue);
-      expect(vm.state.activeLoopLabel, contains('A–B'));
+      await controller.seekToSeconds(10);
+      await controller.toggleMarkRangeClip();
+      expect(
+        env.container
+            .read(videoPlayerControllerProvider(args))
+            .pendingMarkStartSeconds,
+        10,
+      );
+      await controller.seekToSeconds(22);
+      await controller.toggleMarkRangeClip();
+      final updated = env.container.read(videoPlayerControllerProvider(args));
+      expect(updated.selectedScrubberClip?.isLooping, isTrue);
+      expect(updated.activeLoopLabel, contains('A–B'));
     });
 
     test('zeroizes thumbnailBytes and trickplayPack on lock', () async {
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
-        name: 'Videos',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
       final thumb = Uint8List.fromList([11, 22, 33, 44]);
       final packBytes = TrickplayPack.encode([
         Uint8List.fromList([9, 8, 7, 6]),
       ]);
-      repo
-        ..defaultThumbnailBytes = thumb
-        ..defaultTrickplayBytes = packBytes;
-
-      final video = VaultItem(
-        id: 'video-1',
-        parentFolderId: null,
-        kind: VaultItemKind.video,
-        name: 'clip.mp4',
-        mimeType: 'video/mp4',
-        sizeBytes: 128,
-        durationSeconds: 30,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: true,
-        hasTrickplay: true,
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith(
+            (ref) => _FaultyVaultMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              defaultThumbnailBytes: thumb,
+              defaultTrickplayBytes: packBytes,
+            ),
+          ),
+        ],
       );
-      repo.bytesByItem[video.id] = Uint8List(128);
-
-      final vm = VideoPlayerViewModel(
-        vaultRepository: repo,
+      await env.initialize();
+      final box = await env.catalog.createBox(
+        name: 'Videos',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      final video = await env.items.importStagedFile(
         boxId: box.id,
-        item: video,
+        file: StagedImportFile(
+          path: env.writeTempFile('clip.mp4', List<int>.filled(128, 1)).path,
+          name: 'clip.mp4',
+          kind: VaultItemKind.video,
+          mimeType: 'video/mp4',
+          durationSeconds: 30,
+          thumbnailBytes: Uint8List.fromList(kTestPng1x1),
+        ),
+      );
+      final videoWithTrickplay = video.copyWith(hasTrickplay: true);
+
+      final args = VideoPlayerArgs(
+        boxId: box.id,
+        item: videoWithTrickplay,
         enableNativePlayback: false,
       );
-      addTearDown(vm.dispose);
-      await _waitUntil(
-        vm,
-        () => vm.state.thumbnailBytes != null && vm.state.trickplayPack != null,
+      final sub = env.container.listen(
+        videoPlayerControllerProvider(args),
+        (_, _) {},
       );
-      expect(vm.state.thumbnailBytes, same(thumb));
-      expect(vm.state.trickplayPack, isNotNull);
+      addTearDown(sub.close);
+      final state = await _waitUntilState(
+        env.container,
+        videoPlayerControllerProvider(args),
+        (s) => s.thumbnailBytes != null && s.trickplayPack != null,
+      );
+      expect(state.thumbnailBytes, same(thumb));
+      expect(state.trickplayPack, isNotNull);
 
-      await repo.lockBox(box.id);
+      await env.catalog.lockBox(box.id);
       expect(thumb.every((b) => b == 0), isTrue);
       expect(packBytes.every((b) => b == 0), isTrue);
     });
@@ -612,15 +726,15 @@ void main() {
     testWidgets('Audio and Video players render cleanly in Tabletop posture', (
       WidgetTester tester,
     ) async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      await prefs.load();
-      final items = await repo.listItems(boxId: 'box-manga');
-      final audio = items.firstWhere((i) => i.isAudio);
-      final video = items.firstWhere((i) => i.isVideo);
+      final env = createTestVaultEnv();
+      final data = await tester.runAsync(() async {
+        final seeded = await seedTestVault(env);
+        return (
+          boxId: seeded.primaryBox.id,
+          audio: seeded.audio,
+          video: seeded.video,
+        );
+      });
 
       const tabletop = FoldPostureGeometry(
         posture: FoldPosture.tabletop,
@@ -635,17 +749,17 @@ void main() {
       });
 
       await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.darkTheme(),
-          home: AudioPlayerView(
-            vaultRepository: repo,
-            preferencesRepository: prefs,
-            boxId: 'box-manga',
-            item: audio,
+        _wrapContainerApp(
+          AudioPlayerView(
+            boxId: data!.boxId,
+            item: data.audio,
             postureOverride: tabletop,
-            enableNativePlayback: false,
           ),
+          container: env.container,
         ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
       );
       await tester.pumpAndSettle();
       expect(find.text('Clips'), findsOneWidget);
@@ -653,16 +767,18 @@ void main() {
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.darkTheme(),
-          home: VideoPlayerView(
-            vaultRepository: repo,
-            boxId: 'box-manga',
-            item: video,
+        _wrapContainerApp(
+          VideoPlayerView(
+            boxId: data.boxId,
+            item: data.video,
             postureOverride: tabletop,
             enableNativePlayback: false,
           ),
+          container: env.container,
         ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 80)),
       );
       await tester.pumpAndSettle();
       expect(find.text('Clips'), findsOneWidget);
@@ -681,30 +797,31 @@ void main() {
     testWidgets(
       'AudioPlayerView renders errorMessage visibly when track load fails',
       (tester) async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        repo.onReadItemPlaintextSize = (_, _) async =>
-            throw StateError('Audio blob corrupted');
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
+        final env = createTestVaultEnv(
+          extraOverrides: [
+            vaultMediaDataServiceProvider.overrideWith(
+              (ref) => _FaultyVaultMediaDataService(
+                catalog: ref.watch(boxCatalogControllerProvider.notifier),
+                bridge: ref.watch(platformBridgeProvider),
+                onReadItemPlaintextSize: (_, _) async =>
+                    throw StateError('Audio blob corrupted'),
+              ),
+            ),
+          ],
         );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final audio = (await repo.listItems(boxId: 'box-manga'))
-            .firstWhere((i) => i.isAudio);
+        final data = await tester.runAsync(() async {
+          final seeded = await seedTestVault(env);
+          return (boxId: seeded.primaryBox.id, audio: seeded.audio);
+        });
 
         await tester.pumpWidget(
-          MaterialApp(
-            theme: AppTheme.darkTheme(),
-            home: AudioPlayerView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              boxId: 'box-manga',
-              item: audio,
-              enableNativePlayback: false,
-            ),
+          _wrapContainerApp(
+            AudioPlayerView(boxId: data!.boxId, item: data.audio),
+            container: env.container,
           ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
         await tester.pumpAndSettle();
         expect(find.textContaining('Audio blob corrupted'), findsOneWidget);
@@ -712,55 +829,125 @@ void main() {
     );
 
     testWidgets(
-      'VaultAudioPlaybackController leaves waveformBars empty without EXIF waveform and flushes progress in playQueue',
+      'AudioPlaybackController leaves waveformBars empty without EXIF waveform and flushes progress in playQueue',
       (tester) async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final controller = VaultAudioPlaybackController(
-          vaultRepository: repo,
-          preferencesRepository: prefs,
-          enableNativePlayback: false,
-        );
-        addTearDown(controller.dispose);
-
-        final track1 = (await repo.listItems(boxId: 'box-manga'))
-            .firstWhere((i) => i.isAudio);
-        final track2 = VaultItem(
-          id: 'audio-flush-2',
-          parentFolderId: track1.parentFolderId,
-          kind: VaultItemKind.audio,
-          name: 'Track 2.mp3',
-          mimeType: track1.mimeType,
-          sizeBytes: track1.sizeBytes,
-          createdAt: track1.createdAt,
-          hasThumbnail: false,
+        final env = createTestVaultEnv();
+        final data = await tester.runAsync(() async {
+          final seeded = await seedTestVault(env);
+          final track2 = await env.importBytes(
+            boxId: seeded.primaryBox.id,
+            name: 'Track 2.mp3',
+            bytes: List<int>.filled(128, 6),
+            kind: VaultItemKind.audio,
+            mimeType: 'audio/mpeg',
+            durationSeconds: 180,
+          );
+          return (
+            boxId: seeded.primaryBox.id,
+            track1: seeded.audio,
+            track2: track2,
+          );
+        });
+        final controller = env.container.read(
+          audioPlaybackControllerProvider.notifier,
         );
 
-        await controller.playQueue(
-          boxId: 'box-manga',
-          items: [track1],
-          initialIndex: 0,
-          autoPlay: false,
+        await tester.runAsync(
+          () => controller.playQueue(
+            boxId: data!.boxId,
+            items: [data.track1.copyWith(exif: const {})],
+            initialIndex: 0,
+            autoPlay: false,
+          ),
         );
-        expect(controller.state.waveformBars, isEmpty);
+        expect(
+          env.container.read(audioPlaybackControllerProvider).waveformBars,
+          isEmpty,
+        );
 
-        await controller.seekToSeconds(42.0);
-        await controller.playQueue(
-          boxId: 'box-manga',
-          items: [track2],
-          initialIndex: 0,
-          autoPlay: false,
+        await tester.runAsync(() async {
+          await controller.seekToSeconds(42.0);
+          await controller.playQueue(
+            boxId: data!.boxId,
+            items: [data.track2],
+            initialIndex: 0,
+            autoPlay: false,
+          );
+        });
+        final saved = env.media.mediaProgressForItem(
+          data!.boxId,
+          data.track1.id,
         );
-        final saved = repo.mediaProgressForItem('box-manga', track1.id);
         expect(saved, isNotNull);
         expect(saved!.positionSeconds, closeTo(42.0, 0.5));
       },
     );
   });
+}
+
+final class _FaultyVaultMediaDataService extends VaultMediaDataService {
+  _FaultyVaultMediaDataService({
+    required super.catalog,
+    required super.bridge,
+    this.defaultThumbnailBytes,
+    this.defaultTrickplayBytes,
+    this.onReadItemPlaintextSize,
+    this.onSubtitleTracksForItem,
+    this.onReadSubtitleBytes,
+    Map<String, Uint8List>? thumbsByItem,
+  }) : thumbsByItem = thumbsByItem ?? {};
+
+  final Uint8List? defaultThumbnailBytes;
+  final Uint8List? defaultTrickplayBytes;
+  final Future<int> Function(String boxId, String itemId)?
+  onReadItemPlaintextSize;
+  final List<VaultSubtitleTrack> Function(String boxId, String itemId)?
+  onSubtitleTracksForItem;
+  final Future<Uint8List> Function(String boxId, String subId)?
+  onReadSubtitleBytes;
+  final Map<String, Uint8List> thumbsByItem;
+
+  @override
+  Future<Uint8List?> loadThumbnail(String boxId, String itemId) async {
+    final thumb = thumbsByItem[itemId];
+    if (thumb != null) return thumb;
+    if (defaultThumbnailBytes != null) return defaultThumbnailBytes;
+    return super.loadThumbnail(boxId, itemId);
+  }
+
+  @override
+  Future<Uint8List?> loadTrickplay(String boxId, String itemId) async {
+    if (defaultTrickplayBytes != null) return defaultTrickplayBytes;
+    return super.loadTrickplay(boxId, itemId);
+  }
+
+  @override
+  Future<int> readItemPlaintextSize({
+    required String boxId,
+    required String itemId,
+  }) {
+    if (onReadItemPlaintextSize != null) {
+      return onReadItemPlaintextSize!(boxId, itemId);
+    }
+    return super.readItemPlaintextSize(boxId: boxId, itemId: itemId);
+  }
+
+  @override
+  List<VaultSubtitleTrack> subtitleTracksForItem(String boxId, String itemId) {
+    if (onSubtitleTracksForItem != null) {
+      return onSubtitleTracksForItem!(boxId, itemId);
+    }
+    return super.subtitleTracksForItem(boxId, itemId);
+  }
+
+  @override
+  Future<Uint8List> readSubtitleBytes({
+    required String boxId,
+    required String subId,
+  }) {
+    if (onReadSubtitleBytes != null) {
+      return onReadSubtitleBytes!(boxId, subId);
+    }
+    return super.readSubtitleBytes(boxId: boxId, subId: subId);
+  }
 }

@@ -319,12 +319,7 @@ final class RamThumbnailLruCache {
 }
 
 /// Reason why an index item matched a [VaultIndexInMemory.searchWithReasons] query.
-enum VaultIndexSearchMatchReason {
-  itemName,
-  folderName,
-  collection,
-  bookmark,
-}
+enum VaultIndexSearchMatchReason { itemName, folderName, collection, bookmark }
 
 /// RAM-only deterministic CRDT/LWW vault index & search engine.
 final class VaultIndexInMemory {
@@ -341,10 +336,9 @@ final class VaultIndexInMemory {
   final LwwTable<String, List<String>> _manualOrders = LwwTable();
   Set<String>? _activeCollectionIdsCache;
 
-  Set<String> get _activeCollectionIds =>
-      _activeCollectionIdsCache ??= {
-        for (final c in _collections.activeValues) c.id,
-      };
+  Set<String> get _activeCollectionIds => _activeCollectionIdsCache ??= {
+    for (final c in _collections.activeValues) c.id,
+  };
 
   /// Rebuilds the index deterministically from all decrypted device logs.
   void rebuildFromLogs(Iterable<EncryptedMetadataLog> logs) {
@@ -584,9 +578,7 @@ final class VaultIndexInMemory {
   /// attached sidecar items (`attachedToItemId != null`).
   Map<String, int> collectionItemCounts() {
     final activeCols = _activeCollectionIds;
-    final counts = <String, int>{
-      for (final id in activeCols) id: 0,
-    };
+    final counts = <String, int>{for (final id in activeCols) id: 0};
     if (activeCols.isEmpty) return counts;
     for (final item in _items.activeValues) {
       if (item.attachedToItemId != null) continue;
@@ -637,11 +629,13 @@ final class VaultIndexInMemory {
         ..sort((a, b) => a.startMs.compareTo(b.startMs));
 
   List<SubtitleTrackRecord> subtitlesForItem(String itemId) =>
-      _subtitles.activeValues.where((s) => s.itemId == itemId).toList()
-        ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+      _subtitles.activeValues.where((s) => s.itemId == itemId).toList()..sort(
+        (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
+      );
 
   List<String> manualOrderForFolder(String? parentFolderId) =>
-      _manualOrders.get(parentFolderId?.toLowerCase() ?? '__root__') ?? const [];
+      _manualOrders.get(parentFolderId?.toLowerCase() ?? '__root__') ??
+      const [];
 
   /// Collects all descendant folder IDs and item IDs under [folderId] for
   /// complete recursive folder deletion.
@@ -665,8 +659,10 @@ final class VaultIndexInMemory {
       itemsChanged = false;
       for (final i in _items.activeValues) {
         if (itemIds.contains(i.id)) continue;
-        if ((i.parentFolderId != null && folderIds.contains(i.parentFolderId)) ||
-            (i.attachedToItemId != null && itemIds.contains(i.attachedToItemId))) {
+        if ((i.parentFolderId != null &&
+                folderIds.contains(i.parentFolderId)) ||
+            (i.attachedToItemId != null &&
+                itemIds.contains(i.attachedToItemId))) {
           itemIds.add(i.id);
           itemsChanged = true;
         }
@@ -724,7 +720,9 @@ final class VaultIndexInMemory {
         continue;
       }
       if (matchedColIds.isNotEmpty &&
-          collectionIdsForItem(item.id).intersection(matchedColIds).isNotEmpty) {
+          collectionIdsForItem(item.id)
+              .intersection(matchedColIds)
+              .isNotEmpty) {
         items.add((item: item, reason: VaultIndexSearchMatchReason.collection));
         continue;
       }

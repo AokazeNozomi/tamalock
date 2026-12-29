@@ -8,7 +8,7 @@ import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/platform/encrypted_media_server.dart';
 import 'package:tamalock/core/models/vault_models.dart';
-import 'package:tamalock/ui/core/encrypted_media_session.dart';
+import 'package:tamalock/features/media_playback/encrypted_media_session.dart';
 
 import '../fakes/test_media_fixtures.dart';
 

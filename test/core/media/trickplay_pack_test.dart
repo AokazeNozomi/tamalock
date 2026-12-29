@@ -32,7 +32,8 @@ void main() {
 
       expect(() => TrickplayPack.encode(const []), throwsFormatException);
       expect(
-        () => TrickplayPack.decode(Uint8List.fromList([0, 0, 0, 0, 0, 0, 0, 0])),
+        () =>
+            TrickplayPack.decode(Uint8List.fromList([0, 0, 0, 0, 0, 0, 0, 0])),
         throwsFormatException,
       );
       final tooMany = List<Uint8List>.filled(

@@ -4,45 +4,57 @@ import 'dart:ui' as ui;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:tamalock/data/repositories/preferences_repository.dart';
+import 'package:tamalock/core/models/vault_models.dart';
+import 'package:tamalock/features/box_browser/browser_item_cards.dart';
+import 'package:tamalock/features/manga_reader/comic_page_error_card.dart';
+import 'package:tamalock/features/manga_reader/manga_reader_controller.dart';
+import 'package:tamalock/features/manga_reader/manga_reader_model.dart';
+import 'package:tamalock/features/manga_reader/manga_reader_view.dart';
+import 'package:tamalock/features/manga_reader/native_page_context_menu.dart';
+import 'package:tamalock/features/manga_reader/vault_comic_page_source.dart';
+import 'package:tamalock/features/media_gallery/media_gallery_view.dart';
+import 'package:tamalock/features/media_playback/video_player/video_player_view.dart';
+import 'package:tamalock/features/photo_viewer/photo_viewer_controller.dart';
+import 'package:tamalock/features/photo_viewer/photo_viewer_model.dart';
+import 'package:tamalock/features/photo_viewer/photo_viewer_view.dart';
+import 'package:tamalock/features/photo_viewer/vision_overlay_controller.dart';
+import 'package:tamalock/features/photo_viewer/vision_overlay_model.dart';
+import 'package:tamalock/features/settings/preferences_controller.dart';
+import 'package:tamalock/features/vault/box_catalog_controller.dart';
+import 'package:tamalock/features/vault/vault_comic_service.dart';
+import 'package:tamalock/features/vault/vault_media_data_service.dart';
+import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/platform/generated/apple_media_api.g.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
-import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/theme/app_theme.dart';
-import 'package:tamalock/ui/core/vision_overlay_controller.dart';
-import 'package:tamalock/ui/features/box_browser/views/browser_item_cards.dart';
-import 'package:tamalock/ui/features/manga_reader/view_models/manga_reader_view_model.dart';
-import 'package:tamalock/ui/features/manga_reader/views/manga_reader_view.dart';
-import 'package:tamalock/ui/features/manga_reader/views/native_page_context_menu.dart';
-import 'package:tamalock/ui/features/manga_reader/views/synthetic_manga_page_card.dart';
-import 'package:tamalock/ui/features/media_gallery/views/media_gallery_view.dart';
-import 'package:tamalock/ui/features/photo_viewer/view_models/photo_viewer_view_model.dart';
-import 'package:tamalock/ui/features/photo_viewer/views/photo_viewer_view.dart';
-import 'package:tamalock/ui/features/video_player/views/video_player_view.dart';
 
-import '../fakes/in_memory_preferences_service.dart';
-import '../fakes/mock_vault_repository.dart';
 import '../fakes/test_media_fixtures.dart';
+import '../fakes/test_vault_harness.dart';
 
-Future<void> _waitUntil(
-  ChangeNotifier notifier,
-  bool Function() predicate,
+Future<T> _waitUntilState<T>(
+  ProviderContainer container,
+  ProviderListenable<T> provider,
+  bool Function(T state) predicate,
 ) async {
-  if (predicate()) return;
-  final c = Completer<void>();
-  void listener() {
-    if (predicate() && !c.isCompleted) {
-      notifier.removeListener(listener);
-      c.complete();
+  final current = container.read(provider);
+  if (predicate(current)) return current;
+  final c = Completer<T>();
+  final sub = container.listen<T>(provider, (_, next) {
+    if (predicate(next) && !c.isCompleted) {
+      c.complete(next);
     }
+  });
+  try {
+    return await c.future.timeout(const Duration(seconds: 2));
+  } finally {
+    sub.close();
   }
-
-  notifier.addListener(listener);
-  await c.future.timeout(const Duration(seconds: 2));
 }
 
 Future<void> _waitForDecodedRawImage(WidgetTester tester) async {
@@ -58,97 +70,195 @@ Future<void> _waitForDecodedRawImage(WidgetTester tester) async {
   }
 }
 
+Uint8List _buildTest24PageCbz({String title = 'Blame! Vol. 01'}) {
+  final files = <String, Uint8List>{
+    'ComicInfo.xml': Uint8List.fromList(
+      utf8.encode('<ComicInfo><Title>$title</Title></ComicInfo>'),
+    ),
+  };
+  for (var ch = 1; ch <= 3; ch++) {
+    for (var p = 1; p <= 8; p++) {
+      final page = p.toString().padLeft(2, '0');
+      files['ch0$ch/$page.png'] = kTestPng1x1;
+    }
+  }
+  return buildMinimalTestZip(files);
+}
+
+Widget _wrapContainerGlass(
+  Widget child, {
+  required ProviderContainer container,
+  GlobalKey<NavigatorState>? navigatorKey,
+  List<ui.DisplayFeature>? displayFeatures,
+}) {
+  final home = displayFeatures == null
+      ? child
+      : Builder(
+          builder: (ctx) => MediaQuery(
+            data: MediaQuery.of(ctx).copyWith(displayFeatures: displayFeatures),
+            child: child,
+          ),
+        );
+  return UncontrolledProviderScope(
+    container: container,
+    child: GlassTheme(
+      data: const GlassThemeData(
+        profile: GlassOpticalProfile.regular,
+        respectSystemAccessibility: true,
+        accentColor: AppTheme.accentBlue,
+      ),
+      child: MaterialApp(
+        navigatorKey: navigatorKey,
+        themeMode: ThemeMode.dark,
+        theme: AppTheme.lightTheme(),
+        darkTheme: AppTheme.darkTheme(),
+        home: home,
+      ),
+    ),
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Widget wrapGlass(Widget child) => GlassTheme(
-    data: const GlassThemeData(),
-    child: MaterialApp(theme: AppTheme.darkTheme(), home: child),
-  );
-
-  group('MangaReaderViewModel & VaultComicPageSource', () {
+  group('MangaReaderController & VaultComicPageSource', () {
     test(
       'persists global defaults and per-book CRDT bookmarks/wide spreads',
       () async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
+        final env = createTestVaultEnv();
+        final seeded = await seedTestVault(env);
+        final comic = await env.importBytes(
+          boxId: seeded.primaryBox.id,
+          name: 'blame_vol_01.cbz',
+          bytes: _buildTest24PageCbz(),
+          kind: VaultItemKind.comic,
+          mimeType: 'application/vnd.comicbook+zip',
         );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final comic = (await repo.listItems(boxId: 'box-manga'))
-            .firstWhere((i) => i.isComic);
 
-        final vm = MangaReaderViewModel(
-          vaultRepository: repo,
-          preferencesRepository: prefs,
-          boxId: 'box-manga',
-          item: comic,
+        final args = MangaReaderArgs(boxId: seeded.primaryBox.id, item: comic);
+        final sub = env.container.listen(
+          mangaReaderControllerProvider(args),
+          (_, _) {},
         );
-        addTearDown(vm.dispose);
-        await _waitUntil(vm, () => !vm.state.isLoading);
+        addTearDown(sub.close);
+        final controller = env.container.read(
+          mangaReaderControllerProvider(args).notifier,
+        );
+        await _waitUntilState(
+          env.container,
+          mangaReaderControllerProvider(args),
+          (s) => !s.isLoading,
+        );
 
-        expect(vm.source?.pageCount, 24);
-        expect(vm.source?.chapters.length, 3);
-        await vm.toggleBookmark(7);
-        expect(vm.state.bookmarks.any((b) => b.pageIndex == 7), isTrue);
+        expect(controller.source?.pageCount, 24);
+        expect(controller.source?.chapters.length, 3);
+        await controller.toggleBookmark(7);
+        expect(
+          env.container
+              .read(mangaReaderControllerProvider(args))
+              .bookmarks
+              .any((b) => b.pageIndex == 7),
+          isTrue,
+        );
 
-        await vm.toggleWideSpread(9);
-        expect(vm.state.wideSpreadPages.contains(9), isTrue);
+        await controller.toggleWideSpread(9);
+        expect(
+          env.container
+              .read(mangaReaderControllerProvider(args))
+              .wideSpreadPages
+              .contains(9),
+          isTrue,
+        );
 
-        await vm.setPageGridColumns(8);
-        expect(prefs.preferences.mangaPagesGridColumns, 8);
-        vm.settingsController.setBackdrop(ReaderBackdrop.sepia);
-        expect(prefs.preferences.readerDefaultsJson, contains('sepia'));
+        await controller.setPageGridColumns(8);
+        expect(
+          env.container
+              .read(preferencesControllerProvider)
+              .mangaPagesGridColumns,
+          8,
+        );
+        controller.settingsController.setBackdrop(ReaderBackdrop.sepia);
+        expect(
+          env.container.read(preferencesControllerProvider).readerDefaultsJson,
+          contains('sepia'),
+        );
       },
     );
 
     test('debounces rapid manga page turns and flushes on dispose', () async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      final comic = (await repo.listItems(boxId: 'box-manga'))
-          .firstWhere((i) => i.id == 'item-cbz-1');
-      final vm = MangaReaderViewModel(
-        vaultRepository: repo,
-        preferencesRepository: prefs,
-        boxId: 'box-manga',
-        item: comic,
+      final env = createTestVaultEnv();
+      final seeded = await seedTestVault(env);
+      final comic = await env.importBytes(
+        boxId: seeded.primaryBox.id,
+        name: 'chapter_24.cbz',
+        bytes: _buildTest24PageCbz(),
+        kind: VaultItemKind.comic,
+        mimeType: 'application/vnd.comicbook+zip',
+      );
+      final args = MangaReaderArgs(boxId: seeded.primaryBox.id, item: comic);
+      final sub = env.container.listen(
+        mangaReaderControllerProvider(args),
+        (_, _) {},
+      );
+      final controller = env.container.read(
+        mangaReaderControllerProvider(args).notifier,
       );
 
-      await _waitUntil(vm, () => !vm.state.isLoading);
-      final revBefore = repo.metadataRevision('box-manga');
-      vm.onPageChanged(5);
-      vm.onPageChanged(6);
-      vm.onPageChanged(7);
-      expect(repo.metadataRevision('box-manga'), revBefore);
+      await _waitUntilState(
+        env.container,
+        mangaReaderControllerProvider(args),
+        (s) => !s.isLoading,
+      );
+      final revBefore = env.container
+          .read(boxCatalogControllerProvider)
+          .metadataRevision(seeded.primaryBox.id);
+      controller.onPageChanged(5);
+      controller.onPageChanged(6);
+      controller.onPageChanged(7);
+      expect(
+        env.container
+            .read(boxCatalogControllerProvider)
+            .metadataRevision(seeded.primaryBox.id),
+        revBefore,
+      );
 
-      vm.dispose();
-      expect(repo.metadataRevision('box-manga'), greaterThan(revBefore));
-      final updated = (await repo.listItems(boxId: 'box-manga'))
-          .firstWhere((i) => i.id == 'item-cbz-1');
+      // Closing the only listener disposes the auto-dispose controller and flushes progress.
+      sub.close();
+      await _waitUntilState(
+        env.container,
+        boxCatalogControllerProvider,
+        (s) => s.metadataRevision(seeded.primaryBox.id) > revBefore,
+      );
+      final updated = (await env.items.listItems(boxId: seeded.primaryBox.id))
+          .firstWhere((i) => i.id == comic.id);
       expect(updated.comicProgress?.pageIndex, 7);
     });
 
     test('VaultComicPageSource zeroizes evicted, cleared, and post-close page buffers', () async {
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
+      final pagesByIndex = <int, Uint8List>{
+        for (var i = 0; i < 16; i++)
+          i: Uint8List.fromList([i + 1, i + 2, i + 3]),
+      };
+      final lateGate = Completer<void>();
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultComicServiceProvider.overrideWith(
+            (ref) => _FaultyVaultComicService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              comicPagesByIndex: pagesByIndex,
+              pageGates: {15: lateGate},
+            ),
+          ),
+        ],
+      );
+      await env.initialize();
       final pagesMeta = [
         for (var i = 0; i < 16; i++)
           ComicPageMeta(index: i, label: '${i + 1}', width: 100, height: 150),
       ];
-      for (var i = 0; i < 16; i++) {
-        repo.comicPagesByIndex[i] = Uint8List.fromList([i + 1, i + 2, i + 3]);
-      }
-      final lateGate = Completer<void>();
-      repo.pageGates[15] = lateGate;
 
       final source = VaultComicPageSource(
-        vaultRepository: repo,
+        comicService: env.comics,
         sessionId: 'sess-1',
         title: 'Comic',
         pages: pagesMeta,
@@ -163,74 +273,111 @@ void main() {
       expect(p0!.every((b) => b == 0), isTrue);
 
       final lateFuture = source.loadPageBytes(15);
-      final p14 = repo.comicPagesByIndex[14]!;
+      final p14 = pagesByIndex[14]!;
       source.clearCache();
       expect(p14.every((b) => b == 0), isTrue);
 
       lateGate.complete();
       expect(await lateFuture, isNull);
-      expect(repo.comicPagesByIndex[15]!.every((b) => b == 0), isTrue);
+      expect(pagesByIndex[15]!.every((b) => b == 0), isTrue);
     });
   });
 
-  group('PhotoViewerViewModel', () {
+  group('PhotoViewerController', () {
     test('resolves collections for current photo', () async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final photos = (await repo.listItems(boxId: 'box-manga'))
-          .where((i) => i.isPhoto)
-          .toList();
+      final env = createTestVaultEnv();
+      final seeded = await seedTestVault(env);
+      final favorites = await env.items.createCollection(
+        boxId: seeded.primaryBox.id,
+        name: 'Favorites',
+      );
+      await env.items.setItemsInCollection(
+        boxId: seeded.primaryBox.id,
+        itemIds: [seeded.photo.id],
+        collectionId: favorites.id,
+        member: true,
+      );
 
-      final vm = PhotoViewerViewModel(
-        vaultRepository: repo,
-        boxId: 'box-manga',
-        photos: photos,
+      final args = PhotoViewerArgs(
+        boxId: seeded.primaryBox.id,
+        photoIds: [seeded.photo.id],
         initialIndex: 0,
       );
-      addTearDown(vm.dispose);
+      final sub = env.container.listen(
+        photoViewerControllerProvider(args),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      final controller = env.container.read(
+        photoViewerControllerProvider(args).notifier,
+      );
+      final state = env.container.read(photoViewerControllerProvider(args));
 
-      expect(vm.state.currentPhoto, isNotNull);
+      expect(state.currentPhoto, isNotNull);
       expect(
-        vm.collectionNamesFor(vm.state.currentPhoto!),
+        controller.collectionNamesFor(state.currentPhoto!),
         contains('Favorites'),
       );
     });
 
     test('evicts failed load futures from cache so retry succeeds', () async {
       var failedOnce = false;
-      final repo = MockVaultRepository(seeded: true)
-        ..onReadItemBytes = (boxId, itemId, maxPlaintextBytes) async {
-          if (!failedOnce) {
-            failedOnce = true;
-            throw StateError('transient read failure');
-          }
-          return Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
-        };
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final photos = (await repo.listItems(boxId: 'box-manga'))
-          .where((i) => i.isPhoto)
-          .toList();
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith(
+            (ref) => _FaultyVaultMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              onReadItemBytes: (boxId, itemId, maxPlaintextBytes) async {
+                if (!failedOnce) {
+                  failedOnce = true;
+                  throw StateError('transient read failure');
+                }
+                return Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+              },
+            ),
+          ),
+        ],
+      );
+      final seeded = await seedTestVault(env);
 
-      final vm = PhotoViewerViewModel(
-        vaultRepository: repo,
-        boxId: 'box-manga',
-        photos: photos,
+      final args = PhotoViewerArgs(
+        boxId: seeded.primaryBox.id,
+        photoIds: [seeded.photo.id],
         initialIndex: 0,
       );
-      addTearDown(vm.dispose);
+      final sub = env.container.listen(
+        photoViewerControllerProvider(args),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      final controller = env.container.read(
+        photoViewerControllerProvider(args).notifier,
+      );
 
-      await expectLater(vm.loadPhotoBytes(photos.first), throwsStateError);
-      final bytes = await vm.loadPhotoBytes(photos.first);
+      await expectLater(
+        controller.loadPhotoBytes(seeded.photo),
+        throwsStateError,
+      );
+      final bytes = await controller.loadPhotoBytes(seeded.photo);
       expect(bytes, isNotEmpty);
     });
 
     test('zeroizes cached photo buffers on lock', () async {
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
+      final bytesByItem = <String, Uint8List>{};
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith(
+            (ref) => _FaultyVaultMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              bytesByItem: bytesByItem,
+            ),
+          ),
+        ],
+      );
+      await env.initialize();
+      final box = await env.catalog.createBox(
         name: 'Photos',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw',
@@ -245,56 +392,71 @@ void main() {
         3,
         4,
       ]);
-      final photo = VaultItem(
-        id: 'photo-1',
-        parentFolderId: null,
-        kind: VaultItemKind.photo,
-        name: 'pic.png',
-        mimeType: 'image/png',
-        sizeBytes: photoBytes.length,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: false,
-      );
-      repo.bytesByItem[photo.id] = photoBytes;
-
-      final vm = PhotoViewerViewModel(
-        vaultRepository: repo,
+      final photo = await env.importBytes(
         boxId: box.id,
-        photos: [photo],
+        name: 'pic.png',
+        bytes: kTestPng1x1,
+        kind: VaultItemKind.photo,
+        mimeType: 'image/png',
+        width: 1,
+        height: 1,
+      );
+      bytesByItem[photo.id] = photoBytes;
+
+      final args = PhotoViewerArgs(
+        boxId: box.id,
+        photoIds: [photo.id],
         initialIndex: 0,
       );
-      addTearDown(vm.dispose);
-      final loaded = await vm.loadPhotoBytes(photo);
+      final sub = env.container.listen(
+        photoViewerControllerProvider(args),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      final controller = env.container.read(
+        photoViewerControllerProvider(args).notifier,
+      );
+      final loaded = await controller.loadPhotoBytes(photo);
       expect(loaded.any((b) => b != 0), isTrue);
 
-      await repo.lockBox(box.id);
+      await env.catalog.lockBox(box.id);
       expect(loaded.every((b) => b == 0), isTrue);
     });
 
     test('zeroizes evicted in-flight photo buffers', () async {
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
+      final bytesByItem = <String, Uint8List>{};
+      final itemGates = <String, Completer<void>>{};
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith(
+            (ref) => _FaultyVaultMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              bytesByItem: bytesByItem,
+              itemGates: itemGates,
+            ),
+          ),
+        ],
+      );
+      await env.initialize();
+      final box = await env.catalog.createBox(
         name: 'Photos',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw',
       );
-      final photos = [
-        for (var i = 0; i < 10; i++)
-          VaultItem(
-            id: 'p-$i',
-            parentFolderId: null,
-            kind: VaultItemKind.photo,
-            name: 'p$i.png',
-            mimeType: 'image/png',
-            sizeBytes: 8,
-            createdAt: DateTime.utc(2026),
-            hasThumbnail: false,
-          ),
-      ];
+      final photos = <VaultItem>[];
       for (var i = 0; i < 10; i++) {
-        repo.bytesByItem['p-$i'] = Uint8List.fromList([
+        final item = await env.importBytes(
+          boxId: box.id,
+          name: 'p$i.png',
+          bytes: [...kTestPng1x1, i + 1],
+          kind: VaultItemKind.photo,
+          mimeType: 'image/png',
+          width: 1,
+          height: 1,
+        );
+        photos.add(item);
+        bytesByItem[item.id] = Uint8List.fromList([
           0x89,
           0x50,
           0x4E,
@@ -303,23 +465,29 @@ void main() {
         ]);
       }
       final slowGate = Completer<void>();
-      repo.itemGates['p-0'] = slowGate;
+      itemGates[photos[0].id] = slowGate;
 
-      final vm = PhotoViewerViewModel(
-        vaultRepository: repo,
+      final args = PhotoViewerArgs(
         boxId: box.id,
-        photos: photos,
+        photoIds: [for (final p in photos) p.id],
         initialIndex: 2,
       );
-      addTearDown(vm.dispose);
+      final sub = env.container.listen(
+        photoViewerControllerProvider(args),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      final controller = env.container.read(
+        photoViewerControllerProvider(args).notifier,
+      );
 
-      final evictedLoad = vm.loadPhotoBytes(photos[0]);
+      final evictedLoad = controller.loadPhotoBytes(photos[0]);
       for (var i = 1; i <= 8; i++) {
-        await vm.loadPhotoBytes(photos[i]);
+        await controller.loadPhotoBytes(photos[i]);
       }
       slowGate.complete();
       await expectLater(evictedLoad, throwsStateError);
-      expect(repo.bytesByItem['p-0']!.every((b) => b == 0), isTrue);
+      expect(bytesByItem[photos[0].id]!.every((b) => b == 0), isTrue);
     });
   });
 
@@ -328,12 +496,23 @@ void main() {
       'probes capabilities with caching and discards stale rapid-swipe probes',
       () async {
         final api = _FakeVisionAppleMediaApi();
-        final controller = VisionOverlayController(
-          platformBridge: TamalockPlatformBridge(
-            appleMedia: AppleMediaClient(api: api),
-          ),
+        final container = ProviderContainer(
+          overrides: [
+            platformBridgeProvider.overrideWithValue(
+              TamalockPlatformBridge(appleMedia: AppleMediaClient(api: api)),
+            ),
+          ],
         );
-        addTearDown(controller.dispose);
+        addTearDown(container.dispose);
+        const args = VisionOverlayArgs(cacheNamespace: 'probe-test');
+        final sub = container.listen(
+          visionOverlayControllerProvider(args),
+          (_, _) {},
+        );
+        addTearDown(sub.close);
+        final controller = container.read(
+          visionOverlayControllerProvider(args).notifier,
+        );
 
         final staleGate = Completer<Uint8List?>();
         final staleFuture = controller.probe(
@@ -344,17 +523,31 @@ void main() {
           cacheKey: 'img-current',
           loadImageBytes: () async => Uint8List.fromList([1, 2, 3]),
         );
-        expect(controller.hasSubject, isTrue);
-        expect(controller.hasText, isFalse);
+        expect(
+          container.read(visionOverlayControllerProvider(args)).hasSubject,
+          isTrue,
+        );
+        expect(
+          container.read(visionOverlayControllerProvider(args)).hasText,
+          isFalse,
+        );
         expect(api.detectCalls, 1);
 
         staleGate.complete(Uint8List.fromList([9, 9, 9]));
         await staleFuture;
         expect(api.detectCalls, 1);
-        expect(controller.hasSubject, isTrue);
+        expect(
+          container.read(visionOverlayControllerProvider(args)).hasSubject,
+          isTrue,
+        );
 
         controller.clearCache();
-        expect(controller.hasAnyCapability, isFalse);
+        expect(
+          container
+              .read(visionOverlayControllerProvider(args))
+              .hasAnyCapability,
+          isFalse,
+        );
         await controller.probe(
           cacheKey: 'img-current',
           loadImageBytes: () async => Uint8List.fromList([1, 2, 3]),
@@ -367,20 +560,34 @@ void main() {
       tester,
     ) async {
       final api = _FakeVisionAppleMediaApi();
+      final container = ProviderContainer(
+        overrides: [
+          platformBridgeProvider.overrideWithValue(
+            TamalockPlatformBridge(appleMedia: AppleMediaClient(api: api)),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      const args = VisionOverlayArgs(cacheNamespace: 'toggle-test');
+      final sub = container.listen(
+        visionOverlayControllerProvider(args),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
       final stageKey = GlobalKey();
       await tester.pumpWidget(
-        Directionality(
-          textDirection: TextDirection.ltr,
-          child: SizedBox(key: stageKey, width: 200, height: 300),
+        UncontrolledProviderScope(
+          container: container,
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: SizedBox(key: stageKey, width: 200, height: 300),
+          ),
         ),
       );
 
-      final controller = VisionOverlayController(
-        platformBridge: TamalockPlatformBridge(
-          appleMedia: AppleMediaClient(api: api),
-        ),
+      final controller = container.read(
+        visionOverlayControllerProvider(args).notifier,
       );
-      addTearDown(controller.dispose);
 
       expect(
         await controller.toggle(
@@ -390,7 +597,10 @@ void main() {
         ),
         isNull,
       );
-      expect(controller.isLassoActive, isTrue);
+      expect(
+        container.read(visionOverlayControllerProvider(args)).isLassoActive,
+        isTrue,
+      );
 
       // Toggling same mode dismisses overlay.
       expect(
@@ -401,7 +611,10 @@ void main() {
         ),
         isNull,
       );
-      expect(controller.isActive, isFalse);
+      expect(
+        container.read(visionOverlayControllerProvider(args)).isActive,
+        isFalse,
+      );
       expect(api.dismissCalls, greaterThanOrEqualTo(1));
 
       api.nextStatus = 'no_content';
@@ -411,7 +624,10 @@ void main() {
         loadImageBytes: () async => Uint8List.fromList([1, 2, 3]),
       );
       expect(err, contains('No selectable text'));
-      expect(controller.isLiveTextActive, isFalse);
+      expect(
+        container.read(visionOverlayControllerProvider(args)).isLiveTextActive,
+        isFalse,
+      );
 
       api.nextStatus = 'active';
       await controller.toggle(
@@ -419,11 +635,20 @@ void main() {
         stageKey: stageKey,
         loadImageBytes: () async => Uint8List.fromList([1, 2, 3]),
       );
-      expect(controller.isLiveTextActive, isTrue);
+      expect(
+        container.read(visionOverlayControllerProvider(args)).isLiveTextActive,
+        isTrue,
+      );
 
       controller.clearCache();
-      expect(controller.isActive, isFalse);
-      expect(controller.hasAnyCapability, isFalse);
+      expect(
+        container.read(visionOverlayControllerProvider(args)).isActive,
+        isFalse,
+      );
+      expect(
+        container.read(visionOverlayControllerProvider(args)).hasAnyCapability,
+        isFalse,
+      );
     });
   });
 
@@ -431,39 +656,37 @@ void main() {
     testWidgets(
       'PhotoViewerView uses ZoomableMediaViewport, locks PageView when zoomed, and has zero filmstrip',
       (tester) async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final seededPhotos = (await repo.listItems(boxId: 'box-manga'))
-            .where((i) => i.isPhoto)
-            .toList();
-        final photos = [
-          seededPhotos.first,
-          VaultItem(
-            id: 'photo-2',
-            parentFolderId: null,
+        final env = createTestVaultEnv();
+        final data = await tester.runAsync(() async {
+          final seeded = await seedTestVault(env);
+          final second = await env.importBytes(
+            boxId: seeded.primaryBox.id,
+            name: 'Second.png',
+            bytes: [...kTestPng1x1, 2],
             kind: VaultItemKind.photo,
-            name: 'Second.jpg',
-            mimeType: 'image/jpeg',
-            sizeBytes: 1024,
-            createdAt: seededPhotos.first.createdAt,
-            hasThumbnail: false,
-          ),
-        ];
+            mimeType: 'image/png',
+            width: 1,
+            height: 1,
+          );
+          return (boxId: seeded.primaryBox.id, photos: [seeded.photo, second]);
+        });
 
         await tester.pumpWidget(
-          wrapGlass(
+          _wrapContainerGlass(
             PhotoViewerView(
-              vaultRepository: repo,
-              boxId: 'box-manga',
-              photos: photos,
+              boxId: data!.boxId,
+              photos: data.photos,
               initialIndex: 0,
             ),
+            container: env.container,
           ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('1 / ${photos.length}'), findsOneWidget);
+        expect(find.text('1 / ${data.photos.length}'), findsOneWidget);
         expect(find.byType(ZoomableMediaViewport), findsOneWidget);
 
         PageView pager() => tester.widget<PageView>(find.byType(PageView));
@@ -483,30 +706,29 @@ void main() {
     testWidgets(
       'MediaGalleryView displays true N / Total counter and lazily mounts VideoPlayerView',
       (tester) async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final mixed = (await repo.listItems(boxId: 'box-manga'))
-            .where((i) => i.isPhoto || i.isVideo)
-            .toList();
-        final firstPhotoIdx = mixed.indexWhere((i) => i.isPhoto);
+        final env = createTestVaultEnv();
+        final data = await tester.runAsync(() async {
+          final seeded = await seedTestVault(env);
+          final mixed = [seeded.photo, seeded.video];
+          return (boxId: seeded.primaryBox.id, mixed: mixed);
+        });
 
         await tester.pumpWidget(
-          wrapGlass(
+          _wrapContainerGlass(
             MediaGalleryView(
-              vaultRepository: repo,
-              boxId: 'box-manga',
-              items: mixed,
-              initialIndex: firstPhotoIdx,
+              boxId: data!.boxId,
+              items: data.mixed,
+              initialIndex: 0,
             ),
+            container: env.container,
           ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
         await tester.pumpAndSettle();
 
-        expect(
-          find.text('${firstPhotoIdx + 1} / ${mixed.length}'),
-          findsOneWidget,
-        );
+        expect(find.text('1 / ${data.mixed.length}'), findsOneWidget);
         expect(find.byType(VideoPlayerView), findsNothing);
         expect(tester.takeException(), isNull);
       },
@@ -515,40 +737,62 @@ void main() {
     testWidgets(
       'MediaGalleryView preserves mounted PhotoViewerView on zoom change and caches video thumbnail future',
       (tester) async {
-        final repo = MockVaultRepository(seeded: true)
-          ..defaultThumbnailBytes = base64Decode(kTestPng1x1TransparentBase64);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-
-        final photoItem = VaultItem(
-          id: 'photo-1',
-          parentFolderId: null,
-          kind: VaultItemKind.photo,
-          name: 'one.png',
-          mimeType: 'image/png',
-          sizeBytes: 64,
-          createdAt: DateTime.utc(2026, 1, 1),
-          hasThumbnail: true,
+        final thumbLoadCounts = <String, int>{};
+        final env = createTestVaultEnv(
+          extraOverrides: [
+            vaultMediaDataServiceProvider.overrideWith(
+              (ref) => _FaultyVaultMediaDataService(
+                catalog: ref.watch(boxCatalogControllerProvider.notifier),
+                bridge: ref.watch(platformBridgeProvider),
+                defaultThumbnailBytes: base64Decode(
+                  kTestPng1x1TransparentBase64,
+                ),
+                thumbnailLoadCounts: thumbLoadCounts,
+              ),
+            ),
+          ],
         );
-        final videoItem = VaultItem(
-          id: 'video-1',
-          parentFolderId: null,
-          kind: VaultItemKind.video,
-          name: 'two.mp4',
-          mimeType: 'video/mp4',
-          sizeBytes: 128,
-          createdAt: DateTime.utc(2026, 1, 2),
-          hasThumbnail: true,
-        );
+        final pngBytes = base64Decode(kTestPng1x1TransparentBase64);
+        final data = await tester.runAsync(() async {
+          final seeded = await seedTestVault(env);
+          final photoItem = await env.items.importStagedFile(
+            boxId: seeded.primaryBox.id,
+            file: StagedImportFile(
+              path: env.writeTempFile('one.png', [...pngBytes, 11]).path,
+              name: 'one.png',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/png',
+              width: 1,
+              height: 1,
+              thumbnailBytes: Uint8List.fromList(pngBytes),
+            ),
+          );
+          final videoItem = await env.items.importStagedFile(
+            boxId: seeded.primaryBox.id,
+            file: StagedImportFile(
+              path: env.writeTempFile('two.mp4', List<int>.filled(128, 9)).path,
+              name: 'two.mp4',
+              kind: VaultItemKind.video,
+              mimeType: 'video/mp4',
+              durationSeconds: 30,
+              thumbnailBytes: Uint8List.fromList(pngBytes),
+            ),
+          );
+          return (
+            boxId: seeded.primaryBox.id,
+            photo: photoItem,
+            video: videoItem,
+          );
+        });
 
         await tester.pumpWidget(
-          wrapGlass(
+          _wrapContainerGlass(
             MediaGalleryView(
-              vaultRepository: repo,
-              boxId: 'box-manga',
-              items: [photoItem, videoItem],
+              boxId: data!.boxId,
+              items: [data.photo, data.video],
               initialIndex: 0,
             ),
+            container: env.container,
           ),
         );
         await tester.pump();
@@ -573,43 +817,51 @@ void main() {
         photoWidget.onNavigateNext?.call();
         await tester.pumpAndSettle();
 
-        final loadsAfterFirstShow = repo.thumbnailLoadCounts['video-1'] ?? 0;
+        final loadsAfterFirstShow = thumbLoadCounts[data.video.id] ?? 0;
         expect(loadsAfterFirstShow, 1);
 
         await tester.pumpWidget(
-          wrapGlass(
+          _wrapContainerGlass(
             MediaGalleryView(
-              vaultRepository: repo,
-              boxId: 'box-manga',
-              items: [photoItem, videoItem],
+              boxId: data.boxId,
+              items: [data.photo, data.video],
               initialIndex: 0,
             ),
+            container: env.container,
           ),
         );
         await tester.pump();
-        expect(repo.thumbnailLoadCounts['video-1'], loadsAfterFirstShow);
+        expect(thumbLoadCounts[data.video.id], loadsAfterFirstShow);
       },
     );
 
     testWidgets(
       'PhotoViewerView & MangaReaderView render cleanly in Tabletop & Book Pose',
       (WidgetTester tester) async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final items = await repo.listItems(boxId: 'box-manga');
-        final comic = items.firstWhere((i) => i.isComic);
-        final photos = items.where((i) => i.isPhoto).toList();
+        final env = createTestVaultEnv();
+        final data = await tester.runAsync(() async {
+          final seeded = await seedTestVault(env);
+          final comic = await env.importBytes(
+            boxId: seeded.primaryBox.id,
+            name: 'blame_vol_01.cbz',
+            bytes: _buildTest24PageCbz(title: 'Blame! Vol. 01'),
+            kind: VaultItemKind.comic,
+            mimeType: 'application/vnd.comicbook+zip',
+          );
+          return (
+            boxId: seeded.primaryBox.id,
+            photos: [seeded.photo],
+            comic: comic,
+          );
+        });
 
-        const tabletop = FoldPostureGeometry(
-          posture: FoldPosture.tabletop,
-          hingeBounds: ui.Rect.fromLTWH(0, 437, 626, 16),
-        );
+        const tabletopFeatures = [
+          ui.DisplayFeature(
+            bounds: ui.Rect.fromLTWH(0, 437, 626, 16),
+            type: ui.DisplayFeatureType.hinge,
+            state: ui.DisplayFeatureState.postureHalfOpened,
+          ),
+        ];
         const book = FoldPostureGeometry(
           posture: FoldPosture.bookHalfOpened,
           hingeBounds: ui.Rect.fromLTWH(437, 0, 16, 626),
@@ -623,16 +875,18 @@ void main() {
         });
 
         await tester.pumpWidget(
-          MaterialApp(
-            theme: AppTheme.darkTheme(),
-            home: PhotoViewerView(
-              vaultRepository: repo,
-              boxId: 'box-manga',
-              photos: photos,
+          _wrapContainerGlass(
+            PhotoViewerView(
+              boxId: data!.boxId,
+              photos: data.photos,
               initialIndex: 0,
-              postureOverride: tabletop,
             ),
+            container: env.container,
+            displayFeatures: tabletopFeatures,
           ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
         );
         await tester.pumpAndSettle();
         expect(find.text('DETAILS'), findsOneWidget);
@@ -649,18 +903,29 @@ void main() {
 
         tester.view.physicalSize = const Size(890, 626);
         await tester.pumpWidget(
-          MaterialApp(
-            theme: AppTheme.darkTheme(),
-            home: MangaReaderView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              boxId: 'box-manga',
-              item: comic,
+          _wrapContainerGlass(
+            MangaReaderView(
+              boxId: data.boxId,
+              item: data.comic,
               postureOverride: book,
-              useNativeContextMenu: false,
             ),
+            container: env.container,
           ),
         );
+        final comicArgs = MangaReaderArgs(boxId: data.boxId, item: data.comic);
+        for (var i = 0; i < 100; i++) {
+          await tester.pump();
+          final s = env.container.read(
+            mangaReaderControllerProvider(comicArgs),
+          );
+          if (!s.isLoading &&
+              find.byType(CircularProgressIndicator).evaluate().isEmpty) {
+            break;
+          }
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+        }
         await tester.pumpAndSettle();
         expect(find.text('Blame! Vol. 01'), findsWidgets);
         expect(tester.takeException(), isNull);
@@ -679,36 +944,52 @@ void main() {
 
         final pngBytes = base64Decode(kTestPng1x1TransparentBase64);
         final thumbBytes = Uint8List.fromList(pngBytes);
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
+        final bytesByItem = <String, Uint8List>{};
+        final thumbsByItem = <String, Uint8List>{};
+        final itemGates = <String, Completer<void>>{};
+        final env = createTestVaultEnv(
+          extraOverrides: [
+            vaultMediaDataServiceProvider.overrideWith(
+              (ref) => _FaultyVaultMediaDataService(
+                catalog: ref.watch(boxCatalogControllerProvider.notifier),
+                bridge: ref.watch(platformBridgeProvider),
+                bytesByItem: bytesByItem,
+                thumbsByItem: thumbsByItem,
+                itemGates: itemGates,
+              ),
+            ),
+          ],
+        );
 
         final gate = Completer<void>();
-        final photo = VaultItem(
-          id: 'hero-photo-1',
-          parentFolderId: null,
-          kind: VaultItemKind.photo,
-          name: 'Portrait.png',
-          mimeType: 'image/png',
-          sizeBytes: pngBytes.length,
-          createdAt: DateTime.utc(2026, 1, 1),
-          width: 1000,
-          height: 2000,
-          hasThumbnail: true,
-        );
-        repo
-          ..itemGates[photo.id] = gate
-          ..bytesByItem[photo.id] = Uint8List.fromList(pngBytes)
-          ..thumbsByItem[photo.id] = thumbBytes;
+        final data = await tester.runAsync(() async {
+          final seeded = await seedTestVault(env);
+          final photo = await env.items.importStagedFile(
+            boxId: seeded.primaryBox.id,
+            file: StagedImportFile(
+              path: env.writeTempFile('Portrait.png', pngBytes).path,
+              name: 'Portrait.png',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/png',
+              width: 1000,
+              height: 2000,
+              thumbnailBytes: Uint8List.fromList(pngBytes),
+            ),
+          );
+          itemGates[photo.id] = gate;
+          bytesByItem[photo.id] = Uint8List.fromList(pngBytes);
+          thumbsByItem[photo.id] = thumbBytes;
+          return (boxId: seeded.primaryBox.id, photo: photo);
+        });
 
         await tester.pumpWidget(
-          wrapGlass(
+          _wrapContainerGlass(
             PhotoViewerView(
-              vaultRepository: repo,
-              boxId: 'box-manga',
-              photos: [photo],
+              boxId: data!.boxId,
+              photos: [data.photo],
               initialIndex: 0,
             ),
+            container: env.container,
           ),
         );
         await tester.pump();
@@ -743,8 +1024,14 @@ void main() {
         expect(displayedImage().image, isA<MemoryImage>());
         expect(displayedImage().filterQuality, FilterQuality.medium);
 
-        // Dispose widget tree and verify cached thumbnail buffer was zeroized.
-        await tester.pumpWidget(const SizedBox.shrink());
+        // Unmount PhotoViewerView while keeping the app-level scope mounted
+        // (matching popping the route) and verify cached thumbnail is zeroized.
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: env.container,
+            child: const SizedBox.shrink(),
+          ),
+        );
         await tester.pump();
         expect(thumbBytes.every((b) => b == 0), isTrue);
         expect(tester.takeException(), isNull);
@@ -764,52 +1051,65 @@ void main() {
         });
 
         final pngBytes = base64Decode(kTestPng1x1TransparentBase64);
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
+        final bytesByItem = <String, Uint8List>{};
+        final thumbsByItem = <String, Uint8List>{};
+        final itemGates = <String, Completer<void>>{};
+        final env = createTestVaultEnv(
+          extraOverrides: [
+            vaultMediaDataServiceProvider.overrideWith(
+              (ref) => _FaultyVaultMediaDataService(
+                catalog: ref.watch(boxCatalogControllerProvider.notifier),
+                bridge: ref.watch(platformBridgeProvider),
+                bytesByItem: bytesByItem,
+                thumbsByItem: thumbsByItem,
+                itemGates: itemGates,
+              ),
+            ),
+          ],
+        );
 
         final gate = Completer<void>();
-        final photo = VaultItem(
-          id: 'hero-flash-photo-1',
-          parentFolderId: null,
-          kind: VaultItemKind.photo,
-          name: 'FlashCheck.png',
-          mimeType: 'image/png',
-          sizeBytes: pngBytes.length,
-          createdAt: DateTime.utc(2026, 1, 1),
-          width: 1000,
-          height: 2000,
-          hasThumbnail: true,
-        );
-        repo
-          ..itemGates[photo.id] = gate
-          ..bytesByItem[photo.id] = Uint8List.fromList(pngBytes)
-          ..thumbsByItem[photo.id] = Uint8List.fromList(pngBytes);
+        final data = await tester.runAsync(() async {
+          final seeded = await seedTestVault(env);
+          final photo = await env.items.importStagedFile(
+            boxId: seeded.primaryBox.id,
+            file: StagedImportFile(
+              path: env.writeTempFile('FlashCheck.png', pngBytes).path,
+              name: 'FlashCheck.png',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/png',
+              width: 1000,
+              height: 2000,
+              thumbnailBytes: Uint8List.fromList(pngBytes),
+            ),
+          );
+          itemGates[photo.id] = gate;
+          bytesByItem[photo.id] = Uint8List.fromList(pngBytes);
+          thumbsByItem[photo.id] = Uint8List.fromList(pngBytes);
+          return (boxId: seeded.primaryBox.id, photo: photo);
+        });
 
         final navKey = GlobalKey<NavigatorState>();
         await tester.pumpWidget(
-          GlassTheme(
-            data: const GlassThemeData(),
-            child: MaterialApp(
-              navigatorKey: navKey,
-              theme: AppTheme.darkTheme(),
-              home: Scaffold(
-                body: Center(
-                  child: SizedBox(
-                    width: 200,
-                    child: BrowserMasonryTile(
-                      boxId: 'box-manga',
-                      item: photo,
-                      selected: false,
-                      selectionMode: false,
-                      loadThumbnail: (id) =>
-                          repo.loadThumbnail('box-manga', id),
-                      onTap: () {},
-                    ),
+          _wrapContainerGlass(
+            Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 200,
+                  child: BrowserMasonryTile(
+                    boxId: data!.boxId,
+                    item: data.photo,
+                    selected: false,
+                    selectionMode: false,
+                    loadThumbnail: (id) =>
+                        env.media.loadThumbnail(data.boxId, id),
+                    onTap: () {},
                   ),
                 ),
               ),
             ),
+            container: env.container,
+            navigatorKey: navKey,
           ),
         );
         await tester.pumpAndSettle();
@@ -831,9 +1131,8 @@ void main() {
               transitionDuration: const Duration(milliseconds: 300),
               reverseTransitionDuration: const Duration(milliseconds: 260),
               pageBuilder: (_, _, _) => PhotoViewerView(
-                vaultRepository: repo,
-                boxId: 'box-manga',
-                photos: [photo],
+                boxId: data.boxId,
+                photos: [data.photo],
                 initialIndex: 0,
               ),
               transitionsBuilder: (_, _, _, child) => child,
@@ -901,50 +1200,61 @@ void main() {
         });
 
         final pngBytes = base64Decode(kTestPng1x1TransparentBase64);
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-
-        final photo = VaultItem(
-          id: 'hero-flash-photo-2',
-          parentFolderId: null,
-          kind: VaultItemKind.photo,
-          name: 'Immediate.png',
-          mimeType: 'image/png',
-          sizeBytes: pngBytes.length,
-          createdAt: DateTime.utc(2026, 1, 1),
-          width: 1000,
-          height: 2000,
-          hasThumbnail: true,
+        final bytesByItem = <String, Uint8List>{};
+        final thumbsByItem = <String, Uint8List>{};
+        final env = createTestVaultEnv(
+          extraOverrides: [
+            vaultMediaDataServiceProvider.overrideWith(
+              (ref) => _FaultyVaultMediaDataService(
+                catalog: ref.watch(boxCatalogControllerProvider.notifier),
+                bridge: ref.watch(platformBridgeProvider),
+                bytesByItem: bytesByItem,
+                thumbsByItem: thumbsByItem,
+              ),
+            ),
+          ],
         );
-        repo
-          ..bytesByItem[photo.id] = Uint8List.fromList(pngBytes)
-          ..thumbsByItem[photo.id] = Uint8List.fromList(pngBytes);
+
+        final data = await tester.runAsync(() async {
+          final seeded = await seedTestVault(env);
+          final photo = await env.items.importStagedFile(
+            boxId: seeded.primaryBox.id,
+            file: StagedImportFile(
+              path: env.writeTempFile('Immediate.png', pngBytes).path,
+              name: 'Immediate.png',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/png',
+              width: 1000,
+              height: 2000,
+              thumbnailBytes: Uint8List.fromList(pngBytes),
+            ),
+          );
+          bytesByItem[photo.id] = Uint8List.fromList(pngBytes);
+          thumbsByItem[photo.id] = Uint8List.fromList(pngBytes);
+          return (boxId: seeded.primaryBox.id, photo: photo);
+        });
 
         final navKey = GlobalKey<NavigatorState>();
         await tester.pumpWidget(
-          GlassTheme(
-            data: const GlassThemeData(),
-            child: MaterialApp(
-              navigatorKey: navKey,
-              theme: AppTheme.darkTheme(),
-              home: Scaffold(
-                body: Center(
-                  child: SizedBox(
-                    width: 200,
-                    child: BrowserMasonryTile(
-                      boxId: 'box-manga',
-                      item: photo,
-                      selected: false,
-                      selectionMode: false,
-                      loadThumbnail: (id) =>
-                          repo.loadThumbnail('box-manga', id),
-                      onTap: () {},
-                    ),
+          _wrapContainerGlass(
+            Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 200,
+                  child: BrowserMasonryTile(
+                    boxId: data!.boxId,
+                    item: data.photo,
+                    selected: false,
+                    selectionMode: false,
+                    loadThumbnail: (id) =>
+                        env.media.loadThumbnail(data.boxId, id),
+                    onTap: () {},
                   ),
                 ),
               ),
             ),
+            container: env.container,
+            navigatorKey: navKey,
           ),
         );
         await tester.pumpAndSettle();
@@ -958,9 +1268,8 @@ void main() {
               transitionDuration: const Duration(milliseconds: 300),
               reverseTransitionDuration: const Duration(milliseconds: 260),
               pageBuilder: (_, _, _) => PhotoViewerView(
-                vaultRepository: repo,
-                boxId: 'box-manga',
-                photos: [photo],
+                boxId: data.boxId,
+                photos: [data.photo],
                 initialIndex: 0,
               ),
               transitionsBuilder: (_, _, _, child) => child,
@@ -984,6 +1293,7 @@ void main() {
     testWidgets(
       'VaultComicPageWidgetSource renders error tile with Retry instead of fake synthetic card',
       (WidgetTester tester) async {
+        final env = createTestVaultEnv();
         var attempts = 0;
         final source = VaultComicPageWidgetSource(
           _CallbackComicPageSource(
@@ -994,10 +1304,11 @@ void main() {
           ),
         );
         await tester.pumpWidget(
-          wrapGlass(
+          _wrapContainerGlass(
             Scaffold(
               body: Builder(builder: (ctx) => source.buildPageWidget(ctx, 0)!),
             ),
+            container: env.container,
           ),
         );
         await tester.pumpAndSettle();
@@ -1029,6 +1340,87 @@ void main() {
       },
     );
   });
+}
+
+final class _FaultyVaultComicService extends VaultComicService {
+  _FaultyVaultComicService({
+    required super.catalog,
+    Map<int, Uint8List>? comicPagesByIndex,
+    Map<int, Completer<void>>? pageGates,
+  }) : comicPagesByIndex = comicPagesByIndex ?? {},
+       pageGates = pageGates ?? {};
+
+  final Map<int, Uint8List> comicPagesByIndex;
+  final Map<int, Completer<void>> pageGates;
+
+  @override
+  Future<Uint8List> readComicPage({
+    required String sessionId,
+    required int pageIndex,
+  }) async {
+    final gate = pageGates[pageIndex];
+    if (gate != null) await gate.future;
+    final bytes = comicPagesByIndex[pageIndex];
+    if (bytes != null) return bytes;
+    return super.readComicPage(sessionId: sessionId, pageIndex: pageIndex);
+  }
+}
+
+final class _FaultyVaultMediaDataService extends VaultMediaDataService {
+  _FaultyVaultMediaDataService({
+    required super.catalog,
+    required super.bridge,
+    this.onReadItemBytes,
+    this.defaultThumbnailBytes,
+    Map<String, Uint8List>? bytesByItem,
+    Map<String, Uint8List>? thumbsByItem,
+    Map<String, Completer<void>>? itemGates,
+    Map<String, int>? thumbnailLoadCounts,
+  }) : bytesByItem = bytesByItem ?? {},
+       thumbsByItem = thumbsByItem ?? {},
+       itemGates = itemGates ?? {},
+       thumbnailLoadCounts = thumbnailLoadCounts ?? {};
+
+  final Future<Uint8List> Function(
+    String boxId,
+    String itemId,
+    int? maxPlaintextBytes,
+  )?
+  onReadItemBytes;
+  final Uint8List? defaultThumbnailBytes;
+  final Map<String, Uint8List> bytesByItem;
+  final Map<String, Uint8List> thumbsByItem;
+  final Map<String, Completer<void>> itemGates;
+  final Map<String, int> thumbnailLoadCounts;
+
+  @override
+  Future<Uint8List> readItemBytes({
+    required String boxId,
+    required String itemId,
+    int? maxPlaintextBytes,
+  }) async {
+    final gate = itemGates[itemId];
+    if (gate != null) await gate.future;
+    if (onReadItemBytes != null) {
+      return onReadItemBytes!(boxId, itemId, maxPlaintextBytes);
+    }
+    final bytes = bytesByItem[itemId];
+    if (bytes != null) return bytes;
+    return super.readItemBytes(
+      boxId: boxId,
+      itemId: itemId,
+      maxPlaintextBytes: maxPlaintextBytes,
+    );
+  }
+
+  @override
+  Future<Uint8List?> loadThumbnail(String boxId, String itemId) async {
+    thumbnailLoadCounts[itemId] = (thumbnailLoadCounts[itemId] ?? 0) + 1;
+    final thumb = thumbsByItem[itemId];
+    if (thumb != null) return thumb;
+    if (defaultThumbnailBytes != null) return defaultThumbnailBytes;
+    return super.loadThumbnail(boxId, itemId);
+  }
 }
 
 final class _CallbackComicPageSource extends ComicPageSource {

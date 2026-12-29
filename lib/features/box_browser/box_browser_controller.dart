@@ -111,7 +111,7 @@ class BoxBrowserController extends _$BoxBrowserController {
     );
 
     Future.microtask(() {
-      if (ref.mounted) {
+      if (ref.mounted && _loadGeneration == 0) {
         unawaited(load());
       }
     });

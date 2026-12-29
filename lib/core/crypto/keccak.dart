@@ -32,14 +32,35 @@ abstract final class Keccak {
   ];
 
   static const List<int> _rot = [
-    0, 1, 62, 28, 27,
-    36, 44, 6, 55, 20,
-    3, 10, 43, 25, 39,
-    41, 45, 15, 21, 8,
-    18, 2, 61, 56, 14,
+    0,
+    1,
+    62,
+    28,
+    27,
+    36,
+    44,
+    6,
+    55,
+    20,
+    3,
+    10,
+    43,
+    25,
+    39,
+    41,
+    45,
+    15,
+    21,
+    8,
+    18,
+    2,
+    61,
+    56,
+    14,
   ];
 
-  static int _rotl64(int x, int s) => s == 0 ? x : ((x << s) | (x >>> (64 - s)));
+  static int _rotl64(int x, int s) =>
+      s == 0 ? x : ((x << s) | (x >>> (64 - s)));
 
   static void permute(Int64List a) {
     final c = Int64List(5);
@@ -98,12 +119,9 @@ abstract final class Keccak {
 
 /// Incremental Keccak XOF reader (used for `SHAKE128` rejection sampling).
 final class KeccakXof {
-  KeccakXof(
-    Uint8List input, {
-    required this.rate,
-    required int domainSep,
-  }) : _state = Int64List(25),
-       _blockBytes = Uint8List(rate) {
+  KeccakXof(Uint8List input, {required this.rate, required int domainSep})
+    : _state = Int64List(25),
+      _blockBytes = Uint8List(rate) {
     var pos = 0;
     while (pos + rate <= input.length) {
       _xorBlock(input, pos, rate);

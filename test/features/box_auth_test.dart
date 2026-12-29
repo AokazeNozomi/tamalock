@@ -1,93 +1,180 @@
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/models/vault_models.dart';
-import 'package:tamalock/theme/app_theme.dart';
-import 'package:tamalock/ui/features/box_auth/view_models/create_box_view_model.dart';
-import 'package:tamalock/ui/features/box_auth/view_models/unlock_box_view_model.dart';
-import 'package:tamalock/ui/features/box_auth/views/create_box_sheet.dart';
-import 'package:tamalock/ui/features/box_auth/views/unlock_box_sheet.dart';
+import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
+import 'package:tamalock/features/box_auth/create_box_controller.dart';
+import 'package:tamalock/features/box_auth/create_box_sheet.dart';
+import 'package:tamalock/features/box_auth/unlock_box_controller.dart';
+import 'package:tamalock/features/box_auth/unlock_box_sheet.dart';
+import 'package:tamalock/features/vault/box_catalog_controller.dart';
+import 'package:tamalock/platform/desktop_drop_service.dart';
+import 'package:tamalock/platform/share_target_service.dart';
+import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 
-import '../fakes/mock_vault_repository.dart';
+import '../fakes/in_memory_preferences_service.dart';
+import '../fakes/test_vault_harness.dart';
+
+/// Builds a real-store [TestVaultEnv] wired to [PlatformBiometricPqSeedStore]
+/// so biometric enrollment/unlock faults flow through [TestVaultPlatformBridge].
+TestVaultEnv _createBioTestEnv({
+  bool withICloud = false,
+  VaultCapabilities? capabilities,
+}) {
+  final root = Directory.systemTemp.createTempSync('tamalock_box_auth_bio_');
+  addTearDown(() {
+    if (root.existsSync()) {
+      root.deleteSync(recursive: true);
+    }
+  });
+  final bridge = TestVaultPlatformBridge(
+    root,
+    deviceId: 'test-device-01',
+    isICloudAvailable: withICloud,
+  );
+  final store = TamalockBundleStore(
+    localRootDir: Directory('${root.path}/local'),
+    iCloudRootDir: withICloud ? Directory('${root.path}/icloud') : null,
+    deviceId: 'test-device-01',
+    defaultArgon2Params: Argon2idParams.testing,
+    biometricStore: PlatformBiometricPqSeedStore(bridge),
+  );
+  final prefsStore = InMemoryPreferencesService();
+  final dropService = DesktopDropService(bindChannel: false);
+  final shareService = ShareTargetService(bindChannel: false);
+  addTearDown(dropService.dispose);
+  addTearDown(shareService.dispose);
+  return TestVaultEnv(
+    root: root,
+    store: store,
+    bridge: bridge,
+    prefsStore: prefsStore,
+    dropService: dropService,
+    shareService: shareService,
+    capabilities:
+        capabilities ??
+        VaultCapabilities(
+          biometryKind: BiometryKind.faceID,
+          isICloudAvailable: withICloud,
+          cloudSyncKind: withICloud ? CloudSyncKind.icloud : CloudSyncKind.none,
+          supportsPhotoLibrary: true,
+          supportsCamera: true,
+        ),
+    evictedCount: ValueNotifier<int>(0),
+    extraOverrides: const [],
+  );
+}
+
+Future<void> _waitForCondition(
+  WidgetTester tester,
+  bool Function() predicate, {
+  int maxSteps = 100,
+}) async {
+  for (var i = 0; i < maxSteps && !predicate(); i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Widget wrapApp(Widget child) => GlassTheme(
-    data: const GlassThemeData(),
-    child: MaterialApp(
-      theme: AppTheme.darkTheme(),
-      home: Scaffold(body: child),
-    ),
-  );
-
   group('Box Auth ViewModels', () {
-    test('CreateBoxViewModel validates and creates a new PQ v2 box', () async {
-      final repo = MockVaultRepository(seeded: false);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final vm = CreateBoxViewModel(vaultRepository: repo);
-      addTearDown(vm.dispose);
+    test('CreateBoxController validates and creates a new PQ v2 box', () async {
+      final env = createTestVaultEnv();
+      await env.initialize();
+      final sub = env.container.listen(createBoxControllerProvider, (_, _) {});
+      addTearDown(sub.close);
+      final ctrl = env.container.read(createBoxControllerProvider.notifier);
 
-      expect(await vm.submit(name: '', password: ''), isNull);
-      expect(vm.state.errorMessage, isNotNull);
+      expect(await ctrl.submit(name: '', password: ''), isNull);
+      expect(
+        env.container.read(createBoxControllerProvider).errorMessage,
+        isNotNull,
+      );
 
-      final created = await vm.submit(name: 'Travel', password: 'secret');
+      final created = await ctrl.submit(name: 'Travel', password: 'secret');
       expect(created, isNotNull);
       expect(created!.name, 'Travel');
       expect(created.isUnlocked, isTrue);
     });
 
     test(
-      'UnlockBoxViewModel rejects wrong password and unlocks with correct one',
+      'UnlockBoxController rejects wrong password and unlocks with correct one',
       () async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final locked = repo.boxes.firstWhere((b) => !b.isUnlocked);
-        final vm = UnlockBoxViewModel(vaultRepository: repo, box: locked);
-        addTearDown(vm.dispose);
+        final env = createTestVaultEnv();
+        final seeded = await seedTestVault(env);
+        final locked = seeded.lockedBox;
+        final sub = env.container.listen(
+          unlockBoxControllerProvider(locked.id),
+          (_, _) {},
+        );
+        addTearDown(sub.close);
+        final ctrl = env.container.read(
+          unlockBoxControllerProvider(locked.id).notifier,
+        );
 
-        expect(await vm.unlockWithPassword('wrong-pw'), isNull);
-        expect(vm.state.errorMessage, isNotNull);
+        expect(await ctrl.unlockWithPassword('wrong-pw'), isNull);
+        expect(
+          env.container
+              .read(unlockBoxControllerProvider(locked.id))
+              .errorMessage,
+          isNotNull,
+        );
 
-        final unlocked = await vm.unlockWithPassword('demo123');
+        final unlocked = await ctrl.unlockWithPassword('pw');
         expect(unlocked, isNotNull);
         expect(unlocked!.isUnlocked, isTrue);
       },
     );
 
-    test('UnlockBoxViewModel returns unlocked BoxSummary even when biometric enrollment throws', () async {
-      final repo = MockVaultRepository(
-        seeded: true,
+    test('UnlockBoxController returns unlocked BoxSummary even when biometric enrollment throws', () async {
+      final env = _createBioTestEnv(
         capabilities: const VaultCapabilities(
           biometryKind: BiometryKind.faceID,
           isICloudAvailable: false,
         ),
       );
-      repo.onUnlockBox = (boxId, password, useBiometric) async =>
-          repo.findBox(boxId)!.copyWith(isUnlocked: true);
-      repo.onSetBiometricEnabled = (boxId, enabled) async {
+      var enrollCalls = 0;
+      env.bridge.onCreateBiometricSeed96 = (_) async {
+        enrollCalls++;
         throw StateError('Biometric hardware enrollment failed');
       };
-      addTearDown(repo.dispose);
-      await repo.initialize();
-
-      final box = repo.boxes.firstWhere(
-        (b) => !b.unlockPolicy.usesBiometric,
-        orElse: () => repo.boxes.first.copyWith(
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          isUnlocked: false,
-        ),
+      await env.initialize();
+      final box = await env.catalog.createBox(
+        name: 'Password Box',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'correct-password',
       );
-      final vm = UnlockBoxViewModel(vaultRepository: repo, box: box);
-      addTearDown(vm.dispose);
+      await env.catalog.lockBox(box.id);
 
-      expect(vm.canEnrollBiometricOnUnlock, isTrue);
-      vm.toggleEnrollBiometric();
-      expect(vm.state.enableBiometricOnUnlock, isTrue);
+      final sub = env.container.listen(
+        unlockBoxControllerProvider(box.id),
+        (_, _) {},
+      );
+      addTearDown(sub.close);
+      final ctrl = env.container.read(
+        unlockBoxControllerProvider(box.id).notifier,
+      );
 
-      final result = await vm.unlockWithPassword('correct-password');
+      expect(ctrl.canEnrollBiometricOnUnlock, isTrue);
+      ctrl.toggleEnrollBiometric();
+      expect(
+        env.container
+            .read(unlockBoxControllerProvider(box.id))
+            .enableBiometricOnUnlock,
+        isTrue,
+      );
+
+      final result = await ctrl.unlockWithPassword('correct-password');
+      expect(enrollCalls, 1);
       expect(result, isNotNull);
       expect(result!.id, box.id);
       expect(result.isUnlocked, isTrue);
@@ -103,29 +190,30 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final localRepo = MockVaultRepository(
-          seeded: false,
+        final env = createTestVaultEnv(
           capabilities: const VaultCapabilities(
             biometryKind: BiometryKind.faceID,
             isICloudAvailable: false,
             cloudSyncKind: CloudSyncKind.none,
           ),
         );
-        addTearDown(localRepo.dispose);
-        await localRepo.initialize();
+        await tester.runAsync(env.initialize);
 
         await tester.pumpWidget(
-          wrapApp(
-            Builder(
-              builder: (context) => Center(
-                child: TextButton(
-                  onPressed: () => showCreateBoxSheet(
-                    context: context,
-                    vaultRepository: localRepo,
+          UncontrolledProviderScope(
+            container: env.container,
+            child: wrapRiverpodGlass(
+              Builder(
+                builder: (context) => Scaffold(
+                  body: Center(
+                    child: TextButton(
+                      onPressed: () => showCreateBoxSheet(context: context),
+                      child: const Text('Open Create'),
+                    ),
                   ),
-                  child: const Text('Open Create'),
                 ),
               ),
+              overrides: const [],
             ),
           ),
         );
@@ -164,29 +252,31 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final syncedRepo = MockVaultRepository(
-          seeded: false,
+        final env = createTestVaultEnv(
+          withICloud: true,
           capabilities: const VaultCapabilities(
             biometryKind: BiometryKind.faceID,
             isICloudAvailable: true,
             cloudSyncKind: CloudSyncKind.icloud,
           ),
         );
-        addTearDown(syncedRepo.dispose);
-        await syncedRepo.initialize();
+        await tester.runAsync(env.initialize);
 
         await tester.pumpWidget(
-          wrapApp(
-            Builder(
-              builder: (context) => Center(
-                child: TextButton(
-                  onPressed: () => showCreateBoxSheet(
-                    context: context,
-                    vaultRepository: syncedRepo,
+          UncontrolledProviderScope(
+            container: env.container,
+            child: wrapRiverpodGlass(
+              Builder(
+                builder: (context) => Scaffold(
+                  body: Center(
+                    child: TextButton(
+                      onPressed: () => showCreateBoxSheet(context: context),
+                      child: const Text('Open Create Synced'),
+                    ),
                   ),
-                  child: const Text('Open Create Synced'),
                 ),
               ),
+              overrides: const [],
             ),
           ),
         );
@@ -212,37 +302,41 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(
-          seeded: false,
+        final env = _createBioTestEnv(
+          withICloud: true,
           capabilities: const VaultCapabilities(
             biometryKind: BiometryKind.faceID,
             isICloudAvailable: true,
             cloudSyncKind: CloudSyncKind.icloud,
           ),
         );
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final box = await repo.createBox(
-          name: 'Locked Vault',
-          unlockPolicy: UnlockPolicy.biometricOrPassword,
-          password: 'pw',
-        );
-        await repo.lockBox(box.id);
-        final locked = repo.boxes.singleWhere((b) => b.id == box.id);
+        final locked = (await tester.runAsync(() async {
+          await env.initialize();
+          final box = await env.catalog.createBox(
+            name: 'Locked Vault',
+            unlockPolicy: UnlockPolicy.biometricOrPassword,
+            password: 'pw',
+          );
+          await env.catalog.lockBox(box.id);
+          return env.container.read(boxSummaryProvider(box.id))!;
+        }))!;
 
         await tester.pumpWidget(
-          wrapApp(
-            Builder(
-              builder: (context) => Center(
-                child: TextButton(
-                  onPressed: () => showUnlockBoxSheet(
-                    context: context,
-                    vaultRepository: repo,
-                    box: locked,
+          UncontrolledProviderScope(
+            container: env.container,
+            child: wrapRiverpodGlass(
+              Builder(
+                builder: (context) => Scaffold(
+                  body: Center(
+                    child: TextButton(
+                      onPressed: () =>
+                          showUnlockBoxSheet(context: context, box: locked),
+                      child: const Text('Open Unlock'),
+                    ),
                   ),
-                  child: const Text('Open Unlock'),
                 ),
               ),
+              overrides: const [],
             ),
           ),
         );
@@ -273,41 +367,48 @@ void main() {
     testWidgets(
       'LockedBoxGateView auto-triggers biometric unlock when enabled and falls back cleanly on cancel',
       (tester) async {
-        final repo = MockVaultRepository(
-          seeded: false,
+        final env = _createBioTestEnv(
+          withICloud: true,
           capabilities: const VaultCapabilities(
             biometryKind: BiometryKind.faceID,
             isICloudAvailable: true,
             cloudSyncKind: CloudSyncKind.icloud,
           ),
         );
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final box = await repo.createBox(
-          name: 'Bio Vault',
-          unlockPolicy: UnlockPolicy.biometricOrPassword,
-          password: 'pw',
-        );
-        await repo.lockBox(box.id);
-        final locked = repo.boxes.singleWhere((b) => b.id == box.id);
+        final locked = (await tester.runAsync(() async {
+          await env.initialize();
+          final box = await env.catalog.createBox(
+            name: 'Bio Vault',
+            unlockPolicy: UnlockPolicy.biometricOrPassword,
+            password: 'pw',
+          );
+          await env.catalog.lockBox(box.id);
+          return env.container.read(boxSummaryProvider(box.id))!;
+        }))!;
 
         final bioCalls = <bool>[];
         BoxSummary? unlockedBox;
-        repo.onUnlockBox = (boxId, password, useBiometric) async {
-          bioCalls.add(useBiometric);
-          return locked.copyWith(isUnlocked: true);
+        env.bridge.onFetchBiometricSeed96 = (account, reason) async {
+          bioCalls.add(true);
+          return Uint8List.fromList(List<int>.generate(96, (i) => i ^ 0x5A));
         };
 
         await tester.pumpWidget(
-          wrapApp(
-            LockedBoxGateView(
-              vaultRepository: repo,
-              box: locked,
-              onUnlocked: (b) => unlockedBox = b,
+          UncontrolledProviderScope(
+            container: env.container,
+            child: wrapRiverpodGlass(
+              Scaffold(
+                body: LockedBoxGateView(
+                  box: locked,
+                  onUnlocked: (b) => unlockedBox = b,
+                ),
+              ),
+              overrides: const [],
             ),
           ),
         );
         await tester.tap(find.text('View Contents'));
+        await _waitForCondition(tester, () => unlockedBox != null);
         await tester.pumpAndSettle();
 
         expect(bioCalls, [true]);
@@ -315,14 +416,20 @@ void main() {
         expect(find.byType(GlassPasswordField), findsNothing);
 
         // When biometric fails/cancels, fall back to the unlock sheet.
+        await tester.runAsync(() => env.catalog.lockBox(locked.id));
+        await tester.pumpAndSettle();
         unlockedBox = null;
         bioCalls.clear();
-        repo.onUnlockBox = (boxId, password, useBiometric) async {
-          bioCalls.add(useBiometric);
+        env.bridge.onFetchBiometricSeed96 = (account, reason) async {
+          bioCalls.add(true);
           throw StateError('Cancelled');
         };
 
         await tester.tap(find.text('View Contents'));
+        await _waitForCondition(
+          tester,
+          () => find.byType(GlassPasswordField).evaluate().isNotEmpty,
+        );
         await tester.pumpAndSettle();
 
         expect(bioCalls, [true]);
@@ -335,36 +442,39 @@ void main() {
     testWidgets(
       'LockedBoxGateView skips biometric prompt for passwordOnly boxes',
       (tester) async {
-        final repo = MockVaultRepository(
-          seeded: false,
+        final env = _createBioTestEnv(
+          withICloud: true,
           capabilities: const VaultCapabilities(
             biometryKind: BiometryKind.faceID,
             isICloudAvailable: true,
             cloudSyncKind: CloudSyncKind.icloud,
           ),
         );
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final box = await repo.createBox(
-          name: 'Password Vault',
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          password: 'pw',
-        );
-        await repo.lockBox(box.id);
-        final locked = repo.boxes.singleWhere((b) => b.id == box.id);
+        final locked = (await tester.runAsync(() async {
+          await env.initialize();
+          final box = await env.catalog.createBox(
+            name: 'Password Vault',
+            unlockPolicy: UnlockPolicy.passwordOnly,
+            password: 'pw',
+          );
+          await env.catalog.lockBox(box.id);
+          return env.container.read(boxSummaryProvider(box.id))!;
+        }))!;
 
         var unlockCalls = 0;
-        repo.onUnlockBox = (boxId, password, useBiometric) async {
+        env.bridge.onFetchBiometricSeed96 = (account, reason) async {
           unlockCalls++;
-          return locked.copyWith(isUnlocked: true);
+          return Uint8List.fromList(List<int>.generate(96, (i) => i ^ 0x5A));
         };
 
         await tester.pumpWidget(
-          wrapApp(
-            LockedBoxGateView(
-              vaultRepository: repo,
-              box: locked,
-              onUnlocked: (_) {},
+          UncontrolledProviderScope(
+            container: env.container,
+            child: wrapRiverpodGlass(
+              Scaffold(
+                body: LockedBoxGateView(box: locked, onUnlocked: (_) {}),
+              ),
+              overrides: const [],
             ),
           ),
         );

@@ -49,7 +49,7 @@ class ImageDimensions {
   final int height;
 }
 
-/// Random-access encrypted range reader callback (`VaultRepository.readItemRange`).
+/// Random-access encrypted range reader callback (`VaultItemRangeReader.readRange`).
 typedef EncryptedRangeReader = Future<Uint8List> Function(
   int offset,
   int length,

@@ -2,13 +2,16 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
-import 'ui/core/app_dependencies.dart';
+import 'features/settings/preferences_controller.dart';
+import 'features/vault/box_catalog_controller.dart';
+import 'features/vault/vault_providers.dart';
+import 'features/workspace/workspace_view.dart';
 import 'ui/core/tamalock_shell.dart';
-import 'ui/features/workspace/views/workspace_view.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -24,64 +27,57 @@ Future<void> main() async {
       // Falls back cleanly to FakeGlass when Flutter GPU is unavailable.
     }
   }
-  runApp(const TamalockApp());
+  runApp(const ProviderScope(child: TamalockApp()));
 }
 
-class TamalockApp extends StatefulWidget {
-  const TamalockApp({super.key, this.dependencies});
+class TamalockApp extends ConsumerStatefulWidget {
+  const TamalockApp({
+    super.key,
+    this.autoInitialize = true,
+    this.themeModeOverride,
+    this.glassOpticalProfileOverride,
+  });
 
-  final AppDependencies? dependencies;
+  final bool autoInitialize;
+  final ThemeMode? themeModeOverride;
+  final GlassOpticalProfile? glassOpticalProfileOverride;
 
   @override
-  State<TamalockApp> createState() => _TamalockAppState();
+  ConsumerState<TamalockApp> createState() => _TamalockAppState();
 }
 
-class _TamalockAppState extends State<TamalockApp> {
-  late AppDependencies _dependencies;
-  late bool _ownsDependencies;
-
+class _TamalockAppState extends ConsumerState<TamalockApp> {
   @override
   void initState() {
     super.initState();
-    _ownsDependencies = widget.dependencies == null;
-    _dependencies = widget.dependencies ?? AppDependencies.production();
-    _initializeSafely(_dependencies);
-  }
-
-  void _initializeSafely(AppDependencies deps) {
-    unawaited(
-      deps.initialize().catchError((Object _) {
-        // Errors are surfaced via repository lastError / WorkspaceState.
-      }),
-    );
-  }
-
-  @override
-  void didUpdateWidget(covariant TamalockApp oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.dependencies != widget.dependencies) {
-      if (_ownsDependencies) {
-        _dependencies.dispose();
-      }
-      _ownsDependencies = widget.dependencies == null;
-      _dependencies = widget.dependencies ?? AppDependencies.production();
-      _initializeSafely(_dependencies);
+    if (widget.autoInitialize) {
+      unawaited(_initializeSafely());
     }
   }
 
-  @override
-  void dispose() {
-    if (_ownsDependencies) {
-      _dependencies.dispose();
+  Future<void> _initializeSafely() async {
+    try {
+      await ref.read(preferencesControllerProvider.notifier).load();
+      if (!mounted) return;
+      final syncedPath = ref
+          .read(preferencesControllerProvider)
+          .syncedFolderPath;
+      await ref
+          .read(boxCatalogControllerProvider.notifier)
+          .initialize(initialSyncedFolderPath: syncedPath);
+      if (!mounted) return;
+      await ref.read(shareTargetServiceProvider).drainPendingOnStartup();
+    } catch (_) {
+      // Errors are surfaced via BoxCatalogState.errorMessage / WorkspaceView.
     }
-    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return TamalockMaterialShell(
-      dependencies: _dependencies,
-      home: WorkspaceView(dependencies: _dependencies),
+      themeModeOverride: widget.themeModeOverride,
+      glassOpticalProfileOverride: widget.glassOpticalProfileOverride,
+      home: const WorkspaceView(),
     );
   }
 }

@@ -2,51 +2,55 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/media/trickplay_pack.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/core/storage/biometric_seed_store.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
-import 'package:tamalock/data/repositories/local_vault_repository.dart';
-import 'package:tamalock/data/repositories/preferences_repository.dart';
+import 'package:tamalock/features/box_browser/box_browser_controller.dart';
+import 'package:tamalock/features/vault/box_catalog_controller.dart';
+import 'package:tamalock/features/vault/vault_items_service.dart';
+import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/platform/generated/platform_apis.g.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
-import 'package:tamalock/core/models/vault_models.dart';
-import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
-import 'package:tamalock/domain/use_cases/move_and_organize_items_use_case.dart';
-import 'package:tamalock/ui/features/box_browser/view_models/box_browser_view_model.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
 import '../fakes/test_media_fixtures.dart';
+import '../fakes/test_vault_harness.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('LocalVaultRepository', () {
+  group('Vault Riverpod services', () {
     test('persists CRDT collections, nested folders, CBZ cover thumbs, and instant changePassword', () async {
-      final ctx = await createFastTestRepo(
+      final env = createTestVaultEnv(
         prefix: 'tamalock_repo_crud_',
         deviceId: 'test-device-crud',
         withICloud: true,
       );
-      final repo = ctx.repo;
+      await env.initialize();
 
-      final box = await repo.createBox(
+      final box = await env.catalog.createBox(
         name: 'Study Vault',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'old-password',
       );
       expect(box.isUnlocked, isTrue);
 
-      final rootFolder = await repo.createFolder(boxId: box.id, name: 'Trips');
-      final childFolder = await repo.createFolder(
+      final rootFolder = await env.items.createFolder(
+        boxId: box.id,
+        name: 'Trips',
+      );
+      final childFolder = await env.items.createFolder(
         boxId: box.id,
         name: 'Kyoto',
         parentFolderId: rootFolder.id,
       );
-      final sampleFile = File('${ctx.root.path}/note.txt')
+      final sampleFile = File('${env.root.path}/note.txt')
         ..writeAsStringSync('encrypted-secret-payload');
-      final item = await repo.importStagedFile(
+      final item = await env.items.importStagedFile(
         boxId: box.id,
         file: StagedImportFile(
           path: sampleFile.path,
@@ -56,47 +60,56 @@ void main() {
         ),
       );
 
-      final col = await repo.createCollection(boxId: box.id, name: 'Favorites');
-      await repo.setItemsInCollection(
+      final col = await env.items.createCollection(
+        boxId: box.id,
+        name: 'Favorites',
+      );
+      await env.items.setItemsInCollection(
         boxId: box.id,
         itemIds: [item.id],
         collectionId: col.id,
         member: true,
       );
-      await repo.moveItems(
+      await env.items.moveItems(
         boxId: box.id,
         itemIds: [item.id],
         targetFolderId: childFolder.id,
       );
 
-      final tree = await repo.listFolderTree(box.id);
+      final tree = await env.items.listFolderTree(box.id);
       expect(tree.length, 1);
       expect(tree.first.name, 'Trips');
       expect(tree.first.children.single.name, 'Kyoto');
       expect(tree.first.children.single.itemCount, 1);
 
-      await repo.changePassword(
+      await env.catalog.changePassword(
         boxId: box.id,
         currentPassword: 'old-password',
         newPassword: 'new-password-pq',
       );
-      await repo.setBoxStorageMode(
+      await env.catalog.setBoxStorageMode(
         boxId: box.id,
         storageMode: StorageMode.icloud,
       );
-      expect(await repo.boxSizeBytes(box.id), greaterThan(0));
+      expect(await env.catalog.boxSizeBytes(box.id), greaterThan(0));
 
-      await repo.lockBox(box.id);
-      expect(repo.findBox(box.id)?.isUnlocked, isFalse);
-      expect(repo.findBox(box.id)?.name, 'Study Vault');
+      await env.catalog.lockBox(box.id);
+      expect(
+        env.container.read(boxSummaryProvider(box.id))?.isUnlocked,
+        isFalse,
+      );
+      expect(
+        env.container.read(boxSummaryProvider(box.id))?.name,
+        'Study Vault',
+      );
 
-      await repo.unlockBox(boxId: box.id, password: 'new-password-pq');
-      expect(repo.collectionsForBox(box.id).single.name, 'Favorites');
-      expect(repo.collectionIdsForItem(box.id, item.id), contains(col.id));
+      await env.catalog.unlockBox(boxId: box.id, password: 'new-password-pq');
+      expect(env.items.collectionsForBox(box.id).single.name, 'Favorites');
+      expect(env.items.collectionIdsForItem(box.id, item.id), contains(col.id));
 
-      final cbzFile = File('${ctx.root.path}/volume01.cbz')
+      final cbzFile = File('${env.root.path}/volume01.cbz')
         ..writeAsBytesSync(buildMinimalTestZip({'001.png': kTestPng1x1}));
-      final comic = await repo.importStagedFile(
+      final comic = await env.items.importStagedFile(
         boxId: box.id,
         file: StagedImportFile(
           path: cbzFile.path,
@@ -108,9 +121,9 @@ void main() {
       expect(comic.hasThumbnail, isTrue);
       expect(comic.width, 1);
       expect(comic.height, 1);
-      expect(await repo.loadThumbnail(box.id, comic.id), kTestPng1x1);
+      expect(await env.media.loadThumbnail(box.id, comic.id), kTestPng1x1);
 
-      await ctx.store.attachSubtitle(
+      await env.store.attachSubtitle(
         boxId: box.id,
         itemId: item.id,
         subtitleBytes: Uint8List.fromList(
@@ -120,35 +133,38 @@ void main() {
         languageCode: 'en',
         format: 'srt',
       );
-      expect(repo.subtitleTracksForItem(box.id, item.id), hasLength(1));
-      await repo.deleteItems(boxId: box.id, itemIds: [rootFolder.id]);
-      expect(repo.subtitleTracksForItem(box.id, item.id), isEmpty);
+      expect(env.media.subtitleTracksForItem(box.id, item.id), hasLength(1));
+      await env.items.deleteItems(boxId: box.id, itemIds: [rootFolder.id]);
+      expect(env.media.subtitleTracksForItem(box.id, item.id), isEmpty);
     });
 
     test(
       'listFolderTree populates recursive previewItemIds capped at 4',
       () async {
-        final ctx = await createFastTestRepo(
+        final env = createTestVaultEnv(
           prefix: 'tamalock_previews_',
           deviceId: 'test-device-previews',
           withICloud: true,
         );
-        final repo = ctx.repo;
+        await env.initialize();
 
-        final box = await repo.createBox(
+        final box = await env.catalog.createBox(
           name: 'Gallery',
           unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw',
         );
-        final parent = await repo.createFolder(boxId: box.id, name: 'Parent');
-        final child = await repo.createFolder(
+        final parent = await env.items.createFolder(
+          boxId: box.id,
+          name: 'Parent',
+        );
+        final child = await env.items.createFolder(
           boxId: box.id,
           name: 'Child',
           parentFolderId: parent.id,
         );
 
         Future<VaultItem> importComic(String name, String folderId) async {
-          final f = File('${ctx.root.path}/$name')
+          final f = File('${env.root.path}/$name')
             ..writeAsBytesSync(
               buildMinimalTestZip({
                 '001.png': kTestPng1x1,
@@ -156,7 +172,7 @@ void main() {
               }),
             );
           await Future<void>.delayed(const Duration(milliseconds: 2));
-          return repo.importStagedFile(
+          return env.items.importStagedFile(
             boxId: box.id,
             parentFolderId: folderId,
             file: StagedImportFile(
@@ -174,7 +190,7 @@ void main() {
         final nested2 = await importComic('n2.cbz', child.id);
         final nested3 = await importComic('n3.cbz', child.id);
 
-        final tree = await repo.listFolderTree(box.id);
+        final tree = await env.items.listFolderTree(box.id);
         final parentNode = tree.single;
         final childNode = parentNode.children.single;
 
@@ -190,19 +206,19 @@ void main() {
     );
 
     test('persists SetManualOrderOp across lock/unlock and builds sort-aware folder previews', () async {
-      final ctx = await createFastTestRepo(
+      final env = createTestVaultEnv(
         prefix: 'tamalock_manual_order_',
         deviceId: 'test-device-order',
         withICloud: true,
       );
-      final repo = ctx.repo;
+      await env.initialize();
 
-      final box = await repo.createBox(
+      final box = await env.catalog.createBox(
         name: 'Sort Vault',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw',
       );
-      final folder = await repo.createFolder(boxId: box.id, name: 'Album');
+      final folder = await env.items.createFolder(boxId: box.id, name: 'Album');
 
       Future<VaultItem> importComic(
         String name, {
@@ -212,10 +228,10 @@ void main() {
           '001.png': kTestPng1x1,
           if (extraPadBytes > 0) 'pad.txt': Uint8List(extraPadBytes),
         };
-        final f = File('${ctx.root.path}/$name')
+        final f = File('${env.root.path}/$name')
           ..writeAsBytesSync(buildMinimalTestZip(entries));
         await Future<void>.delayed(const Duration(milliseconds: 3));
-        return repo.importStagedFile(
+        return env.items.importStagedFile(
           boxId: box.id,
           parentFolderId: folder.id,
           file: StagedImportFile(
@@ -232,158 +248,209 @@ void main() {
       final charlie = await importComic('Charlie.cbz', extraPadBytes: 128);
 
       expect(
-        (await repo.listFolderTree(
+        (await env.items.listFolderTree(
           box.id,
           sortMode: BrowserSortMode.newest,
         )).single.previewItemIds.first,
         charlie.id,
       );
       expect(
-        (await repo.listFolderTree(
+        (await env.items.listFolderTree(
           box.id,
           sortMode: BrowserSortMode.oldest,
         )).single.previewItemIds.first,
         bravo.id,
       );
       expect(
-        (await repo.listFolderTree(
+        (await env.items.listFolderTree(
           box.id,
           sortMode: BrowserSortMode.nameAsc,
         )).single.previewItemIds.first,
         alpha.id,
       );
       expect(
-        (await repo.listFolderTree(
+        (await env.items.listFolderTree(
           box.id,
           sortMode: BrowserSortMode.nameDesc,
         )).single.previewItemIds.first,
         charlie.id,
       );
       expect(
-        (await repo.listFolderTree(
+        (await env.items.listFolderTree(
           box.id,
           sortMode: BrowserSortMode.largest,
         )).single.previewItemIds.first,
         bravo.id,
       );
 
-      await repo.setManualOrder(
+      await env.items.setManualOrder(
         boxId: box.id,
         parentFolderId: folder.id,
         orderedIds: [alpha.id, charlie.id, bravo.id, alpha.id],
       );
-      expect(repo.manualOrderForFolder(box.id, folder.id), [
+      expect(env.items.manualOrderForFolder(box.id, folder.id), [
         alpha.id,
         charlie.id,
         bravo.id,
       ]);
       expect(
-        (await repo.listFolderTree(
+        (await env.items.listFolderTree(
           box.id,
           sortMode: BrowserSortMode.manual,
         )).single.previewItemIds,
         [alpha.id, charlie.id, bravo.id],
       );
 
-      await repo.lockBox(box.id);
+      await env.catalog.lockBox(box.id);
       final reloadedStore = TamalockBundleStore(
-        localRootDir: Directory('${ctx.root.path}/local'),
-        iCloudRootDir: Directory('${ctx.root.path}/icloud'),
+        localRootDir: Directory('${env.root.path}/local'),
+        iCloudRootDir: Directory('${env.root.path}/icloud'),
         deviceId: 'test-device-order',
         defaultArgon2Params: Argon2idParams.testing,
       );
-      final reloadedRepo = LocalVaultRepository(
-        platformBridge: ctx.bridge,
-        storeOverride: reloadedStore,
+      final reloadedContainer = ProviderContainer(
+        overrides: [
+          vaultStoreOverrideProvider.overrideWithValue(reloadedStore),
+          platformBridgeProvider.overrideWithValue(env.bridge),
+          preferencesStoreProvider.overrideWithValue(env.prefsStore),
+          initialCapabilitiesOverrideProvider.overrideWithValue(
+            env.capabilities,
+          ),
+          renderCacheEvictorProvider.overrideWithValue(() {}),
+        ],
       );
-      addTearDown(reloadedRepo.dispose);
-      await reloadedRepo.initialize();
-      await reloadedRepo.unlockBox(boxId: box.id, password: 'pw');
+      addTearDown(reloadedContainer.dispose);
+      final reloadedCatalog = reloadedContainer.read(
+        boxCatalogControllerProvider.notifier,
+      );
+      final reloadedItems = reloadedContainer.read(vaultItemsServiceProvider);
+      await reloadedCatalog.initialize();
+      await reloadedCatalog.unlockBox(boxId: box.id, password: 'pw');
 
-      expect(reloadedRepo.manualOrderForFolder(box.id, folder.id), [
+      expect(reloadedItems.manualOrderForFolder(box.id, folder.id), [
         alpha.id,
         charlie.id,
         bravo.id,
       ]);
       expect(
-        (await reloadedRepo.listFolderTree(
+        (await reloadedItems.listFolderTree(
           box.id,
           sortMode: BrowserSortMode.manual,
         )).single.previewItemIds,
         [alpha.id, charlie.id, bravo.id],
       );
 
-      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      await prefs.load();
-      final batch = BatchImportUseCase(vaultRepository: reloadedRepo);
-      addTearDown(batch.dispose);
-      final vm = BoxBrowserViewModel(
-        vaultRepository: reloadedRepo,
-        preferencesRepository: prefs,
-        batchImportUseCase: batch,
-        moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-          vaultRepository: reloadedRepo,
-        ),
-        boxId: box.id,
+      final browserSub = reloadedContainer.listen(
+        boxBrowserControllerProvider(box.id),
+        (_, _) {},
       );
-      addTearDown(vm.dispose);
-      await vm.load();
-      vm.openFolder(vm.visibleItems.singleWhere((i) => i.id == folder.id));
-      await vm.load();
-      expect(vm.visibleItems.map((i) => i.id).toList(), [
-        charlie.id,
-        alpha.id,
-        bravo.id,
-      ]);
+      addTearDown(browserSub.close);
+      final visibleSub = reloadedContainer.listen(
+        boxBrowserVisibleItemsProvider(box.id),
+        (_, _) {},
+      );
+      addTearDown(visibleSub.close);
+      final browser = reloadedContainer.read(
+        boxBrowserControllerProvider(box.id).notifier,
+      );
+      // Let BoxBrowserController.build()'s initial microtask run first so it
+      // does not supersede the explicit browser.load() generation below.
+      await Future<void>.delayed(Duration.zero);
+      await browser.load();
+      browser.openFolder(
+        reloadedContainer
+            .read(boxBrowserVisibleItemsProvider(box.id))
+            .singleWhere((i) => i.id == folder.id),
+      );
+      await browser.load();
+      expect(
+        reloadedContainer
+            .read(boxBrowserVisibleItemsProvider(box.id))
+            .map((i) => i.id)
+            .toList(),
+        [charlie.id, alpha.id, bravo.id],
+      );
 
-      await vm.reorderItem(draggedId: bravo.id, targetId: alpha.id);
-      expect(vm.state.sortMode, BrowserSortMode.manual);
-      expect(vm.visibleItems.map((i) => i.id).toList(), [
+      await browser.reorderItem(draggedId: bravo.id, targetId: alpha.id);
+      expect(
+        reloadedContainer.read(boxBrowserControllerProvider(box.id)).sortMode,
+        BrowserSortMode.manual,
+      );
+      expect(
+        reloadedContainer
+            .read(boxBrowserVisibleItemsProvider(box.id))
+            .map((i) => i.id)
+            .toList(),
+        [charlie.id, bravo.id, alpha.id],
+      );
+      expect(
+        reloadedContainer
+            .read(boxBrowserControllerProvider(box.id))
+            .folderTree
+            .single
+            .previewItemIds
+            .first,
         charlie.id,
-        bravo.id,
-        alpha.id,
-      ]);
-      expect(vm.state.folderTree.single.previewItemIds.first, charlie.id);
+      );
 
-      await vm.moveItemToFront(alpha.id);
-      expect(vm.visibleItems.map((i) => i.id).toList(), [
+      await browser.moveItemToFront(alpha.id);
+      expect(
+        reloadedContainer
+            .read(boxBrowserVisibleItemsProvider(box.id))
+            .map((i) => i.id)
+            .toList(),
+        [alpha.id, charlie.id, bravo.id],
+      );
+      expect(
+        reloadedContainer
+            .read(boxBrowserControllerProvider(box.id))
+            .folderTree
+            .single
+            .previewItemIds
+            .first,
         alpha.id,
-        charlie.id,
-        bravo.id,
-      ]);
-      expect(vm.state.folderTree.single.previewItemIds.first, alpha.id);
+      );
 
-      await vm.reorderItem(draggedId: bravo.id, targetId: alpha.id);
-      expect(vm.visibleItems.map((i) => i.id).toList(), [
+      await browser.reorderItem(draggedId: bravo.id, targetId: alpha.id);
+      expect(
+        reloadedContainer
+            .read(boxBrowserVisibleItemsProvider(box.id))
+            .map((i) => i.id)
+            .toList(),
+        [bravo.id, alpha.id, charlie.id],
+      );
+      expect(
+        reloadedContainer
+            .read(boxBrowserControllerProvider(box.id))
+            .folderTree
+            .single
+            .previewItemIds
+            .first,
         bravo.id,
-        alpha.id,
-        charlie.id,
-      ]);
-      expect(vm.state.folderTree.single.previewItemIds.first, bravo.id);
+      );
     });
 
     test('persists trickplay .tpt, returns recursive search hits, renames collection, and deletes .tpt', () async {
-      final ctx = await createFastTestRepo(prefix: 'tamalock_viewer_test_');
-      final repo = ctx.repo;
+      final env = createTestVaultEnv(prefix: 'tamalock_viewer_test_');
+      await env.initialize();
 
-      final box = await repo.createBox(
+      final box = await env.catalog.createBox(
         name: 'Media Box',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw',
       );
-      final parent = await repo.createFolder(boxId: box.id, name: 'Trips');
-      final child = await repo.createFolder(
+      final parent = await env.items.createFolder(boxId: box.id, name: 'Trips');
+      final child = await env.items.createFolder(
         boxId: box.id,
         name: 'Kyoto',
         parentFolderId: parent.id,
       );
 
-      final sampleFile = File('${ctx.root.path}/clip.mp4');
+      final sampleFile = File('${env.root.path}/clip.mp4');
       await sampleFile.writeAsBytes(
         Uint8List.fromList(List<int>.filled(64, 7)),
       );
-      final item = await repo.importStagedFile(
+      final item = await env.items.importStagedFile(
         boxId: box.id,
         file: StagedImportFile(
           path: sampleFile.path,
@@ -399,130 +466,148 @@ void main() {
         Uint8List.fromList([0xFF, 0xD8, 0xFF, 0x01]),
         Uint8List.fromList([0xFF, 0xD8, 0xFF, 0x02]),
       ]);
-      await repo.saveTrickplay(
+      await env.media.saveTrickplay(
         boxId: box.id,
         itemId: item.id,
         trickplayBytes: pack,
       );
-      expect(await repo.loadTrickplay(box.id, item.id), equals(pack));
+      expect(await env.media.loadTrickplay(box.id, item.id), equals(pack));
 
       final tptFile = File(
-        '${ctx.root.path}/local/${box.id.toLowerCase()}.tamalock/thumbs/${item.id.toLowerCase()}.tpt',
+        '${env.root.path}/local/${box.id.toLowerCase()}.tamalock/thumbs/${item.id.toLowerCase()}.tpt',
       );
       expect(await tptFile.exists(), isTrue);
 
-      final hits = await repo.searchBox(boxId: box.id, query: 'sunset');
+      final hits = await env.items.searchBox(boxId: box.id, query: 'sunset');
       expect(hits.length, 1);
       expect(hits.first.item.id, item.id);
       expect(hits.first.folderPathNames, equals(['Trips', 'Kyoto']));
 
-      final col = await repo.createCollection(boxId: box.id, name: 'Drafts');
-      final renamed = await repo.renameCollection(
+      final col = await env.items.createCollection(
+        boxId: box.id,
+        name: 'Drafts',
+      );
+      final renamed = await env.items.renameCollection(
         boxId: box.id,
         collectionId: col.id,
         name: 'Favorites',
       );
       expect(renamed.name, 'Favorites');
       expect(
-        repo.collectionsForBox(box.id).singleWhere((c) => c.id == col.id).name,
+        env.items
+            .collectionsForBox(box.id)
+            .singleWhere((c) => c.id == col.id)
+            .name,
         'Favorites',
       );
 
-      await repo.deleteItems(boxId: box.id, itemIds: [item.id]);
+      await env.items.deleteItems(boxId: box.id, itemIds: [item.id]);
       expect(await tptFile.exists(), isFalse);
     });
 
-    test(
-      'renameOrMoveFolder and LocalVaultRepository.moveItems reject cycles',
-      () async {
-        final ctx = await createFastTestRepo(prefix: 'tamalock_cycle_');
-        final repo = ctx.repo;
+    test('renameOrMoveFolder, store.moveItems, and VaultItemsService.moveItems reject cycles', () async {
+      final env = createTestVaultEnv(prefix: 'tamalock_cycle_');
+      await env.initialize();
 
-        final box = await repo.createBox(
-          name: 'Tree',
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          password: 'pw',
-        );
-        final parent = await repo.createFolder(boxId: box.id, name: 'Parent');
-        final child = await repo.createFolder(
+      final box = await env.catalog.createBox(
+        name: 'Tree',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      final parent = await env.items.createFolder(
+        boxId: box.id,
+        name: 'Parent',
+      );
+      final child = await env.items.createFolder(
+        boxId: box.id,
+        name: 'Child',
+        parentFolderId: parent.id,
+      );
+
+      await expectLater(
+        env.store.renameOrMoveFolder(
           boxId: box.id,
-          name: 'Child',
-          parentFolderId: parent.id,
-        );
+          folderId: parent.id,
+          newParentFolderId: parent.id,
+          updateParent: true,
+        ),
+        throwsA(
+          isA<VaultCryptoException>().having(
+            (e) => e.code,
+            'code',
+            'invalid_move',
+          ),
+        ),
+      );
+      await expectLater(
+        env.store.renameOrMoveFolder(
+          boxId: box.id,
+          folderId: parent.id,
+          newParentFolderId: child.id,
+          updateParent: true,
+        ),
+        throwsA(
+          isA<VaultCryptoException>().having(
+            (e) => e.code,
+            'code',
+            'invalid_move',
+          ),
+        ),
+      );
 
-        await expectLater(
-          ctx.store.renameOrMoveFolder(
-            boxId: box.id,
-            folderId: parent.id,
-            newParentFolderId: parent.id,
-            updateParent: true,
-          ),
-          throwsA(
-            isA<VaultCryptoException>().having(
-              (e) => e.code,
-              'code',
-              'invalid_move',
-            ),
-          ),
-        );
-        await expectLater(
-          ctx.store.renameOrMoveFolder(
-            boxId: box.id,
-            folderId: parent.id,
-            newParentFolderId: child.id,
-            updateParent: true,
-          ),
-          throwsA(
-            isA<VaultCryptoException>().having(
-              (e) => e.code,
-              'code',
-              'invalid_move',
-            ),
-          ),
-        );
-
-        await repo.moveItems(
+      await env.store.moveItems(
+        boxId: box.id,
+        itemIds: [parent.id],
+        newParentFolderId: child.id,
+      );
+      await expectLater(
+        env.items.moveItems(
           boxId: box.id,
           itemIds: [parent.id],
           targetFolderId: child.id,
-        );
-        final tree = await repo.listFolderTree(box.id);
-        expect(tree.length, 1);
-        expect(tree.first.id, parent.id);
-        expect(tree.first.children.single.id, child.id);
-      },
-    );
+        ),
+        throwsStateError,
+      );
+      final tree = await env.items.listFolderTree(box.id);
+      expect(tree.length, 1);
+      expect(tree.first.id, parent.id);
+      expect(tree.first.children.single.id, child.id);
+    });
 
     test(
       'lockBox clears itemCount to null and deleteBox/dispose complete cleanly',
       () async {
-        final tmp = await Directory.systemTemp.createTemp(
-          'tamalock_repo_lock_',
-        );
-        addTearDown(() async {
-          if (await tmp.exists()) await tmp.delete(recursive: true);
-        });
-
-        final store = TamalockBundleStore(
-          localRootDir: Directory('${tmp.path}/local'),
+        final ctx = createSyncTestStore(
+          prefix: 'tamalock_repo_lock_',
           deviceId: 'test-dev-lock',
-          defaultArgon2Params: Argon2idParams.testing,
         );
-        final repo = LocalVaultRepository(
-          platformBridge: TamalockPlatformBridge(
-            system: SystemIntegrationClient(api: _FakeLockSystemApi()),
-          ),
-          storeOverride: store,
+        final container = ProviderContainer(
+          overrides: [
+            vaultStoreOverrideProvider.overrideWithValue(ctx.store),
+            platformBridgeProvider.overrideWithValue(
+              TamalockPlatformBridge(
+                system: SystemIntegrationClient(api: _FakeLockSystemApi()),
+              ),
+            ),
+            preferencesStoreProvider.overrideWithValue(
+              InMemoryPreferencesService(),
+            ),
+            renderCacheEvictorProvider.overrideWithValue(() {}),
+          ],
         );
-        await repo.initialize();
 
-        final box = await repo.createBox(
+        final catalog = container.read(boxCatalogControllerProvider.notifier);
+        final items = container.read(vaultItemsServiceProvider);
+        await catalog.initialize();
+
+        final box = await catalog.createBox(
           name: 'Lock Me',
           unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw',
         );
-        final srcFile = File('${tmp.path}/a.bin')..writeAsBytesSync([9, 8, 7]);
-        await repo.importStagedFile(
+        final srcFile = File('${ctx.root.path}/a.bin')
+          ..writeAsBytesSync([9, 8, 7]);
+        await items.importStagedFile(
           boxId: box.id,
           file: StagedImportFile(
             path: srcFile.path,
@@ -531,25 +616,25 @@ void main() {
             mimeType: 'application/octet-stream',
           ),
         );
-        expect(repo.findBox(box.id)?.itemCount, 1);
+        expect(container.read(boxSummaryProvider(box.id))?.itemCount, 1);
 
         int? syncItemCount;
-        repo.addListener(() {
-          final current = repo.findBox(box.id);
+        container.listen(boxCatalogControllerProvider, (_, next) {
+          final current = next.findBox(box.id);
           if (current != null && !current.isUnlocked) {
             syncItemCount ??= current.itemCount;
           }
         });
 
-        await repo.lockBox(box.id);
+        await catalog.lockBox(box.id);
         expect(syncItemCount, isNull);
-        expect(repo.findBox(box.id)?.isUnlocked, isFalse);
-        expect(repo.findBox(box.id)?.itemCount, isNull);
+        expect(container.read(boxSummaryProvider(box.id))?.isUnlocked, isFalse);
+        expect(container.read(boxSummaryProvider(box.id))?.itemCount, isNull);
 
-        await repo.deleteBox(box.id);
-        expect(repo.findBox(box.id), isNull);
+        await catalog.deleteBox(box.id);
+        expect(container.read(boxSummaryProvider(box.id)), isNull);
 
-        repo.dispose();
+        container.dispose();
       },
     );
 
@@ -569,56 +654,64 @@ void main() {
           biometricStore: bioStore,
           defaultArgon2Params: Argon2idParams.testing,
         );
-        final bridge = InMemoryTestPlatformBridge(
-          root,
-          deviceId: 'test-dev-life',
+        final bridge = TestVaultPlatformBridge(root, deviceId: 'test-dev-life');
+        final container = ProviderContainer(
+          overrides: [
+            vaultStoreOverrideProvider.overrideWithValue(store),
+            platformBridgeProvider.overrideWithValue(bridge),
+            preferencesStoreProvider.overrideWithValue(
+              InMemoryPreferencesService(),
+            ),
+            renderCacheEvictorProvider.overrideWithValue(() {}),
+          ],
         );
-        final repo = LocalVaultRepository(
-          platformBridge: bridge,
-          storeOverride: store,
-        );
-        addTearDown(repo.dispose);
-        await repo.initialize();
+        addTearDown(container.dispose);
 
-        final box = await repo.createBox(
+        final catalog = container.read(boxCatalogControllerProvider.notifier);
+        await catalog.initialize();
+
+        final box = await catalog.createBox(
           name: 'Initial Name',
           unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw',
         );
         expect(box.unlockPolicy, UnlockPolicy.passwordOnly);
 
-        final renamed = await repo.renameBox(
+        final renamed = await catalog.renameBox(
           boxId: box.id,
           name: 'Renamed Vault',
         );
         expect(renamed.name, 'Renamed Vault');
 
-        final bioEnabled = await repo.setBiometricEnabled(
+        final bioEnabled = await catalog.setBiometricEnabled(
           boxId: box.id,
           enabled: true,
         );
         expect(bioEnabled.unlockPolicy, UnlockPolicy.biometricOrPassword);
 
-        await repo.lockBox(box.id);
-        final bioUnlocked = await repo.unlockBox(
+        await catalog.lockBox(box.id);
+        final bioUnlocked = await catalog.unlockBox(
           boxId: box.id,
           useBiometric: true,
         );
         expect(bioUnlocked.name, 'Renamed Vault');
         expect(bioUnlocked.unlockPolicy, UnlockPolicy.biometricOrPassword);
 
-        final bioDisabled = await repo.setBiometricEnabled(
+        final bioDisabled = await catalog.setBiometricEnabled(
           boxId: box.id,
           enabled: false,
         );
         expect(bioDisabled.unlockPolicy, UnlockPolicy.passwordOnly);
 
-        await repo.lockBox(box.id);
+        await catalog.lockBox(box.id);
         await expectLater(
-          repo.unlockBox(boxId: box.id, useBiometric: true),
+          catalog.unlockBox(boxId: box.id, useBiometric: true),
           throwsA(isA<VaultCryptoException>()),
         );
-        final pwUnlocked = await repo.unlockBox(boxId: box.id, password: 'pw');
+        final pwUnlocked = await catalog.unlockBox(
+          boxId: box.id,
+          password: 'pw',
+        );
         expect(pwUnlocked.name, 'Renamed Vault');
         expect(pwUnlocked.unlockPolicy, UnlockPolicy.passwordOnly);
       },
@@ -659,38 +752,42 @@ void main() {
         }
       }
 
-      final destCtx = await createFastTestRepo(
+      final destEnv = createTestVaultEnv(
         prefix: 'tamalock_dst_repo_',
         deviceId: 'dest-dev',
       );
-      destCtx.bridge.pickedBundlePath = stagedBundle.path;
+      await destEnv.initialize();
+      destEnv.bridge.pickedBundlePath = stagedBundle.path;
 
-      final imported = await destCtx.repo.importBoxArchive();
+      final imported = await destEnv.catalog.importBoxArchive();
       expect(imported, isNotNull);
       expect(imported!.id, created.boxId);
       expect(tempStagingParent.existsSync(), isFalse);
 
-      await destCtx.repo.unlockBox(boxId: imported.id, password: 'import-pw');
-      final items = await destCtx.repo.listItems(boxId: imported.id);
+      await destEnv.catalog.unlockBox(
+        boxId: imported.id,
+        password: 'import-pw',
+      );
+      final items = await destEnv.items.listItems(boxId: imported.id);
       expect(items.single.name, 'doc.txt');
     });
 
     test('importStagedFileDetailed deduplicates across box, propagates contentSha256, cleans staging files, and skips revision/count bumps', () async {
-      final ctx = await createFastTestRepo(prefix: 'tamalock_repo_dup_');
-      final repo = ctx.repo;
+      final env = createTestVaultEnv(prefix: 'tamalock_repo_dup_');
+      await env.initialize();
 
-      final box = await repo.createBox(
+      final box = await env.catalog.createBox(
         name: 'Dedup Vault',
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw',
       );
       final payload = List<int>.generate(128, (i) => i);
-      final stagedA = File('${ctx.root.path}/photo_a.bin')
+      final stagedA = File('${env.root.path}/photo_a.bin')
         ..writeAsBytesSync(payload);
-      final stagedB = File('${ctx.root.path}/photo_b.bin')
+      final stagedB = File('${env.root.path}/photo_b.bin')
         ..writeAsBytesSync(payload);
 
-      final first = await repo.importStagedFileDetailed(
+      final first = await env.items.importStagedFileDetailed(
         boxId: box.id,
         file: StagedImportFile(
           path: stagedA.path,
@@ -705,10 +802,14 @@ void main() {
       expect(first.item.contentSha256, hasLength(64));
       expect(stagedA.existsSync(), isFalse);
 
-      final countAfterFirst = repo.findBox(box.id)?.itemCount;
-      final revAfterFirst = repo.metadataRevision(box.id);
+      final countAfterFirst = env.container
+          .read(boxSummaryProvider(box.id))
+          ?.itemCount;
+      final revAfterFirst = env.container.read(
+        boxMetadataRevisionProvider(box.id),
+      );
 
-      final second = await repo.importStagedFileDetailed(
+      final second = await env.items.importStagedFileDetailed(
         boxId: box.id,
         file: StagedImportFile(
           path: stagedB.path,
@@ -722,8 +823,14 @@ void main() {
       expect(second.item.id, first.item.id);
       expect(second.item.contentSha256, first.item.contentSha256);
       expect(stagedB.existsSync(), isFalse);
-      expect(repo.findBox(box.id)?.itemCount, countAfterFirst);
-      expect(repo.metadataRevision(box.id), revAfterFirst);
+      expect(
+        env.container.read(boxSummaryProvider(box.id))?.itemCount,
+        countAfterFirst,
+      );
+      expect(
+        env.container.read(boxMetadataRevisionProvider(box.id)),
+        revAfterFirst,
+      );
     });
   });
 }

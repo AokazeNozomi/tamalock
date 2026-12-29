@@ -2,12 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../data/repositories/preferences_repository.dart';
-import '../../domain/repositories/vault_repository.dart';
+import '../../features/settings/preferences_controller.dart';
+import '../../features/vault/box_catalog_controller.dart';
+import '../../features/vault/vault_providers.dart';
 import '../../platform/tamalock_platform_bridge.dart';
-import '../../domain/use_cases/lock_vault_use_case.dart';
 
 /// Observes application lifecycle, OS session lock events, and foldable window
 /// metric transitions across all 6 platforms:
@@ -15,34 +16,25 @@ import '../../domain/use_cases/lock_vault_use_case.dart';
 ///   if `preferences.autoLockOnBackground` is enabled.
 /// - **OS Session Lock**: Locks all boxes immediately on Windows `Win+L`
 ///   (`WM_WTSSESSION_CHANGE`) or Linux D-Bus `login1`/`ScreenSaver` lock.
-/// - **Live CRDT resume sync**: Calls `vaultRepository.syncUnlockedBoxes()` on
-///   resume to merge any `.tmm` ops written by Share/Files extensions or sync.
+/// - **Live CRDT resume sync**: Calls `syncUnlockedBoxes()` on resume to merge
+///   any `.tmm` ops written by Share/Files extensions or sync.
 /// - **Lock on Fold**: Detects unfolded -> folded-cover transitions (including
 ///   tall Android foldables like Galaxy Z Fold where cover height > 720dp) and
 ///   native hinge-closed events, immediately locking all boxes when
 ///   `preferences.lockOnFold` is enabled.
-class FoldContinuityObserver extends StatefulWidget {
-  const FoldContinuityObserver({
-    super.key,
-    required this.vaultRepository,
-    required this.preferencesRepository,
-    required this.lockVaultUseCase,
-    this.platformBridge,
-    required this.child,
-  });
+class FoldContinuityObserver extends ConsumerStatefulWidget {
+  const FoldContinuityObserver({super.key, required this.child});
 
-  final VaultRepository vaultRepository;
-  final PreferencesRepository preferencesRepository;
-  final LockVaultUseCase lockVaultUseCase;
-  final TamalockPlatformBridge? platformBridge;
   final Widget child;
 
   @override
-  State<FoldContinuityObserver> createState() => _FoldContinuityObserverState();
+  ConsumerState<FoldContinuityObserver> createState() =>
+      _FoldContinuityObserverState();
 }
 
-class _FoldContinuityObserverState extends State<FoldContinuityObserver>
+class _FoldContinuityObserverState extends ConsumerState<FoldContinuityObserver>
     with WidgetsBindingObserver {
+  TamalockPlatformBridge? _boundBridge;
   double? _prevMinDim;
   double? _prevMaxDim;
   bool _prevWasHalfOpened = false;
@@ -51,28 +43,38 @@ class _FoldContinuityObserverState extends State<FoldContinuityObserver>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _bindNativeEvents(widget.platformBridge);
+    ref.listenManual<TamalockPlatformBridge>(platformBridgeProvider, (
+      prev,
+      next,
+    ) {
+      _unbindNativeEvents(prev);
+      _bindNativeEvents(next);
+    }, fireImmediately: true);
   }
 
-  @override
-  void didUpdateWidget(covariant FoldContinuityObserver oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.platformBridge != widget.platformBridge) {
-      _unbindNativeEvents(oldWidget.platformBridge);
-      _bindNativeEvents(widget.platformBridge);
-    }
-  }
-
-  void _bindNativeEvents(TamalockPlatformBridge? bridge) {
-    bridge?.setHingeFoldedHandler(() {
-      if (widget.preferencesRepository.preferences.lockOnFold &&
-          widget.vaultRepository.hasAnyUnlockedBox) {
-        widget.lockVaultUseCase.lockAll();
+  void _bindNativeEvents(TamalockPlatformBridge bridge) {
+    _boundBridge = bridge;
+    bridge.setHingeFoldedHandler(() {
+      if (!mounted) return;
+      if (ref.read(preferencesControllerProvider).lockOnFold &&
+          ref.read(hasAnyUnlockedBoxProvider)) {
+        unawaited(
+          ref
+              .read(boxCatalogControllerProvider.notifier)
+              .lockAllBoxes()
+              .catchError((Object _) {}),
+        );
       }
     });
-    bridge?.setOsSessionLockedHandler(() {
-      if (widget.vaultRepository.hasAnyUnlockedBox) {
-        widget.lockVaultUseCase.lockAll();
+    bridge.setOsSessionLockedHandler(() {
+      if (!mounted) return;
+      if (ref.read(hasAnyUnlockedBoxProvider)) {
+        unawaited(
+          ref
+              .read(boxCatalogControllerProvider.notifier)
+              .lockAllBoxes()
+              .catchError((Object _) {}),
+        );
       }
     });
   }
@@ -85,7 +87,11 @@ class _FoldContinuityObserverState extends State<FoldContinuityObserver>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _evaluateFoldTransition(MediaQuery.maybeOf(context));
+    MediaQuery.maybeOf(context);
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _evaluateFoldTransition(MediaQuery.maybeOf(context));
+    });
   }
 
   @override
@@ -99,9 +105,9 @@ class _FoldContinuityObserverState extends State<FoldContinuityObserver>
 
   void _evaluateFoldTransition(MediaQueryData? mq) {
     if (mq == null) return;
-    // Never trigger metric-based lockAll() on macOS, Windows, Linux, or
+    // Never trigger metric-based lockAllBoxes() on macOS, Windows, Linux, or
     // non-foldable devices (e.g. desktop window resizes or iPad Slide Over).
-    if (!widget.vaultRepository.capabilities.supportsFoldPostures) {
+    if (!ref.read(vaultCapabilitiesProvider).supportsFoldPostures) {
       _prevMinDim = null;
       _prevMaxDim = null;
       _prevWasHalfOpened = false;
@@ -139,30 +145,45 @@ class _FoldContinuityObserverState extends State<FoldContinuityObserver>
         prevHalfOpened && !fold.isHalfOpened && currMinDim < 500.0;
 
     if ((unfoldedCollapsed || halfOpenedCollapsed) &&
-        widget.preferencesRepository.preferences.lockOnFold &&
-        widget.vaultRepository.hasAnyUnlockedBox) {
-      widget.lockVaultUseCase.lockAll();
+        ref.read(preferencesControllerProvider).lockOnFold &&
+        ref.read(hasAnyUnlockedBoxProvider)) {
+      unawaited(
+        ref
+            .read(boxCatalogControllerProvider.notifier)
+            .lockAllBoxes()
+            .catchError((Object _) {}),
+      );
     }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final prefs = widget.preferencesRepository.preferences;
+    if (!mounted) return;
+    final prefs = ref.read(preferencesControllerProvider);
     if ((state == AppLifecycleState.paused ||
             state == AppLifecycleState.hidden) &&
         prefs.autoLockOnBackground &&
-        widget.vaultRepository.hasAnyUnlockedBox) {
-      widget.lockVaultUseCase.lockAll();
-    } else if (state == AppLifecycleState.resumed) {
+        ref.read(hasAnyUnlockedBoxProvider)) {
       unawaited(
-        widget.vaultRepository.syncUnlockedBoxes().catchError((Object _) {}),
+        ref
+            .read(boxCatalogControllerProvider.notifier)
+            .lockAllBoxes()
+            .catchError((Object _) {}),
+      );
+    } else if (state == AppLifecycleState.resumed &&
+        ref.read(boxCatalogControllerProvider).isInitialized) {
+      unawaited(
+        ref
+            .read(boxCatalogControllerProvider.notifier)
+            .syncUnlockedBoxes()
+            .catchError((Object _) {}),
       );
     }
   }
 
   @override
   void dispose() {
-    _unbindNativeEvents(widget.platformBridge);
+    _unbindNativeEvents(_boundBridge);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }

@@ -669,7 +669,11 @@ abstract final class PqCrypto {
       gcmNonceLength + box.cipherText.length + gcmTagLength,
     );
     out.setRange(0, gcmNonceLength, nonce);
-    out.setRange(gcmNonceLength, gcmNonceLength + box.cipherText.length, box.cipherText);
+    out.setRange(
+      gcmNonceLength,
+      gcmNonceLength + box.cipherText.length,
+      box.cipherText,
+    );
     out.setRange(
       gcmNonceLength + box.cipherText.length,
       out.length,

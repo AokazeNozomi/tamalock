@@ -18,9 +18,7 @@ final class VaultKeySlotManager {
   final BundlePaths paths;
   final BiometricPqSeedStore biometricStore;
 
-  Future<(Directory, VaultManifestV2)> loadManifestOrThrow(
-    String boxId,
-  ) async {
+  Future<(Directory, VaultManifestV2)> loadManifestOrThrow(String boxId) async {
     final safeBox = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
     final dir = await paths.locateBundleDir(safeBox);
     if (dir == null) {
@@ -133,10 +131,7 @@ final class VaultKeySlotManager {
       }
       Uint8List? seed96;
       try {
-        seed96 = await biometricStore.fetchSeed96(
-          expectedAcct,
-          reason: reason,
-        );
+        seed96 = await biometricStore.fetchSeed96(expectedAcct, reason: reason);
         return await manifest.unlockWithHybridPqSeed(
           recipientSeed96: seed96,
           biometricAccount: expectedAcct,

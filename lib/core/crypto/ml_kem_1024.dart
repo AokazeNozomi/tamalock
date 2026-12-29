@@ -297,7 +297,9 @@ abstract final class MlKem1024 {
       final reencoded = _byteEncode(decoded, 12);
       for (var j = 0; j < 384; j++) {
         if (slice[j] != reencoded[j]) {
-          throw ArgumentError('Invalid ML-KEM-1024 encapsulation key encoding.');
+          throw ArgumentError(
+            'Invalid ML-KEM-1024 encapsulation key encoding.',
+          );
         }
       }
     }
@@ -358,7 +360,8 @@ abstract final class MlKem1024 {
   static Uint8List _kpkeEncrypt(Uint8List ekPke, Uint8List m, Uint8List r) {
     final tHat = List<Int32List>.generate(
       k,
-      (i) => _byteDecode(Uint8List.sublistView(ekPke, i * 384, (i + 1) * 384), 12),
+      (i) =>
+          _byteDecode(Uint8List.sublistView(ekPke, i * 384, (i + 1) * 384), 12),
     );
     final rho = Uint8List.sublistView(ekPke, 384 * k, 384 * k + 32);
 
@@ -447,7 +450,8 @@ abstract final class MlKem1024 {
 
     final sHat = List<Int32List>.generate(
       k,
-      (i) => _byteDecode(Uint8List.sublistView(dkPke, i * 384, (i + 1) * 384), 12),
+      (i) =>
+          _byteDecode(Uint8List.sublistView(dkPke, i * 384, (i + 1) * 384), 12),
     );
 
     var sDotU = Int32List(n);
@@ -636,4 +640,3 @@ abstract final class MlKem1024 {
     return out;
   }
 }
-

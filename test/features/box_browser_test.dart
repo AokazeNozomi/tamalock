@@ -1,46 +1,208 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/platform/desktop_drop_service.dart';
-import 'package:tamalock/platform/vault_external_drag_exporter.dart';
 import 'package:tamalock/core/models/vault_models.dart';
-import 'package:tamalock/domain/repositories/vault_repository.dart'
-    show VaultRepositoryPlatformAdapter;
-import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
-import 'package:tamalock/domain/use_cases/move_and_organize_items_use_case.dart';
+import 'package:tamalock/features/box_browser/box_browser_controller.dart';
+import 'package:tamalock/features/box_browser/box_browser_model.dart';
+import 'package:tamalock/features/box_browser/box_browser_view.dart';
+import 'package:tamalock/features/box_browser/browser_drag_targets.dart';
+import 'package:tamalock/features/box_browser/browser_item_cards.dart';
+import 'package:tamalock/features/box_browser/browser_nested_folder_picker.dart';
+import 'package:tamalock/features/box_browser/browser_selection_dock.dart';
+import 'package:tamalock/features/box_browser/browser_top_bar.dart';
+import 'package:tamalock/features/vault/box_catalog_controller.dart';
+import 'package:tamalock/features/vault/vault_batch_operations.dart';
+import 'package:tamalock/features/vault/vault_items_service.dart';
+import 'package:tamalock/features/vault/vault_media_data_service.dart';
+import 'package:tamalock/features/vault/vault_providers.dart';
+import 'package:tamalock/features/workspace/workspace_view.dart';
 import 'package:tamalock/theme/app_theme.dart';
-import 'package:tamalock/ui/features/box_browser/view_models/box_browser_view_model.dart';
-import 'package:tamalock/ui/features/box_browser/views/box_browser_view.dart';
-import 'package:tamalock/ui/features/box_browser/views/browser_drag_targets.dart';
-import 'package:tamalock/ui/features/box_browser/views/browser_item_cards.dart';
-import 'package:tamalock/ui/features/box_browser/views/browser_nested_folder_picker.dart';
-import 'package:tamalock/ui/features/box_browser/views/browser_selection_dock.dart';
-import 'package:tamalock/ui/features/box_browser/views/browser_top_bar.dart';
-import 'package:tamalock/ui/features/workspace/views/workspace_view.dart';
 
-import '../fakes/in_memory_preferences_service.dart';
-import '../fakes/mock_vault_repository.dart';
-import '../fakes/test_app_dependencies.dart';
 import '../fakes/test_media_fixtures.dart';
+import '../fakes/test_vault_harness.dart';
+
+class _FaultyVaultItemsService extends VaultItemsService {
+  _FaultyVaultItemsService({
+    required super.catalog,
+    required super.bridge,
+    this.shouldFailListItems,
+  });
+
+  bool Function()? shouldFailListItems;
+
+  @override
+  Future<List<VaultItem>> listItems({
+    required String boxId,
+    String? parentFolderId,
+  }) async {
+    if (shouldFailListItems?.call() == true) {
+      throw StateError('Corrupt folder index');
+    }
+    return super.listItems(boxId: boxId, parentFolderId: parentFolderId);
+  }
+}
+
+class _FaultyVaultMediaDataService extends VaultMediaDataService {
+  _FaultyVaultMediaDataService({
+    required super.catalog,
+    required super.bridge,
+    this.onLoadThumbnail,
+  });
+
+  Future<Uint8List?> Function(String boxId, String itemId)? onLoadThumbnail;
+
+  @override
+  Future<Uint8List?> loadThumbnail(String boxId, String itemId) {
+    final hook = onLoadThumbnail;
+    if (hook != null) return hook(boxId, itemId);
+    return super.loadThumbnail(boxId, itemId);
+  }
+}
+
+Future<void> _waitUntilAsync(
+  WidgetTester tester,
+  bool Function() predicate, {
+  Duration timeout = const Duration(seconds: 5),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (DateTime.now().isBefore(deadline)) {
+    await tester.pump(const Duration(milliseconds: 16));
+    if (predicate()) return;
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+  }
+}
+
+Future<void> _pumpBrowserLoaded(
+  WidgetTester tester,
+  TestVaultEnv env,
+  String boxId,
+) async {
+  await _waitUntilAsync(
+    tester,
+    () => !env.container.read(boxBrowserControllerProvider(boxId)).isLoading,
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> _waitForControllerLoaded(
+  ProviderContainer container,
+  String boxId,
+) async {
+  final provider = boxBrowserControllerProvider(boxId);
+  if (!container.read(provider).isLoading) return;
+  final c = Completer<void>();
+  final sub = container.listen<BoxBrowserState>(provider, (_, next) {
+    if (!next.isLoading && !c.isCompleted) c.complete();
+  });
+  try {
+    await c.future.timeout(const Duration(seconds: 5));
+  } finally {
+    sub.close();
+  }
+}
+
+Future<void> _waitForImportDone(
+  WidgetTester tester,
+  TestVaultEnv env, {
+  bool Function()? doneCondition,
+}) async {
+  if (doneCondition != null) {
+    await _waitUntilAsync(
+      tester,
+      () =>
+          doneCondition() &&
+          env.container.read(batchImportControllerProvider) == null,
+    );
+  } else {
+    // Wait for FakeAsync microtasks to kick off batchImportControllerProvider,
+    // then wait for real disk/crypto I/O to complete.
+    await _waitUntilAsync(
+      tester,
+      () => env.container.read(batchImportControllerProvider) != null,
+      timeout: const Duration(seconds: 1),
+    );
+    await _waitUntilAsync(
+      tester,
+      () => env.container.read(batchImportControllerProvider) == null,
+    );
+  }
+  await tester.pump();
+  await tester.runAsync(
+    () => Future<void>.delayed(const Duration(milliseconds: 20)),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<({String boxId, VaultItem folder, VaultItem oldest, VaultItem newest})>
+_seedFolderWithOrderedComics(
+  WidgetTester tester,
+  TestVaultEnv env, {
+  required String boxName,
+}) async {
+  final result = await tester.runAsync(() async {
+    await env.initialize();
+    final box = await env.catalog.createBox(
+      name: boxName,
+      unlockPolicy: UnlockPolicy.passwordOnly,
+      password: 'pw',
+    );
+    final folder = await env.items.createFolder(boxId: box.id, name: 'Album');
+    final oldest = await env.importBytes(
+      boxId: box.id,
+      parentFolderId: folder.id,
+      name: 'Oldest.cbz',
+      bytes: buildMinimalTestZip({'01.png': kTestPng1x1}),
+      kind: VaultItemKind.comic,
+      mimeType: 'application/vnd.comicbook+zip',
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 25));
+    final newest = await env.importBytes(
+      boxId: box.id,
+      parentFolderId: folder.id,
+      name: 'Newest.cbz',
+      bytes: buildMinimalTestZip({'01.png': kTestPng1x1}),
+      kind: VaultItemKind.comic,
+      mimeType: 'application/vnd.comicbook+zip',
+    );
+    return (boxId: box.id, folder: folder, oldest: oldest, newest: newest);
+  });
+  return result!;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  Widget wrapApp(Widget child) => GlassTheme(
-    data: const GlassThemeData(),
-    child: MaterialApp(
-      theme: AppTheme.darkTheme(),
-      home: Scaffold(body: child),
+  Widget wrapPureApp(Widget child) =>
+      wrapRiverpodGlass(Scaffold(body: child), overrides: const []);
+
+  Widget wrapEnv(TestVaultEnv env, Widget child) => UncontrolledProviderScope(
+    container: env.container,
+    child: GlassTheme(
+      data: const GlassThemeData(),
+      child: MaterialApp(
+        theme: AppTheme.darkTheme(),
+        home: Scaffold(body: child),
+      ),
     ),
   );
+
+  Widget wrapEnvNoScaffold(TestVaultEnv env, Widget child) =>
+      UncontrolledProviderScope(
+        container: env.container,
+        child: GlassTheme(
+          data: const GlassThemeData(),
+          child: MaterialApp(theme: AppTheme.darkTheme(), home: child),
+        ),
+      );
 
   VaultItem makeItem(String id, VaultItemKind kind, String name) => VaultItem(
     id: id,
@@ -53,85 +215,86 @@ void main() {
     hasThumbnail: false,
   );
 
-  group('BoxBrowserViewModel', () {
+  group('BoxBrowserController', () {
     test(
       'navigates nested folders, multi-selects, and assigns collections',
       () async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
+        final env = createTestVaultEnv();
+        final seeded = await seedTestVault(env);
+        final boxId = seeded.primaryBox.id;
+
+        final provider = boxBrowserControllerProvider(boxId);
+        final sub = env.container.listen(provider, (_, _) {});
+        addTearDown(sub.close);
+        final visibleSub = env.container.listen(
+          boxBrowserVisibleItemsProvider(boxId),
+          (_, _) {},
         );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batchImport = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batchImport.dispose);
-        final moveUseCase = MoveAndOrganizeItemsUseCase(vaultRepository: repo);
+        addTearDown(visibleSub.close);
 
-        final vm = BoxBrowserViewModel(
-          vaultRepository: repo,
-          preferencesRepository: prefs,
-          batchImportUseCase: batchImport,
-          moveAndOrganizeUseCase: moveUseCase,
-          boxId: 'box-manga',
-        );
-        addTearDown(vm.dispose);
-        await vm.load();
+        final ctrl = env.container.read(provider.notifier);
+        // Wait for the initial build() microtask load so it does not supersede
+        // our subsequent explicit load() via _loadGeneration.
+        await _waitForControllerLoaded(env.container, boxId);
 
-        expect(vm.visibleItems, isNotEmpty);
-        final folder = vm.visibleItems.firstWhere((i) => i.isFolder);
-        vm.openFolder(folder);
-        await vm.load();
-        expect(vm.state.currentFolder?.id, folder.id);
-        vm.popFolder();
-        await vm.load();
-        expect(vm.state.currentFolder, isNull);
+        var visible = env.container.read(boxBrowserVisibleItemsProvider(boxId));
+        expect(visible, isNotEmpty);
+        final folder = visible.firstWhere((i) => i.isFolder);
+        ctrl.openFolder(folder);
+        await ctrl.load();
+        expect(env.container.read(provider).currentFolder?.id, folder.id);
+        ctrl.popFolder();
+        await ctrl.load();
+        expect(env.container.read(provider).currentFolder, isNull);
 
-        final media = vm.visibleItems.firstWhere((i) => !i.isFolder);
-        vm.toggleSelection(media.id);
-        expect(vm.state.isSelectionMode, isTrue);
-        await vm.createCollection('Archive');
-        final col = vm.state.collections.firstWhere((c) => c.name == 'Archive');
-        await vm.toggleCollectionForSelected(col.id);
+        visible = env.container.read(boxBrowserVisibleItemsProvider(boxId));
+        final media = visible.firstWhere((i) => !i.isFolder);
+        ctrl.toggleSelection(media.id);
+        expect(env.container.read(provider).isSelectionMode, isTrue);
+        await ctrl.createCollection('Archive');
+        final col = env.container
+            .read(provider)
+            .collections
+            .firstWhere((c) => c.name == 'Archive');
+        await ctrl.toggleCollectionForSelected(col.id);
         expect(
-          repo.collectionIdsForItem('box-manga', media.id),
+          env.items.collectionIdsForItem(boxId, media.id),
           contains(col.id),
         );
-        vm.clearSelection();
-        expect(vm.state.isSelectionMode, isFalse);
+        ctrl.clearSelection();
+        expect(env.container.read(provider).isSelectionMode, isFalse);
       },
     );
 
     test(
       'caches visibleItems and refreshes when metadataRevision changes',
       () async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
-        final move = MoveAndOrganizeItemsUseCase(vaultRepository: repo);
-        final vm = BoxBrowserViewModel(
-          vaultRepository: repo,
-          preferencesRepository: prefs,
-          batchImportUseCase: batch,
-          moveAndOrganizeUseCase: move,
-          boxId: 'box-manga',
-        );
-        addTearDown(vm.dispose);
+        final env = createTestVaultEnv();
+        final seeded = await seedTestVault(env);
+        final boxId = seeded.primaryBox.id;
 
-        await vm.load();
-        final first = vm.visibleItems;
-        final second = vm.visibleItems;
+        final provider = boxBrowserControllerProvider(boxId);
+        final visibleProvider = boxBrowserVisibleItemsProvider(boxId);
+        final sub = env.container.listen(provider, (_, _) {});
+        addTearDown(sub.close);
+        final visibleSub = env.container.listen(visibleProvider, (_, _) {});
+        addTearDown(visibleSub.close);
+
+        final ctrl = env.container.read(provider.notifier);
+        await ctrl.load();
+        final first = env.container.read(visibleProvider);
+        final second = env.container.read(visibleProvider);
         expect(identical(first, second), isTrue);
 
-        await repo.createFolder(boxId: 'box-manga', name: 'Synced Folder');
-        await vm.load();
-        expect(vm.visibleItems.any((i) => i.name == 'Synced Folder'), isTrue);
+        await env.items.createFolder(boxId: boxId, name: 'Synced Folder');
+        await _waitForControllerLoaded(env.container, boxId);
+        await ctrl.load();
+        expect(
+          env.container
+              .read(visibleProvider)
+              .any((i) => i.name == 'Synced Folder'),
+          isTrue,
+        );
       },
     );
   });
@@ -145,34 +308,22 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              boxId: 'box-manga',
+              boxId: boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, boxId);
 
         final grid = tester.widget<MinimalistMasonryGrid>(
           find.byType(MinimalistMasonryGrid),
@@ -190,9 +341,21 @@ void main() {
           findsOneWidget,
         );
 
-        for (var i = 0; i < 6; i++) {
-          await repo.createFolder(boxId: 'box-manga', name: 'Folder $i');
-        }
+        await tester.runAsync(() async {
+          for (var i = 0; i < 6; i++) {
+            await env.items.createFolder(boxId: boxId, name: 'Folder $i');
+          }
+        });
+        await _pumpBrowserLoaded(tester, env, boxId);
+        await _waitUntilAsync(
+          tester,
+          () =>
+              env.container
+                  .read(boxBrowserVisibleItemsProvider(boxId))
+                  .where((i) => i.isFolder)
+                  .length ==
+              7,
+        );
         await tester.pumpAndSettle();
 
         expect(
@@ -214,82 +377,33 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(seeded: false)
-          ..defaultThumbnailBytes = kTestPng1x1;
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final box = await repo.createBox(
-          name: 'Covers',
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          password: 'pw',
+        final env = createTestVaultEnv();
+        final seeded = await _seedFolderWithOrderedComics(
+          tester,
+          env,
+          boxName: 'Covers',
         );
-        final now = DateTime(2026, 12, 1);
-        final folder = VaultItem(
-          id: 'folder-album',
-          parentFolderId: null,
-          kind: VaultItemKind.folder,
-          name: 'Album',
-          mimeType: 'inode/directory',
-          sizeBytes: 0,
-          createdAt: now,
-          hasThumbnail: false,
-        );
-        final oldestItem = VaultItem(
-          id: 'item-oldest',
-          parentFolderId: folder.id,
-          kind: VaultItemKind.comic,
-          name: 'Oldest.cbz',
-          mimeType: 'application/vnd.comicbook+zip',
-          sizeBytes: 1000,
-          createdAt: now.subtract(const Duration(days: 5)),
-          hasThumbnail: true,
-        );
-        final newestItem = VaultItem(
-          id: 'item-newest',
-          parentFolderId: folder.id,
-          kind: VaultItemKind.comic,
-          name: 'Newest.cbz',
-          mimeType: 'application/vnd.comicbook+zip',
-          sizeBytes: 500,
-          createdAt: now,
-          hasThumbnail: true,
-        );
-        repo.seedFolderWithPreviews(
-          boxId: box.id,
-          folder: folder,
-          children: [oldestItem, newestItem],
-        );
-
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              boxId: box.id,
+              boxId: seeded.boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, seeded.boxId);
 
         BrowserMasonryTile folderTile() => tester.widget<BrowserMasonryTile>(
           find.byType(BrowserMasonryTile).first,
         );
-        expect(folderTile().folderPreviewItemIds.first, equals(newestItem.id));
+        expect(
+          folderTile().folderPreviewItemIds.first,
+          equals(seeded.newest.id),
+        );
 
         await tester.tap(find.bySemanticsLabel('Filter & Sort'));
         await tester.pumpAndSettle();
@@ -344,7 +458,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.byType(GlassMenuSectionHeader), findsNothing);
-        expect(folderTile().folderPreviewItemIds.first, equals(oldestItem.id));
+        expect(
+          folderTile().folderPreviewItemIds.first,
+          equals(seeded.oldest.id),
+        );
 
         expect(find.byType(BrowserDraggableTile), findsOneWidget);
         await tester.tap(find.bySemanticsLabel('Filter & Sort'));
@@ -379,34 +496,22 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              boxId: 'box-manga',
+              boxId: boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, boxId);
 
         final pillGlassFinder = find.byKey(
           const ValueKey('browser-action-pill-glass'),
@@ -443,39 +548,27 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(
-          seeded: false,
+        final env = createTestVaultEnv(
           capabilities: const VaultCapabilities(
             biometryKind: BiometryKind.faceID,
             isICloudAvailable: true,
             supportsPhotoLibrary: true,
             supportsCamera: true,
           ),
-        )..returnEmptyPickerResults = true;
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final box = await repo.createBox(
-          name: 'Empty Mobile',
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          password: 'pw',
         );
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
+        final box = (await tester.runAsync(() async {
+          await env.initialize();
+          return env.catalog.createBox(
+            name: 'Empty Mobile',
+            unlockPolicy: UnlockPolicy.passwordOnly,
+            password: 'pw',
+          );
+        }))!;
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
               boxId: box.id,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
@@ -483,7 +576,7 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, box.id);
 
         expect(find.text('Empty Box'), findsOneWidget);
         for (final label in const ['Photo Library', 'Camera', 'Files']) {
@@ -503,7 +596,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(repo.pickPhotosCalls, equals(1));
+        expect(env.bridge.pickPhotosCalls, equals(1));
 
         await tester.tap(
           find.descendant(
@@ -512,7 +605,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(repo.captureCameraCalls, equals(1));
+        expect(env.bridge.captureCameraCalls, equals(1));
 
         await tester.tap(
           find.descendant(
@@ -521,7 +614,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(repo.pickFilesCalls, equals(1));
+        expect(env.bridge.pickFilesCalls, equals(1));
 
         await tester.tap(find.bySemanticsLabel('Import or New Folder'));
         await tester.pumpAndSettle();
@@ -544,39 +637,27 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(
-          seeded: false,
+        final env = createTestVaultEnv(
           capabilities: const VaultCapabilities(
             biometryKind: BiometryKind.none,
             isICloudAvailable: false,
             supportsPhotoLibrary: false,
             supportsCamera: false,
           ),
-        )..returnEmptyPickerResults = true;
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final box = await repo.createBox(
-          name: 'Empty Desktop',
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          password: 'pw',
         );
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
+        final box = (await tester.runAsync(() async {
+          await env.initialize();
+          return env.catalog.createBox(
+            name: 'Empty Desktop',
+            unlockPolicy: UnlockPolicy.passwordOnly,
+            password: 'pw',
+          );
+        }))!;
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
               boxId: box.id,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
@@ -584,7 +665,7 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, box.id);
 
         expect(find.text('Empty Box'), findsOneWidget);
         expect(find.text('Drop or paste files here'), findsOneWidget);
@@ -616,12 +697,11 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final deps = createMockAppDependencies(seeded: true);
-        addTearDown(deps.dispose);
-        await deps.initialize();
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
 
-        await tester.pumpWidget(wrapApp(WorkspaceView(dependencies: deps)));
-        await tester.pumpAndSettle();
+        await tester.pumpWidget(wrapEnvNoScaffold(env, const WorkspaceView()));
+        await _pumpBrowserLoaded(tester, env, seeded.primaryBox.id);
 
         final hideFinder = find.bySemanticsLabel('Hide Sidebar');
         expect(hideFinder, findsOneWidget);
@@ -656,34 +736,32 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() async {
+          final s = await seedTestVault(env);
+          await env.importBytes(
+            boxId: s.primaryBox.id,
+            name: 'Shibuya_01.cbz',
+            bytes: buildMinimalTestZip({'01.png': kTestPng1x1}),
+            kind: VaultItemKind.comic,
+            mimeType: 'application/vnd.comicbook+zip',
+          );
+          return s;
+        }))!;
+        final boxId = seeded.primaryBox.id;
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              boxId: 'box-manga',
+              boxId: boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, boxId);
 
         final initialTileCount = tester
             .widgetList(find.byType(BrowserMasonryTile))
@@ -747,82 +825,33 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(seeded: false)
-          ..defaultThumbnailBytes = kTestPng1x1;
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final box = await repo.createBox(
-          name: 'Hold Covers',
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          password: 'pw',
+        final env = createTestVaultEnv();
+        final seeded = await _seedFolderWithOrderedComics(
+          tester,
+          env,
+          boxName: 'Hold Covers',
         );
-        final now = DateTime(2026, 12, 1);
-        final folder = VaultItem(
-          id: 'folder-hold-album',
-          parentFolderId: null,
-          kind: VaultItemKind.folder,
-          name: 'Album',
-          mimeType: 'inode/directory',
-          sizeBytes: 0,
-          createdAt: now,
-          hasThumbnail: false,
-        );
-        final oldestItem = VaultItem(
-          id: 'item-hold-oldest',
-          parentFolderId: folder.id,
-          kind: VaultItemKind.comic,
-          name: 'Oldest.cbz',
-          mimeType: 'application/vnd.comicbook+zip',
-          sizeBytes: 1000,
-          createdAt: now.subtract(const Duration(days: 5)),
-          hasThumbnail: true,
-        );
-        final newestItem = VaultItem(
-          id: 'item-hold-newest',
-          parentFolderId: folder.id,
-          kind: VaultItemKind.comic,
-          name: 'Newest.cbz',
-          mimeType: 'application/vnd.comicbook+zip',
-          sizeBytes: 500,
-          createdAt: now,
-          hasThumbnail: true,
-        );
-        repo.seedFolderWithPreviews(
-          boxId: box.id,
-          folder: folder,
-          children: [oldestItem, newestItem],
-        );
-
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              boxId: box.id,
+              boxId: seeded.boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, seeded.boxId);
 
         BrowserMasonryTile folderTile() => tester.widget<BrowserMasonryTile>(
           find.byType(BrowserMasonryTile).first,
         );
-        expect(folderTile().folderPreviewItemIds.first, equals(newestItem.id));
+        expect(
+          folderTile().folderPreviewItemIds.first,
+          equals(seeded.newest.id),
+        );
 
         final pillGlassFinder = find.byKey(
           const ValueKey('browser-action-pill-glass'),
@@ -857,7 +886,10 @@ void main() {
 
         expect(find.byType(GlassMenuSectionHeader), findsNothing);
         expect(pillGlassFinder, findsOneWidget);
-        expect(folderTile().folderPreviewItemIds.first, equals(oldestItem.id));
+        expect(
+          folderTile().folderPreviewItemIds.first,
+          equals(seeded.oldest.id),
+        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -871,7 +903,7 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapPureApp(
             Stack(
               children: [
                 Positioned(
@@ -988,7 +1020,7 @@ void main() {
             660.0,
           ]) {
             await tester.pumpWidget(
-              wrapApp(
+              wrapPureApp(
                 Center(
                   child: SizedBox(
                     width: width,
@@ -1038,34 +1070,22 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              boxId: 'box-manga',
+              boxId: boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, boxId);
 
         expect(find.byType(GlassScrollEdgeEffect), findsOneWidget);
         expect(find.byType(BrowserDraggableTile), findsWidgets);
@@ -1089,7 +1109,7 @@ void main() {
           final item = makeItem('item-1', VaultItemKind.photo, 'cover.jpg');
           final calls = <(VaultDragPayload, Offset)>[];
           await tester.pumpWidget(
-            wrapApp(
+            wrapPureApp(
               Center(
                 child: SizedBox(
                   width: 120,
@@ -1146,7 +1166,7 @@ void main() {
           final item = makeItem('item-a', VaultItemKind.photo, 'page.png');
           final calls = <(VaultDragPayload, Offset)>[];
           await tester.pumpWidget(
-            wrapApp(
+            wrapPureApp(
               Center(
                 child: SizedBox(
                   width: 120,
@@ -1204,7 +1224,7 @@ void main() {
           var externalDrags = 0;
           var stationaryToggles = 0;
           await tester.pumpWidget(
-            wrapApp(
+            wrapPureApp(
               Center(
                 child: SizedBox(
                   width: 120,
@@ -1258,9 +1278,7 @@ void main() {
       final startedCalls = <Map<String, dynamic>>[];
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const channel = MethodChannel(
-        'com.aokazenozomi.tamalock/desktop_drop_box_1',
-      );
+      const channel = MethodChannel('com.aokazenozomi.tamalock/desktop_drop');
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'startExternalDrag') {
           startedCalls.add(
@@ -1278,45 +1296,22 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
-        final dropService = DesktopDropService(
-          channel: channel,
-          bindChannel: true,
-        );
-        final dragAdapter = VaultRepositoryPlatformAdapter(repo);
-      addTearDown(dragAdapter.dispose);
-      final exporter = VaultExternalDragExporter(source: dragAdapter);
-        addTearDown(dropService.dispose);
-        addTearDown(exporter.dispose);
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              desktopDropService: dropService,
-              externalDragExporter: exporter,
-              boxId: 'box-manga',
+              boxId: boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, boxId);
 
         final tiles = tester.widgetList<BrowserDraggableTile>(
           find.byType(BrowserDraggableTile),
@@ -1337,6 +1332,17 @@ void main() {
         await gesture.moveTo(const Offset(4, 300));
         await tester.pump(const Duration(milliseconds: 40));
         await gesture.up();
+        if (!targetFolder) {
+          await _waitUntilAsync(
+            tester,
+            () => startedCalls.isNotEmpty,
+            timeout: const Duration(seconds: 2),
+          );
+        } else {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          );
+        }
         await tester.pumpAndSettle();
 
         await tester.pumpWidget(const SizedBox.shrink());
@@ -1388,69 +1394,64 @@ void main() {
     test(
       'tracks directional folderTransitionDirection on push and pop',
       () async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
+        final env = createTestVaultEnv();
+        final seeded = await seedTestVault(env);
+        final boxId = seeded.primaryBox.id;
+
+        final provider = boxBrowserControllerProvider(boxId);
+        final sub = env.container.listen(provider, (_, _) {});
+        addTearDown(sub.close);
+        final visibleSub = env.container.listen(
+          boxBrowserVisibleItemsProvider(boxId),
+          (_, _) {},
         );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
-        final move = MoveAndOrganizeItemsUseCase(vaultRepository: repo);
-        final vm = BoxBrowserViewModel(
-          vaultRepository: repo,
-          preferencesRepository: prefs,
-          batchImportUseCase: batch,
-          moveAndOrganizeUseCase: move,
-          boxId: 'box-manga',
-        );
-        addTearDown(vm.dispose);
-        await vm.load();
+        addTearDown(visibleSub.close);
 
-        expect(vm.state.folderTransitionDirection, 0);
-        final folder = vm.visibleItems.firstWhere((i) => i.isFolder);
-        vm.openFolder(folder);
-        expect(vm.state.folderTransitionDirection, 1);
-        await vm.load();
+        final ctrl = env.container.read(provider.notifier);
+        // Wait for the initial build() microtask load before navigating.
+        await _waitForControllerLoaded(env.container, boxId);
 
-        vm.popFolder();
-        expect(vm.state.folderTransitionDirection, -1);
-        await vm.load();
+        expect(env.container.read(provider).folderTransitionDirection, 0);
+        final folder = env.container
+            .read(boxBrowserVisibleItemsProvider(boxId))
+            .firstWhere((i) => i.isFolder);
+        ctrl.openFolder(folder);
+        expect(env.container.read(provider).folderTransitionDirection, 1);
+        await ctrl.load();
 
-        vm.openFolder(folder);
-        expect(vm.state.folderTransitionDirection, 1);
-        await vm.load();
+        ctrl.popFolder();
+        expect(env.container.read(provider).folderTransitionDirection, -1);
+        await ctrl.load();
 
-        vm.popToFolderDepth(0);
-        expect(vm.state.folderTransitionDirection, -1);
-        await vm.load();
+        ctrl.openFolder(folder);
+        expect(env.container.read(provider).folderTransitionDirection, 1);
+        await ctrl.load();
+
+        ctrl.popToFolderDepth(0);
+        expect(env.container.read(provider).folderTransitionDirection, -1);
+        await ctrl.load();
       },
     );
 
     testWidgets(
       'BoxBrowserView slides folders cleanly with AnimatedSwitcher and handles rapid open/pop',
       (tester) async {
-        final deps = createMockAppDependencies(seeded: true);
-        await deps.initialize();
-        addTearDown(deps.dispose);
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: deps.vaultRepository,
-              preferencesRepository: deps.preferencesRepository,
-              batchImportUseCase: deps.batchImportUseCase,
-              moveAndOrganizeUseCase: deps.moveAndOrganizeItemsUseCase,
-              boxId: 'box-manga',
+              boxId: boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, boxId);
 
         final folderTile = tester
             .widgetList<BrowserMasonryTile>(find.byType(BrowserMasonryTile))
@@ -1487,23 +1488,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final tmp = Directory.systemTemp.createTempSync('tamalock_ui_dup_');
-        addTearDown(() {
-          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
-        });
-        final photoBytes = <int>[10, 20, 30, 40, 50];
-        final otherBytes = <int>[60, 70, 80, 90, 100];
-        final initialFile = File('${tmp.path}/initial.jpg')
-          ..writeAsBytesSync(photoBytes);
-        final dupOnlyFile = File('${tmp.path}/dup_only.jpg')
-          ..writeAsBytesSync(photoBytes);
-        final dupMixedFile = File('${tmp.path}/dup_mixed.jpg')
-          ..writeAsBytesSync(photoBytes);
-        final newMixedFile = File('${tmp.path}/new_mixed.jpg')
-          ..writeAsBytesSync(otherBytes);
-
-        final repo = MockVaultRepository(
-          seeded: false,
+        final env = createTestVaultEnv(
           capabilities: const VaultCapabilities(
             biometryKind: BiometryKind.faceID,
             isICloudAvailable: true,
@@ -1511,25 +1496,31 @@ void main() {
             supportsCamera: false,
           ),
         );
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final box = await repo.createBox(
-          name: 'Dup UI',
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          password: 'pw',
-        );
-        await repo.importStagedFileDetailed(
-          boxId: box.id,
-          file: StagedImportFile(
-            path: initialFile.path,
+        final photoBytes = <int>[10, 20, 30, 40, 50];
+        final otherBytes = <int>[60, 70, 80, 90, 100];
+        final dupOnlyFile = env.writeTempFile('dup_only.jpg', photoBytes);
+        final dupMixedFile = env.writeTempFile('dup_mixed.jpg', photoBytes);
+        final newMixedFile = env.writeTempFile('new_mixed.jpg', otherBytes);
+
+        final box = (await tester.runAsync(() async {
+          await env.initialize();
+          final b = await env.catalog.createBox(
+            name: 'Dup UI',
+            unlockPolicy: UnlockPolicy.passwordOnly,
+            password: 'pw',
+          );
+          await env.importBytes(
+            boxId: b.id,
             name: 'initial.jpg',
+            bytes: photoBytes,
             kind: VaultItemKind.photo,
             mimeType: 'image/jpeg',
-          ),
-        );
+          );
+          return b;
+        }))!;
 
         var pickRound = 0;
-        repo.onPickPhotos = (_) async {
+        env.bridge.onPickPhotos = (_) async {
           pickRound++;
           if (pickRound == 1) {
             return [
@@ -1560,23 +1551,10 @@ void main() {
           ];
         };
 
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
-
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
               boxId: box.id,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
@@ -1584,7 +1562,7 @@ void main() {
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, box.id);
 
         await tester.tap(find.bySemanticsLabel('Import or New Folder'));
         await tester.pumpAndSettle();
@@ -1594,7 +1572,12 @@ void main() {
             matching: find.text('Photo Library'),
           ),
         );
-        await tester.pumpAndSettle();
+        await _waitForImportDone(
+          tester,
+          env,
+          doneCondition: () =>
+              find.text('Already in this box.').evaluate().isNotEmpty,
+        );
         expect(find.text('Already in this box.'), findsOneWidget);
 
         await tester.tap(find.bySemanticsLabel('Import or New Folder'));
@@ -1605,7 +1588,14 @@ void main() {
             matching: find.text('Photo Library'),
           ),
         );
-        await tester.pumpAndSettle();
+        await _waitForImportDone(
+          tester,
+          env,
+          doneCondition: () => find
+              .text('Imported 1 · 1 duplicate skipped.')
+              .evaluate()
+              .isNotEmpty,
+        );
         expect(find.text('Imported 1 · 1 duplicate skipped.'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
@@ -1619,22 +1609,7 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final tmp = Directory.systemTemp.createTempSync(
-          'tamalock_ui_dup_race_',
-        );
-        addTearDown(() {
-          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
-        });
-        final photoBytes = <int>[11, 22, 33, 44, 55];
-        final seedFile = File('${tmp.path}/seed.jpg')
-          ..writeAsBytesSync(photoBytes);
-        final dupFile1 = File('${tmp.path}/dup1.jpg')
-          ..writeAsBytesSync(photoBytes);
-        final dupFile2 = File('${tmp.path}/dup2.jpg')
-          ..writeAsBytesSync(photoBytes);
-
-        final repo = MockVaultRepository(
-          seeded: true,
+        final env = createTestVaultEnv(
           capabilities: const VaultCapabilities(
             biometryKind: BiometryKind.faceID,
             isICloudAvailable: true,
@@ -1642,43 +1617,31 @@ void main() {
             supportsCamera: false,
           ),
         );
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final otherBox = await repo.createBox(
-          name: 'Other Unlocked',
-          unlockPolicy: UnlockPolicy.passwordOnly,
-          password: 'pw',
-        );
-        await repo.importStagedFileDetailed(
-          boxId: 'box-manga',
-          file: StagedImportFile(
-            path: seedFile.path,
+        final photoBytes = <int>[11, 22, 33, 44, 55];
+        final dupFile1 = env.writeTempFile('dup1.jpg', photoBytes);
+        final dupFile2 = env.writeTempFile('dup2.jpg', photoBytes);
+
+        final seeded = (await tester.runAsync(() async {
+          final s = await seedTestVault(env);
+          await env.importBytes(
+            boxId: s.primaryBox.id,
             name: 'seed.jpg',
+            bytes: photoBytes,
             kind: VaultItemKind.photo,
             mimeType: 'image/jpeg',
-          ),
-        );
-
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
+          );
+          return s;
+        }))!;
+        final primaryId = seeded.primaryBox.id;
+        final otherId = seeded.secondaryBox.id;
 
         // Case (a): switch to another unlocked box before import completes.
         final pickCompleterA = Completer<List<StagedImportFile>>();
-        repo.onPickPhotos = (_) => pickCompleterA.future;
+        env.bridge.onPickPhotos = (_) => pickCompleterA.future;
 
-        Widget buildForBox(String boxId) => wrapApp(
+        Widget buildForBox(String boxId) => wrapEnv(
+          env,
           BoxBrowserView(
-            vaultRepository: repo,
-            preferencesRepository: prefs,
-            batchImportUseCase: batch,
-            moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-              vaultRepository: repo,
-            ),
             boxId: boxId,
             onOpenItem: (_, _) {},
             onOpenBoxSettings: () {},
@@ -1686,8 +1649,8 @@ void main() {
           ),
         );
 
-        await tester.pumpWidget(buildForBox('box-manga'));
-        await tester.pumpAndSettle();
+        await tester.pumpWidget(buildForBox(primaryId));
+        await _pumpBrowserLoaded(tester, env, primaryId);
 
         await tester.tap(find.bySemanticsLabel('Import or New Folder'));
         await tester.pumpAndSettle();
@@ -1700,8 +1663,8 @@ void main() {
         await tester.pump();
 
         // Switch widget to otherBox before resolving.
-        await tester.pumpWidget(buildForBox(otherBox.id));
-        await tester.pumpAndSettle();
+        await tester.pumpWidget(buildForBox(otherId));
+        await _pumpBrowserLoaded(tester, env, otherId);
 
         pickCompleterA.complete([
           StagedImportFile(
@@ -1711,15 +1674,15 @@ void main() {
             mimeType: 'image/jpeg',
           ),
         ]);
-        await tester.pumpAndSettle();
+        await _waitForImportDone(tester, env);
         expect(find.text('Already in this box.'), findsNothing);
 
-        // Case (b): lock box-manga before import completes.
+        // Case (b): lock primary box before import completes.
         final pickCompleterB = Completer<List<StagedImportFile>>();
-        repo.onPickPhotos = (_) => pickCompleterB.future;
+        env.bridge.onPickPhotos = (_) => pickCompleterB.future;
 
-        await tester.pumpWidget(buildForBox('box-manga'));
-        await tester.pumpAndSettle();
+        await tester.pumpWidget(buildForBox(primaryId));
+        await _pumpBrowserLoaded(tester, env, primaryId);
 
         await tester.tap(find.bySemanticsLabel('Import or New Folder'));
         await tester.pumpAndSettle();
@@ -1731,7 +1694,7 @@ void main() {
         );
         await tester.pump();
 
-        await repo.lockBox('box-manga');
+        await tester.runAsync(() => env.catalog.lockBox(primaryId));
         await tester.pump();
 
         pickCompleterB.complete([
@@ -1742,6 +1705,9 @@ void main() {
             mimeType: 'image/jpeg',
           ),
         ]);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 250));
         expect(find.text('Already in this box.'), findsNothing);
@@ -1761,34 +1727,22 @@ void main() {
           addTearDown(tester.view.resetPhysicalSize);
           addTearDown(tester.view.resetDevicePixelRatio);
 
-          final repo = MockVaultRepository(seeded: true);
-          addTearDown(repo.dispose);
-          await repo.initialize();
-          final prefs = PreferencesRepository(
-            store: InMemoryPreferencesService(),
-          );
-          addTearDown(prefs.dispose);
-          await prefs.load();
-          final batch = BatchImportUseCase(vaultRepository: repo);
-          addTearDown(batch.dispose);
+          final env = createTestVaultEnv();
+          final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+          final boxId = seeded.primaryBox.id;
 
           await tester.pumpWidget(
-            wrapApp(
+            wrapEnv(
+              env,
               BoxBrowserView(
-                vaultRepository: repo,
-                preferencesRepository: prefs,
-                batchImportUseCase: batch,
-                moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                  vaultRepository: repo,
-                ),
-                boxId: 'box-manga',
+                boxId: boxId,
                 onOpenItem: (_, _) {},
                 onOpenBoxSettings: () {},
                 onLockBox: () {},
               ),
             ),
           );
-          await tester.pumpAndSettle();
+          await _pumpBrowserLoaded(tester, env, boxId);
 
           final tiles = tester
               .widgetList<BrowserDraggableTile>(
@@ -1796,7 +1750,7 @@ void main() {
               )
               .toList();
           final photoTile = tiles.firstWhere(
-            (t) => t.item.id == 'item-photo-1',
+            (t) => t.item.id == seeded.photo.id,
           );
           final folderTile = tiles.firstWhere((t) => t.item.isFolder);
 
@@ -1827,15 +1781,25 @@ void main() {
           await gesture.moveTo(folderCenter);
           await tester.pump(const Duration(milliseconds: 40));
           await gesture.up();
+          await _waitUntilAsync(tester, () {
+            final inFolder = env.store
+                .requireUnlocked(boxId)
+                .index
+                .childItems(folderTile.item.id);
+            return inFolder.any((i) => i.id == seeded.photo.id);
+          });
           await tester.pumpAndSettle();
 
-          final rootItems = await repo.listItems(boxId: 'box-manga');
-          final folderItems = await repo.listItems(
-            boxId: 'box-manga',
-            parentFolderId: folderTile.item.id,
-          );
-          expect(rootItems.any((i) => i.id == 'item-photo-1'), isFalse);
-          expect(folderItems.any((i) => i.id == 'item-photo-1'), isTrue);
+          final lists = (await tester.runAsync(() async {
+            final rootItems = await env.items.listItems(boxId: boxId);
+            final folderItems = await env.items.listItems(
+              boxId: boxId,
+              parentFolderId: folderTile.item.id,
+            );
+            return (rootItems: rootItems, folderItems: folderItems);
+          }))!;
+          expect(lists.rootItems.any((i) => i.id == seeded.photo.id), isFalse);
+          expect(lists.folderItems.any((i) => i.id == seeded.photo.id), isTrue);
           expect(tester.takeException(), isNull);
         } finally {
           debugDefaultTargetPlatformOverride = null;
@@ -1851,39 +1815,27 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              boxId: 'box-manga',
+              boxId: boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, boxId);
 
         final tiles = tester
             .widgetList<BrowserDraggableTile>(find.byType(BrowserDraggableTile))
             .toList();
-        final photoTile = tiles.firstWhere((t) => t.item.id == 'item-photo-1');
+        final photoTile = tiles.firstWhere((t) => t.item.id == seeded.photo.id);
         final folderTile = tiles.firstWhere((t) => t.item.isFolder);
 
         final photoCenter = tester.getCenter(find.byWidget(photoTile));
@@ -1894,15 +1846,25 @@ void main() {
         await gesture.moveTo(folderCenter);
         await tester.pump(const Duration(milliseconds: 40));
         await gesture.up();
+        await _waitUntilAsync(tester, () {
+          final inFolder = env.store
+              .requireUnlocked(boxId)
+              .index
+              .childItems(folderTile.item.id);
+          return inFolder.any((i) => i.id == seeded.photo.id);
+        });
         await tester.pumpAndSettle();
 
-        final rootItems = await repo.listItems(boxId: 'box-manga');
-        final folderItems = await repo.listItems(
-          boxId: 'box-manga',
-          parentFolderId: folderTile.item.id,
-        );
-        expect(rootItems.any((i) => i.id == 'item-photo-1'), isFalse);
-        expect(folderItems.any((i) => i.id == 'item-photo-1'), isTrue);
+        final lists = (await tester.runAsync(() async {
+          final rootItems = await env.items.listItems(boxId: boxId);
+          final folderItems = await env.items.listItems(
+            boxId: boxId,
+            parentFolderId: folderTile.item.id,
+          );
+          return (rootItems: rootItems, folderItems: folderItems);
+        }))!;
+        expect(lists.rootItems.any((i) => i.id == seeded.photo.id), isFalse);
+        expect(lists.folderItems.any((i) => i.id == seeded.photo.id), isTrue);
         expect(tester.takeException(), isNull);
       } finally {
         debugDefaultTargetPlatformOverride = null;
@@ -1917,21 +1879,15 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final tmp = Directory.systemTemp.createTempSync('tamalock_paste_');
-        addTearDown(() {
-          if (tmp.existsSync()) tmp.deleteSync(recursive: true);
-        });
+        final env = createTestVaultEnv();
         final clipBytes = <int>[1, 2, 3, 4, 5, 6, 7];
-        final clipFile1 = File('${tmp.path}/clip1.png')
-          ..writeAsBytesSync(clipBytes);
-        final clipFile2 = File('${tmp.path}/clip2.png')
-          ..writeAsBytesSync(clipBytes);
+        final clipFile1 = env.writeTempFile('clip1.png', clipBytes);
+        final clipFile2 = env.writeTempFile('clip2.png', clipBytes);
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
 
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
         var round = 0;
-        repo.onReadClipboard = () async {
+        env.bridge.onReadClipboard = () async {
           round++;
           if (round == 1) {
             return [
@@ -1958,31 +1914,18 @@ void main() {
           return const [];
         };
 
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
-
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              boxId: 'box-manga',
+              boxId: boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, boxId);
 
         Future<void> tapPasteMenuItem() async {
           await tester.tap(find.bySemanticsLabel('Import or New Folder'));
@@ -1993,23 +1936,44 @@ void main() {
               matching: find.text('Paste'),
             ),
           );
-          await tester.pumpAndSettle();
+          await tester.pump();
         }
 
         // First paste imports the image.
         await tapPasteMenuItem();
-        expect(repo.readClipboardCalls, 1);
-        var items = await repo.listItems(boxId: 'box-manga');
+        await _waitForImportDone(
+          tester,
+          env,
+          doneCondition: () =>
+              env.bridge.readClipboardCalls >= 1 &&
+              env.store
+                  .requireUnlocked(boxId)
+                  .index
+                  .allItems
+                  .any((i) => i.name == 'Pasted_1.png'),
+        );
+        expect(env.bridge.readClipboardCalls, 1);
+        final items = (await tester.runAsync(
+          () => env.items.listItems(boxId: boxId),
+        ))!;
         expect(items.any((i) => i.name == 'Pasted_1.png'), isTrue);
 
         // Second paste of identical bytes reports duplicate.
         await tapPasteMenuItem();
-        expect(repo.readClipboardCalls, 2);
+        await _waitForImportDone(
+          tester,
+          env,
+          doneCondition: () =>
+              env.bridge.readClipboardCalls >= 2 &&
+              find.text('Already in this box.').evaluate().isNotEmpty,
+        );
+        expect(env.bridge.readClipboardCalls, 2);
         expect(find.text('Already in this box.'), findsOneWidget);
 
         // Third paste with empty clipboard shows notice.
         await tapPasteMenuItem();
-        expect(repo.readClipboardCalls, 3);
+        await tester.pumpAndSettle();
+        expect(env.bridge.readClipboardCalls, 3);
         expect(find.text('No image or file on clipboard.'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
@@ -2023,50 +1987,54 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        repo.onReadClipboard = () async => const [
+        final env = createTestVaultEnv();
+        final cmdVFile = env.writeTempFile(
+          'cmd_v.png',
+          buildFakePngWithDimensions(3, 4),
+        );
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
+        env.bridge.onReadClipboard = () async => [
           StagedImportFile(
-            path: '/mock/cmd_v.png',
+            path: cmdVFile.path,
             name: 'CmdV.png',
             kind: VaultItemKind.photo,
             mimeType: 'image/png',
           ),
         ];
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              boxId: 'box-manga',
+              boxId: boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, boxId);
 
         await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
-        await tester.pumpAndSettle();
+        await _waitForImportDone(
+          tester,
+          env,
+          doneCondition: () =>
+              env.bridge.readClipboardCalls >= 1 &&
+              env.store
+                  .requireUnlocked(boxId)
+                  .index
+                  .allItems
+                  .any((i) => i.name == 'CmdV.png'),
+        );
 
-        expect(repo.readClipboardCalls, 1);
-        final items = await repo.listItems(boxId: 'box-manga');
+        expect(env.bridge.readClipboardCalls, 1);
+        final items = (await tester.runAsync(
+          () => env.items.listItems(boxId: boxId),
+        ))!;
         expect(items.any((i) => i.name == 'CmdV.png'), isTrue);
 
         // Expand search and verify Cmd+V does not trigger vault paste.
@@ -2077,7 +2045,7 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
         await tester.pumpAndSettle();
 
-        expect(repo.readClipboardCalls, 1);
+        expect(env.bridge.readClipboardCalls, 1);
         expect(tester.takeException(), isNull);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
@@ -2091,50 +2059,54 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        repo.onReadClipboard = () async => const [
+        final env = createTestVaultEnv();
+        final ctrlVFile = env.writeTempFile(
+          'ctrl_v.png',
+          buildFakePngWithDimensions(5, 6),
+        );
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
+        env.bridge.onReadClipboard = () async => [
           StagedImportFile(
-            path: '/mock/ctrl_v.png',
+            path: ctrlVFile.path,
             name: 'CtrlV.png',
             kind: VaultItemKind.photo,
             mimeType: 'image/png',
           ),
         ];
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
 
         await tester.pumpWidget(
-          wrapApp(
+          wrapEnv(
+            env,
             BoxBrowserView(
-              vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              boxId: 'box-manga',
+              boxId: boxId,
               onOpenItem: (_, _) {},
               onOpenBoxSettings: () {},
               onLockBox: () {},
             ),
           ),
         );
-        await tester.pumpAndSettle();
+        await _pumpBrowserLoaded(tester, env, boxId);
 
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
-        await tester.pumpAndSettle();
+        await _waitForImportDone(
+          tester,
+          env,
+          doneCondition: () =>
+              env.bridge.readClipboardCalls >= 1 &&
+              env.store
+                  .requireUnlocked(boxId)
+                  .index
+                  .allItems
+                  .any((i) => i.name == 'CtrlV.png'),
+        );
 
-        expect(repo.readClipboardCalls, 1);
-        final items = await repo.listItems(boxId: 'box-manga');
+        expect(env.bridge.readClipboardCalls, 1);
+        final items = (await tester.runAsync(
+          () => env.items.listItems(boxId: boxId),
+        ))!;
         expect(items.any((i) => i.name == 'CtrlV.png'), isTrue);
 
         // Expand search and verify Ctrl+V does not trigger vault paste.
@@ -2145,7 +2117,7 @@ void main() {
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pumpAndSettle();
 
-        expect(repo.readClipboardCalls, 1);
+        expect(env.bridge.readClipboardCalls, 1);
         expect(tester.takeException(), isNull);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.linux),
@@ -2159,46 +2131,38 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        final prefs = PreferencesRepository(
-          store: InMemoryPreferencesService(),
+        final env = createTestVaultEnv();
+        final droppedFile = env.writeTempFile(
+          'obscured_drop.png',
+          buildFakePngWithDimensions(7, 8),
         );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
-        final dropService = DesktopDropService(bindChannel: false);
-        addTearDown(dropService.dispose);
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
+        final folderId = seeded.folder.id;
 
         final navKey = GlobalKey<NavigatorState>();
         await tester.pumpWidget(
-          GlassTheme(
-            data: const GlassThemeData(),
-            child: MaterialApp(
-              navigatorKey: navKey,
-              theme: AppTheme.darkTheme(),
-              home: Scaffold(
-                body: BoxBrowserView(
-                  vaultRepository: repo,
-                  preferencesRepository: prefs,
-                  batchImportUseCase: batch,
-                  moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                    vaultRepository: repo,
+          UncontrolledProviderScope(
+            container: env.container,
+            child: GlassTheme(
+              data: const GlassThemeData(),
+              child: MaterialApp(
+                navigatorKey: navKey,
+                theme: AppTheme.darkTheme(),
+                home: Scaffold(
+                  body: BoxBrowserView(
+                    boxId: boxId,
+                    onOpenItem: (_, _) {},
+                    onOpenBoxSettings: () {},
+                    onLockBox: () {},
                   ),
-                  desktopDropService: dropService,
-                  boxId: 'box-manga',
-                  onOpenItem: (_, _) {},
-                  onOpenBoxSettings: () {},
-                  onLockBox: () {},
                 ),
               ),
             ),
           ),
         );
-        await tester.pumpAndSettle();
-        expect(dropService.hasActiveBrowserDropTarget, isTrue);
+        await _pumpBrowserLoaded(tester, env, boxId);
+        expect(env.dropService.hasActiveBrowserDropTarget, isTrue);
 
         final folderFinder = find.byWidgetPredicate(
           (w) => w is BrowserDraggableTile && w.item.isFolder,
@@ -2213,114 +2177,119 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Obscuring Route'), findsOneWidget);
-        expect(dropService.hasActiveBrowserDropTarget, isFalse);
+        expect(env.dropService.hasActiveBrowserDropTarget, isFalse);
 
-        final beforeCount = (await repo.listItems(boxId: 'box-manga')).length;
-        dropService.emitDroppedFiles(const [
+        final beforeCount = (await tester.runAsync(
+          () => env.items.listItems(boxId: boxId),
+        ))!.length;
+        env.dropService.emitDroppedFiles([
           StagedImportFile(
-            path: '/mock/obscured_drop.png',
+            path: droppedFile.path,
             name: 'ObscuredDrop.png',
             kind: VaultItemKind.photo,
             mimeType: 'image/png',
           ),
         ], position: folderCenter);
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
         await tester.pumpAndSettle();
 
-        final afterCount = (await repo.listItems(boxId: 'box-manga')).length;
-        expect(afterCount, beforeCount);
-        final inFolder = await repo.listItems(
-          boxId: 'box-manga',
-          parentFolderId: 'folder-trips',
+        final counts = (await tester.runAsync(() async {
+          final rootItems = await env.items.listItems(boxId: boxId);
+          final inFolder = await env.items.listItems(
+            boxId: boxId,
+            parentFolderId: folderId,
+          );
+          return (afterCount: rootItems.length, inFolder: inFolder);
+        }))!;
+        expect(counts.afterCount, beforeCount);
+        expect(
+          counts.inFolder.any((i) => i.name == 'ObscuredDrop.png'),
+          isFalse,
         );
-        expect(inFolder.any((i) => i.name == 'ObscuredDrop.png'), isFalse);
 
         // Popping the route re-registers BoxBrowserView as the active drop target.
         navKey.currentState!.pop();
         await tester.pumpAndSettle();
-        expect(dropService.hasActiveBrowserDropTarget, isTrue);
+        expect(env.dropService.hasActiveBrowserDropTarget, isTrue);
       },
     );
 
     testWidgets('renders load error state with Retry instead of Empty Box', (
       WidgetTester tester,
     ) async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      repo.onListItems = (_, _) async =>
-          throw StateError('Corrupt folder index');
-      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      await prefs.load();
-      final batch = BatchImportUseCase(vaultRepository: repo);
-      addTearDown(batch.dispose);
+      var failListItems = true;
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultItemsServiceProvider.overrideWith(
+            (ref) => _FaultyVaultItemsService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              shouldFailListItems: () => failListItems,
+            ),
+          ),
+        ],
+      );
+      final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+      final boxId = seeded.primaryBox.id;
 
       await tester.pumpWidget(
-        wrapApp(
+        wrapEnv(
+          env,
           BoxBrowserView(
-            vaultRepository: repo,
-            preferencesRepository: prefs,
-            batchImportUseCase: batch,
-            moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-              vaultRepository: repo,
-            ),
-            boxId: 'box-manga',
+            boxId: boxId,
             onOpenItem: (_, _) {},
             onOpenBoxSettings: () {},
             onLockBox: () {},
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _pumpBrowserLoaded(tester, env, boxId);
 
       expect(find.textContaining('Corrupt folder index'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
 
-      repo.onListItems = null;
+      failListItems = false;
       await tester.tap(find.text('Retry'));
-      await tester.pumpAndSettle();
+      await _pumpBrowserLoaded(tester, env, boxId);
       expect(find.textContaining('Corrupt folder index'), findsNothing);
     });
 
     testWidgets('cancels external drag session if loadThumbnail throws', (
       WidgetTester tester,
     ) async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      repo.onLoadThumbnail = (_, _) async =>
-          throw StateError('Thumbnail decrypt failed');
-      final prefs = PreferencesRepository(store: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      await prefs.load();
-      final batch = BatchImportUseCase(vaultRepository: repo);
-      addTearDown(batch.dispose);
-      final dropService = DesktopDropService();
-      addTearDown(dropService.dispose);
-      final dragAdapter = VaultRepositoryPlatformAdapter(repo);
-      addTearDown(dragAdapter.dispose);
-      final exporter = VaultExternalDragExporter(source: dragAdapter);
-      addTearDown(exporter.dispose);
+      var loadThumbnailCalls = 0;
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith(
+            (ref) => _FaultyVaultMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              onLoadThumbnail: (boxId, itemId) async {
+                loadThumbnailCalls++;
+                throw StateError('Thumbnail decrypt failed');
+              },
+            ),
+          ),
+        ],
+      );
+      final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+      final boxId = seeded.primaryBox.id;
+      final exporter = env.container.read(externalDragExporterProvider);
 
       await tester.pumpWidget(
-        wrapApp(
+        wrapEnv(
+          env,
           BoxBrowserView(
-            vaultRepository: repo,
-            preferencesRepository: prefs,
-            batchImportUseCase: batch,
-            moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-              vaultRepository: repo,
-            ),
-            boxId: 'box-manga',
+            boxId: boxId,
             onOpenItem: (_, _) {},
             onOpenBoxSettings: () {},
             onLockBox: () {},
-            desktopDropService: dropService,
-            externalDragExporter: exporter,
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await _pumpBrowserLoaded(tester, env, boxId);
 
       final draggable = tester.widget<BrowserDraggableTile>(
         find.byType(BrowserDraggableTile).first,
@@ -2334,6 +2303,7 @@ void main() {
           await Future<void>.delayed(const Duration(milliseconds: 30));
         } catch (_) {}
       });
+      expect(loadThumbnailCalls, greaterThan(0));
       expect(exporter.activeSessionCount, 0);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });

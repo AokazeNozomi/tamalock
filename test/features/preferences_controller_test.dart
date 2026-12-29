@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
@@ -11,11 +12,12 @@ import 'package:shared_preferences_platform_interface/in_memory_shared_preferenc
 // ignore: depend_on_referenced_packages
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:tamalock/core/models/app_preferences.dart';
-import 'package:tamalock/data/repositories/preferences_repository.dart';
+import 'package:tamalock/features/settings/preferences_controller.dart';
+import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/platform/box_label_store.dart';
 import 'package:tamalock/platform/generated/platform_apis.g.dart';
 import 'package:tamalock/platform/preferences_store.dart';
-import 'package:tamalock/platform/vault_platform_client.dart';
+import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
 
@@ -78,53 +80,79 @@ class _RecordingSystemApi extends SystemIntegrationApi {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('PreferencesRepository & AppPreferences', () {
+  ProviderContainer createPrefsContainer(InMemoryPreferencesService store) {
+    final container = ProviderContainer(
+      overrides: [
+        preferencesStoreProvider.overrideWithValue(store),
+        platformBridgeProvider.overrideWithValue(
+          TamalockPlatformBridge(
+            system: SystemIntegrationClient(api: _RecordingSystemApi()),
+          ),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    return container;
+  }
+
+  group('PreferencesController & AppPreferences', () {
     test('persists and clamps all core preferences', () async {
       final store = InMemoryPreferencesService();
-      final repo = PreferencesRepository(store: store);
-      addTearDown(repo.dispose);
-      await repo.load();
-      expect(repo.preferences.themeMode, AppThemeMode.dark);
-      expect(repo.preferences.lockOnFold, isTrue);
+      final container = createPrefsContainer(store);
+      final prefs = container.read(preferencesControllerProvider.notifier);
+      await prefs.load();
+      expect(
+        container.read(preferencesControllerProvider).themeMode,
+        AppThemeMode.dark,
+      );
+      expect(container.read(preferencesControllerProvider).lockOnFold, isTrue);
 
-      await repo.setThemeMode(ThemeMode.light);
-      await repo.setLockOnFold(false);
-      await repo.setAutoLockOnBackground(false);
-      await repo.setDeleteOriginalsByDefault(false);
-      await repo.setMangaPagesGridColumns(12);
+      await prefs.setThemeMode(ThemeMode.light);
+      await prefs.setLockOnFold(false);
+      await prefs.setAutoLockOnBackground(false);
+      await prefs.setDeleteOriginalsByDefault(false);
+      await prefs.setMangaPagesGridColumns(12);
 
-      final reloaded = PreferencesRepository(store: store);
-      addTearDown(reloaded.dispose);
-      await reloaded.load();
-      expect(reloaded.preferences.themeMode, AppThemeMode.light);
-      expect(reloaded.preferences.lockOnFold, isFalse);
-      expect(reloaded.preferences.autoLockOnBackground, isFalse);
-      expect(reloaded.preferences.deleteOriginalsByDefault, isFalse);
-      expect(reloaded.preferences.mangaPagesGridColumns, 8);
+      final reloadedContainer = createPrefsContainer(store);
+      final reloadedPrefs = reloadedContainer.read(
+        preferencesControllerProvider.notifier,
+      );
+      await reloadedPrefs.load();
+      final reloadedState = reloadedContainer.read(
+        preferencesControllerProvider,
+      );
+      expect(reloadedState.themeMode, AppThemeMode.light);
+      expect(reloadedState.lockOnFold, isFalse);
+      expect(reloadedState.autoLockOnBackground, isFalse);
+      expect(reloadedState.deleteOriginalsByDefault, isFalse);
+      expect(reloadedState.mangaPagesGridColumns, 8);
     });
 
     test('persists blockScreenCapture and syncedFolderPath', () async {
-      final prefsRepo = PreferencesRepository(
-        store: InMemoryPreferencesService(),
-      );
-      addTearDown(prefsRepo.dispose);
-      expect(prefsRepo.preferences.blockScreenCapture, isTrue);
-      expect(prefsRepo.preferences.syncedFolderPath, isNull);
-
-      await prefsRepo.setBlockScreenCapture(false);
-      await prefsRepo.setSyncedFolderPath('/Users/test/Syncthing/Tamalock');
-      expect(prefsRepo.preferences.blockScreenCapture, isFalse);
+      final store = InMemoryPreferencesService();
+      final container = createPrefsContainer(store);
+      final prefs = container.read(preferencesControllerProvider.notifier);
       expect(
-        prefsRepo.preferences.syncedFolderPath,
-        '/Users/test/Syncthing/Tamalock',
+        container.read(preferencesControllerProvider).blockScreenCapture,
+        isTrue,
+      );
+      expect(
+        container.read(preferencesControllerProvider).syncedFolderPath,
+        isNull,
       );
 
-      final reloaded = await prefsRepo.store.load();
-      expect(reloaded, prefsRepo.preferences);
+      await prefs.setBlockScreenCapture(false);
+      await prefs.setSyncedFolderPath('/Users/test/Syncthing/Tamalock');
+      final current = container.read(preferencesControllerProvider);
+      expect(current.blockScreenCapture, isFalse);
+      expect(current.syncedFolderPath, '/Users/test/Syncthing/Tamalock');
+
+      final reloaded = await store.load();
+      expect(reloaded, current);
     });
 
     test(
-      'glassOpticalProfile round-trips through PreferencesRepository',
+      'glassOpticalProfile round-trips through PreferencesController',
       () async {
         const defaults = AppPreferences();
         expect(defaults.glassOpticalProfile, AppGlassProfile.regular);
@@ -138,15 +166,24 @@ void main() {
         );
 
         final store = InMemoryPreferencesService();
-        final repo = PreferencesRepository(store: store);
-        addTearDown(repo.dispose);
-        await repo.setGlassOpticalProfile(GlassOpticalProfile.clear);
-        expect(repo.preferences.glassOpticalProfile, AppGlassProfile.clear);
+        final container = createPrefsContainer(store);
+        final prefs = container.read(preferencesControllerProvider.notifier);
+        await prefs.setGlassOpticalProfile(GlassOpticalProfile.clear);
+        expect(
+          container.read(preferencesControllerProvider).glassOpticalProfile,
+          AppGlassProfile.clear,
+        );
 
-        final reloaded = PreferencesRepository(store: store);
-        addTearDown(reloaded.dispose);
-        await reloaded.load();
-        expect(reloaded.preferences.glassOpticalProfile, AppGlassProfile.clear);
+        final reloadedContainer = createPrefsContainer(store);
+        await reloadedContainer
+            .read(preferencesControllerProvider.notifier)
+            .load();
+        expect(
+          reloadedContainer
+              .read(preferencesControllerProvider)
+              .glassOpticalProfile,
+          AppGlassProfile.clear,
+        );
       },
     );
   });

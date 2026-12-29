@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
-import 'package:tamalock/data/repositories/local_vault_repository.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 
@@ -596,36 +595,4 @@ Future<({Directory root, TamalockBundleStore store})> createFastTestStore({
     defaultArgon2Params: Argon2idParams.testing,
   );
   return (root: root, store: store);
-}
-
-/// Creates a temp directory, [TamalockBundleStore], and initialized
-/// [LocalVaultRepository] using [Argon2idParams.testing] with [addTearDown].
-Future<
-  ({
-    Directory root,
-    TamalockBundleStore store,
-    LocalVaultRepository repo,
-    InMemoryTestPlatformBridge bridge,
-  })
->
-createFastTestRepo({
-  String prefix = 'tamalock_repo_',
-  String deviceId = 'test-device-01',
-  bool withICloud = false,
-  Directory? syncedRootDir,
-}) async {
-  final ctx = await createFastTestStore(
-    prefix: prefix,
-    deviceId: deviceId,
-    withICloud: withICloud,
-    syncedRootDir: syncedRootDir,
-  );
-  final bridge = InMemoryTestPlatformBridge(ctx.root, deviceId: deviceId);
-  final repo = LocalVaultRepository(
-    platformBridge: bridge,
-    storeOverride: ctx.store,
-  );
-  await repo.initialize();
-  addTearDown(repo.dispose);
-  return (root: ctx.root, store: ctx.store, repo: repo, bridge: bridge);
 }

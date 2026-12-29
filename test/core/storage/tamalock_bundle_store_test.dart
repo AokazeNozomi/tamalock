@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/crypto/chunked_cipher_v2.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
@@ -14,12 +15,17 @@ import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/core/storage/vault_blob_repository.dart';
 import 'package:tamalock/core/vault/metadata_log.dart';
 import 'package:tamalock/core/vault/vault_index.dart';
-import 'package:tamalock/data/repositories/local_vault_repository.dart';
-import 'package:tamalock/platform/tamalock_platform_bridge.dart';
+import 'package:tamalock/features/vault/box_catalog_controller.dart';
+import 'package:tamalock/features/vault/vault_comic_service.dart';
+import 'package:tamalock/features/vault/vault_items_service.dart';
+import 'package:tamalock/features/vault/vault_media_data_service.dart';
+import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 
+import '../../fakes/in_memory_preferences_service.dart';
 import '../../fakes/test_media_fixtures.dart';
+import '../../fakes/test_vault_harness.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -254,24 +260,35 @@ void main() {
         deviceId: PqCrypto.generateUuidV4(),
         defaultArgon2Params: Argon2idParams.testing,
       );
-      final repoA = LocalVaultRepository(
-        platformBridge: TamalockPlatformBridge(),
-        storeOverride: storeA,
+      final containerA = ProviderContainer.test(
+        overrides: [
+          vaultStoreOverrideProvider.overrideWithValue(storeA),
+          platformBridgeProvider.overrideWithValue(
+            TestVaultPlatformBridge(root),
+          ),
+          preferencesStoreProvider.overrideWithValue(
+            InMemoryPreferencesService(),
+          ),
+          renderCacheEvictorProvider.overrideWithValue(() {}),
+        ],
       );
-      addTearDown(repoA.dispose);
-      await repoA.initialize();
+      final catalogA = containerA.read(boxCatalogControllerProvider.notifier);
+      final itemsA = containerA.read(vaultItemsServiceProvider);
+      final mediaA = containerA.read(vaultMediaDataServiceProvider);
+      final comicsA = containerA.read(vaultComicServiceProvider);
+      await catalogA.initialize();
 
-      final box = await repoA.createBox(
+      final box = await catalogA.createBox(
         name: 'Portable Synced Box',
         unlockPolicy: UnlockPolicy.passwordOnly,
         storageMode: StorageMode.syncedFolder,
         password: 'portable-secret-password',
       );
-      final folder = await repoA.createFolder(
+      final folder = await itemsA.createFolder(
         boxId: box.id,
         name: 'Kyoto Secret Folder',
       );
-      final collection = await repoA.createCollection(
+      final collection = await itemsA.createCollection(
         boxId: box.id,
         name: 'Favorites',
       );
@@ -307,7 +324,7 @@ void main() {
       final videoFile = File('${staging.path}/Clip.mkv');
       await videoFile.writeAsBytes(Uint8List.fromList(List.filled(4096, 0x42)));
 
-      final cbzItem = await repoA.importStagedFile(
+      final cbzItem = await itemsA.importStagedFile(
         boxId: box.id,
         parentFolderId: folder.id,
         file: StagedImportFile(
@@ -317,7 +334,7 @@ void main() {
           mimeType: 'application/vnd.comicbook+zip',
         ),
       );
-      final pdfItem = await repoA.importStagedFile(
+      final pdfItem = await itemsA.importStagedFile(
         boxId: box.id,
         file: StagedImportFile(
           path: pdfFile.path,
@@ -326,7 +343,7 @@ void main() {
           mimeType: 'application/pdf',
         ),
       );
-      final videoItem = await repoA.importStagedFile(
+      final videoItem = await itemsA.importStagedFile(
         boxId: box.id,
         file: StagedImportFile(
           path: videoFile.path,
@@ -337,25 +354,25 @@ void main() {
         ),
       );
 
-      await repoA.setItemsInCollection(
+      await itemsA.setItemsInCollection(
         boxId: box.id,
         itemIds: [cbzItem.id, pdfItem.id],
         collectionId: collection.id,
         member: true,
       );
-      await repoA.upsertPageBookmark(
+      await comicsA.upsertPageBookmark(
         boxId: box.id,
         itemId: cbzItem.id,
         pageIndex: 1,
         chapterLabel: 'Chapter 1',
       );
-      await repoA.setWideSpreadOverride(
+      await comicsA.setWideSpreadOverride(
         boxId: box.id,
         itemId: cbzItem.id,
         pageIndex: 0,
         isWideSpread: true,
       );
-      await repoA.upsertClipBookmark(
+      await mediaA.upsertClipBookmark(
         boxId: box.id,
         itemId: videoItem.id,
         startMs: 10000,
@@ -370,58 +387,72 @@ void main() {
         deviceId: PqCrypto.generateUuidV4(),
         defaultArgon2Params: Argon2idParams.testing,
       );
-      final repoB = LocalVaultRepository(
-        platformBridge: TamalockPlatformBridge(),
-        storeOverride: storeB,
+      final containerB = ProviderContainer.test(
+        overrides: [
+          vaultStoreOverrideProvider.overrideWithValue(storeB),
+          platformBridgeProvider.overrideWithValue(
+            TestVaultPlatformBridge(root),
+          ),
+          preferencesStoreProvider.overrideWithValue(
+            InMemoryPreferencesService(),
+          ),
+          renderCacheEvictorProvider.overrideWithValue(() {}),
+        ],
       );
-      addTearDown(repoB.dispose);
-      await repoB.initialize();
+      final catalogB = containerB.read(boxCatalogControllerProvider.notifier);
+      final itemsB = containerB.read(vaultItemsServiceProvider);
+      final mediaB = containerB.read(vaultMediaDataServiceProvider);
+      final comicsB = containerB.read(vaultComicServiceProvider);
+      await catalogB.initialize();
 
-      expect(repoB.boxes.map((b) => b.id), contains(box.id));
-      await repoB.unlockBox(
+      expect(
+        containerB.read(vaultBoxesProvider).map((b) => b.id),
+        contains(box.id),
+      );
+      await catalogB.unlockBox(
         boxId: box.id,
         password: 'portable-secret-password',
       );
 
-      final rootItemsB = await repoB.listItems(boxId: box.id);
+      final rootItemsB = await itemsB.listItems(boxId: box.id);
       expect(rootItemsB.any((i) => i.name == 'Kyoto Secret Folder'), isTrue);
       expect(rootItemsB.any((i) => i.name == 'ConfidentialDoc.pdf'), isTrue);
       expect(rootItemsB.any((i) => i.name == 'PrivateMovie.mkv'), isTrue);
 
-      final folderItemsB = await repoB.listItems(
+      final folderItemsB = await itemsB.listItems(
         boxId: box.id,
         parentFolderId: folder.id,
       );
       expect(folderItemsB.single.name, 'SecretManga_Vol01.cbz');
 
-      final cbzSession = await repoB.openComicSession(
+      final cbzSession = await comicsB.openComicSession(
         boxId: box.id,
         itemId: cbzItem.id,
       );
       expect(cbzSession.pageCount, 2);
-      final page0 = await repoB.readComicPage(
+      final page0 = await comicsB.readComicPage(
         sessionId: cbzSession.sessionId,
         pageIndex: 0,
       );
       expect(page0, pngBytes);
-      await repoB.closeComicSession(cbzSession.sessionId);
+      await comicsB.closeComicSession(cbzSession.sessionId);
 
       expect(
-        repoB.pageBookmarksForItem(box.id, cbzItem.id).single.pageIndex,
+        comicsB.pageBookmarksForItem(box.id, cbzItem.id).single.pageIndex,
         1,
       );
-      expect(repoB.wideSpreadPagesForItem(box.id, cbzItem.id), contains(0));
+      expect(comicsB.wideSpreadPagesForItem(box.id, cbzItem.id), contains(0));
       expect(
-        repoB.clipBookmarksForItem(box.id, videoItem.id).single.label,
+        mediaB.clipBookmarksForItem(box.id, videoItem.id).single.label,
         'Intro Loop',
       );
 
-      final folderFromB = await repoB.createFolder(
+      final folderFromB = await itemsB.createFolder(
         boxId: box.id,
         name: 'Linux Synced Note',
       );
       await storeA.syncMetadataLogs(box.id);
-      final syncedRootA = await repoA.listItems(boxId: box.id);
+      final syncedRootA = await itemsA.listItems(boxId: box.id);
       expect(
         syncedRootA.any(
           (i) => i.id == folderFromB.id && i.name == 'Linux Synced Note',
