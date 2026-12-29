@@ -14,6 +14,7 @@ import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/features/media_playback/media_playback_providers.dart';
 import 'package:tamalock/features/settings/preferences_controller.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
+import 'package:tamalock/features/vault/box_modal_lockout.dart';
 import 'package:tamalock/features/vault/vault_comic_service.dart';
 import 'package:tamalock/features/vault/vault_items_service.dart';
 import 'package:tamalock/features/vault/vault_media_data_service.dart';
@@ -21,7 +22,7 @@ import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/platform/desktop_drop_service.dart';
 import 'package:tamalock/platform/share_target_service.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
-import 'package:tamalock/theme/app_theme.dart';
+import 'package:tamalock/app/theme.dart';
 
 import 'in_memory_preferences_service.dart';
 import 'test_media_fixtures.dart';
@@ -731,11 +732,14 @@ Widget wrapRiverpodGlass(
       respectSystemAccessibility: true,
       accentColor: AppTheme.accentBlue,
     ),
-    child: MaterialApp(
-      themeMode: themeMode,
-      theme: AppTheme.lightTheme(),
-      darkTheme: AppTheme.darkTheme(),
-      home: homeBuilder != null ? Builder(builder: homeBuilder) : child,
+    child: Consumer(
+      builder: (_, ref, _) => MaterialApp(
+        themeMode: themeMode,
+        theme: AppTheme.lightTheme(),
+        darkTheme: AppTheme.darkTheme(),
+        navigatorObservers: [ref.watch(boxModalLockoutObserverProvider)],
+        home: homeBuilder != null ? Builder(builder: homeBuilder) : child,
+      ),
     ),
   );
   if (mediaSize != null) {

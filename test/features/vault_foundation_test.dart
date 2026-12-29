@@ -15,7 +15,7 @@ import 'package:tamalock/features/vault/vault_comic_service.dart';
 import 'package:tamalock/features/vault/vault_items_service.dart';
 import 'package:tamalock/features/vault/vault_media_data_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
-import 'package:tamalock/theme/app_theme.dart';
+import 'package:tamalock/app/theme.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
 import '../fakes/test_media_fixtures.dart';

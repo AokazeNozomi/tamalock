@@ -3,12 +3,152 @@ import 'dart:math' as math;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../features/settings/preferences_controller.dart';
-import '../../features/vault/box_catalog_controller.dart';
-import '../../features/vault/vault_providers.dart';
-import '../../platform/tamalock_platform_bridge.dart';
+import '../features/settings/preferences_controller.dart';
+import '../features/vault/box_catalog_controller.dart';
+import '../features/vault/vault_providers.dart';
+import '../features/workspace/workspace_item_router.dart';
+import '../platform/tamalock_platform_bridge.dart';
+import 'app_router.dart';
+import 'theme.dart';
+
+/// Root application widget initializing preferences, vault catalog, and pending
+/// share-target batches once on startup.
+class TamalockApp extends ConsumerStatefulWidget {
+  const TamalockApp({
+    super.key,
+    this.autoInitialize = true,
+    this.themeModeOverride,
+    this.glassOpticalProfileOverride,
+  });
+
+  final bool autoInitialize;
+  final ThemeMode? themeModeOverride;
+  final GlassOpticalProfile? glassOpticalProfileOverride;
+
+  @override
+  ConsumerState<TamalockApp> createState() => _TamalockAppState();
+}
+
+class _TamalockAppState extends ConsumerState<TamalockApp> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoInitialize) {
+      unawaited(_initializeSafely());
+    }
+  }
+
+  Future<void> _initializeSafely() async {
+    try {
+      await ref.read(preferencesControllerProvider.notifier).load();
+      if (!mounted) return;
+      final syncedPath = ref
+          .read(preferencesControllerProvider)
+          .syncedFolderPath;
+      await ref
+          .read(boxCatalogControllerProvider.notifier)
+          .initialize(initialSyncedFolderPath: syncedPath);
+      if (!mounted) return;
+      await ref.read(shareTargetServiceProvider).drainPendingOnStartup();
+    } catch (_) {
+      // Errors are surfaced via BoxCatalogState.errorMessage / WorkspaceView.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TamalockMaterialShell(
+      themeModeOverride: widget.themeModeOverride,
+      glassOpticalProfileOverride: widget.glassOpticalProfileOverride,
+    );
+  }
+}
+
+/// Root Liquid Glass + Fold Continuity + `auto_route` shell for [TamalockApp].
+///
+/// When [home] is omitted, mounts `MaterialApp.router` backed by
+/// [appRouterConfigProvider] with typed `auto_route` routes,
+/// [BoxUnlockedGuard], [RouterLockoutEffect], and [BoxModalLockoutObserver].
+class TamalockMaterialShell extends ConsumerWidget {
+  const TamalockMaterialShell({
+    super.key,
+    this.home,
+    this.themeModeOverride,
+    this.glassOpticalProfileOverride,
+    this.title = 'Tamalock',
+  });
+
+  final Widget? home;
+  final ThemeMode? themeModeOverride;
+  final GlassOpticalProfile? glassOpticalProfileOverride;
+  final String title;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appearance = ref.watch(
+      preferencesControllerProvider.select(
+        (p) => (
+          themeMode: p.themeMode,
+          glassOpticalProfile: p.glassOpticalProfile,
+        ),
+      ),
+    );
+    final glassProfile =
+        glassOpticalProfileOverride ??
+        appearance.glassOpticalProfile.toGlassOpticalProfile();
+    final modalObserver = ref.watch(boxModalLockoutObserverProvider);
+
+    Widget wrapBuilder(BuildContext context, Widget? child) {
+      return MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(platformBrightness: Theme.of(context).brightness),
+        child: WorkspaceNavigationScope(
+          navigation: const AutoRouteWorkspaceNavigation(),
+          child: child!,
+        ),
+      );
+    }
+
+    final Widget app;
+    if (home == null) {
+      final routerConfig = ref.watch(appRouterConfigProvider);
+      app = MaterialApp.router(
+        title: title,
+        debugShowCheckedModeBanner: false,
+        themeMode:
+            themeModeOverride ?? appearance.themeMode.toFlutterThemeMode(),
+        theme: AppTheme.lightTheme(),
+        darkTheme: AppTheme.darkTheme(),
+        routerConfig: routerConfig,
+        builder: wrapBuilder,
+      );
+    } else {
+      app = MaterialApp(
+        title: title,
+        debugShowCheckedModeBanner: false,
+        themeMode:
+            themeModeOverride ?? appearance.themeMode.toFlutterThemeMode(),
+        theme: AppTheme.lightTheme(),
+        darkTheme: AppTheme.darkTheme(),
+        navigatorObservers: [modalObserver],
+        builder: wrapBuilder,
+        home: home,
+      );
+    }
+
+    return GlassTheme(
+      data: GlassThemeData(
+        profile: glassProfile,
+        respectSystemAccessibility: true,
+        accentColor: AppTheme.accentBlue,
+      ),
+      child: FoldContinuityObserver(child: app),
+    );
+  }
+}
 
 /// Observes application lifecycle, OS session lock events, and foldable window
 /// metric transitions across all 6 platforms:

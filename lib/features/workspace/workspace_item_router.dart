@@ -11,32 +11,120 @@ import '../media_gallery/media_gallery_view.dart';
 import '../media_playback/audio_player/audio_playback_controller.dart';
 import '../media_playback/audio_player/audio_player_view.dart';
 import '../media_playback/video_player/video_player_view.dart';
+import '../photo_viewer/media_viewer_backdrop.dart';
 import '../photo_viewer/photo_viewer_view.dart';
 import '../settings/settings_view.dart';
 import '../vault/vault_items_service.dart';
 
-/// Opens the Settings route as a pushed page.
-void openWorkspaceSettingsRoute(BuildContext context) {
-  Navigator.of(context)
-      .push<void>(MaterialPageRoute(builder: (_) => const SettingsView()));
+/// Abstraction allowing `lib/app/` to supply typed `auto_route` navigation to
+/// `WorkspaceView` without creating an upward import from `lib/features/` into
+/// `lib/app/`.
+abstract interface class WorkspaceNavigation {
+  void openSettings(BuildContext context);
+
+  void removeSettingsIfPresent(BuildContext context);
+
+  void openBoxSettings(BuildContext context, BoxSummary box);
+
+  Future<void> openMediaGallery(
+    BuildContext context, {
+    required String boxId,
+    required List<VaultItem> items,
+    required int initialIndex,
+  });
+
+  Future<void> openPhotoViewer(
+    BuildContext context, {
+    required String boxId,
+    required List<VaultItem> photos,
+    required int initialIndex,
+  });
+
+  Future<void> openVideoPlayer(
+    BuildContext context, {
+    required String boxId,
+    required VaultItem item,
+    required List<VaultItem> siblingVideos,
+  });
+
+  Future<void> openAudioPlayer(
+    BuildContext context, {
+    required String boxId,
+    required VaultItem item,
+    required List<VaultItem> siblingAudioItems,
+  });
+
+  Future<void> openMangaReader(
+    BuildContext context, {
+    required String boxId,
+    required VaultItem item,
+  });
+
+  Future<void> openFileViewer(
+    BuildContext context, {
+    required String boxId,
+    required VaultItem item,
+  });
 }
 
-/// Opens Box Settings for [box].
-void openWorkspaceBoxSettingsRoute(BuildContext context, BoxSummary box) {
-  Navigator.of(context)
-      .push<bool>(MaterialPageRoute(builder: (_) => BoxSettingsView(box: box)));
+/// Inherited scope mounted by `TamalockMaterialShell` so `WorkspaceView`
+/// dispatches typed `auto_route` routes without importing `lib/app/`.
+class WorkspaceNavigationScope extends InheritedWidget {
+  const WorkspaceNavigationScope({
+    super.key,
+    required this.navigation,
+    required super.child,
+  });
+
+  final WorkspaceNavigation navigation;
+
+  static WorkspaceNavigation? maybeOf(BuildContext context) {
+    return context
+        .dependOnInheritedWidgetOfExactType<WorkspaceNavigationScope>()
+        ?.navigation;
+  }
+
+  @override
+  bool updateShouldNotify(covariant WorkspaceNavigationScope oldWidget) =>
+      oldWidget.navigation != navigation;
 }
 
-PageRoute<T> _buildMediaViewerRoute<T>(WidgetBuilder builder) {
+PageRoute<T> _buildFallbackMediaViewerRoute<T>(WidgetBuilder builder) {
   return PageRouteBuilder<T>(
     opaque: false,
     barrierColor: Colors.transparent,
     transitionDuration: const Duration(milliseconds: 300),
     reverseTransitionDuration: const Duration(milliseconds: 260),
     pageBuilder: (context, animation, secondaryAnimation) => builder(context),
-    transitionsBuilder: (context, animation, secondaryAnimation, child) =>
-        child,
+    transitionsBuilder: buildMediaViewerRouteTransition,
   );
+}
+
+/// Opens the Settings route idempotently.
+void openWorkspaceSettingsRoute(BuildContext context) {
+  final nav = WorkspaceNavigationScope.maybeOf(context);
+  if (nav != null) {
+    nav.openSettings(context);
+    return;
+  }
+  Navigator.of(context)
+      .push<void>(MaterialPageRoute(builder: (_) => const SettingsView()));
+}
+
+/// Removes a pushed `SettingsRoute` when promoting back to wide embedded mode.
+void removeWorkspaceSettingsRouteIfPresent(BuildContext context) {
+  WorkspaceNavigationScope.maybeOf(context)?.removeSettingsIfPresent(context);
+}
+
+/// Opens Box Settings for [box].
+void openWorkspaceBoxSettingsRoute(BuildContext context, BoxSummary box) {
+  final nav = WorkspaceNavigationScope.maybeOf(context);
+  if (nav != null) {
+    nav.openBoxSettings(context, box);
+    return;
+  }
+  Navigator.of(context)
+      .push<bool>(MaterialPageRoute(builder: (_) => BoxSettingsView(box: box)));
 }
 
 /// Dispatches [item] to the matching viewer/player route (using
@@ -48,6 +136,7 @@ Future<void> openWorkspaceVaultItem({
   required VaultItem item,
   required List<VaultItem> siblings,
 }) async {
+  final nav = WorkspaceNavigationScope.maybeOf(context);
   switch (item.kind) {
     case VaultItemKind.photo:
     case VaultItemKind.video:
@@ -58,29 +147,58 @@ Future<void> openWorkspaceVaultItem({
       final hasVideos = mediaSiblings.any((i) => i.isVideo);
       if (hasPhotos && hasVideos) {
         final idx = mediaSiblings.indexWhere((i) => i.id == item.id);
+        final initialIndex = idx < 0 ? 0 : idx;
+        if (nav != null) {
+          await nav.openMediaGallery(
+            context,
+            boxId: box.id,
+            items: mediaSiblings,
+            initialIndex: initialIndex,
+          );
+          return;
+        }
         await Navigator.of(context).push<bool>(
-          _buildMediaViewerRoute<bool>(
+          _buildFallbackMediaViewerRoute<bool>(
             (_) => MediaGalleryView(
               boxId: box.id,
               items: mediaSiblings,
-              initialIndex: idx < 0 ? 0 : idx,
+              initialIndex: initialIndex,
             ),
           ),
         );
       } else if (item.isPhoto) {
         final photos = siblings.where((i) => i.isPhoto).toList();
         final idx = photos.indexWhere((p) => p.id == item.id);
+        final initialIndex = idx < 0 ? 0 : idx;
+        if (nav != null) {
+          await nav.openPhotoViewer(
+            context,
+            boxId: box.id,
+            photos: photos,
+            initialIndex: initialIndex,
+          );
+          return;
+        }
         await Navigator.of(context).push<bool>(
-          _buildMediaViewerRoute<bool>(
+          _buildFallbackMediaViewerRoute<bool>(
             (_) => PhotoViewerView(
               boxId: box.id,
               photos: photos,
-              initialIndex: idx < 0 ? 0 : idx,
+              initialIndex: initialIndex,
             ),
           ),
         );
       } else {
         final videos = siblings.where((i) => i.isVideo).toList();
+        if (nav != null) {
+          await nav.openVideoPlayer(
+            context,
+            boxId: box.id,
+            item: item,
+            siblingVideos: videos,
+          );
+          return;
+        }
         await Navigator.of(context).push<void>(
           MaterialPageRoute(
             builder: (_) => VideoPlayerView(
@@ -106,6 +224,15 @@ Future<void> openWorkspaceVaultItem({
             ),
       );
       if (!context.mounted) return;
+      if (nav != null) {
+        await nav.openAudioPlayer(
+          context,
+          boxId: box.id,
+          item: item,
+          siblingAudioItems: queue,
+        );
+        return;
+      }
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => AudioPlayerView(
@@ -116,12 +243,20 @@ Future<void> openWorkspaceVaultItem({
         ),
       );
     case VaultItemKind.comic:
+      if (nav != null) {
+        await nav.openMangaReader(context, boxId: box.id, item: item);
+        return;
+      }
       await Navigator.of(context).push<void>(
         MaterialPageRoute(
           builder: (_) => MangaReaderView(boxId: box.id, item: item),
         ),
       );
     case VaultItemKind.file:
+      if (nav != null) {
+        await nav.openFileViewer(context, boxId: box.id, item: item);
+        return;
+      }
       await Navigator.of(context).push<bool>(
         MaterialPageRoute(
           builder: (_) => FileViewerView(boxId: box.id, item: item),
@@ -140,6 +275,18 @@ void reopenWorkspaceAudioPlayer(BuildContext context, WidgetRef ref) {
   final entry = audioState.currentEntry;
   if (entry == null || !context.mounted) return;
   final queue = audioState.queue.map((e) => e.item).toList(growable: false);
+  final nav = WorkspaceNavigationScope.maybeOf(context);
+  if (nav != null) {
+    unawaited(
+      nav.openAudioPlayer(
+        context,
+        boxId: entry.boxId,
+        item: entry.item,
+        siblingAudioItems: queue,
+      ),
+    );
+    return;
+  }
   Navigator.of(context).push<void>(
     MaterialPageRoute(
       builder: (_) => AudioPlayerView(

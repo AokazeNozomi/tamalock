@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/models/app_preferences.dart';
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 import '../vault/vault_providers.dart';
 
 part 'preferences_controller.g.dart';

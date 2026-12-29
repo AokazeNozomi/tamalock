@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/app_preferences.dart';
 import '../../core/models/vault_models.dart';
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 import 'settings_model.dart';
 
 /// Renders the `.insetGrouped` [GlassGroupedSection] cards for a single

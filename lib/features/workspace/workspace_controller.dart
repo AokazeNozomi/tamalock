@@ -52,6 +52,10 @@ class WorkspaceController extends _$WorkspaceController {
     state = state.copyWith(destination: WorkspaceDestination.settings);
   }
 
+  void closeEmbeddedSettings() {
+    state = state.copyWith(destination: WorkspaceDestination.box);
+  }
+
   void toggleSidebar() {
     state = state.copyWith(sidebarCollapsed: !state.sidebarCollapsed);
   }

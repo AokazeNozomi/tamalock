@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
@@ -13,16 +14,15 @@ import 'package:tamalock/features/media_playback/audio_player/audio_playback_con
 import 'package:tamalock/features/media_playback/audio_player/audio_sleep_timer_controller.dart';
 import 'package:tamalock/features/media_playback/media_playback_providers.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
-import 'package:tamalock/features/vault/vault_item_action_dialogs.dart';
+import 'package:tamalock/features/vault/box_modal_lockout.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/features/workspace/desktop_shortcuts.dart';
 import 'package:tamalock/features/workspace/workspace_controller.dart';
 import 'package:tamalock/features/workspace/workspace_layouts.dart';
 import 'package:tamalock/features/workspace/workspace_model.dart';
 import 'package:tamalock/features/workspace/workspace_view.dart';
-import 'package:tamalock/main.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
-import 'package:tamalock/ui/core/fold_continuity_observer.dart';
+import 'package:tamalock/app/app_shell.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
 import '../fakes/test_media_fixtures.dart';
@@ -675,123 +675,53 @@ void main() {
     );
   });
 
-  group('VaultBoxLockoutGuard & BoxDialogLockoutGuard', () {
+  group('BoxModalLockoutObserver & scoped modal/dialog helpers', () {
     testWidgets(
-      'locking box pops both open modal dialog and guarded viewer route',
+      'locking box removes ONLY scoped dialog routes and leaves unrelated dialogs open',
       (tester) async {
         final env = createTestVaultEnv();
         final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
         final boxId = seeded.primaryBox.id;
+        final otherBoxId = seeded.secondaryBox.id;
 
         await tester.pumpWidget(
           UncontrolledProviderScope(
             container: env.container,
-            child: MaterialApp(
-              home: Builder(
-                builder: (context) => Scaffold(
-                  body: ElevatedButton(
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => VaultBoxLockoutGuard(
-                            boxId: boxId,
-                            child: const Scaffold(body: Text('VIEWER')),
-                          ),
-                        ),
-                      );
-                    },
-                    child: const Text('OPEN_VIEWER'),
-                  ),
-                ),
+            child: Consumer(
+              builder: (_, ref, _) => MaterialApp(
+                navigatorObservers: [
+                  ref.watch(boxModalLockoutObserverProvider),
+                ],
+                home: const Scaffold(body: Text('ROOT')),
               ),
             ),
-          ),
-        );
-
-        await tester.tap(find.text('OPEN_VIEWER'));
-        await tester.pumpAndSettle();
-        expect(find.text('VIEWER'), findsOneWidget);
-
-        final viewerContext = tester.element(find.text('VIEWER'));
-        showDialog<void>(
-          context: viewerContext,
-          builder: (_) => const AlertDialog(title: Text('VIEWER_DIALOG')),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('VIEWER_DIALOG'), findsOneWidget);
-
-        await tester.runAsync(() => env.catalog.lockBox(boxId));
-        await tester.pumpAndSettle();
-
-        expect(find.text('VIEWER_DIALOG'), findsNothing);
-        expect(find.text('VIEWER'), findsNothing);
-        expect(find.text('OPEN_VIEWER'), findsOneWidget);
-      },
-    );
-
-    testWidgets('VaultBoxLockoutGuard(enabled: false) does NOT pop on lock', (
-      tester,
-    ) async {
-      final env = createTestVaultEnv();
-      final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
-      final boxId = seeded.primaryBox.id;
-
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: env.container,
-          child: MaterialApp(
-            home: Builder(
-              builder: (context) => Scaffold(
-                body: ElevatedButton(
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => VaultBoxLockoutGuard(
-                          boxId: boxId,
-                          enabled: false,
-                          child: const Scaffold(body: Text('UNGUARDED')),
-                        ),
-                      ),
-                    );
-                  },
-                  child: const Text('OPEN'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-
-      await tester.tap(find.text('OPEN'));
-      await tester.pumpAndSettle();
-      expect(find.text('UNGUARDED'), findsOneWidget);
-
-      await tester.runAsync(() => env.catalog.lockBox(boxId));
-      await tester.pumpAndSettle();
-      expect(find.text('UNGUARDED'), findsOneWidget);
-    });
-
-    testWidgets(
-      'BoxDialogLockoutGuard removes ONLY its own dialog route on lock',
-      (tester) async {
-        final env = createTestVaultEnv();
-        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
-        final boxId = seeded.primaryBox.id;
-
-        await tester.pumpWidget(
-          UncontrolledProviderScope(
-            container: env.container,
-            child: const MaterialApp(home: Scaffold(body: Text('ROOT'))),
           ),
         );
 
         final rootContext = tester.element(find.text('ROOT'));
-        showDialog<void>(
-          context: rootContext,
-          barrierDismissible: false,
-          builder: (_) => BoxDialogLockoutGuard(
-            boxId: boxId,
-            child: const AlertDialog(title: Text('BOX_DIALOG')),
+        unawaited(
+          showBoxScopedDialog<void>(
+            context: rootContext,
+            boxIds: {boxId},
+            show: () => showDialog<void>(
+              context: rootContext,
+              barrierDismissible: false,
+              builder: (_) => const AlertDialog(title: Text('PRIMARY_DIALOG')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        unawaited(
+          showBoxScopedDialog<void>(
+            context: rootContext,
+            boxIds: {otherBoxId},
+            show: () => showDialog<void>(
+              context: rootContext,
+              barrierDismissible: false,
+              builder: (_) =>
+                  const AlertDialog(title: Text('SECONDARY_DIALOG')),
+            ),
           ),
         );
         await tester.pumpAndSettle();
@@ -802,14 +732,52 @@ void main() {
           builder: (_) => const AlertDialog(title: Text('UNRELATED_DIALOG')),
         );
         await tester.pumpAndSettle();
-        expect(find.text('BOX_DIALOG'), findsOneWidget);
+
+        expect(find.text('PRIMARY_DIALOG'), findsOneWidget);
+        expect(find.text('SECONDARY_DIALOG'), findsOneWidget);
         expect(find.text('UNRELATED_DIALOG'), findsOneWidget);
 
         await tester.runAsync(() => env.catalog.lockBox(boxId));
         await tester.pumpAndSettle();
 
-        expect(find.text('BOX_DIALOG'), findsNothing);
+        expect(find.text('PRIMARY_DIALOG'), findsNothing);
+        expect(find.text('SECONDARY_DIALOG'), findsOneWidget);
         expect(find.text('UNRELATED_DIALOG'), findsOneWidget);
+        expect(find.text('ROOT'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'showBoxScopedModal dismisses modal sheet synchronously on box lock',
+      (tester) async {
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: env.container,
+            child: TamalockMaterialShell(
+              home: const Scaffold(body: Text('ROOT')),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final rootContext = tester.element(find.text('ROOT'));
+        unawaited(
+          showBoxScopedModal<void>(
+            context: rootContext,
+            boxIds: {boxId},
+            builder: (_) => const Text('SCOPED_SHEET'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('SCOPED_SHEET'), findsOneWidget);
+
+        await tester.runAsync(() => env.catalog.lockBox(boxId));
+        await tester.pumpAndSettle();
+        expect(find.text('SCOPED_SHEET'), findsNothing);
         expect(find.text('ROOT'), findsOneWidget);
       },
     );

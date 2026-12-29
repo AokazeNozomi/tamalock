@@ -2,16 +2,18 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:auto_route/auto_route.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 import '../vault/vault_item_action_dialogs.dart';
 import '../vault/vault_items_service.dart';
 import '../vault/vault_thumbnail_image_provider.dart';
+import 'media_viewer_backdrop.dart';
 import 'photo_viewer_controller.dart';
 import 'photo_viewer_layouts.dart';
 import 'photo_viewer_model.dart';
@@ -21,13 +23,13 @@ import 'vision_overlay_model.dart';
 /// Encrypted Liquid Glass Photo Viewer backed by Riverpod
 /// [PhotoViewerController] and [VisionOverlayController] (zero filmstrip —
 /// quiet borderless `N / Total` counter only in flat HUD).
+@RoutePage(name: 'PhotoViewerRoute')
 class PhotoViewerView extends ConsumerStatefulWidget {
   const PhotoViewerView({
     super.key,
     required this.boxId,
     required this.photos,
     required this.initialIndex,
-    this.enableLockoutGuard = true,
     this.galleryIndexOverride,
     this.galleryTotalOverride,
     this.onNavigatePrevious,
@@ -39,7 +41,6 @@ class PhotoViewerView extends ConsumerStatefulWidget {
   final String boxId;
   final List<VaultItem> photos;
   final int initialIndex;
-  final bool enableLockoutGuard;
   final int? galleryIndexOverride;
   final int? galleryTotalOverride;
   final VoidCallback? onNavigatePrevious;
@@ -61,6 +62,13 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
   bool _isCurrentPhotoZoomed = false;
   double _dismissDragOffset = 0.0;
   Timer? _slideshowTimer;
+  MediaViewerBackdropScope? _backdropScope;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _backdropScope = MediaViewerBackdropScope.maybeOf(context);
+  }
 
   @override
   void initState() {
@@ -141,6 +149,7 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
 
   @override
   void dispose() {
+    _backdropScope?.dismissAlpha.value = 1.0;
     _stopSlideshow(updateController: false);
     _zoomController.dispose();
     _pageController.dispose();
@@ -285,13 +294,18 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
     }
   }
 
+  double _backdropAlphaForOffset(double offset) {
+    final dismissFraction = (offset / 280.0).clamp(0.0, 1.0);
+    return (1.0 - dismissFraction * 0.65).clamp(0.25, 1.0);
+  }
+
   void _handleDismissDragUpdate(DragUpdateDetails details) {
-    setState(
-      () => _dismissDragOffset = (_dismissDragOffset + details.delta.dy).clamp(
-        0.0,
-        420.0,
-      ),
+    final nextOffset = (_dismissDragOffset + details.delta.dy).clamp(
+      0.0,
+      420.0,
     );
+    _backdropScope?.dismissAlpha.value = _backdropAlphaForOffset(nextOffset);
+    setState(() => _dismissDragOffset = nextOffset);
   }
 
   void _handleDismissDragEnd(DragEndDetails details) {
@@ -300,10 +314,12 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
       Navigator.of(context).maybePop();
       return;
     }
+    _backdropScope?.dismissAlpha.value = 1.0;
     setState(() => _dismissDragOffset = 0.0);
   }
 
   void _handleDismissDragCancel() {
+    _backdropScope?.dismissAlpha.value = 1.0;
     setState(() => _dismissDragOffset = 0.0);
   }
 
@@ -349,66 +365,45 @@ class _PhotoViewerViewState extends ConsumerState<PhotoViewerView> {
             controller: controller,
           );
 
-    return VaultBoxLockoutGuard(
-      boxId: widget.boxId,
-      enabled: widget.enableLockoutGuard,
-      onLocked: () {
-        _stopSlideshow(updateController: false);
-        _visionController.clearCache();
+    final hasBackdropScope = _backdropScope != null;
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            _stepPage(-1),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            _stepPage(1),
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).maybePop(),
+        const SingleActivator(LogicalKeyboardKey.space):
+            controller.toggleChrome,
+        const SingleActivator(LogicalKeyboardKey.keyR):
+            controller.rotateClockwise,
+        const SingleActivator(LogicalKeyboardKey.keyS): _toggleSlideshow,
+        const SingleActivator(LogicalKeyboardKey.delete): _confirmDelete,
+        SingleActivator(
+          LogicalKeyboardKey.equal,
+          meta: isApple,
+          control: !isApple,
+        ): _zoomController.zoomIn,
+        SingleActivator(
+          LogicalKeyboardKey.minus,
+          meta: isApple,
+          control: !isApple,
+        ): _zoomController.zoomOut,
+        SingleActivator(
+          LogicalKeyboardKey.digit0,
+          meta: isApple,
+          control: !isApple,
+        ): () =>
+            _zoomController.resetZoom(),
       },
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-              _stepPage(-1),
-          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-              _stepPage(1),
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              Navigator.of(context).maybePop(),
-          const SingleActivator(LogicalKeyboardKey.space):
-              controller.toggleChrome,
-          const SingleActivator(LogicalKeyboardKey.keyR):
-              controller.rotateClockwise,
-          const SingleActivator(LogicalKeyboardKey.keyS): _toggleSlideshow,
-          const SingleActivator(LogicalKeyboardKey.delete): _confirmDelete,
-          SingleActivator(
-            LogicalKeyboardKey.equal,
-            meta: isApple,
-            control: !isApple,
-          ): _zoomController.zoomIn,
-          SingleActivator(
-            LogicalKeyboardKey.minus,
-            meta: isApple,
-            control: !isApple,
-          ): _zoomController.zoomOut,
-          SingleActivator(
-            LogicalKeyboardKey.digit0,
-            meta: isApple,
-            control: !isApple,
-          ): () =>
-              _zoomController.resetZoom(),
-        },
-        child: Focus(
-          autofocus: true,
-          child: AnimatedBuilder(
-            animation:
-                ModalRoute.of(context)?.animation ??
-                const AlwaysStoppedAnimation<double>(1.0),
-            builder: (routeCtx, body) {
-              final routeAnimation = ModalRoute.of(routeCtx)?.animation;
-              final routeT = routeAnimation != null
-                  ? Curves.easeOutCubic.transform(
-                      routeAnimation.value.clamp(0.0, 1.0),
-                    )
-                  : 1.0;
-              return Scaffold(
-                backgroundColor: Colors.black.withValues(
-                  alpha: bgAlpha * routeT,
-                ),
-                body: body,
-              );
-            },
-            child: bodyChild,
-          ),
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: hasBackdropScope
+              ? Colors.transparent
+              : Colors.black.withValues(alpha: bgAlpha),
+          body: bodyChild,
         ),
       ),
     );

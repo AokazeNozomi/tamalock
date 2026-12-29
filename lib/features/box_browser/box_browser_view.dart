@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
 import '../../platform/desktop_drop_service.dart';
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/vault_batch_operations.dart';
 import '../vault/vault_providers.dart';

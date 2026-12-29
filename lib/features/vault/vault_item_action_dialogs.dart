@@ -1,133 +1,16 @@
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
 import '../box_browser/browser_nested_folder_picker.dart';
-import 'box_catalog_controller.dart';
+import 'box_modal_lockout.dart';
 import 'vault_items_service.dart';
 
 /// Unified icon for Rename actions across browsers, menus, and viewers.
 const IconData kVaultRenameIcon = Icons.drive_file_rename_outline_rounded;
 
-/// Declarative Riverpod route guard watching `boxCatalogControllerProvider`
-/// and popping the enclosing route once if [boxId] locks or disappears.
-class VaultBoxLockoutGuard extends ConsumerStatefulWidget {
-  const VaultBoxLockoutGuard({
-    super.key,
-    required this.boxId,
-    required this.child,
-    this.onLocked,
-    this.enabled = true,
-  });
-
-  final String boxId;
-  final Widget child;
-  final VoidCallback? onLocked;
-  final bool enabled;
-
-  @override
-  ConsumerState<VaultBoxLockoutGuard> createState() =>
-      _VaultBoxLockoutGuardState();
-}
-
-class _VaultBoxLockoutGuardState extends ConsumerState<VaultBoxLockoutGuard> {
-  bool _popped = false;
-
-  @override
-  void didUpdateWidget(covariant VaultBoxLockoutGuard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.boxId != widget.boxId ||
-        (!oldWidget.enabled && widget.enabled)) {
-      _popped = false;
-    }
-  }
-
-  void _handleLockout() {
-    if (!widget.enabled || _popped || !mounted) return;
-    _popped = true;
-    widget.onLocked?.call();
-    final route = ModalRoute.of(context);
-    final nav = Navigator.of(context);
-    if (route != null && route.isActive) {
-      nav.popUntil((r) => r == route);
-      if (!route.isFirst) {
-        nav.maybePop();
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (widget.enabled) {
-      ref.listen<bool>(
-        boxCatalogControllerProvider.select((s) => s.isUnlocked(widget.boxId)),
-        (prev, next) {
-          if (!next) _handleLockout();
-        },
-      );
-    }
-    return widget.child;
-  }
-}
-
-/// Route-scoped Riverpod lockout guard for box-owned modal dialogs. When
-/// [boxId] locks, it removes **only** its own dialog route.
-class BoxDialogLockoutGuard extends ConsumerStatefulWidget {
-  const BoxDialogLockoutGuard({
-    super.key,
-    required this.boxId,
-    required this.child,
-  });
-
-  final String boxId;
-  final Widget child;
-
-  @override
-  ConsumerState<BoxDialogLockoutGuard> createState() =>
-      _BoxDialogLockoutGuardState();
-}
-
-class _BoxDialogLockoutGuardState extends ConsumerState<BoxDialogLockoutGuard> {
-  ModalRoute<dynamic>? _route;
-  bool _removed = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _route = ModalRoute.of(context);
-  }
-
-  @override
-  void didUpdateWidget(covariant BoxDialogLockoutGuard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.boxId != widget.boxId) {
-      _removed = false;
-    }
-  }
-
-  void _handleLockout() {
-    if (_removed || !mounted) return;
-    final route = _route ?? ModalRoute.of(context);
-    if (route != null && route.isActive && !route.isFirst) {
-      _removed = true;
-      Navigator.of(context).removeRoute(route);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    ref.listen<bool>(
-      boxCatalogControllerProvider.select((s) => s.isUnlocked(widget.boxId)),
-      (prev, next) {
-        if (!next) _handleLockout();
-      },
-    );
-    return widget.child;
-  }
-}
-
-/// Box-scoped alert confirmation dialog wrapped in [BoxDialogLockoutGuard].
+/// Box-scoped alert confirmation dialog automatically dismissed by
+/// [BoxModalLockoutObserver] when [boxId] locks.
 Future<bool?> showBoxAlertConfirmation({
   required BuildContext context,
   required String boxId,
@@ -140,33 +23,34 @@ Future<bool?> showBoxAlertConfirmation({
 }) {
   final colors = GlassTheme.colorsOf(context);
   final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
-  return GlassDialog.show<bool>(
+  return showBoxScopedDialog<bool>(
     context: context,
-    title: title,
-    message: message,
-    barrierDismissible: true,
-    useRootNavigator: useRootNavigator,
-    content: BoxDialogLockoutGuard(
-      boxId: boxId,
-      child: const SizedBox.shrink(),
+    boxIds: {boxId},
+    show: () => GlassDialog.show<bool>(
+      context: context,
+      title: title,
+      message: message,
+      barrierDismissible: true,
+      useRootNavigator: useRootNavigator,
+      actions: [
+        GlassDialogAction(
+          label: cancelLabel,
+          onPressed: () => navigator.pop(false),
+        ),
+        GlassDialogAction(
+          label: confirmLabel,
+          isPrimary: !destructive,
+          isDestructive: destructive,
+          tintColor: destructive ? null : colors.accent,
+          onPressed: () => navigator.pop(true),
+        ),
+      ],
     ),
-    actions: [
-      GlassDialogAction(
-        label: cancelLabel,
-        onPressed: () => navigator.pop(false),
-      ),
-      GlassDialogAction(
-        label: confirmLabel,
-        isPrimary: !destructive,
-        isDestructive: destructive,
-        tintColor: destructive ? null : colors.accent,
-        onPressed: () => navigator.pop(true),
-      ),
-    ],
   );
 }
 
-/// Box-scoped single-field text prompt dialog wrapped in [BoxDialogLockoutGuard].
+/// Box-scoped single-field text prompt dialog automatically dismissed by
+/// [BoxModalLockoutObserver] when [boxId] locks.
 Future<String?> showBoxTextPromptDialog({
   required BuildContext context,
   required String boxId,
@@ -181,32 +65,33 @@ Future<String?> showBoxTextPromptDialog({
   final colors = GlassTheme.colorsOf(context);
   final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
   var currentText = initialValue;
-  return GlassDialog.show<String>(
+  return showBoxScopedDialog<String>(
     context: context,
-    title: title,
-    message: message,
-    barrierDismissible: true,
-    useRootNavigator: useRootNavigator,
-    content: BoxDialogLockoutGuard(
-      boxId: boxId,
-      child: _BoxTextPromptField(
+    boxIds: {boxId},
+    show: () => GlassDialog.show<String>(
+      context: context,
+      title: title,
+      message: message,
+      barrierDismissible: true,
+      useRootNavigator: useRootNavigator,
+      content: _BoxTextPromptField(
         initialValue: initialValue,
         placeholder: placeholder,
         onChanged: (v) => currentText = v,
       ),
+      actions: [
+        GlassDialogAction(
+          label: cancelLabel,
+          onPressed: () => navigator.pop(null),
+        ),
+        GlassDialogAction(
+          label: confirmLabel,
+          isPrimary: true,
+          tintColor: colors.accent,
+          onPressed: () => navigator.pop(currentText),
+        ),
+      ],
     ),
-    actions: [
-      GlassDialogAction(
-        label: cancelLabel,
-        onPressed: () => navigator.pop(null),
-      ),
-      GlassDialogAction(
-        label: confirmLabel,
-        isPrimary: true,
-        tintColor: colors.accent,
-        onPressed: () => navigator.pop(currentText),
-      ),
-    ],
   );
 }
 
@@ -296,12 +181,13 @@ Future<void> showVaultItemInfoDialog({
   required String boxId,
   required VaultItem item,
 }) {
-  return GlassDialog.show<void>(
+  return showBoxScopedDialog<void>(
     context: context,
-    title: item.name,
-    content: BoxDialogLockoutGuard(
-      boxId: boxId,
-      child: Padding(
+    boxIds: {boxId},
+    show: () => GlassDialog.show<void>(
+      context: context,
+      title: item.name,
+      content: Padding(
         padding: const EdgeInsets.only(top: 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -322,14 +208,14 @@ Future<void> showVaultItemInfoDialog({
           ],
         ),
       ),
+      actions: [
+        GlassDialogAction(
+          label: 'Done',
+          isPrimary: true,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
     ),
-    actions: [
-      GlassDialogAction(
-        label: 'Done',
-        isPrimary: true,
-        onPressed: () => Navigator.of(context).pop(),
-      ),
-    ],
   );
 }
 
@@ -344,12 +230,13 @@ Future<void> showVaultMoveToFolderDialog({
 }) async {
   var currentTree = await itemsService.listFolderTree(boxId);
   if (!context.mounted) return;
-  await GlassDialog.show<void>(
+  await showBoxScopedDialog<void>(
     context: context,
-    title: title,
-    content: BoxDialogLockoutGuard(
-      boxId: boxId,
-      child: StatefulBuilder(
+    boxIds: {boxId},
+    show: () => GlassDialog.show<void>(
+      context: context,
+      title: title,
+      content: StatefulBuilder(
         builder: (ctx, setDialogState) => BrowserNestedFolderPicker(
           headerTitle: 'Destination',
           folderTree: currentTree,
@@ -378,13 +265,13 @@ Future<void> showVaultMoveToFolderDialog({
           },
         ),
       ),
+      actions: [
+        GlassDialogAction(
+          label: 'Cancel',
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
     ),
-    actions: [
-      GlassDialogAction(
-        label: 'Cancel',
-        onPressed: () => Navigator.of(context).pop(),
-      ),
-    ],
   );
 }
 
@@ -397,12 +284,13 @@ Future<void> showVaultCollectionsDialog({
   required String itemId,
   required Future<void> Function(String collectionId) onToggleCollection,
 }) {
-  return GlassDialog.show<void>(
+  return showBoxScopedDialog<void>(
     context: context,
-    title: 'Collections',
-    content: BoxDialogLockoutGuard(
-      boxId: boxId,
-      child: StatefulBuilder(
+    boxIds: {boxId},
+    show: () => GlassDialog.show<void>(
+      context: context,
+      title: 'Collections',
+      content: StatefulBuilder(
         builder: (ctx, setDialogState) {
           final collections = itemsService.collectionsForBox(boxId);
           final selectedIds = itemsService.collectionIdsForItem(boxId, itemId);
@@ -438,14 +326,14 @@ Future<void> showVaultCollectionsDialog({
           );
         },
       ),
+      actions: [
+        GlassDialogAction(
+          label: 'Done',
+          isPrimary: true,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
     ),
-    actions: [
-      GlassDialogAction(
-        label: 'Done',
-        isPrimary: true,
-        onPressed: () => Navigator.of(context).pop(),
-      ),
-    ],
   );
 }
 

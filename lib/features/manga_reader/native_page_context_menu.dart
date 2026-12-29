@@ -5,6 +5,7 @@ import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../platform/tamalock_platform_bridge.dart';
+import '../vault/box_modal_lockout.dart';
 
 /// Instance-scoped registry tracking active single-page screen regions on
 /// iOS/iPadOS and syncing them to Apple's native `UIContextMenuInteraction`.
@@ -162,10 +163,12 @@ Widget buildNativeMangaPageContextMenu(
   int pageIndex,
   List<PageContextAction> actions,
   Widget child, {
+  required String boxId,
   required NativePageContextMenuRegistry registry,
   TamalockPlatformBridge? platformBridge,
 }) {
   return _NativePageContextMenuWrapper(
+    boxId: boxId,
     pageIndex: pageIndex,
     actions: actions,
     registry: registry,
@@ -176,6 +179,7 @@ Widget buildNativeMangaPageContextMenu(
 
 class _NativePageContextMenuWrapper extends StatefulWidget {
   const _NativePageContextMenuWrapper({
+    required this.boxId,
     required this.pageIndex,
     required this.actions,
     required this.registry,
@@ -183,6 +187,7 @@ class _NativePageContextMenuWrapper extends StatefulWidget {
     this.platformBridge,
   });
 
+  final String boxId;
   final int pageIndex;
   final List<PageContextAction> actions;
   final NativePageContextMenuRegistry registry;
@@ -247,18 +252,21 @@ class _NativePageContextMenuWrapperState
 
   Future<void> _openGlassContextMenu(Offset globalPos) async {
     final fg = GlassTheme.colorsOf(context).labelPrimary;
-    await showGlassConfirmationDialog(
+    await showBoxScopedDialog<void>(
       context: context,
-      morphFromRect: Rect.fromCenter(center: globalPos, width: 4, height: 4),
-      actions: [
-        for (final a in widget.actions)
-          GlassConfirmationDialogAction(
-            icon: a.icon ?? GlassIcon.ellipsis(size: 16, color: fg),
-            label: a.label,
-            isDestructive: a.destructive,
-            onPressed: a.onSelected,
-          ),
-      ],
+      boxIds: {widget.boxId},
+      show: () => showGlassConfirmationDialog(
+        context: context,
+        actions: [
+          for (final a in widget.actions)
+            GlassConfirmationDialogAction(
+              icon: a.icon ?? GlassIcon.ellipsis(size: 16, color: fg),
+              label: a.label,
+              isDestructive: a.destructive,
+              onPressed: a.onSelected,
+            ),
+        ],
+      ),
     );
   }
 

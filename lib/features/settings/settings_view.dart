@@ -1,10 +1,14 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:auto_route/auto_route.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
+import '../workspace/workspace_controller.dart';
 import 'preferences_controller.dart';
 import 'settings_controller.dart';
 import 'settings_model.dart';
@@ -13,17 +17,20 @@ import 'settings_sections.dart';
 /// Adaptive App Settings view (`General`, `Security`, `About`) with
 /// Light/Dark parity, HIG top-left Back (`<`), and 2-pane **Tabletop** &
 /// **Book-Pose** fold splits.
+@RoutePage()
 class SettingsView extends ConsumerStatefulWidget {
   const SettingsView({
     super.key,
     this.embedded = false,
     this.onToggleSidebar,
+    this.onBack,
     this.leadingChromeClearance = 0.0,
     this.postureOverride,
   });
 
   final bool embedded;
   final VoidCallback? onToggleSidebar;
+  final VoidCallback? onBack;
   final double leadingChromeClearance;
   final FoldPostureGeometry? postureOverride;
 
@@ -33,6 +40,7 @@ class SettingsView extends ConsumerStatefulWidget {
 
 class _SettingsViewState extends ConsumerState<SettingsView> {
   final ScrollController _scrollController = ScrollController();
+  bool _promotingToEmbedded = false;
 
   @override
   void dispose() {
@@ -40,19 +48,47 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
     super.dispose();
   }
 
+  void _maybePromoteToEmbedded(BuildContext context, FoldPostureGeometry fold) {
+    if (widget.embedded || _promotingToEmbedded) return;
+    final router = StackRouterScope.of(context)?.controller;
+    final routeName = context
+        .dependOnInheritedWidgetOfExactType<RouteDataScope>()
+        ?.routeData
+        .name;
+    if (router == null || routeName == null) return;
+    if (!Navigator.of(context).canPop()) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? false)) return;
+    final spec = AdaptiveLayoutSpec.fromSize(
+      MediaQuery.sizeOf(context),
+      fold: fold,
+    );
+    final hasBoxes = ref.read(boxCatalogControllerProvider).boxes.isNotEmpty;
+    if ((spec.usesSidebar || fold.isBookHalfOpened) && hasBoxes) {
+      _promotingToEmbedded = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ref.read(workspaceControllerProvider.notifier).openEmbeddedSettings();
+        router.removeWhere((r) => r.name == routeName);
+      });
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final fold = widget.postureOverride ?? FoldPostureGeometry.of(context);
+    _maybePromoteToEmbedded(context, fold);
     final body = fold.isHalfOpened
         ? _FoldSplitSettingsBody(
             fold: fold,
             embedded: widget.embedded,
             onToggleSidebar: widget.onToggleSidebar,
+            onBack: widget.onBack,
             leadingChromeClearance: widget.leadingChromeClearance,
           )
         : _SinglePaneSettingsBody(
             embedded: widget.embedded,
             onToggleSidebar: widget.onToggleSidebar,
+            onBack: widget.onBack,
             leadingChromeClearance: widget.leadingChromeClearance,
             scrollController: _scrollController,
           );
@@ -61,11 +97,30 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       return Scaffold(backgroundColor: Colors.transparent, body: body);
     }
 
-    return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [const StudioAdaptiveBackdrop(), body],
+    final isApple =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.macOS ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    return CallbackShortcuts(
+      bindings: {
+        SingleActivator(
+          LogicalKeyboardKey.comma,
+          meta: isApple,
+          control: !isApple,
+        ): () {},
+      },
+      child: Focus(
+        autofocus: true,
+        child: Semantics(
+          explicitChildNodes: true,
+          child: Scaffold(
+            backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+            body: Stack(
+              fit: StackFit.expand,
+              children: [const StudioAdaptiveBackdrop(), body],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -75,11 +130,13 @@ class _SettingsHeaderBar extends StatelessWidget {
   const _SettingsHeaderBar({
     required this.embedded,
     this.onToggleSidebar,
+    this.onBack,
     this.leadingChromeClearance = 0.0,
   });
 
   final bool embedded;
   final VoidCallback? onToggleSidebar;
+  final VoidCallback? onBack;
   final double leadingChromeClearance;
 
   @override
@@ -107,7 +164,7 @@ class _SettingsHeaderBar extends StatelessWidget {
             semanticLabel: 'Back',
             useOwnLayer: true,
             icon: GlassIcon.chevronLeft(size: 18, color: labelPrimary),
-            onPressed: () => Navigator.of(context).maybePop(),
+            onPressed: onBack ?? () => Navigator.of(context).maybePop(),
           ),
           const SizedBox(width: 12),
         ],
@@ -130,11 +187,13 @@ class _SinglePaneSettingsBody extends ConsumerWidget {
     required this.embedded,
     required this.scrollController,
     this.onToggleSidebar,
+    this.onBack,
     this.leadingChromeClearance = 0.0,
   });
 
   final bool embedded;
   final VoidCallback? onToggleSidebar;
+  final VoidCallback? onBack;
   final double leadingChromeClearance;
   final ScrollController scrollController;
 
@@ -200,6 +259,7 @@ class _SinglePaneSettingsBody extends ConsumerWidget {
               child: _SettingsHeaderBar(
                 embedded: embedded,
                 onToggleSidebar: onToggleSidebar,
+                onBack: onBack,
                 leadingChromeClearance: leadingChromeClearance,
               ),
             ),
@@ -217,12 +277,14 @@ class _FoldSplitSettingsBody extends ConsumerWidget {
     required this.fold,
     required this.embedded,
     this.onToggleSidebar,
+    this.onBack,
     this.leadingChromeClearance = 0.0,
   });
 
   final FoldPostureGeometry fold;
   final bool embedded;
   final VoidCallback? onToggleSidebar;
+  final VoidCallback? onBack;
   final double leadingChromeClearance;
 
   @override
@@ -253,6 +315,7 @@ class _FoldSplitSettingsBody extends ConsumerWidget {
           _SettingsHeaderBar(
             embedded: embedded,
             onToggleSidebar: onToggleSidebar,
+            onBack: onBack,
             leadingChromeClearance: leadingChromeClearance,
           ),
           const SizedBox(height: 16),

@@ -8,7 +8,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 import '../box_auth/unlock_box_sheet.dart';
 import '../box_browser/box_browser_view.dart';
 import '../media_playback/audio_player/audio_playback_controller.dart';

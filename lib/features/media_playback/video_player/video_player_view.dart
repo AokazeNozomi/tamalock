@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:auto_route/auto_route.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../../core/models/vault_models.dart';
-import '../../../theme/app_theme.dart';
+import '../../../app/theme.dart';
 import '../../vault/vault_item_action_dialogs.dart';
 import 'video_player_controller.dart';
 import 'video_player_layouts.dart';
@@ -16,6 +17,7 @@ import 'video_player_model.dart';
 
 /// Encrypted Liquid Glass Video Player backed by Riverpod
 /// [VideoPlayerController].
+@RoutePage()
 class VideoPlayerView extends ConsumerStatefulWidget {
   const VideoPlayerView({
     super.key,
@@ -24,7 +26,6 @@ class VideoPlayerView extends ConsumerStatefulWidget {
     this.siblingVideos = const [],
     this.postureOverride,
     this.enableNativePlayback,
-    this.enableLockoutGuard = true,
     this.onNavigatePrevious,
     this.onNavigateNext,
     this.onItemDeleted,
@@ -35,7 +36,6 @@ class VideoPlayerView extends ConsumerStatefulWidget {
   final List<VaultItem> siblingVideos;
   final FoldPostureGeometry? postureOverride;
   final bool? enableNativePlayback;
-  final bool enableLockoutGuard;
   final VoidCallback? onNavigatePrevious;
   final VoidCallback? onNavigateNext;
   final VoidCallback? onItemDeleted;
@@ -250,63 +250,58 @@ class _VideoPlayerViewState extends ConsumerState<VideoPlayerView> {
       onNextVideo: () => _switchToSibling(1),
     );
 
-    return VaultBoxLockoutGuard(
-      boxId: widget.boxId,
-      enabled: widget.enableLockoutGuard,
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.space):
-              controller.togglePlay,
-          const SingleActivator(LogicalKeyboardKey.keyK): controller.togglePlay,
-          const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-              controller.skipBy(-5),
-          const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-              controller.skipBy(5),
-          const SingleActivator(LogicalKeyboardKey.keyJ): () =>
-              _doubleTapSeek(-10),
-          const SingleActivator(LogicalKeyboardKey.keyL): () =>
-              _doubleTapSeek(10),
-          const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
-              controller.adjustVolume(5),
-          const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
-              controller.adjustVolume(-5),
-          const SingleActivator(LogicalKeyboardKey.keyM): controller.toggleMute,
-          const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
-              controller.stepPlaybackRate(-1),
-          const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
-              controller.stepPlaybackRate(1),
-          const SingleActivator(LogicalKeyboardKey.keyB):
-              controller.markPointClip,
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              Navigator.of(context).maybePop(),
-        },
-        child: Focus(
-          autofocus: true,
-          child: MouseRegion(
-            onHover: (_) => _onHoverReveal(),
-            child: Scaffold(
-              backgroundColor: Colors.black,
-              body: fold.isHalfOpened
-                  ? FoldSplitVideoLayout(
-                      fold: fold,
-                      topSafe: topSafe,
-                      bottomSafe: mq.padding.bottom,
-                      state: s,
-                      videoSurface: videoSurface,
-                      controller: controller,
-                      actions: actions,
-                    )
-                  : FullscreenVideoLayout(
-                      topSafe: topSafe,
-                      bottomSafe: mq.padding.bottom,
-                      state: s,
-                      videoSurface: videoSurface,
-                      controller: controller,
-                      hasPreviousVideo: _hasPreviousVideo,
-                      hasNextVideo: _hasNextVideo,
-                      actions: actions,
-                    ),
-            ),
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.space): controller.togglePlay,
+        const SingleActivator(LogicalKeyboardKey.keyK): controller.togglePlay,
+        const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
+            controller.skipBy(-5),
+        const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
+            controller.skipBy(5),
+        const SingleActivator(LogicalKeyboardKey.keyJ): () =>
+            _doubleTapSeek(-10),
+        const SingleActivator(LogicalKeyboardKey.keyL): () =>
+            _doubleTapSeek(10),
+        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+            controller.adjustVolume(5),
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
+            controller.adjustVolume(-5),
+        const SingleActivator(LogicalKeyboardKey.keyM): controller.toggleMute,
+        const SingleActivator(LogicalKeyboardKey.bracketLeft): () =>
+            controller.stepPlaybackRate(-1),
+        const SingleActivator(LogicalKeyboardKey.bracketRight): () =>
+            controller.stepPlaybackRate(1),
+        const SingleActivator(LogicalKeyboardKey.keyB):
+            controller.markPointClip,
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.of(context).maybePop(),
+      },
+      child: Focus(
+        autofocus: true,
+        child: MouseRegion(
+          onHover: (_) => _onHoverReveal(),
+          child: Scaffold(
+            backgroundColor: Colors.black,
+            body: fold.isHalfOpened
+                ? FoldSplitVideoLayout(
+                    fold: fold,
+                    topSafe: topSafe,
+                    bottomSafe: mq.padding.bottom,
+                    state: s,
+                    videoSurface: videoSurface,
+                    controller: controller,
+                    actions: actions,
+                  )
+                : FullscreenVideoLayout(
+                    topSafe: topSafe,
+                    bottomSafe: mq.padding.bottom,
+                    state: s,
+                    videoSurface: videoSurface,
+                    controller: controller,
+                    hasPreviousVideo: _hasPreviousVideo,
+                    hasNextVideo: _hasNextVideo,
+                    actions: actions,
+                  ),
           ),
         ),
       ),

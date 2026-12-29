@@ -5,7 +5,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 
 /// Tracks screen rects of visible folder tiles so external Finder/desktop file
 /// drops carrying window coordinates can target a specific folder directly.

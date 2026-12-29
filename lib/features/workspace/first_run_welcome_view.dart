@@ -2,7 +2,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 
 /// First-Run Welcome screen when zero `.tamalock` vaults exist:
 /// `88pt` smoked-crystal circular padlock, `Tamalock`, concise subtitle,

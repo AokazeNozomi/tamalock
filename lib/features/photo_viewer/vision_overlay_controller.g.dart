@@ -84,7 +84,7 @@ final class VisionOverlayControllerProvider
 }
 
 String _$visionOverlayControllerHash() =>
-    r'2b3c29bf3c3008ad0c6fb9d862236d9d78bfe366';
+    r'5e167175e839074f06d54e10e3f7331ca0eb4bc4';
 
 /// Riverpod controller bridging Flutter image/page canvases
 /// (`PhotoViewerView` & `MangaReaderView`) to Apple's native VisionKit

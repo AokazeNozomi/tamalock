@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:auto_route/auto_route.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/offline_document_sanitizer.dart';
 import '../../core/models/vault_models.dart';
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 import '../vault/vault_item_action_dialogs.dart';
 import 'file_viewer_controller.dart';
 import 'file_viewer_model.dart';
@@ -25,6 +26,7 @@ export 'offline_html_widget_factory.dart';
 /// (GitHub Flavored), HTML (offline-only), SVG (zoomable with selectable
 /// backdrop), JSON (pretty-printed), CSV/TSV tables, plain text/code with
 /// in-document Find, and a clean metadata + Export fallback for binaries.
+@RoutePage(name: 'FileViewerRoute')
 class FileViewerView extends ConsumerStatefulWidget {
   const FileViewerView({
     super.key,
@@ -125,110 +127,107 @@ class _FileViewerViewState extends ConsumerState<FileViewerView> {
             defaultTargetPlatform == TargetPlatform.iOS);
     final colors = GlassTheme.colorsOf(context);
 
-    return VaultBoxLockoutGuard(
-      boxId: widget.boxId,
-      child: CallbackShortcuts(
-        bindings: {
-          SingleActivator(
-            LogicalKeyboardKey.keyF,
-            meta: isApple,
-            control: !isApple,
-          ): () =>
-              controller.setFindVisible(true),
-          const SingleActivator(LogicalKeyboardKey.escape): () {
-            if (s.findVisible) {
-              _findController.clear();
-              controller.setFindVisible(false);
-            } else {
-              Navigator.of(context).maybePop();
-            }
-          },
+    return CallbackShortcuts(
+      bindings: {
+        SingleActivator(
+          LogicalKeyboardKey.keyF,
+          meta: isApple,
+          control: !isApple,
+        ): () =>
+            controller.setFindVisible(true),
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          if (s.findVisible) {
+            _findController.clear();
+            controller.setFindVisible(false);
+          } else {
+            Navigator.of(context).maybePop();
+          }
         },
-        child: Focus(
-          autofocus: true,
-          child: Scaffold(
-            backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-            body: BackdropGroup(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  const StudioAdaptiveBackdrop(),
-                  if (s.isLoading)
-                    Center(
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: colors.labelSecondary,
-                      ),
-                    )
-                  else if (s.errorMessage != null)
-                    Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Text(
-                          s.errorMessage!,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            color: AppTheme.destructive,
-                            fontSize: 14,
-                          ),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          body: BackdropGroup(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const StudioAdaptiveBackdrop(),
+                if (s.isLoading)
+                  Center(
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: colors.labelSecondary,
+                    ),
+                  )
+                else if (s.errorMessage != null)
+                  Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        s.errorMessage!,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: AppTheme.destructive,
+                          fontSize: 14,
                         ),
-                      ),
-                    )
-                  else
-                    GlassScrollEdgeEffect(
-                      fadeTop: true,
-                      topFadeHeight: topSafe + 68,
-                      child: _FileViewerBody(
-                        state: s,
-                        topPadding: topBarOffset,
-                        bottomPadding: bottomSafe + 24,
-                        svgZoomController: _svgZoomController,
-                        onTapUrl: _handleLinkTap,
-                        onExport: controller.exportCurrent,
-                        onBlockedExternalMedia: widget.onBlockedExternalMedia,
                       ),
                     ),
-                  Positioned(
-                    top: topSafe + 10,
-                    left: 14,
-                    right: 14,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _FileViewerTopBar(
-                          state: s,
-                          onBack: () => Navigator.of(context).maybePop(),
-                          onToggleFind: () {
-                            if (s.findVisible) _findController.clear();
-                            controller.setFindVisible(!s.findVisible);
-                          },
-                          onToggleRaw: controller.toggleRaw,
-                          onToggleWordWrap: controller.toggleWordWrap,
-                          onSetSvgBackdrop: controller.setSvgBackdrop,
-                          onExport: controller.exportCurrent,
-                          onRename: () => _promptRename(s),
-                          onDelete: () => _confirmDelete(s),
-                        ),
-                        if (s.findVisible) ...[
-                          const SizedBox(height: 8),
-                          _FileFindBar(
-                            controller: _findController,
-                            matchCount: s.matchOffsets.length,
-                            activeIndex: s.activeMatchIndex,
-                            onChanged: controller.updateFindQuery,
-                            onPrevious: controller.previousMatch,
-                            onNext: controller.nextMatch,
-                            onClose: () {
-                              _findController.clear();
-                              controller.setFindVisible(false);
-                            },
-                          ),
-                        ],
-                      ],
+                  )
+                else
+                  GlassScrollEdgeEffect(
+                    fadeTop: true,
+                    topFadeHeight: topSafe + 68,
+                    child: _FileViewerBody(
+                      state: s,
+                      topPadding: topBarOffset,
+                      bottomPadding: bottomSafe + 24,
+                      svgZoomController: _svgZoomController,
+                      onTapUrl: _handleLinkTap,
+                      onExport: controller.exportCurrent,
+                      onBlockedExternalMedia: widget.onBlockedExternalMedia,
                     ),
                   ),
-                ],
-              ),
+                Positioned(
+                  top: topSafe + 10,
+                  left: 14,
+                  right: 14,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _FileViewerTopBar(
+                        state: s,
+                        onBack: () => Navigator.of(context).maybePop(),
+                        onToggleFind: () {
+                          if (s.findVisible) _findController.clear();
+                          controller.setFindVisible(!s.findVisible);
+                        },
+                        onToggleRaw: controller.toggleRaw,
+                        onToggleWordWrap: controller.toggleWordWrap,
+                        onSetSvgBackdrop: controller.setSvgBackdrop,
+                        onExport: controller.exportCurrent,
+                        onRename: () => _promptRename(s),
+                        onDelete: () => _confirmDelete(s),
+                      ),
+                      if (s.findVisible) ...[
+                        const SizedBox(height: 8),
+                        _FileFindBar(
+                          controller: _findController,
+                          matchCount: s.matchOffsets.length,
+                          activeIndex: s.activeMatchIndex,
+                          onChanged: controller.updateFindQuery,
+                          onPrevious: controller.previousMatch,
+                          onNext: controller.nextMatch,
+                          onClose: () {
+                            _findController.clear();
+                            controller.setFindVisible(false);
+                          },
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
         ),

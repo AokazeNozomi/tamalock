@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:auto_route/auto_route.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
@@ -15,8 +16,10 @@ import '../../platform/share_target_service.dart';
 import '../../platform/tamalock_platform_bridge.dart';
 import '../box_auth/box_unlock_helper.dart';
 import '../box_auth/create_box_sheet.dart';
+import '../settings/settings_view.dart';
 import '../share_target/share_target_sheet.dart';
 import '../vault/box_catalog_controller.dart';
+import '../vault/box_modal_lockout.dart';
 import '../vault/vault_batch_operations.dart';
 import '../vault/vault_providers.dart';
 import 'desktop_shortcuts.dart';
@@ -33,6 +36,7 @@ import 'workspace_model.dart';
 /// - **Book Pose**: Floating sidebar strictly left of `hinge.left`; active box
 ///   browser strictly right of `hinge.right`.
 /// - **Zero boxes**: First-Run Welcome screen (`FirstRunWelcomeView`).
+@RoutePage()
 class WorkspaceView extends ConsumerStatefulWidget {
   const WorkspaceView({super.key, this.postureOverride});
 
@@ -236,12 +240,16 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
     final transfer = ref.read(crossBoxTransferControllerProvider.notifier);
     try {
       if (moveInsteadOfCopy) {
-        final confirmed = await showGlassAlertConfirmation(
+        final confirmed = await showBoxScopedDialog<bool>(
           context: context,
-          title: 'Move to "${targetBox.name}"?',
-          message:
-              'Items will be re-encrypted in "${targetBox.name}" and removed from the source box.',
-          confirmLabel: 'Move',
+          boxIds: {payload.boxId, targetBox.id},
+          show: () => showGlassAlertConfirmation(
+            context: context,
+            title: 'Move to "${targetBox.name}"?',
+            message:
+                'Items will be re-encrypted in "${targetBox.name}" and removed from the source box.',
+            confirmLabel: 'Move',
+          ),
         );
         if (confirmed != true || !mounted) return;
         await transfer.moveItems(
@@ -297,8 +305,10 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
       },
       onLockAllBoxes: () => unawaited(workspaceController.lockAllBoxes()),
       onOpenSettings: () {
-        if (windowSpec.usesSidebar && boxes.isNotEmpty) {
+        if ((windowSpec.usesSidebar || fold.isBookHalfOpened) &&
+            boxes.isNotEmpty) {
           workspaceController.openEmbeddedSettings();
+          removeWorkspaceSettingsRouteIfPresent(context);
         } else {
           openWorkspaceSettingsRoute(context);
         }
@@ -413,6 +423,24 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
                       activeBox: box,
                       searchTrigger: _searchTrigger,
                       actions: actions,
+                    );
+                  }
+
+                  if (!fold.isBookHalfOpened &&
+                      !spec.usesSidebar &&
+                      s.destination == WorkspaceDestination.settings) {
+                    return PopScope(
+                      canPop: false,
+                      onPopInvokedWithResult: (didPop, _) {
+                        if (!didPop) {
+                          workspaceController.closeEmbeddedSettings();
+                        }
+                      },
+                      child: SettingsView(
+                        embedded: false,
+                        onBack: workspaceController.closeEmbeddedSettings,
+                        postureOverride: widget.postureOverride,
+                      ),
                     );
                   }
 

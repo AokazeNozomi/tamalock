@@ -9,8 +9,9 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/error_formatter.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
+import '../vault/box_modal_lockout.dart';
 import '../vault/vault_batch_operations.dart';
 import '../vault/vault_item_action_dialogs.dart';
 import '../vault/vault_media_data_service.dart';
@@ -335,75 +336,74 @@ abstract final class BrowserItemActions {
     final state = ref.read(boxBrowserControllerProvider(boxId));
     final controller = ref.read(boxBrowserControllerProvider(boxId).notifier);
     final isSelected = state.selectedIds.contains(item.id);
-    await showGlassConfirmationDialog(
+    await showBoxScopedDialog<void>(
       context: context,
-      morphFromRect: Rect.fromCenter(
-        center: globalPosition,
-        width: 4,
-        height: 4,
-      ),
-      actions: [
-        GlassConfirmationDialogAction(
-          label: 'Open',
-          icon: item.isFolder
-              ? GlassIcon.folder(size: 16)
-              : GlassIcon.photoLibrary(size: 16),
-          onPressed: () {
-            if (item.isFolder) {
-              controller.openFolder(item);
-            } else {
-              onOpenItem(item, siblings);
-            }
-          },
-        ),
-        GlassConfirmationDialogAction(
-          label: isSelected ? 'Deselect' : 'Select',
-          icon: GlassIcon.checkmark(size: 15),
-          onPressed: () => controller.toggleSelection(item.id),
-        ),
-        GlassConfirmationDialogAction(
-          label: 'Rename…',
-          icon: const Icon(kVaultRenameIcon, size: 15),
-          onPressed: () => promptRenameItem(context, ref, boxId, item),
-        ),
-        GlassConfirmationDialogAction(
-          label: 'Info',
-          icon: GlassIcon.document(size: 15),
-          onPressed: () => showVaultItemInfoDialog(
-            context: context,
-            boxId: boxId,
-            item: item,
-          ),
-        ),
-        if (state.sortMode == BrowserSortMode.manual)
+      boxIds: {boxId},
+      show: () => showGlassConfirmationDialog(
+        context: context,
+        actions: [
           GlassConfirmationDialogAction(
-            label: 'Move to Front',
-            icon: GlassIcon.filterSort(size: 15),
-            onPressed: () => controller.moveItemToFront(item.id),
+            label: 'Open',
+            icon: item.isFolder
+                ? GlassIcon.folder(size: 16)
+                : GlassIcon.photoLibrary(size: 16),
+            onPressed: () {
+              if (item.isFolder) {
+                controller.openFolder(item);
+              } else {
+                onOpenItem(item, siblings);
+              }
+            },
           ),
-        if (!item.isFolder)
           GlassConfirmationDialogAction(
-            label: 'Export…',
-            icon: GlassIcon.share(size: 16),
-            onPressed: () => controller.exportItem(item.id),
+            label: isSelected ? 'Deselect' : 'Select',
+            icon: GlassIcon.checkmark(size: 15),
+            onPressed: () => controller.toggleSelection(item.id),
           ),
-        GlassConfirmationDialogAction(
-          label: 'Delete',
-          icon: GlassIcon.trash(size: 16, color: AppTheme.destructive),
-          isDestructive: true,
-          onPressed: () async {
-            final ok = await showVaultDeleteDialog(
+          GlassConfirmationDialogAction(
+            label: 'Rename…',
+            icon: const Icon(kVaultRenameIcon, size: 15),
+            onPressed: () => promptRenameItem(context, ref, boxId, item),
+          ),
+          GlassConfirmationDialogAction(
+            label: 'Info',
+            icon: GlassIcon.document(size: 15),
+            onPressed: () => showVaultItemInfoDialog(
               context: context,
               boxId: boxId,
-              title: 'Delete "${item.name}"?',
-              message: item.isFolder
-                  ? 'This folder and all nested contents will be permanently removed.'
-                  : 'This item will be permanently removed from the box.',
-            );
-            if (ok && context.mounted) await controller.deleteItem(item.id);
-          },
-        ),
-      ],
+              item: item,
+            ),
+          ),
+          if (state.sortMode == BrowserSortMode.manual)
+            GlassConfirmationDialogAction(
+              label: 'Move to Front',
+              icon: GlassIcon.filterSort(size: 15),
+              onPressed: () => controller.moveItemToFront(item.id),
+            ),
+          if (!item.isFolder)
+            GlassConfirmationDialogAction(
+              label: 'Export…',
+              icon: GlassIcon.share(size: 16),
+              onPressed: () => controller.exportItem(item.id),
+            ),
+          GlassConfirmationDialogAction(
+            label: 'Delete',
+            icon: GlassIcon.trash(size: 16, color: AppTheme.destructive),
+            isDestructive: true,
+            onPressed: () async {
+              final ok = await showVaultDeleteDialog(
+                context: context,
+                boxId: boxId,
+                title: 'Delete "${item.name}"?',
+                message: item.isFolder
+                    ? 'This folder and all nested contents will be permanently removed.'
+                    : 'This item will be permanently removed from the box.',
+              );
+              if (ok && context.mounted) await controller.deleteItem(item.id);
+            },
+          ),
+        ],
+      ),
     );
   }
 

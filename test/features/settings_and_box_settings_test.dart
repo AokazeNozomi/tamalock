@@ -15,7 +15,7 @@ import 'package:tamalock/features/settings/settings_controller.dart';
 import 'package:tamalock/features/settings/settings_view.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
 import 'package:tamalock/features/workspace/workspace_view.dart';
-import 'package:tamalock/ui/core/tamalock_shell.dart';
+import 'package:tamalock/app/app_shell.dart';
 
 import '../fakes/test_vault_harness.dart';
 

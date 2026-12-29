@@ -1,13 +1,14 @@
-import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
+import '../vault/box_modal_lockout.dart';
 
 /// Unified `38pt` concentric Liquid Glass Change Password modal (`52pt` solid
 /// Current / New / Confirm capsules + translucent sapphire primary CTA).
 Future<bool?> showChangePasswordSheet({
   required BuildContext context,
+  required String boxId,
   required Future<String?> Function({
     required String currentPassword,
     required String newPassword,
@@ -15,8 +16,9 @@ Future<bool?> showChangePasswordSheet({
   })
   onSubmit,
 }) {
-  return showFoldAwareGlassModal<bool>(
+  return showBoxScopedModal<bool>(
     context: context,
+    boxIds: {boxId},
     builder: (ctx) => _ChangePasswordForm(onSubmit: onSubmit),
   );
 }

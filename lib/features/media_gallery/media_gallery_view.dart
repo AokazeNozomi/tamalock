@@ -1,20 +1,23 @@
 import 'dart:typed_data';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:auto_route/auto_route.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/theme.dart';
+import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
-import '../../theme/app_theme.dart';
 import '../media_playback/video_player/video_player_view.dart';
+import '../photo_viewer/media_viewer_backdrop.dart';
 import '../photo_viewer/photo_viewer_view.dart';
-import '../vault/vault_item_action_dialogs.dart';
 import '../vault/vault_media_data_service.dart';
 
 /// Thin mixed photo + video gallery pager so users can swipe fluidly through
 /// mixed folders (matching Apple Photos) while mounting **at most one** active
 /// [VideoPlayerView] (`libmpv` instance) only when tapped.
+@RoutePage()
 class MediaGalleryView extends ConsumerStatefulWidget {
   const MediaGalleryView({
     super.key,
@@ -95,110 +98,93 @@ class _MediaGalleryViewState extends ConsumerState<MediaGalleryView> {
   @override
   Widget build(BuildContext context) {
     final topSafe = AppTheme.topChromeSafeInset(context);
+    final backdropScope = MediaViewerBackdropScope.maybeOf(context);
     final currentItem = _items.isNotEmpty
         ? _items[_currentIndex.clamp(0, _items.length - 1)]
         : null;
     final isCurrentPhoto = currentItem?.isPhoto ?? false;
 
-    return VaultBoxLockoutGuard(
-      boxId: widget.boxId,
-      child: AnimatedBuilder(
-        animation:
-            ModalRoute.of(context)?.animation ??
-            const AlwaysStoppedAnimation<double>(1.0),
-        builder: (routeCtx, body) {
-          final routeAnimation = ModalRoute.of(routeCtx)?.animation;
-          final routeT = routeAnimation != null
-              ? Curves.easeOutCubic.transform(
-                  routeAnimation.value.clamp(0.0, 1.0),
-                )
-              : 1.0;
-          return Scaffold(
-            backgroundColor: isCurrentPhoto
-                ? Colors.transparent
-                : Colors.black.withValues(alpha: routeT),
-            body: body,
-          );
+    return Scaffold(
+      backgroundColor: backdropScope != null
+          ? Colors.transparent
+          : (isCurrentPhoto ? Colors.transparent : Colors.black),
+      body: PageView.builder(
+        controller: _pageController,
+        physics: _isActivePhotoZoomed || _activeVideoItemId != null
+            ? const NeverScrollableScrollPhysics()
+            : const BouncingScrollPhysics(),
+        itemCount: _items.length,
+        onPageChanged: (index) {
+          backdropScope?.dismissAlpha.value = 1.0;
+          setState(() {
+            _currentIndex = index;
+            _isActivePhotoZoomed = false;
+            if (_activeVideoItemId != _items[index].id) {
+              _activeVideoItemId = null;
+            }
+          });
         },
-        child: PageView.builder(
-          controller: _pageController,
-          physics: _isActivePhotoZoomed || _activeVideoItemId != null
-              ? const NeverScrollableScrollPhysics()
-              : const BouncingScrollPhysics(),
-          itemCount: _items.length,
-          onPageChanged: (index) {
-            setState(() {
-              _currentIndex = index;
-              _isActivePhotoZoomed = false;
-              if (_activeVideoItemId != _items[index].id) {
-                _activeVideoItemId = null;
-              }
-            });
-          },
-          itemBuilder: (context, index) {
-            final item = _items[index];
-            if (item.isPhoto) {
-              return PhotoViewerView(
-                key: ValueKey<String>('gallery-photo-${item.id}'),
-                boxId: widget.boxId,
-                photos: [item],
-                initialIndex: 0,
-                enableLockoutGuard: false,
-                galleryIndexOverride: index,
-                galleryTotalOverride: _items.length,
-                onNavigatePrevious: () => _stepGalleryPage(-1),
-                onNavigateNext: () => _stepGalleryPage(1),
-                onItemDeleted: () => _handleItemDeleted(item.id),
-                onZoomChanged: index == _currentIndex
-                    ? (zoomed) {
-                        if (mounted && zoomed != _isActivePhotoZoomed) {
-                          setState(() => _isActivePhotoZoomed = zoomed);
-                        }
+        itemBuilder: (context, index) {
+          final item = _items[index];
+          if (item.isPhoto) {
+            return PhotoViewerView(
+              key: ValueKey<String>('gallery-photo-${item.id}'),
+              boxId: widget.boxId,
+              photos: [item],
+              initialIndex: 0,
+              galleryIndexOverride: index,
+              galleryTotalOverride: _items.length,
+              onNavigatePrevious: () => _stepGalleryPage(-1),
+              onNavigateNext: () => _stepGalleryPage(1),
+              onItemDeleted: () => _handleItemDeleted(item.id),
+              onZoomChanged: index == _currentIndex
+                  ? (zoomed) {
+                      if (mounted && zoomed != _isActivePhotoZoomed) {
+                        setState(() => _isActivePhotoZoomed = zoomed);
                       }
-                    : null,
-              );
-            }
+                    }
+                  : null,
+            );
+          }
 
-            if (_activeVideoItemId == item.id) {
-              final videoSiblings = _items
-                  .where((entry) => entry.isVideo)
-                  .toList(growable: false);
-              return VideoPlayerView(
-                key: ValueKey<String>('gallery-video-${item.id}'),
-                boxId: widget.boxId,
-                item: item,
-                siblingVideos: videoSiblings,
-                enableLockoutGuard: false,
-                onNavigatePrevious: index > 0
-                    ? () {
-                        if (_activeVideoItemId != null) {
-                          setState(() => _activeVideoItemId = null);
-                        }
-                        _stepGalleryPage(-1);
-                      }
-                    : null,
-                onNavigateNext: index < _items.length - 1
-                    ? () {
-                        if (_activeVideoItemId != null) {
-                          setState(() => _activeVideoItemId = null);
-                        }
-                        _stepGalleryPage(1);
-                      }
-                    : null,
-                onItemDeleted: () => _handleItemDeleted(item.id),
-              );
-            }
-
-            return _VideoPosterSlide(
+          if (_activeVideoItemId == item.id) {
+            final videoSiblings = _items
+                .where((entry) => entry.isVideo)
+                .toList(growable: false);
+            return VideoPlayerView(
+              key: ValueKey<String>('gallery-video-${item.id}'),
               boxId: widget.boxId,
               item: item,
-              topSafe: topSafe,
-              counterLabel: '${index + 1} / ${_items.length}',
-              onBack: () => Navigator.of(context).maybePop(),
-              onPlay: () => setState(() => _activeVideoItemId = item.id),
+              siblingVideos: videoSiblings,
+              onNavigatePrevious: index > 0
+                  ? () {
+                      if (_activeVideoItemId != null) {
+                        setState(() => _activeVideoItemId = null);
+                      }
+                      _stepGalleryPage(-1);
+                    }
+                  : null,
+              onNavigateNext: index < _items.length - 1
+                  ? () {
+                      if (_activeVideoItemId != null) {
+                        setState(() => _activeVideoItemId = null);
+                      }
+                      _stepGalleryPage(1);
+                    }
+                  : null,
+              onItemDeleted: () => _handleItemDeleted(item.id),
             );
-          },
-        ),
+          }
+
+          return _VideoPosterSlide(
+            boxId: widget.boxId,
+            item: item,
+            topSafe: topSafe,
+            counterLabel: '${index + 1} / ${_items.length}',
+            onBack: () => Navigator.of(context).maybePop(),
+            onPlay: () => setState(() => _activeVideoItemId = item.id),
+          );
+        },
       ),
     );
   }
@@ -227,6 +213,7 @@ class _VideoPosterSlide extends ConsumerStatefulWidget {
 
 class _VideoPosterSlideState extends ConsumerState<_VideoPosterSlide> {
   late Future<Uint8List?> _thumbnailFuture;
+  Uint8List? _loadedThumbnail;
 
   @override
   void initState() {
@@ -240,15 +227,35 @@ class _VideoPosterSlideState extends ConsumerState<_VideoPosterSlide> {
     if (oldWidget.boxId != widget.boxId ||
         oldWidget.item.id != widget.item.id ||
         oldWidget.item.hasThumbnail != widget.item.hasThumbnail) {
+      _zeroizeLoadedThumbnail();
       _thumbnailFuture = _loadThumbnail();
     }
   }
 
-  Future<Uint8List?> _loadThumbnail() {
-    if (!widget.item.hasThumbnail) return Future<Uint8List?>.value(null);
-    return ref
+  void _zeroizeLoadedThumbnail() {
+    final prev = _loadedThumbnail;
+    _loadedThumbnail = null;
+    if (prev != null) PqCrypto.zeroize(prev);
+  }
+
+  Future<Uint8List?> _loadThumbnail() async {
+    if (!widget.item.hasThumbnail) return null;
+    final bytes = await ref
         .read(vaultMediaDataServiceProvider)
         .loadThumbnail(widget.boxId, widget.item.id);
+    if (!mounted) {
+      if (bytes != null) PqCrypto.zeroize(bytes);
+      return null;
+    }
+    _zeroizeLoadedThumbnail();
+    _loadedThumbnail = bytes;
+    return bytes;
+  }
+
+  @override
+  void dispose() {
+    _zeroizeLoadedThumbnail();
+    super.dispose();
   }
 
   @override

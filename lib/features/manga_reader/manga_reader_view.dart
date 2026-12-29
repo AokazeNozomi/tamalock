@@ -1,16 +1,16 @@
 import 'dart:async';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:auto_route/auto_route.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 import '../photo_viewer/vision_overlay_controller.dart';
 import '../photo_viewer/vision_overlay_model.dart';
-import '../vault/vault_item_action_dialogs.dart';
 import '../vault/vault_providers.dart';
 import 'comic_page_error_card.dart';
 import 'manga_reader_controller.dart';
@@ -20,6 +20,7 @@ import 'native_page_context_menu.dart';
 /// Encrypted Manga Reader screen mounting [AdaptiveMangaReader] from
 /// `package:manga_reader_kit`, backed by Riverpod [MangaReaderController] and
 /// [VisionOverlayController].
+@RoutePage()
 class MangaReaderView extends ConsumerStatefulWidget {
   const MangaReaderView({
     super.key,
@@ -218,6 +219,7 @@ class _MangaReaderViewState extends ConsumerState<MangaReaderView> {
                 pageIndex,
                 actions,
                 child,
+                boxId: widget.boxId,
                 registry: _contextMenuRegistry,
                 platformBridge: bridge,
               ),
@@ -248,13 +250,6 @@ class _MangaReaderViewState extends ConsumerState<MangaReaderView> {
       );
     }
 
-    return VaultBoxLockoutGuard(
-      boxId: widget.boxId,
-      onLocked: () {
-        _contextMenuRegistry.setSuspended(false, bridge: bridge);
-        _visionController.clearCache();
-      },
-      child: content,
-    );
+    return content;
   }
 }

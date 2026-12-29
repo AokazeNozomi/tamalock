@@ -4,7 +4,7 @@ import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../theme/app_theme.dart';
+import '../../../app/theme.dart';
 import 'video_player_controller.dart';
 import 'video_player_model.dart';
 

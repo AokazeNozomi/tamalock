@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../platform/tamalock_platform_bridge.dart';
+import '../vault/box_catalog_controller.dart';
 import '../vault/vault_providers.dart';
 import 'vision_overlay_model.dart';
 
@@ -37,7 +38,20 @@ class VisionOverlayController extends _$VisionOverlayController {
     _lastProbedKey = null;
     _probeGeneration = 0;
 
+    final lockSub = ref
+        .read(boxCatalogControllerProvider.notifier)
+        .onBoxLocking
+        .listen((lockedBoxId) {
+          final targetBoxId = args.boxId;
+          if (lockedBoxId == null ||
+              (targetBoxId != null &&
+                  lockedBoxId.toLowerCase() == targetBoxId.toLowerCase())) {
+            clearCache();
+          }
+        });
+
     ref.onDispose(() {
+      unawaited(lockSub.cancel());
       _probeGeneration++;
       _cache.clear();
       unawaited(bridge.dismissVisionKitOverlay().catchError((Object _) {}));

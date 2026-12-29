@@ -1,10 +1,11 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
+import 'package:auto_route/auto_route.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../theme/app_theme.dart';
+import '../../app/theme.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/vault_item_action_dialogs.dart';
 import 'box_settings_controller.dart';
@@ -12,6 +13,7 @@ import 'change_password_sheet.dart';
 
 /// Per-box General, Security, Export & Delete settings screen with Light/Dark
 /// parity, HIG top-left Back (`<`), and Tabletop / Book-Pose 2-pane splits.
+@RoutePage()
 class BoxSettingsView extends ConsumerStatefulWidget {
   const BoxSettingsView({super.key, required this.box, this.postureOverride});
 
@@ -70,6 +72,7 @@ class _BoxSettingsViewState extends ConsumerState<BoxSettingsView> {
     );
     final changed = await showChangePasswordSheet(
       context: context,
+      boxId: widget.box.id,
       onSubmit: controller.changePassword,
     );
     if (changed == true && mounted) {
@@ -79,8 +82,9 @@ class _BoxSettingsViewState extends ConsumerState<BoxSettingsView> {
   }
 
   Future<void> _confirmDelete(BoxSummary activeBox) async {
-    final confirmed = await showGlassAlertConfirmation(
+    final confirmed = await showBoxAlertConfirmation(
       context: context,
+      boxId: activeBox.id,
       title: 'Delete "${activeBox.name}"?',
       message: 'Permanently deletes this encrypted box and all items inside. This cannot be undone.',
       confirmLabel: 'Delete Box',

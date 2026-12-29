@@ -10,7 +10,7 @@ import 'package:tamalock/features/share_target/share_target_sheet.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
 import 'package:tamalock/features/vault/vault_items_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
-import 'package:tamalock/ui/core/tamalock_shell.dart';
+import 'package:tamalock/app/app_shell.dart';
 
 import '../fakes/test_media_fixtures.dart';
 import '../fakes/test_vault_harness.dart';

@@ -51,7 +51,7 @@ final class WorkspaceControllerProvider
 }
 
 String _$workspaceControllerHash() =>
-    r'883d930e03230a77094c8ce1f5461b120d483953';
+    r'b7d68d81e49fe48c21b1b930c861b9222737a566';
 
 /// App-scoped Riverpod controller for the adaptive root Workspace shell
 /// (managing active box selection, sidebar collapse, embedded Settings
