@@ -68,6 +68,25 @@ Widget _wrapContainerApp(
   ),
 );
 
+class _TrackingSubtitleMediaDataService extends VaultMediaDataService {
+  _TrackingSubtitleMediaDataService({
+    required super.catalog,
+    required super.bridge,
+  });
+
+  final List<Uint8List> returnedSubtitleBuffers = [];
+
+  @override
+  Future<Uint8List> readSubtitleBytes({
+    required String boxId,
+    required String subId,
+  }) async {
+    final buf = await super.readSubtitleBytes(boxId: boxId, subId: subId);
+    returnedSubtitleBuffers.add(buf);
+    return buf;
+  }
+}
+
 void main() {
   group('MediaClipStore', () {
     test('shouldLoopBack enforces looping range bounds', () {
@@ -156,7 +175,18 @@ void main() {
     });
 
     test('mergeDualVaultTracks performs two-pointer merge with zeroized source buffers', () async {
-      final env = createTestVaultEnv();
+      late _TrackingSubtitleMediaDataService trackingMedia;
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith((ref) {
+            trackingMedia = _TrackingSubtitleMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+            );
+            return trackingMedia;
+          }),
+        ],
+      );
       await env.initialize();
       final box = await env.catalog.createBox(
         name: 'Subs',
@@ -216,6 +246,10 @@ void main() {
       expect(merged[1].secondaryText, isNull);
       expect(merged[2].primaryText, 'Line 3');
       expect(merged[2].secondaryText, 'JP 3');
+      expect(trackingMedia.returnedSubtitleBuffers, hasLength(2));
+      for (final buf in trackingMedia.returnedSubtitleBuffers) {
+        expect(buf.every((b) => b == 0), isTrue);
+      }
     });
   });
 
@@ -287,19 +321,35 @@ void main() {
         expect(afterLoop.selectedClipStartFraction, isNotNull);
         expect(afterLoop.selectedClipEndFraction, isNotNull);
 
+        // Verify A–B loop wraps back to startSeconds when crossing endSeconds.
+        await controller.seekToSeconds(rangeClip.endSeconds! + 0.5);
+        await controller.togglePlay();
+        await Future<void>.delayed(const Duration(milliseconds: 220));
+        expect(
+          controller.currentPositionSeconds,
+          inInclusiveRange(rangeClip.startSeconds, rangeClip.endSeconds!),
+        );
+        controller.pause();
+
+        // Verify lock-screen privacy redacts real metadata until opted in.
         expect(
           env.container
               .read(preferencesControllerProvider)
               .showMediaInfoOnLockScreen,
           isFalse,
         );
-        await env.prefs.setShowMediaInfoOnLockScreen(true);
+        expect(env.bridge.nowPlayingCalls, isNotEmpty);
         expect(
-          env.container
-              .read(preferencesControllerProvider)
-              .showMediaInfoOnLockScreen,
-          isTrue,
+          env.bridge.nowPlayingCalls.last.title,
+          t.mediaPlayback.nowPlaying.privacyTitle,
         );
+        await env.prefs.setShowMediaInfoOnLockScreen(true);
+        await controller.togglePlay();
+        expect(
+          env.bridge.nowPlayingCalls.last.title,
+          seeded.audio.displayTitle,
+        );
+        controller.pause();
       },
     );
 

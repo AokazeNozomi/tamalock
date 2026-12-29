@@ -238,8 +238,10 @@ class VideoPlayerController extends _$VideoPlayerController {
       );
       if (!ref.mounted || _boxLockedOut) return;
 
-      if (enableNative && plaintextSize > 0) {
+      if (plaintextSize > 0) {
         ref.read(audioPlaybackControllerProvider.notifier).pause();
+      }
+      if (enableNative && plaintextSize > 0) {
         final started = await _transport.startNative(
           source: _mediaService,
           boxId: boxId,

@@ -81,19 +81,11 @@ void main() {
         autoPlay: true,
       );
       expect(container.read(audioPlaybackControllerProvider).isPlaying, isTrue);
+      await audioCtrl.seekToSeconds(42.0);
       audioCtrl.setSleepTimerMinutes(15);
       expect(container.read(audioSleepTimerControllerProvider), isNotNull);
 
-      // Lock clears both playback and sleep timer synchronously.
-      await catalog.lockBox(box.id);
-      expect(
-        container.read(audioPlaybackControllerProvider).hasActiveTrack,
-        isFalse,
-      );
-      expect(container.read(audioSleepTimerControllerProvider), isNull);
-
-      // Video player loads and tears down cleanly on lock.
-      await catalog.unlockBox(boxId: box.id, password: 'pw');
+      // Starting VideoPlayerController pauses active audio playback.
       final videoArgs = VideoPlayerArgs(
         boxId: box.id,
         item: videoItem,
@@ -104,17 +96,34 @@ void main() {
         (_, _) {},
       );
       addTearDown(videoSub.close);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await Future<void>.delayed(const Duration(milliseconds: 80));
       expect(
         container.read(videoPlayerControllerProvider(videoArgs)).isInitializing,
         isFalse,
       );
+      expect(
+        container.read(audioPlaybackControllerProvider).isPlaying,
+        isFalse,
+      );
+
+      // Lock flushes audio progress, clears playback/sleep timer, and locks out video.
       await catalog.lockBox(box.id);
+      expect(
+        container.read(audioPlaybackControllerProvider).hasActiveTrack,
+        isFalse,
+      );
+      expect(container.read(audioSleepTimerControllerProvider), isNull);
       expect(
         container
             .read(videoPlayerControllerProvider(videoArgs).notifier)
             .isBoxLockedOut,
         isTrue,
+      );
+      await catalog.unlockBox(boxId: box.id, password: 'pw');
+      final persistedAudio = items.findItem(box.id, audioItem.id);
+      expect(
+        persistedAudio?.mediaProgress?.positionSeconds,
+        closeTo(42.0, 1.0),
       );
     });
 

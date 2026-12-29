@@ -94,6 +94,7 @@ Future<void> _waitUntilAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 10)),
     );
   }
+  throw TimeoutException('Timed out waiting for condition after $timeout.');
 }
 
 Future<void> _pumpBrowserLoaded(
@@ -715,10 +716,14 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
 
         final env = createTestVaultEnv();
-        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        await tester.runAsync(() => seedTestVault(env));
 
         await tester.pumpWidget(wrapEnvNoScaffold(env, const WorkspaceView()));
-        await _pumpBrowserLoaded(tester, env, seeded.primaryBox.id);
+        await _pumpBrowserLoaded(
+          tester,
+          env,
+          env.container.read(vaultBoxesProvider).first.id,
+        );
 
         final hideFinder = find.bySemanticsLabel('Hide Sidebar');
         expect(hideFinder, findsOneWidget);
@@ -1635,7 +1640,14 @@ void main() {
           ),
         );
         final photoBytes = <int>[11, 22, 33, 44, 55];
-        final dupFile1 = env.writeTempFile('dup1.jpg', photoBytes);
+        final stageDirA = Directory.systemTemp.createTempSync(
+          'tamalock_stage_dup_',
+        );
+        addTearDown(() {
+          if (stageDirA.existsSync()) stageDirA.deleteSync(recursive: true);
+        });
+        final dupFile1 = File('${stageDirA.path}/dup1.jpg')
+          ..writeAsBytesSync(photoBytes);
         final dupFile2 = env.writeTempFile('dup2.jpg', photoBytes);
 
         final seeded = (await tester.runAsync(() async {
@@ -1668,6 +1680,16 @@ void main() {
 
         await tester.pumpWidget(buildForBox(primaryId));
         await _pumpBrowserLoaded(tester, env, primaryId);
+        // Keep primary controller alive across the widget switch so the import
+        // finishes on primaryId and genuinely exercises isActiveBox() == false.
+        final keepPrimarySub = env.container.listen(
+          boxBrowserControllerProvider(primaryId),
+          (_, _) {},
+        );
+        addTearDown(keepPrimarySub.close);
+        final primaryItemsBefore = (await tester.runAsync(
+          () => env.items.listItems(boxId: primaryId),
+        ))!;
 
         await tester.tap(find.bySemanticsLabel('Import or New Folder'));
         await tester.pumpAndSettle();
@@ -1689,10 +1711,22 @@ void main() {
             name: 'dup1.jpg',
             kind: VaultItemKind.photo,
             mimeType: 'image/jpeg',
+            deleteStagingFileAfterImport: true,
           ),
         ]);
-        await _waitForImportDone(tester, env);
+        await _waitUntilAsync(
+          tester,
+          () =>
+              !dupFile1.existsSync() &&
+              !env.container.read(hasActiveWorkProvider),
+        );
+        await tester.pumpAndSettle();
+        final primaryItemsAfter = (await tester.runAsync(
+          () => env.items.listItems(boxId: primaryId),
+        ))!;
+        expect(primaryItemsAfter.length, primaryItemsBefore.length);
         expect(find.text('Already in this box.'), findsNothing);
+        keepPrimarySub.close();
 
         // Case (b): lock primary box before import completes.
         final pickCompleterB = Completer<List<StagedImportFile>>();
