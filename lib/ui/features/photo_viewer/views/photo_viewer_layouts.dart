@@ -2,7 +2,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_item_action_dialogs.dart';
 import '../view_models/photo_viewer_view_model.dart';
@@ -84,11 +84,7 @@ class PhotoViewerLayoutData {
 /// Full-bleed flat photo viewer layout with floating top chrome, borderless
 /// index counter (zero filmstrip), and detection-gated Vision action control.
 class FlatPhotoLayout extends StatelessWidget {
-  const FlatPhotoLayout({
-    super.key,
-    required this.data,
-    required this.actions,
-  });
+  const FlatPhotoLayout({super.key, required this.data, required this.actions});
 
   final PhotoViewerLayoutData data;
   final PhotoViewerActions actions;
@@ -132,7 +128,9 @@ class FlatPhotoLayout extends StatelessWidget {
                       fontWeight: FontWeight.w600,
                       color: Color(0xD8FFFFFF),
                       fontFeatures: [FontFeature.tabularFigures()],
-                      shadows: [Shadow(color: Color(0xAA000000), blurRadius: 8)],
+                      shadows: [
+                        Shadow(color: Color(0xAA000000), blurRadius: 8),
+                      ],
                     ),
                   ),
                 ),
@@ -251,7 +249,10 @@ class FoldSplitPhotoLayout extends StatelessWidget {
                         children: [
                           GlassListTile(
                             title: const Text('Name'),
-                            trailing: Text(data.current.name, style: valueStyle),
+                            trailing: Text(
+                              data.current.name,
+                              style: valueStyle,
+                            ),
                           ),
                           if (data.current.width != null &&
                               data.current.height != null)

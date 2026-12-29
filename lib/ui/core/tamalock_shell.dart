@@ -29,7 +29,8 @@ class TamalockMaterialShell extends StatelessWidget {
       builder: (context, _) {
         final prefs = dependencies.preferencesRepository.preferences;
         final glassProfile =
-            glassOpticalProfileOverride ?? prefs.glassOpticalProfile;
+            glassOpticalProfileOverride ??
+            prefs.glassOpticalProfile.toGlassOpticalProfile();
         return GlassTheme(
           data: GlassThemeData(
             profile: glassProfile,
@@ -44,13 +45,13 @@ class TamalockMaterialShell extends StatelessWidget {
             child: MaterialApp(
               title: title,
               debugShowCheckedModeBanner: false,
-              themeMode: themeModeOverride ?? prefs.themeMode,
+              themeMode:
+                  themeModeOverride ?? prefs.themeMode.toFlutterThemeMode(),
               theme: AppTheme.lightTheme(),
               darkTheme: AppTheme.darkTheme(),
               builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(platformBrightness: Theme.of(context).brightness),
+                data: MediaQuery.of(context)
+                    .copyWith(platformBrightness: Theme.of(context).brightness),
                 child: child!,
               ),
               home: home,

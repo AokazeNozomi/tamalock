@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/domain/repositories/vault_repository.dart';
 
 /// In-memory [VaultItemRangeReader] for loopback streaming tests.
@@ -40,17 +40,15 @@ final class MemoryVaultItemRangeReader implements VaultItemRangeReader {
 /// `pageGates`, `failDecryptBeforeCommitIds`, callbacks, and counters) so
 /// tests can inject faults without multiplying subclasses.
 class MockVaultRepository extends VaultRepository {
-  MockVaultRepository({
-    bool seeded = true,
-    VaultCapabilities? capabilities,
-  }) : _capabilities =
-           capabilities ??
-           const VaultCapabilities(
-             biometryKind: BiometryKind.faceID,
-             isICloudAvailable: true,
-             supportsPhotoLibrary: true,
-             supportsCamera: true,
-           ) {
+  MockVaultRepository({bool seeded = true, VaultCapabilities? capabilities})
+    : _capabilities =
+          capabilities ??
+          const VaultCapabilities(
+            biometryKind: BiometryKind.faceID,
+            isICloudAvailable: true,
+            supportsPhotoLibrary: true,
+            supportsCamera: true,
+          ) {
     if (seeded) _seedDemoVault();
   }
 
@@ -79,9 +77,14 @@ class MockVaultRepository extends VaultRepository {
   bool returnEmptyPickerResults = false;
   VoidCallback? onDecryptStart;
   Future<void> Function(int index)? onBeforeImport;
-  Future<BoxSummary> Function(String boxId, String? password, bool useBiometric)?
+  Future<BoxSummary> Function(
+    String boxId,
+    String? password,
+    bool useBiometric,
+  )?
   onUnlockBox;
-  Future<BoxSummary> Function(String boxId, bool enabled)? onSetBiometricEnabled;
+  Future<BoxSummary> Function(String boxId, bool enabled)?
+  onSetBiometricEnabled;
   Future<bool> Function(String boxId, String boxName)? onExportBoxArchive;
   BoxSummary? Function(String boxId)? onFindBox;
   Future<int> Function(String boxId, String itemId)? onReadItemPlaintextSize;
@@ -246,7 +249,10 @@ class MockVaultRepository extends VaultRepository {
         height: 1760,
         createdAt: now.subtract(const Duration(days: 5)),
         hasThumbnail: false,
-        comicProgress: const ComicReadingProgress(pageIndex: 42, totalPages: 214),
+        comicProgress: const ComicReadingProgress(
+          pageIndex: 42,
+          totalPages: 214,
+        ),
       ),
       VaultItem(
         id: 'item-photo-1',
@@ -507,14 +513,14 @@ class MockVaultRepository extends VaultRepository {
   Future<void> lockBox(String boxId) async {
     final idx = _boxes.indexWhere((b) => b.id == boxId);
     if (idx < 0) return;
-    _boxes[idx] = _boxes[idx].copyWith(isUnlocked: false, clearItemCount: true);
+    _boxes[idx] = _boxes[idx].copyWith(isUnlocked: false, itemCount: null);
     notifyListeners();
   }
 
   @override
   Future<void> lockAllBoxes() async {
     for (var i = 0; i < _boxes.length; i++) {
-      _boxes[i] = _boxes[i].copyWith(isUnlocked: false, clearItemCount: true);
+      _boxes[i] = _boxes[i].copyWith(isUnlocked: false, itemCount: null);
     }
     notifyListeners();
   }
@@ -652,7 +658,10 @@ class MockVaultRepository extends VaultRepository {
     }
     final all = _itemsByBox[boxId] ?? const [];
     return all
-        .where((i) => i.parentFolderId == parentFolderId && i.attachedToItemId == null)
+        .where(
+          (i) =>
+              i.parentFolderId == parentFolderId && i.attachedToItemId == null,
+        )
         .toList();
   }
 
@@ -695,7 +704,9 @@ class MockVaultRepository extends VaultRepository {
     }
 
     List<VaultFolderNode> build(String? parentId) {
-      final matches = folders.where((f) => f.parentFolderId == parentId).toList();
+      final matches = folders
+          .where((f) => f.parentFolderId == parentId)
+          .toList();
       final parentOrder = sortMode == BrowserSortMode.manual
           ? manualOrderForFolder(boxId, parentId)
           : const <String>[];
@@ -800,7 +811,7 @@ class MockVaultRepository extends VaultRepository {
     for (var i = 0; i < list.length; i++) {
       if (idSet.contains(list[i].id)) {
         list[i] = targetFolderId == null
-            ? list[i].copyWith(clearParentFolderId: true)
+            ? list[i].copyWith(parentFolderId: null)
             : list[i].copyWith(parentFolderId: targetFolderId);
       }
     }
@@ -809,10 +820,8 @@ class MockVaultRepository extends VaultRepository {
   }
 
   @override
-  Future<void> deleteItem({
-    required String boxId,
-    required String itemId,
-  }) => deleteItems(boxId: boxId, itemIds: [itemId]);
+  Future<void> deleteItem({required String boxId, required String itemId}) =>
+      deleteItems(boxId: boxId, itemIds: [itemId]);
 
   @override
   Future<void> deleteItems({
@@ -977,7 +986,9 @@ class MockVaultRepository extends VaultRepository {
     required String itemId,
     required Uint8List trickplayBytes,
   }) async {
-    _trickplayByKey[_itemKey(boxId, itemId)] = Uint8List.fromList(trickplayBytes);
+    _trickplayByKey[_itemKey(boxId, itemId)] = Uint8List.fromList(
+      trickplayBytes,
+    );
     final list = _itemsByBox[boxId];
     if (list != null) {
       final idx = list.indexWhere((i) => i.id == itemId);
@@ -1060,7 +1071,9 @@ class MockVaultRepository extends VaultRepository {
           id: c.id,
           name: c.name,
           itemCount: _itemCollections.entries
-              .where((e) => e.key.startsWith('$boxId:') && e.value.contains(c.id))
+              .where(
+                (e) => e.key.startsWith('$boxId:') && e.value.contains(c.id),
+              )
               .length,
         ),
     ];
@@ -1285,7 +1298,9 @@ class MockVaultRepository extends VaultRepository {
 
   @override
   List<VaultPageBookmark> pageBookmarksForItem(String boxId, String itemId) =>
-      List.unmodifiable(_pageBookmarksByKey[_itemKey(boxId, itemId)] ?? const []);
+      List.unmodifiable(
+        _pageBookmarksByKey[_itemKey(boxId, itemId)] ?? const [],
+      );
 
   @override
   Future<VaultPageBookmark> upsertPageBookmark({
@@ -1351,7 +1366,9 @@ class MockVaultRepository extends VaultRepository {
 
   @override
   List<VaultClipBookmark> clipBookmarksForItem(String boxId, String itemId) =>
-      List.unmodifiable(_clipBookmarksByKey[_itemKey(boxId, itemId)] ?? const []);
+      List.unmodifiable(
+        _clipBookmarksByKey[_itemKey(boxId, itemId)] ?? const [],
+      );
 
   @override
   Future<VaultClipBookmark> upsertClipBookmark({
@@ -1399,7 +1416,9 @@ class MockVaultRepository extends VaultRepository {
     if (onSubtitleTracksForItem != null) {
       return onSubtitleTracksForItem!(boxId, itemId);
     }
-    return List.unmodifiable(_subtitlesByKey[_itemKey(boxId, itemId)] ?? const []);
+    return List.unmodifiable(
+      _subtitlesByKey[_itemKey(boxId, itemId)] ?? const [],
+    );
   }
 
   @override
@@ -1485,7 +1504,10 @@ class MockVaultRepository extends VaultRepository {
       chapters: const [
         ComicChapterEntry(title: 'Log 01 · Net Terminal', startPageIndex: 0),
         ComicChapterEntry(title: 'Log 02 · Safeguard', startPageIndex: 8),
-        ComicChapterEntry(title: 'Log 03 · Electro-Fishers', startPageIndex: 16),
+        ComicChapterEntry(
+          title: 'Log 03 · Electro-Fishers',
+          startPageIndex: 16,
+        ),
       ],
     );
   }

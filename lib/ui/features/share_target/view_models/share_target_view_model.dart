@@ -1,8 +1,10 @@
+import '../../../../app/error_formatter.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 
 /// ViewModel managing the **Save to Tamalock** Share Target flow:

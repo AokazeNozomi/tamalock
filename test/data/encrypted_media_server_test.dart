@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/ui/core/encrypted_media_session.dart';
 import 'package:tamalock/data/services/encrypted_media_server.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 
 import '../fakes/mock_vault_repository.dart';
 import '../fakes/test_media_fixtures.dart';
@@ -72,17 +72,28 @@ void main() {
           req.headers.set(HttpHeaders.rangeHeader, 'bytes=100-199');
           final res = await req.close();
           expect(res.statusCode, HttpStatus.partialContent);
-          expect(res.headers.value(HttpHeaders.contentRangeHeader), 'bytes 100-199/4096');
-          final body = await res.fold<List<int>>([], (acc, c) => acc..addAll(c));
+          expect(
+            res.headers.value(HttpHeaders.contentRangeHeader),
+            'bytes 100-199/4096',
+          );
+          final body = await res.fold<List<int>>(
+            [],
+            (acc, c) => acc..addAll(c),
+          );
           expect(body, payload.sublist(100, 200));
 
           final subReq = await client.getUrl(server.subtitleUri(subItem));
           final subRes = await subReq.close();
           expect(subRes.statusCode, HttpStatus.ok);
-          final subBody = await subRes.fold<List<int>>([], (acc, c) => acc..addAll(c));
+          final subBody = await subRes.fold<List<int>>(
+            [],
+            (acc, c) => acc..addAll(c),
+          );
           expect(subBody, subBytes);
 
-          final badUri = server.videoUri.replace(path: '/video/wrong-token/vid-1.mkv');
+          final badUri = server.videoUri.replace(
+            path: '/video/wrong-token/vid-1.mkv',
+          );
           final badReq = await client.getUrl(badUri);
           final badRes = await badReq.close();
           expect(badRes.statusCode, HttpStatus.forbidden);
@@ -94,84 +105,94 @@ void main() {
       }, RealLoopbackHttpOverrides());
     });
 
-    test('blocks DNS rebinding, CORS, bad Range, and auto-closes on lock', () async {
-      final ctx = await createFastTestRepo(prefix: 'tamalock_srv_sec_');
-      final repo = ctx.repo;
+    test(
+      'blocks DNS rebinding, CORS, bad Range, and auto-closes on lock',
+      () async {
+        final ctx = await createFastTestRepo(prefix: 'tamalock_srv_sec_');
+        final repo = ctx.repo;
 
-      final box = await repo.createBox(
-        name: 'Media Vault',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
-      final mediaFile = File('${ctx.root.path}/clip.mp4');
-      await mediaFile.writeAsBytes(List<int>.generate(4096, (i) => i & 0xFF));
-      final item = await repo.importStagedFile(
-        boxId: box.id,
-        file: StagedImportFile(
-          path: mediaFile.path,
-          name: 'clip.mp4',
-          kind: VaultItemKind.video,
-          mimeType: 'video/mp4',
-        ),
-      );
+        final box = await repo.createBox(
+          name: 'Media Vault',
+          unlockPolicy: UnlockPolicy.passwordOnly,
+          password: 'pw',
+        );
+        final mediaFile = File('${ctx.root.path}/clip.mp4');
+        await mediaFile.writeAsBytes(List<int>.generate(4096, (i) => i & 0xFF));
+        final item = await repo.importStagedFile(
+          boxId: box.id,
+          file: StagedImportFile(
+            path: mediaFile.path,
+            name: 'clip.mp4',
+            kind: VaultItemKind.video,
+            mimeType: 'video/mp4',
+          ),
+        );
 
-      final server = await EncryptedMediaLoopbackServer.start(
-        vaultRepository: repo,
-        boxId: box.id,
-        videoItem: item,
-      );
-      await HttpOverrides.runWithHttpOverrides(() async {
-        final client = HttpClient();
-        try {
-          final uri = server.videoUri;
+        final server = await EncryptedMediaLoopbackServer.start(
+          vaultRepository: repo,
+          boxId: box.id,
+          videoItem: item,
+        );
+        await HttpOverrides.runWithHttpOverrides(() async {
+          final client = HttpClient();
+          try {
+            final uri = server.videoUri;
 
-          final okReq = await client.getUrl(uri);
-          final okRes = await okReq.close();
-          expect(okRes.statusCode, HttpStatus.ok);
-          expect(okRes.headers.value('x-content-type-options'), 'nosniff');
-          expect(okRes.headers.value('cross-origin-resource-policy'), 'same-origin');
-          await okRes.drain<void>();
+            final okReq = await client.getUrl(uri);
+            final okRes = await okReq.close();
+            expect(okRes.statusCode, HttpStatus.ok);
+            expect(okRes.headers.value('x-content-type-options'), 'nosniff');
+            expect(
+              okRes.headers.value('cross-origin-resource-policy'),
+              'same-origin',
+            );
+            await okRes.drain<void>();
 
-          final rebindReq = await client.getUrl(uri);
-          rebindReq.headers.set(
-            HttpHeaders.hostHeader,
-            'evil.attacker.example:${uri.port}',
-          );
-          final rebindRes = await rebindReq.close();
-          expect(rebindRes.statusCode, HttpStatus.forbidden);
-          await rebindRes.drain<void>();
+            final rebindReq = await client.getUrl(uri);
+            rebindReq.headers.set(
+              HttpHeaders.hostHeader,
+              'evil.attacker.example:${uri.port}',
+            );
+            final rebindRes = await rebindReq.close();
+            expect(rebindRes.statusCode, HttpStatus.forbidden);
+            await rebindRes.drain<void>();
 
-          final corsReq = await client.getUrl(uri);
-          corsReq.headers.set('origin', 'https://evil.example');
-          final corsRes = await corsReq.close();
-          expect(corsRes.statusCode, HttpStatus.forbidden);
-          await corsRes.drain<void>();
+            final corsReq = await client.getUrl(uri);
+            corsReq.headers.set('origin', 'https://evil.example');
+            final corsRes = await corsReq.close();
+            expect(corsRes.statusCode, HttpStatus.forbidden);
+            await corsRes.drain<void>();
 
-          for (final badRange in ['bytes=-', 'bytes=abc-def', 'bytes=99999-100000']) {
-            final badReq = await client.getUrl(uri);
-            badReq.headers.set(HttpHeaders.rangeHeader, badRange);
-            final badRes = await badReq.close();
-            expect(badRes.statusCode, HttpStatus.requestedRangeNotSatisfiable);
-            await badRes.drain<void>();
-          }
+            for (final badRange in [
+              'bytes=-',
+              'bytes=abc-def',
+              'bytes=99999-100000',
+            ]) {
+              final badReq = await client.getUrl(uri);
+              badReq.headers.set(HttpHeaders.rangeHeader, badRange);
+              final badRes = await badReq.close();
+              expect(
+                badRes.statusCode,
+                HttpStatus.requestedRangeNotSatisfiable,
+              );
+              await badRes.drain<void>();
+            }
 
-          await repo.lockBox(box.id);
-          await Future<void>.delayed(const Duration(milliseconds: 50));
-          await expectLater(
-            () async {
+            await repo.lockBox(box.id);
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+            await expectLater(() async {
               final afterLockReq = await client.getUrl(uri);
               final afterLockRes = await afterLockReq.close();
               await afterLockRes.drain<void>();
               return afterLockRes.statusCode;
-            }(),
-            throwsA(isA<SocketException>()),
-          );
-        } finally {
-          client.close(force: true);
-          await server.close();
-        }
-      }, RealLoopbackHttpOverrides());
-    });
+            }(), throwsA(isA<SocketException>()));
+          } finally {
+            client.close(force: true);
+            await server.close();
+          }
+        }, RealLoopbackHttpOverrides());
+      },
+    );
 
     test('uses persistent VaultItemRangeReader and falls back on subtitle PathNotFoundException', () async {
       final payload = Uint8List.fromList(
@@ -309,80 +330,83 @@ void main() {
       }, RealLoopbackHttpOverrides());
     });
 
-    test('enforces maxPlaintextBytes on subtitles and zeroizes served buffer', () async {
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
-        name: 'MediaSub',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
-      final video = VaultItem(
-        id: 'vid-p9',
-        parentFolderId: null,
-        kind: VaultItemKind.video,
-        name: 'clip.mp4',
-        mimeType: 'video/mp4',
-        sizeBytes: 64,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: false,
-      );
-      final sub = VaultItem(
-        id: 'sub-p9',
-        parentFolderId: null,
-        kind: VaultItemKind.file,
-        name: 'track.srt',
-        mimeType: 'application/x-subrip',
-        sizeBytes: 32,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: false,
-      );
+    test(
+      'enforces maxPlaintextBytes on subtitles and zeroizes served buffer',
+      () async {
+        final repo = MockVaultRepository(seeded: false);
+        await repo.initialize();
+        addTearDown(repo.dispose);
+        final box = await repo.createBox(
+          name: 'MediaSub',
+          unlockPolicy: UnlockPolicy.passwordOnly,
+          password: 'pw',
+        );
+        final video = VaultItem(
+          id: 'vid-p9',
+          parentFolderId: null,
+          kind: VaultItemKind.video,
+          name: 'clip.mp4',
+          mimeType: 'video/mp4',
+          sizeBytes: 64,
+          createdAt: DateTime.utc(2026),
+          hasThumbnail: false,
+        );
+        final sub = VaultItem(
+          id: 'sub-p9',
+          parentFolderId: null,
+          kind: VaultItemKind.file,
+          name: 'track.srt',
+          mimeType: 'application/x-subrip',
+          sizeBytes: 32,
+          createdAt: DateTime.utc(2026),
+          hasThumbnail: false,
+        );
 
-      final server = await EncryptedMediaLoopbackServer.start(
-        vaultRepository: repo,
-        boxId: box.id,
-        videoItem: video,
-      );
-      addTearDown(server.close);
-      final subUrl = server.subtitleUri(sub);
+        final server = await EncryptedMediaLoopbackServer.start(
+          vaultRepository: repo,
+          boxId: box.id,
+          videoItem: video,
+        );
+        addTearDown(server.close);
+        final subUrl = server.subtitleUri(sub);
 
-      final subBuf = Uint8List.fromList(
-        utf8.encode('1\n00:00:00,000 --> 00:00:01,000\nHi\n'),
-      );
-      repo
-        ..reportedSizeByItem[sub.id] = subBuf.length
-        ..bytesByItem[sub.id] = subBuf;
+        final subBuf = Uint8List.fromList(
+          utf8.encode('1\n00:00:00,000 --> 00:00:01,000\nHi\n'),
+        );
+        repo
+          ..reportedSizeByItem[sub.id] = subBuf.length
+          ..bytesByItem[sub.id] = subBuf;
 
-      await HttpOverrides.runWithHttpOverrides(() async {
-        final client = HttpClient();
-        try {
-          final okReq = await client.getUrl(subUrl);
-          final okRes = await okReq.close();
-          final body = await utf8.decodeStream(okRes);
-          expect(okRes.statusCode, HttpStatus.ok);
-          expect(body, contains('Hi'));
-          final zeroizeDeadline = DateTime.now().add(
-            const Duration(seconds: 1),
-          );
-          while (subBuf.any((b) => b != 0) &&
-              DateTime.now().isBefore(zeroizeDeadline)) {
-            await Future<void>.delayed(const Duration(milliseconds: 5));
+        await HttpOverrides.runWithHttpOverrides(() async {
+          final client = HttpClient();
+          try {
+            final okReq = await client.getUrl(subUrl);
+            final okRes = await okReq.close();
+            final body = await utf8.decodeStream(okRes);
+            expect(okRes.statusCode, HttpStatus.ok);
+            expect(body, contains('Hi'));
+            final zeroizeDeadline = DateTime.now().add(
+              const Duration(seconds: 1),
+            );
+            while (subBuf.any((b) => b != 0) &&
+                DateTime.now().isBefore(zeroizeDeadline)) {
+              await Future<void>.delayed(const Duration(milliseconds: 5));
+            }
+            expect(subBuf.every((b) => b == 0), isTrue);
+
+            repo
+              ..reportedSizeByItem[sub.id] = 32
+              ..actualSizeByItem[sub.id] = 10 * 1024 * 1024 + 1;
+            final bigReq = await client.getUrl(subUrl);
+            final bigRes = await bigReq.close();
+            await bigRes.drain<void>();
+            expect(bigRes.statusCode, HttpStatus.requestEntityTooLarge);
+          } finally {
+            client.close(force: true);
           }
-          expect(subBuf.every((b) => b == 0), isTrue);
-
-          repo
-            ..reportedSizeByItem[sub.id] = 32
-            ..actualSizeByItem[sub.id] = 10 * 1024 * 1024 + 1;
-          final bigReq = await client.getUrl(subUrl);
-          final bigRes = await bigReq.close();
-          await bigRes.drain<void>();
-          expect(bigRes.statusCode, HttpStatus.requestEntityTooLarge);
-        } finally {
-          client.close(force: true);
-        }
-      }, RealLoopbackHttpOverrides());
-    });
+        }, RealLoopbackHttpOverrides());
+      },
+    );
     test('teardownPlayerHandle disposes player even when stop throws sync or async', () async {
       var disposedSync = 0;
       await EncryptedMediaSession.teardownPlayerHandle(

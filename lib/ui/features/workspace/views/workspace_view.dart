@@ -1,3 +1,5 @@
+import '../../../../app/error_formatter.dart';
+
 import 'dart:async';
 import 'dart:collection';
 
@@ -8,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/services/desktop_drop_service.dart';
 import '../../../../data/services/import_staging_cleaner.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../core/app_dependencies.dart';
 import '../../box_auth/views/create_box_sheet.dart';
 import '../../box_auth/views/unlock_box_sheet.dart';
@@ -119,7 +121,11 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     try {
       final canAutoBiometric =
           box.unlockPolicy.usesBiometric &&
-          widget.dependencies.vaultRepository.capabilities.biometryKind
+          widget
+              .dependencies
+              .vaultRepository
+              .capabilities
+              .biometryKind
               .isAvailable;
       if (canAutoBiometric) {
         try {
@@ -247,9 +253,9 @@ class _WorkspaceViewState extends State<WorkspaceView> {
       await _vm.importExistingBox();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(VaultErrorFormatter.format(e))),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(VaultErrorFormatter.format(e))));
       }
     }
   }
@@ -285,9 +291,9 @@ class _WorkspaceViewState extends State<WorkspaceView> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(VaultErrorFormatter.format(e))),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(VaultErrorFormatter.format(e))));
       }
     }
   }

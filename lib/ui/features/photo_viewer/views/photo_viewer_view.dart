@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../data/services/tamalock_platform_bridge.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_item_action_dialogs.dart';
 import '../../../core/vault_lockout_guard.dart';
@@ -163,7 +163,8 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
     _vm.setSlideshowPlaying(true);
     _slideshowTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       if (!mounted || !_vm.state.isSlideshowPlaying) return;
-      final hasNext = widget.galleryIndexOverride != null &&
+      final hasNext =
+          widget.galleryIndexOverride != null &&
               widget.galleryTotalOverride != null
           ? widget.galleryIndexOverride! < widget.galleryTotalOverride! - 1
           : _vm.state.hasNext;
@@ -282,7 +283,8 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
       loadImageBytes: () => _vm.loadPhotoBytes(current),
     );
     if (notice != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(notice)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(notice)));
     }
   }
 
@@ -354,7 +356,8 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
             LogicalKeyboardKey.digit0,
             meta: isApple,
             control: !isApple,
-          ): () => _zoomController.resetZoom(),
+          ): () =>
+              _zoomController.resetZoom(),
         },
         child: Focus(
           autofocus: true,
@@ -468,11 +471,13 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
                               onDismissDragCancel: _handleDismissDragCancel,
                               child: LayoutBuilder(
                                 builder: (_, constraints) {
-                                  final maxW = constraints.maxWidth.isFinite &&
+                                  final maxW =
+                                      constraints.maxWidth.isFinite &&
                                           constraints.maxWidth > 0
                                       ? constraints.maxWidth
                                       : mq.size.width;
-                                  final maxH = constraints.maxHeight.isFinite &&
+                                  final maxH =
+                                      constraints.maxHeight.isFinite &&
                                           constraints.maxHeight > 0
                                       ? constraints.maxHeight
                                       : mq.size.height;
@@ -507,51 +512,55 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
                                       child: Hero(
                                         tag:
                                             'vault-item-${widget.boxId}-${item.id}',
-                                        flightShuttleBuilder: (
-                                          flightContext,
-                                          animation,
-                                          flightDirection,
-                                          fromHeroContext,
-                                          toHeroContext,
-                                        ) {
-                                          final radiusTween =
-                                              flightDirection ==
-                                                  HeroFlightDirection.push
-                                              ? Tween<double>(
-                                                  begin: 10.0,
-                                                  end: 0.0,
-                                                )
-                                              : Tween<double>(
-                                                  begin: 0.0,
-                                                  end: 10.0,
-                                                );
-                                          final curved = CurvedAnimation(
-                                            parent: animation,
-                                            curve: Curves.easeOutCubic,
-                                            reverseCurve: Curves.easeInCubic,
-                                          );
-                                          final hero =
-                                              (flightDirection ==
-                                                          HeroFlightDirection
-                                                              .push
-                                                      ? toHeroContext.widget
-                                                      : fromHeroContext.widget)
-                                                  as Hero;
-                                          return AnimatedBuilder(
-                                            animation: curved,
-                                            builder: (_, child) =>
-                                                ClipRSuperellipse(
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                        radiusTween.evaluate(
-                                                          curved,
-                                                        ),
-                                                      ),
-                                                  child: child,
-                                                ),
-                                            child: hero.child,
-                                          );
-                                        },
+                                        flightShuttleBuilder:
+                                            (
+                                              flightContext,
+                                              animation,
+                                              flightDirection,
+                                              fromHeroContext,
+                                              toHeroContext,
+                                            ) {
+                                              final radiusTween =
+                                                  flightDirection ==
+                                                      HeroFlightDirection.push
+                                                  ? Tween<double>(
+                                                      begin: 10.0,
+                                                      end: 0.0,
+                                                    )
+                                                  : Tween<double>(
+                                                      begin: 0.0,
+                                                      end: 10.0,
+                                                    );
+                                              final curved = CurvedAnimation(
+                                                parent: animation,
+                                                curve: Curves.easeOutCubic,
+                                                reverseCurve:
+                                                    Curves.easeInCubic,
+                                              );
+                                              final hero =
+                                                  (flightDirection ==
+                                                              HeroFlightDirection
+                                                                  .push
+                                                          ? toHeroContext.widget
+                                                          : fromHeroContext
+                                                                .widget)
+                                                      as Hero;
+                                              return AnimatedBuilder(
+                                                animation: curved,
+                                                builder: (_, child) =>
+                                                    ClipRSuperellipse(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            radiusTween
+                                                                .evaluate(
+                                                                  curved,
+                                                                ),
+                                                          ),
+                                                      child: child,
+                                                    ),
+                                                child: hero.child,
+                                              );
+                                            },
                                         child: RotatedBox(
                                           quarterTurns: quarterTurns,
                                           child: _PhotoImageContent(
@@ -621,10 +630,7 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
                   );
                 }
 
-                return FlatPhotoLayout(
-                  data: layoutData,
-                  actions: actions,
-                );
+                return FlatPhotoLayout(data: layoutData, actions: actions);
               },
             ),
           ),
@@ -674,7 +680,8 @@ class _PhotoImageContentState extends State<_PhotoImageContent> {
   @override
   void didUpdateWidget(covariant _PhotoImageContent oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.boxId != widget.boxId || oldWidget.item.id != widget.item.id) {
+    if (oldWidget.boxId != widget.boxId ||
+        oldWidget.item.id != widget.item.id) {
       _hasPaintedImage = false;
       _bytesFuture = widget.loadBytes(widget.item);
     }

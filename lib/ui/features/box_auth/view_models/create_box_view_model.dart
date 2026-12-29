@@ -1,6 +1,8 @@
+import '../../../../app/error_formatter.dart';
+
 import 'package:flutter/foundation.dart';
 
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 
 @immutable
@@ -50,7 +52,8 @@ class CreateBoxViewModel extends ChangeNotifier {
   CreateBoxState get state => _state;
   BiometryKind get biometry => vaultRepository.capabilities.biometryKind;
   bool get hasSyncedStorage => vaultRepository.capabilities.hasSyncedStorage;
-  StorageMode get syncStorageMode => vaultRepository.capabilities.syncStorageMode;
+  StorageMode get syncStorageMode =>
+      vaultRepository.capabilities.syncStorageMode;
   String get syncStorageLabel => vaultRepository.capabilities.syncStorageLabel;
 
   void _safeNotify() {

@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/ui/core/tamalock_shell.dart';
 import 'package:tamalock/ui/features/share_target/view_models/share_target_view_model.dart';
 import 'package:tamalock/ui/features/share_target/views/share_target_sheet.dart';
@@ -52,35 +52,38 @@ void main() {
       expect(repo.refreshBoxesCalls, 1);
     });
 
-    test('createFolder selects created folder and resets on box lock', () async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
+    test(
+      'createFolder selects created folder and resets on box lock',
+      () async {
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
 
-      final vm = ShareTargetViewModel(
-        vaultRepository: repo,
-        files: const [
-          StagedImportFile(
-            path: '/tmp/note.txt',
-            name: 'note.txt',
-            kind: VaultItemKind.file,
-            mimeType: 'text/plain',
-          ),
-        ],
-        initialBoxId: 'box-manga',
-      );
-      addTearDown(vm.dispose);
-      await vm.loadFolderTree();
+        final vm = ShareTargetViewModel(
+          vaultRepository: repo,
+          files: const [
+            StagedImportFile(
+              path: '/tmp/note.txt',
+              name: 'note.txt',
+              kind: VaultItemKind.file,
+              mimeType: 'text/plain',
+            ),
+          ],
+          initialBoxId: 'box-manga',
+        );
+        addTearDown(vm.dispose);
+        await vm.loadFolderTree();
 
-      await vm.createFolder('Shared Drops');
-      expect(vm.selectedFolderId, isNotNull);
-      expect(vm.selectedFolderLabel, 'Shared Drops');
+        await vm.createFolder('Shared Drops');
+        expect(vm.selectedFolderId, isNotNull);
+        expect(vm.selectedFolderLabel, 'Shared Drops');
 
-      await repo.lockBox('box-manga');
-      expect(vm.selectedFolderId, isNull);
-      expect(vm.selectedFolderLabel, 'Root');
-      expect(vm.folderTree, isEmpty);
-    });
+        await repo.lockBox('box-manga');
+        expect(vm.selectedFolderId, isNull);
+        expect(vm.selectedFolderLabel, 'Root');
+        expect(vm.folderTree, isEmpty);
+      },
+    );
 
     test('saveItems refreshes once when last item is duplicate and skips refresh for duplicate-only batch', () async {
       final tmp = Directory.systemTemp.createTempSync('tamalock_share_dup_');
@@ -230,25 +233,28 @@ void main() {
       expect(find.text('Unlock'), findsOneWidget);
     });
 
-    test('ShareTargetViewModel.saveItems resets isSaving to false on success', () async {
-      final vaultRepo = MockVaultRepository(seeded: true);
-      addTearDown(vaultRepo.dispose);
-      await vaultRepo.initialize();
-      final vm = ShareTargetViewModel(
-        vaultRepository: vaultRepo,
-        files: const [
-          StagedImportFile(
-            path: '/tmp/ok.jpg',
-            name: 'ok.jpg',
-            kind: VaultItemKind.photo,
-            mimeType: 'image/jpeg',
-          ),
-        ],
-      );
-      addTearDown(vm.dispose);
+    test(
+      'ShareTargetViewModel.saveItems resets isSaving to false on success',
+      () async {
+        final vaultRepo = MockVaultRepository(seeded: true);
+        addTearDown(vaultRepo.dispose);
+        await vaultRepo.initialize();
+        final vm = ShareTargetViewModel(
+          vaultRepository: vaultRepo,
+          files: const [
+            StagedImportFile(
+              path: '/tmp/ok.jpg',
+              name: 'ok.jpg',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/jpeg',
+            ),
+          ],
+        );
+        addTearDown(vm.dispose);
 
-      expect(await vm.saveItems(), isTrue);
-      expect(vm.isSaving, isFalse);
-    });
+        expect(await vm.saveItems(), isTrue);
+        expect(vm.isSaving, isFalse);
+      },
+    );
   });
 }

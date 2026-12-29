@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../../data/repositories/preferences_repository.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../data/services/tamalock_platform_bridge.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_audio_playback_controller.dart';
 import '../../../core/vault_lockout_guard.dart';
@@ -170,7 +170,9 @@ class _AudioPlayerViewState extends State<AudioPlayerView> {
   void _showUnavailableTranscriptionNotice() {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('On-device transcription is not available on this device.'),
+        content: Text(
+          'On-device transcription is not available on this device.',
+        ),
       ),
     );
   }

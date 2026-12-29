@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../core/media/cross_platform_image_decoder.dart';
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 
 @immutable
 class PhotoViewerState {
@@ -176,7 +176,9 @@ class PhotoViewerViewModel extends ChangeNotifier {
         .readItemBytes(boxId: boxId, itemId: item.id)
         .then(CrossPlatformImageDecoder.normalizeForFlutter)
         .then((bytes) {
-          if (_disposed || _boxLockedOut || !identical(_cache[item.id], tracked)) {
+          if (_disposed ||
+              _boxLockedOut ||
+              !identical(_cache[item.id], tracked)) {
             PqCrypto.zeroize(bytes);
             throw StateError(
               _disposed || _boxLockedOut
@@ -223,7 +225,10 @@ class PhotoViewerViewModel extends ChangeNotifier {
     final ids = vaultRepository.collectionIdsForItem(boxId, item.id);
     if (ids.isEmpty) return const [];
     final all = vaultRepository.collectionsForBox(boxId);
-    return [for (final c in all) if (ids.contains(c.id)) c.name];
+    return [
+      for (final c in all)
+        if (ids.contains(c.id)) c.name,
+    ];
   }
 
   void setIndex(int index) {

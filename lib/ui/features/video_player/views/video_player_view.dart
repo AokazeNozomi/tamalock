@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_item_action_dialogs.dart';
 import '../../../core/vault_lockout_guard.dart';
@@ -198,7 +198,8 @@ class _VideoPlayerViewState extends State<VideoPlayerView> {
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
       title: 'Delete Video?',
-      message: '"${_activeItem.name}" will be permanently removed from this box.',
+      message:
+          '"${_activeItem.name}" will be permanently removed from this box.',
     );
     if (!ok || !mounted) return;
     await _vm.deleteCurrent();
@@ -502,11 +503,7 @@ class _PreviewVideoCanvas extends StatelessWidget {
         fit: StackFit.expand,
         children: [
           if (state.thumbnailBytes != null && state.thumbnailBytes!.isNotEmpty)
-            Image.memory(
-              state.thumbnailBytes!,
-              fit: fit,
-              gaplessPlayback: true,
-            )
+            Image.memory(state.thumbnailBytes!, fit: fit, gaplessPlayback: true)
           else if (!state.showHud)
             Center(
               child: Column(
@@ -552,7 +549,9 @@ class _PreviewVideoCanvas extends StatelessWidget {
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
                             color: Colors.white,
-                            shadows: [Shadow(color: Colors.black, blurRadius: 8)],
+                            shadows: [
+                              Shadow(color: Colors.black, blurRadius: 8),
+                            ],
                           ),
                         ),
                       ),

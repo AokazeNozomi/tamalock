@@ -8,7 +8,7 @@ import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/cross_platform_image_decoder.dart';
 import '../../core/storage/tamalock_bundle_store.dart';
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 import '../../reader/cross_platform_pdf_reader.dart';
 import '../../reader/encrypted_cbz_reader.dart';
 import '../services/tamalock_platform_bridge.dart';
@@ -70,7 +70,9 @@ final class ComicReaderSessionManager {
     final rec = session.index.itemById(itemId);
     final ext = rec == null
         ? ''
-        : (rec.name.contains('.') ? rec.name.split('.').last.toLowerCase() : '');
+        : (rec.name.contains('.')
+              ? rec.name.split('.').last.toLowerCase()
+              : '');
 
     // 1. Pure-Dart random-access encrypted CBZ / ZIP (all platforms, zero temp files)
     if (ext == 'cbz' || ext == 'zip') {
@@ -93,7 +95,8 @@ final class ComicReaderSessionManager {
         return ComicSessionManifest(
           sessionId: sid,
           title:
-              reader.comicTitle ?? rec!.name.replaceAll(RegExp(r'\.[^.]+$'), ''),
+              reader.comicTitle ??
+              rec!.name.replaceAll(RegExp(r'\.[^.]+$'), ''),
           format: 'CBZ',
           pageCount: reader.pages.length,
           pages: [
@@ -102,7 +105,10 @@ final class ComicReaderSessionManager {
           ],
           chapters: [
             for (final c in reader.chapters)
-              ComicChapterEntry(title: c.title, startPageIndex: c.startPageIndex),
+              ComicChapterEntry(
+                title: c.title,
+                startPageIndex: c.startPageIndex,
+              ),
           ],
         );
       } catch (_) {

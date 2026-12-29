@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 
 /// Tracks screen rects of visible folder tiles so external Finder/desktop file
@@ -12,7 +12,8 @@ import '../../../../theme/app_theme.dart';
 class FolderDropRegionRegistry {
   final Map<String, GlobalKey> _keys = {};
 
-  GlobalKey keyFor(String folderId) => _keys.putIfAbsent(folderId, GlobalKey.new);
+  GlobalKey keyFor(String folderId) =>
+      _keys.putIfAbsent(folderId, GlobalKey.new);
 
   void prune(Set<String> activeFolderIds) {
     _keys.removeWhere((id, _) => !activeFolderIds.contains(id));

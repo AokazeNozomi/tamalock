@@ -1,7 +1,9 @@
+import '../../../../app/error_formatter.dart';
+
 import 'package:flutter/foundation.dart';
 
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 
 @immutable
 class BoxSettingsState {

@@ -2,7 +2,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../theme/app_theme.dart';
 import '../../box_browser/views/browser_nested_folder_picker.dart';

@@ -8,7 +8,7 @@ import 'package:tamalock/data/services/desktop_drop_service.dart';
 import 'package:tamalock/data/services/import_staging_cleaner.dart';
 import 'package:tamalock/data/services/share_target_service.dart';
 import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/ui/core/app_dependencies.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
@@ -18,37 +18,45 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('PlatformVaultEnvironment.toCapabilities()', () {
-    test('resolves configured synced folder even when cloudSyncKind is none', () {
-      final env = PlatformVaultEnvironment(
-        biometryKind: BiometryKind.none,
-        isICloudAvailable: false,
-        localBoxesDir: Directory('/tmp/local'),
-        deviceId: 'dev-1',
-        cloudSyncKind: CloudSyncKind.none,
-        supportsSyncedFolderConfig: true,
-      );
+    test(
+      'resolves configured synced folder even when cloudSyncKind is none',
+      () {
+        final env = PlatformVaultEnvironment(
+          biometryKind: BiometryKind.none,
+          isICloudAvailable: false,
+          localBoxesDir: Directory('/tmp/local'),
+          deviceId: 'dev-1',
+          cloudSyncKind: CloudSyncKind.none,
+          supportsSyncedFolderConfig: true,
+        );
 
-      final caps = env.toCapabilities(configuredSyncedFolderPath: '/tmp/sync');
-      expect(caps.cloudSyncKind, CloudSyncKind.syncedFolder);
-      expect(caps.syncedFolderPath, '/tmp/sync');
-      expect(caps.hasSyncedStorage, isTrue);
-    });
+        final caps = env.toCapabilities(
+          configuredSyncedFolderPath: '/tmp/sync',
+        );
+        expect(caps.cloudSyncKind, CloudSyncKind.syncedFolder);
+        expect(caps.syncedFolderPath, '/tmp/sync');
+        expect(caps.hasSyncedStorage, isTrue);
+      },
+    );
 
-    test('explicit empty configuredSyncedFolderPath overrides auto-detected dir', () {
-      final env = PlatformVaultEnvironment(
-        biometryKind: BiometryKind.none,
-        isICloudAvailable: false,
-        localBoxesDir: Directory('/tmp/local'),
-        syncedBoxesDir: Directory('/tmp/auto-detected-sync'),
-        deviceId: 'dev-1',
-        supportsSyncedFolderConfig: true,
-      );
+    test(
+      'explicit empty configuredSyncedFolderPath overrides auto-detected dir',
+      () {
+        final env = PlatformVaultEnvironment(
+          biometryKind: BiometryKind.none,
+          isICloudAvailable: false,
+          localBoxesDir: Directory('/tmp/local'),
+          syncedBoxesDir: Directory('/tmp/auto-detected-sync'),
+          deviceId: 'dev-1',
+          supportsSyncedFolderConfig: true,
+        );
 
-      final caps = env.toCapabilities(configuredSyncedFolderPath: '');
-      expect(caps.syncedFolderPath, isNull);
-      expect(caps.cloudSyncKind, CloudSyncKind.none);
-      expect(caps.hasSyncedStorage, isFalse);
-    });
+        final caps = env.toCapabilities(configuredSyncedFolderPath: '');
+        expect(caps.syncedFolderPath, isNull);
+        expect(caps.cloudSyncKind, CloudSyncKind.none);
+        expect(caps.hasSyncedStorage, isFalse);
+      },
+    );
   });
 
   group('TamalockPlatformBridge', () {
@@ -102,7 +110,9 @@ void main() {
     });
 
     test('dispatches incoming unlockBoxRequested event with boxId', () async {
-      const channel = MethodChannel('com.aokazenozomi.tamalock/test_unlock_req');
+      const channel = MethodChannel(
+        'com.aokazenozomi.tamalock/test_unlock_req',
+      );
       final bridge = TamalockPlatformBridge(channel: channel);
       String? receivedBoxId;
       bridge.setUnlockBoxRequestedHandler((id) => receivedBoxId = id);
@@ -118,37 +128,40 @@ void main() {
       expect(receivedBoxId, 'box-android-42');
     });
 
-    test('AppDependencies propagates blockScreenCapture to platform bridge', () async {
-      const channel = MethodChannel('com.aokazenozomi.tamalock/test_capture');
-      final recorded = <bool>[];
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, (call) async {
-            if (call.method == 'setBlockScreenCapture') {
-              recorded.add((call.arguments as Map)['enabled'] as bool);
-            }
-            return null;
-          });
-      addTearDown(() {
+    test(
+      'AppDependencies propagates blockScreenCapture to platform bridge',
+      () async {
+        const channel = MethodChannel('com.aokazenozomi.tamalock/test_capture');
+        final recorded = <bool>[];
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(channel, null);
-      });
+            .setMockMethodCallHandler(channel, (call) async {
+              if (call.method == 'setBlockScreenCapture') {
+                recorded.add((call.arguments as Map)['enabled'] as bool);
+              }
+              return null;
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(channel, null);
+        });
 
-      final bridge = TamalockPlatformBridge(channel: channel);
-      final deps = AppDependencies(
-        vaultRepository: MockVaultRepository(seeded: false),
-        preferencesRepository: PreferencesRepository(
-          service: InMemoryPreferencesService(),
-        ),
-        platformBridge: bridge,
-      );
-      addTearDown(deps.dispose);
+        final bridge = TamalockPlatformBridge(channel: channel);
+        final deps = AppDependencies(
+          vaultRepository: MockVaultRepository(seeded: false),
+          preferencesRepository: PreferencesRepository(
+            service: InMemoryPreferencesService(),
+          ),
+          platformBridge: bridge,
+        );
+        addTearDown(deps.dispose);
 
-      await deps.initialize();
-      expect(recorded, [true]);
+        await deps.initialize();
+        expect(recorded, [true]);
 
-      await deps.preferencesRepository.setBlockScreenCapture(false);
-      expect(recorded, [true, false]);
-    });
+        await deps.preferencesRepository.setBlockScreenCapture(false);
+        expect(recorded, [true, false]);
+      },
+    );
 
     test('readClipboardForImport round-trips staged files and returns [] on MissingPluginException', () async {
       const channel = MethodChannel('com.aokazenozomi.tamalock/test_clipboard');
@@ -233,7 +246,9 @@ void main() {
 
   group('DesktopDropService', () {
     test('propagates dragEntered, dragUpdated, dragExited, and filesDropped coordinates', () async {
-      const channel = MethodChannel('com.aokazenozomi.tamalock/desktop_drop_test');
+      const channel = MethodChannel(
+        'com.aokazenozomi.tamalock/desktop_drop_test',
+      );
       final service = DesktopDropService(channel: channel, bindChannel: true);
       addTearDown(service.dispose);
 
@@ -319,80 +334,85 @@ void main() {
   });
 
   group('ImportStagingCleaner', () {
-    test('cleans tamalock_stage_ files and prunes empty staging dir safely', () async {
-      final stageDir = await Directory.systemTemp.createTemp('tamalock_stage_');
-      final stagedFile = File('${stageDir.path}/pasted.png');
-      await stagedFile.writeAsString('secret-image');
+    test(
+      'cleans tamalock_stage_ files and prunes empty staging dir safely',
+      () async {
+        final stageDir = await Directory.systemTemp.createTemp(
+          'tamalock_stage_',
+        );
+        final stagedFile = File('${stageDir.path}/pasted.png');
+        await stagedFile.writeAsString('secret-image');
 
-      final unrelatedDir = await Directory.systemTemp.createTemp('user_dir_');
-      final unrelatedFile = File('${unrelatedDir.path}/keep.png');
-      await unrelatedFile.writeAsString('keep-me');
-      final linkPath = '${stageDir.path}/escape_link.png';
-      final symlink = Link(linkPath);
-      await symlink.create(unrelatedFile.path);
+        final unrelatedDir = await Directory.systemTemp.createTemp('user_dir_');
+        final unrelatedFile = File('${unrelatedDir.path}/keep.png');
+        await unrelatedFile.writeAsString('keep-me');
+        final linkPath = '${stageDir.path}/escape_link.png';
+        final symlink = Link(linkPath);
+        await symlink.create(unrelatedFile.path);
 
-      addTearDown(() async {
-        if (await unrelatedDir.exists()) {
-          await unrelatedDir.delete(recursive: true);
-        }
-        if (await stageDir.exists()) {
-          await stageDir.delete(recursive: true);
-        }
-      });
+        addTearDown(() async {
+          if (await unrelatedDir.exists()) {
+            await unrelatedDir.delete(recursive: true);
+          }
+          if (await stageDir.exists()) {
+            await stageDir.delete(recursive: true);
+          }
+        });
 
-      await ImportStagingCleaner.cleanupRemainingStagedFiles([
-        StagedImportFile(
-          path: stagedFile.path,
-          name: 'pasted.png',
-          kind: VaultItemKind.photo,
-          mimeType: 'image/png',
-          deleteStagingFileAfterImport: true,
-        ),
-        StagedImportFile(
-          path: linkPath,
-          name: 'escape_link.png',
-          kind: VaultItemKind.photo,
-          mimeType: 'image/png',
-          deleteStagingFileAfterImport: true,
-        ),
-        StagedImportFile(
-          path: unrelatedFile.path,
-          name: 'keep.png',
-          kind: VaultItemKind.photo,
-          mimeType: 'image/png',
-          deleteStagingFileAfterImport: true,
-        ),
-      ]);
+        await ImportStagingCleaner.cleanupRemainingStagedFiles([
+          StagedImportFile(
+            path: stagedFile.path,
+            name: 'pasted.png',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/png',
+            deleteStagingFileAfterImport: true,
+          ),
+          StagedImportFile(
+            path: linkPath,
+            name: 'escape_link.png',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/png',
+            deleteStagingFileAfterImport: true,
+          ),
+          StagedImportFile(
+            path: unrelatedFile.path,
+            name: 'keep.png',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/png',
+            deleteStagingFileAfterImport: true,
+          ),
+        ]);
 
-      expect(await stagedFile.exists(), isFalse);
-      expect(await unrelatedFile.exists(), isTrue);
-      // Symlink was refused and kept intact inside stageDir, so stageDir is non-empty.
-      expect(await Link(linkPath).exists(), isTrue);
-      await symlink.delete();
+        expect(await stagedFile.exists(), isFalse);
+        expect(await unrelatedFile.exists(), isTrue);
+        // Symlink was refused and kept intact inside stageDir, so stageDir is non-empty.
+        expect(await Link(linkPath).exists(), isTrue);
+        await symlink.delete();
 
-      // Now verify empty tamalock_stage_ directory is pruned when all real files are removed.
-      final emptyStageDir = await Directory.systemTemp.createTemp(
-        'tamalock_stage_',
-      );
-      final onlyFile = File('${emptyStageDir.path}/only.png');
-      await onlyFile.writeAsString('temp');
-      addTearDown(() async {
-        if (await emptyStageDir.exists()) {
-          await emptyStageDir.delete(recursive: true);
-        }
-      });
+        // Now verify empty tamalock_stage_ directory is pruned when all real files are removed.
+        final emptyStageDir = await Directory.systemTemp.createTemp(
+          'tamalock_stage_',
+        );
+        final onlyFile = File('${emptyStageDir.path}/only.png');
+        await onlyFile.writeAsString('temp');
+        addTearDown(() async {
+          if (await emptyStageDir.exists()) {
+            await emptyStageDir.delete(recursive: true);
+          }
+        });
 
-      await ImportStagingCleaner.cleanupRemainingStagedFiles([
-        StagedImportFile(
-          path: onlyFile.path,
-          name: 'only.png',
-          kind: VaultItemKind.photo,
-          mimeType: 'image/png',
-          deleteStagingFileAfterImport: true,
-        ),
-      ]);
-      expect(await onlyFile.exists(), isFalse);
-      expect(await emptyStageDir.exists(), isFalse);
-    });
+        await ImportStagingCleaner.cleanupRemainingStagedFiles([
+          StagedImportFile(
+            path: onlyFile.path,
+            name: 'only.png',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/png',
+            deleteStagingFileAfterImport: true,
+          ),
+        ]);
+        expect(await onlyFile.exists(), isFalse);
+        expect(await emptyStageDir.exists(), isFalse);
+      },
+    );
   });
 }

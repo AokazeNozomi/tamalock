@@ -16,7 +16,7 @@ import 'package:tamalock/core/vault/metadata_log.dart';
 import 'package:tamalock/core/vault/vault_index.dart';
 import 'package:tamalock/data/repositories/local_vault_repository.dart';
 import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 
 import '../../fakes/test_media_fixtures.dart';
@@ -99,7 +99,9 @@ void main() {
         boxId: boxId,
         itemId: item.id,
         subtitleBytes: Uint8List.fromList(
-          utf8.encode('WEBVTT\n\n00:00.000 --> 00:03.000\nSECRET_SUBTITLE_TRACK_TEXT\n'),
+          utf8.encode(
+            'WEBVTT\n\n00:00.000 --> 00:03.000\nSECRET_SUBTITLE_TRACK_TEXT\n',
+          ),
         ),
         label: 'Japanese Fansub Track',
         languageCode: 'ja',
@@ -117,7 +119,9 @@ void main() {
         thumbBytes,
       );
       expect(
-        utf8.decode(await store.readSubtitleBytes(boxId: boxId, subId: sub.subId)),
+        utf8.decode(
+          await store.readSubtitleBytes(boxId: boxId, subId: sub.subId),
+        ),
         contains('SECRET_SUBTITLE_TRACK_TEXT'),
       );
 
@@ -174,7 +178,9 @@ void main() {
         'RAW_MEDIA_SENTINEL_BYTES',
         'Japanese Fansub Track',
       ];
-      await for (final entity in unlockedByBio.bundleDir.list(recursive: true)) {
+      await for (final entity in unlockedByBio.bundleDir.list(
+        recursive: true,
+      )) {
         final pathStr = entity.path;
         for (final s in sentinels) {
           expect(
@@ -271,8 +277,22 @@ void main() {
         width: 2,
         height: 2,
         rgba: Uint8List.fromList([
-          255, 0, 0, 255, 0, 255, 0, 255,
-          0, 0, 255, 255, 255, 255, 255, 255,
+          255,
+          0,
+          0,
+          255,
+          0,
+          255,
+          0,
+          255,
+          0,
+          0,
+          255,
+          255,
+          255,
+          255,
+          255,
+          255,
         ]),
       );
       final cbzFile = File('${staging.path}/Vol01.cbz');
@@ -355,7 +375,10 @@ void main() {
       await repoB.initialize();
 
       expect(repoB.boxes.map((b) => b.id), contains(box.id));
-      await repoB.unlockBox(boxId: box.id, password: 'portable-secret-password');
+      await repoB.unlockBox(
+        boxId: box.id,
+        password: 'portable-secret-password',
+      );
 
       final rootItemsB = await repoB.listItems(boxId: box.id);
       expect(rootItemsB.any((i) => i.name == 'Kyoto Secret Folder'), isTrue);
@@ -380,7 +403,10 @@ void main() {
       expect(page0, pngBytes);
       await repoB.closeComicSession(cbzSession.sessionId);
 
-      expect(repoB.pageBookmarksForItem(box.id, cbzItem.id).single.pageIndex, 1);
+      expect(
+        repoB.pageBookmarksForItem(box.id, cbzItem.id).single.pageIndex,
+        1,
+      );
       expect(repoB.wideSpreadPagesForItem(box.id, cbzItem.id), contains(0));
       expect(
         repoB.clipBookmarksForItem(box.id, videoItem.id).single.label,
@@ -394,7 +420,9 @@ void main() {
       await storeA.syncMetadataLogs(box.id);
       final syncedRootA = await repoA.listItems(boxId: box.id);
       expect(
-        syncedRootA.any((i) => i.id == folderFromB.id && i.name == 'Linux Synced Note'),
+        syncedRootA.any(
+          (i) => i.id == folderFromB.id && i.name == 'Linux Synced Note',
+        ),
         isTrue,
       );
 
@@ -460,169 +488,204 @@ void main() {
       expect(store.isUnlocked(unlocked.boxId), isTrue);
     });
 
-    test('setBiometricEnabled(false) refuses to brick biometricOnly boxes', () async {
-      final tmp = await Directory.systemTemp.createTemp('tamalock_bio_guard_');
-      addTearDown(() async {
-        if (await tmp.exists()) await tmp.delete(recursive: true);
-      });
-      final store = TamalockBundleStore(
-        localRootDir: tmp,
-        deviceId: 'sec-test-device',
-        biometricStore: InMemoryBiometricPqSeedStore(),
-        defaultArgon2Params: Argon2idParams.testing,
-      );
-      final bioOnly = await store.createBox(
-        name: 'Bio Only',
-        enableBiometricPq: true,
-      );
-      await expectLater(
-        store.setBiometricEnabled(boxId: bioOnly.boxId, enabled: false),
-        throwsA(isA<VaultCryptoException>()),
-      );
-    });
+    test(
+      'setBiometricEnabled(false) refuses to brick biometricOnly boxes',
+      () async {
+        final tmp = await Directory.systemTemp.createTemp(
+          'tamalock_bio_guard_',
+        );
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        final store = TamalockBundleStore(
+          localRootDir: tmp,
+          deviceId: 'sec-test-device',
+          biometricStore: InMemoryBiometricPqSeedStore(),
+          defaultArgon2Params: Argon2idParams.testing,
+        );
+        final bioOnly = await store.createBox(
+          name: 'Bio Only',
+          enableBiometricPq: true,
+        );
+        await expectLater(
+          store.setBiometricEnabled(boxId: bioOnly.boxId, enabled: false),
+          throwsA(isA<VaultCryptoException>()),
+        );
+      },
+    );
 
-    test('cross-box biometricAccount spoofing is blocked on unlock and delete', () async {
-      final tmp = await Directory.systemTemp.createTemp('tamalock_bio_spoof_');
-      addTearDown(() async {
-        if (await tmp.exists()) await tmp.delete(recursive: true);
-      });
-      final store = TamalockBundleStore(
-        localRootDir: tmp,
-        deviceId: 'sec-test-device',
-        biometricStore: InMemoryBiometricPqSeedStore(),
-        defaultArgon2Params: Argon2idParams.testing,
-      );
+    test(
+      'cross-box biometricAccount spoofing is blocked on unlock and delete',
+      () async {
+        final tmp = await Directory.systemTemp.createTemp(
+          'tamalock_bio_spoof_',
+        );
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        final store = TamalockBundleStore(
+          localRootDir: tmp,
+          deviceId: 'sec-test-device',
+          biometricStore: InMemoryBiometricPqSeedStore(),
+          defaultArgon2Params: Argon2idParams.testing,
+        );
 
-      final victim = await store.createBox(
-        name: 'Victim Vault',
-        password: 'victim-password',
-        enableBiometricPq: true,
-      );
-      final attacker = await store.createBox(
-        name: 'Attacker Vault',
-        password: 'attacker-password',
-        enableBiometricPq: true,
-      );
+        final victim = await store.createBox(
+          name: 'Victim Vault',
+          password: 'victim-password',
+          enableBiometricPq: true,
+        );
+        final attacker = await store.createBox(
+          name: 'Attacker Vault',
+          password: 'attacker-password',
+          enableBiometricPq: true,
+        );
 
-      final victimManifestFile = File('${tmp.path}/${victim.boxId}.tamalock/manifest.tml');
-      final victimJson = jsonDecode(await victimManifestFile.readAsString()) as Map<String, dynamic>;
-      final victimBioSlot = (victimJson['slots'] as List)
-          .cast<Map<String, dynamic>>()
-          .firstWhere((s) => s['kind'] == 'hybrid_mlkem1024_x25519');
-      final victimBioAccount = victimBioSlot['biometricAccount'] as String;
+        final victimManifestFile = File(
+          '${tmp.path}/${victim.boxId}.tamalock/manifest.tml',
+        );
+        final victimJson = jsonDecode(
+          await victimManifestFile.readAsString(),
+        ) as Map<String, dynamic>;
+        final victimBioSlot = (victimJson['slots'] as List)
+            .cast<Map<String, dynamic>>()
+            .firstWhere((s) => s['kind'] == 'hybrid_mlkem1024_x25519');
+        final victimBioAccount = victimBioSlot['biometricAccount'] as String;
 
-      final attackerManifestFile = File('${tmp.path}/${attacker.boxId}.tamalock/manifest.tml');
-      final attackerJson = jsonDecode(await attackerManifestFile.readAsString()) as Map<String, dynamic>;
-      for (final slot in (attackerJson['slots'] as List).cast<Map<String, dynamic>>()) {
-        if (slot['kind'] == 'hybrid_mlkem1024_x25519') {
-          slot['biometricAccount'] = victimBioAccount;
+        final attackerManifestFile = File(
+          '${tmp.path}/${attacker.boxId}.tamalock/manifest.tml',
+        );
+        final attackerJson = jsonDecode(
+          await attackerManifestFile.readAsString(),
+        ) as Map<String, dynamic>;
+        for (final slot
+            in (attackerJson['slots'] as List).cast<Map<String, dynamic>>()) {
+          if (slot['kind'] == 'hybrid_mlkem1024_x25519') {
+            slot['biometricAccount'] = victimBioAccount;
+          }
         }
-      }
-      await attackerManifestFile.writeAsString(jsonEncode(attackerJson));
+        await attackerManifestFile.writeAsString(jsonEncode(attackerJson));
 
-      store.lockAllBoxes();
+        store.lockAllBoxes();
 
-      await expectLater(
-        store.unlockWithBiometric(boxId: attacker.boxId),
-        throwsA(isA<VaultCryptoException>()),
-      );
+        await expectLater(
+          store.unlockWithBiometric(boxId: attacker.boxId),
+          throwsA(isA<VaultCryptoException>()),
+        );
 
-      await store.deleteBox(attacker.boxId);
-      final unlockedVictim = await store.unlockWithBiometric(boxId: victim.boxId);
-      expect(unlockedVictim.header.name, 'Victim Vault');
-    });
+        await store.deleteBox(attacker.boxId);
+        final unlockedVictim = await store.unlockWithBiometric(
+          boxId: victim.boxId,
+        );
+        expect(unlockedVictim.header.name, 'Victim Vault');
+      },
+    );
 
-    test('openExistingBox rejects boxId collisions and symlink escapes', () async {
-      final ctx = await createFastTestStore(prefix: 'tamalock_open_sec_');
-      final store = ctx.store;
-      final existing = await store.createBox(
-        name: 'Original Box',
-        password: 'pw',
-      );
-      final existingBundle = Directory('${ctx.root.path}/local/${existing.boxId}.tamalock');
+    test(
+      'openExistingBox rejects boxId collisions and symlink escapes',
+      () async {
+        final ctx = await createFastTestStore(prefix: 'tamalock_open_sec_');
+        final store = ctx.store;
+        final existing = await store.createBox(
+          name: 'Original Box',
+          password: 'pw',
+        );
+        final existingBundle = Directory(
+          '${ctx.root.path}/local/${existing.boxId}.tamalock',
+        );
 
-      await expectLater(
-        store.openExistingBox(
-          sourceBundleDir: existingBundle,
-          storageLocation: 'local',
-        ),
-        throwsA(isA<VaultCryptoException>()),
-      );
+        await expectLater(
+          store.openExistingBox(
+            sourceBundleDir: existingBundle,
+            storageLocation: 'local',
+          ),
+          throwsA(isA<VaultCryptoException>()),
+        );
 
-      final evilDir = Directory('${ctx.root.path}/evil.tamalock');
-      await evilDir.create();
-      final evilManifest = Map<String, dynamic>.from(
-        jsonDecode(await File('${existingBundle.path}/manifest.tml').readAsString()) as Map,
-      );
-      evilManifest['boxId'] = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-      await File('${evilDir.path}/manifest.tml').writeAsString(jsonEncode(evilManifest));
-      await Link('${evilDir.path}/items').create(ctx.root.path);
+        final evilDir = Directory('${ctx.root.path}/evil.tamalock');
+        await evilDir.create();
+        final evilManifest = Map<String, dynamic>.from(
+          jsonDecode(
+            await File('${existingBundle.path}/manifest.tml').readAsString(),
+          ) as Map,
+        );
+        evilManifest['boxId'] = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+        await File('${evilDir.path}/manifest.tml')
+            .writeAsString(jsonEncode(evilManifest));
+        await Link('${evilDir.path}/items').create(ctx.root.path);
 
-      await expectLater(
-        store.openExistingBox(
-          sourceBundleDir: evilDir,
-          storageLocation: 'local',
-        ),
-        throwsA(isA<VaultCryptoException>()),
-      );
-    });
+        await expectLater(
+          store.openExistingBox(
+            sourceBundleDir: evilDir,
+            storageLocation: 'local',
+          ),
+          throwsA(isA<VaultCryptoException>()),
+        );
+      },
+    );
 
-    test('blocks path-traversal IDs and cleans descendant blobs on deleteFolder', () async {
-      expect(
-        () => VaultUuid.requireSafeId('../escape', fieldName: 'boxId'),
-        throwsA(isA<VaultCryptoException>()),
-      );
-      expect(
-        () => VaultUuid.requireSafeId('dir/sub', fieldName: 'itemId'),
-        throwsA(isA<VaultCryptoException>()),
-      );
+    test(
+      'blocks path-traversal IDs and cleans descendant blobs on deleteFolder',
+      () async {
+        expect(
+          () => VaultUuid.requireSafeId('../escape', fieldName: 'boxId'),
+          throwsA(isA<VaultCryptoException>()),
+        );
+        expect(
+          () => VaultUuid.requireSafeId('dir/sub', fieldName: 'itemId'),
+          throwsA(isA<VaultCryptoException>()),
+        );
 
-      final ctx = await createFastTestStore(
-        prefix: 'tml2_del_',
-        deviceId: 'del-test-dev',
-      );
-      final store = ctx.store;
-      final session = await store.createBox(name: 'Cleanup', password: 'pw');
-      final parent = await store.createFolder(boxId: session.boxId, name: 'Parent');
-      final child = await store.createFolder(
-        boxId: session.boxId,
-        name: 'Child',
-        parentFolderId: parent.id,
-      );
-      final item = await store.importBytes(
-        boxId: session.boxId,
-        bytes: Uint8List.fromList([1, 2, 3, 4]),
-        name: 'nested.bin',
-        kind: 'file',
-        mimeType: 'application/octet-stream',
-        parentFolderId: child.id,
-        thumbnailBytes: Uint8List.fromList([9, 8, 7]),
-      );
-      final sub = await store.attachSubtitle(
-        boxId: session.boxId,
-        itemId: item.id,
-        subtitleBytes: Uint8List.fromList(utf8.encode('WEBVTT\n')),
-        label: 'EN',
-        languageCode: 'en',
-        format: 'vtt',
-      );
+        final ctx = await createFastTestStore(
+          prefix: 'tml2_del_',
+          deviceId: 'del-test-dev',
+        );
+        final store = ctx.store;
+        final session = await store.createBox(name: 'Cleanup', password: 'pw');
+        final parent = await store.createFolder(
+          boxId: session.boxId,
+          name: 'Parent',
+        );
+        final child = await store.createFolder(
+          boxId: session.boxId,
+          name: 'Child',
+          parentFolderId: parent.id,
+        );
+        final item = await store.importBytes(
+          boxId: session.boxId,
+          bytes: Uint8List.fromList([1, 2, 3, 4]),
+          name: 'nested.bin',
+          kind: 'file',
+          mimeType: 'application/octet-stream',
+          parentFolderId: child.id,
+          thumbnailBytes: Uint8List.fromList([9, 8, 7]),
+        );
+        final sub = await store.attachSubtitle(
+          boxId: session.boxId,
+          itemId: item.id,
+          subtitleBytes: Uint8List.fromList(utf8.encode('WEBVTT\n')),
+          label: 'EN',
+          languageCode: 'en',
+          format: 'vtt',
+        );
 
-      await store.deleteFolder(boxId: session.boxId, folderId: parent.id);
-      expect(session.index.allFolders, isEmpty);
-      expect(session.index.allItems, isEmpty);
-      expect(
-        await store.paths.itemFile(session.bundleDir, item.id).exists(),
-        isFalse,
-      );
-      expect(
-        await store.paths.thumbFile(session.bundleDir, item.id).exists(),
-        isFalse,
-      );
-      expect(
-        await store.paths.subFile(session.bundleDir, sub.subId).exists(),
-        isFalse,
-      );
-    });
+        await store.deleteFolder(boxId: session.boxId, folderId: parent.id);
+        expect(session.index.allFolders, isEmpty);
+        expect(session.index.allItems, isEmpty);
+        expect(
+          await store.paths.itemFile(session.bundleDir, item.id).exists(),
+          isFalse,
+        );
+        expect(
+          await store.paths.thumbFile(session.bundleDir, item.id).exists(),
+          isFalse,
+        );
+        expect(
+          await store.paths.subFile(session.bundleDir, sub.subId).exists(),
+          isFalse,
+        );
+      },
+    );
 
     test('moveItems/moveFolders and deleteItems/deleteFolders batch folder+item ops cleanly', () async {
       final ctx = await createFastTestStore(
@@ -634,9 +697,18 @@ void main() {
         name: 'Batch Box',
         password: 'batch-password',
       );
-      final target = await store.createFolder(boxId: session.boxId, name: 'Target');
-      final f1 = await store.createFolder(boxId: session.boxId, name: 'Folder 1');
-      final f2 = await store.createFolder(boxId: session.boxId, name: 'Folder 2');
+      final target = await store.createFolder(
+        boxId: session.boxId,
+        name: 'Target',
+      );
+      final f1 = await store.createFolder(
+        boxId: session.boxId,
+        name: 'Folder 1',
+      );
+      final f2 = await store.createFolder(
+        boxId: session.boxId,
+        name: 'Folder 2',
+      );
       final i1 = await store.importBytes(
         boxId: session.boxId,
         bytes: Uint8List.fromList([1, 2, 3]),
@@ -724,7 +796,10 @@ void main() {
     test('concurrent lock during unlock, changePassword, commit, and createBox fails closed', () async {
       final ctx = await createFastTestStore(prefix: 'tamalock_lock_race_');
       final store = ctx.store;
-      final created = await store.createBox(name: 'Race Vault', password: 'pw1');
+      final created = await store.createBox(
+        name: 'Race Vault',
+        password: 'pw1',
+      );
       final boxId = created.boxId;
 
       final rotateFuture = store.changePassword(
@@ -736,22 +811,37 @@ void main() {
       store.lockBox(boxId);
       await expectLater(rotateFuture, throwsA(isA<VaultCryptoException>()));
 
-      final reopened = await store.unlockWithPassword(boxId: boxId, password: 'pw1');
+      final reopened = await store.unlockWithPassword(
+        boxId: boxId,
+        password: 'pw1',
+      );
       expect(reopened.header.name, 'Race Vault');
       store.lockBox(boxId);
 
-      final unlockFuture = store.unlockWithPassword(boxId: boxId, password: 'pw1');
+      final unlockFuture = store.unlockWithPassword(
+        boxId: boxId,
+        password: 'pw1',
+      );
       store.lockAllBoxes();
       await expectLater(unlockFuture, throwsA(isA<VaultCryptoException>()));
       expect(store.isUnlocked(boxId), isFalse);
 
       await store.unlockWithPassword(boxId: boxId, password: 'pw1');
-      final preserved = await store.createFolder(boxId: boxId, name: 'Preserved Folder');
-      final raceFolderFuture = store.createFolder(boxId: boxId, name: 'Raced Folder');
+      final preserved = await store.createFolder(
+        boxId: boxId,
+        name: 'Preserved Folder',
+      );
+      final raceFolderFuture = store.createFolder(
+        boxId: boxId,
+        name: 'Raced Folder',
+      );
       store.lockBox(boxId);
       await expectLater(raceFolderFuture, throwsA(isA<VaultCryptoException>()));
 
-      final afterRace = await store.unlockWithPassword(boxId: boxId, password: 'pw1');
+      final afterRace = await store.unlockWithPassword(
+        boxId: boxId,
+        password: 'pw1',
+      );
       expect(
         afterRace.index.allFolders.any(
           (f) => f.id == preserved.id && f.name == 'Preserved Folder',
@@ -760,7 +850,10 @@ void main() {
       );
       store.lockBox(boxId);
 
-      final createFuture = store.createBox(name: 'Orphan Check', password: 'pw');
+      final createFuture = store.createBox(
+        name: 'Orphan Check',
+        password: 'pw',
+      );
       store.lockAllBoxes();
       await expectLater(createFuture, throwsA(isA<VaultCryptoException>()));
       final manifests = await store.listManifests();
@@ -816,7 +909,10 @@ void main() {
 
       await store.syncMetadataLogs(session.boxId);
       final items = session.index.childItems(folder.id);
-      expect(items.map((i) => i.name).toSet(), {'from_dart.txt', 'from_swift.txt'});
+      expect(items.map((i) => i.name).toSet(), {
+        'from_dart.txt',
+        'from_swift.txt',
+      });
 
       final swiftItem = items.firstWhere((i) => i.name == 'from_swift.txt');
       final decryptedFromSwift = await store.readItemBytes(
@@ -936,7 +1032,8 @@ void main() {
     test('decryptItemToFile aborts before creating deleted parent dir when cancelled', () async {
       final ctx = await createFastTestStore(prefix: 'tamalock_cancel_dec_');
       final session = await ctx.store.createBox(name: 'Vault', password: 'pw');
-      final input = File('${ctx.root.path}/in.txt')..writeAsStringSync('secret');
+      final input = File('${ctx.root.path}/in.txt')
+        ..writeAsStringSync('secret');
       final rec = await ctx.store.importFile(
         boxId: session.boxId,
         sourceFile: input,
@@ -970,7 +1067,8 @@ void main() {
       }
       final ctx = await createFastTestStore(prefix: 'tamalock_sym_dec_');
       final session = await ctx.store.createBox(name: 'Vault', password: 'pw');
-      final input = File('${ctx.root.path}/src.txt')..writeAsStringSync('hello');
+      final input = File('${ctx.root.path}/src.txt')
+        ..writeAsStringSync('hello');
       final imported = await ctx.store.importFile(
         boxId: session.boxId,
         sourceFile: input,
@@ -1058,82 +1156,85 @@ void main() {
       );
     });
 
-    test('VaultBlobRepository and ChunkedCipherV2 reject symlinked item blobs', () async {
-      final ctx = await createFastTestStore(prefix: 'tamalock_sym_item_');
-      final store = ctx.store;
-      final session = await store.createBox(
-        name: 'Symlink Box',
-        password: 'secret-password',
-      );
-      final item = await store.importBytes(
-        boxId: session.boxId,
-        bytes: Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]),
-        name: 'test.bin',
-        kind: 'file',
-        mimeType: 'application/octet-stream',
-      );
-
-      final itemFile = store.paths.itemFile(session.bundleDir, item.id);
-      final externalCopy = File('${ctx.root.path}/external.tmi');
-      await itemFile.rename(externalCopy.path);
-      await Link(itemFile.path).create(externalCopy.path);
-
-      await expectLater(
-        () => store.readItemBytes(boxId: session.boxId, itemId: item.id),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
-          ),
-        ),
-      );
-      await expectLater(
-        () => store.readItemRange(
+    test(
+      'VaultBlobRepository and ChunkedCipherV2 reject symlinked item blobs',
+      () async {
+        final ctx = await createFastTestStore(prefix: 'tamalock_sym_item_');
+        final store = ctx.store;
+        final session = await store.createBox(
+          name: 'Symlink Box',
+          password: 'secret-password',
+        );
+        final item = await store.importBytes(
           boxId: session.boxId,
-          itemId: item.id,
-          offset: 0,
-          length: 4,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
+          bytes: Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]),
+          name: 'test.bin',
+          kind: 'file',
+          mimeType: 'application/octet-stream',
+        );
+
+        final itemFile = store.paths.itemFile(session.bundleDir, item.id);
+        final externalCopy = File('${ctx.root.path}/external.tmi');
+        await itemFile.rename(externalCopy.path);
+        await Link(itemFile.path).create(externalCopy.path);
+
+        await expectLater(
+          () => store.readItemBytes(boxId: session.boxId, itemId: item.id),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
           ),
-        ),
-      );
-      await expectLater(
-        () => ChunkedCipherV2.decryptFile(
-          encryptedFile: itemFile,
-          masterKey: session.masterKey,
-          expectedItemUuid: item.id,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
+        );
+        await expectLater(
+          () => store.readItemRange(
+            boxId: session.boxId,
+            itemId: item.id,
+            offset: 0,
+            length: 4,
           ),
-        ),
-      );
-      await expectLater(
-        () => ChunkedCipherV2.readRangeFromFile(
-          encryptedFile: itemFile,
-          masterKey: session.masterKey,
-          offset: 0,
-          length: 4,
-          expectedItemUuid: item.id,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
           ),
-        ),
-      );
-    });
+        );
+        await expectLater(
+          () => ChunkedCipherV2.decryptFile(
+            encryptedFile: itemFile,
+            masterKey: session.masterKey,
+            expectedItemUuid: item.id,
+          ),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
+          ),
+        );
+        await expectLater(
+          () => ChunkedCipherV2.readRangeFromFile(
+            encryptedFile: itemFile,
+            masterKey: session.masterKey,
+            offset: 0,
+            length: 4,
+            expectedItemUuid: item.id,
+          ),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
+          ),
+        );
+      },
+    );
 
     test('readSubtitle returns empty Uint8List when .tms is absent', () async {
       final ctx = await createFastTestStore(prefix: 'tml2_sub_');
@@ -1148,34 +1249,39 @@ void main() {
       expect(bytes, isEmpty);
     });
 
-    test('writeSubtitle throws invalid_argument when exceeding maxSubtitleBytes', () async {
-      final tmp = await Directory.systemTemp.createTemp('tamalock_sub_cap_');
-      addTearDown(() async {
-        if (await tmp.exists()) await tmp.delete(recursive: true);
-      });
-      final repo = VaultBlobRepository(BundlePaths(localRootDir: tmp));
-      final oversized = Uint8List(VaultBlobRepository.maxSubtitleBytes + 1);
-      final masterKey = Uint8List(32);
+    test(
+      'writeSubtitle throws invalid_argument when exceeding maxSubtitleBytes',
+      () async {
+        final tmp = await Directory.systemTemp.createTemp('tamalock_sub_cap_');
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        final repo = VaultBlobRepository(BundlePaths(localRootDir: tmp));
+        final oversized = Uint8List(VaultBlobRepository.maxSubtitleBytes + 1);
+        final masterKey = Uint8List(32);
 
-      await expectLater(
-        () => repo.writeSubtitle(
-          bundleDir: tmp,
-          masterKey: masterKey,
-          subId: PqCrypto.generateUuidV4(),
-          subtitleBytes: oversized,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'invalid_argument',
+        await expectLater(
+          () => repo.writeSubtitle(
+            bundleDir: tmp,
+            masterKey: masterKey,
+            subId: PqCrypto.generateUuidV4(),
+            subtitleBytes: oversized,
           ),
-        ),
-      );
-    });
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'invalid_argument',
+            ),
+          ),
+        );
+      },
+    );
 
     test('enforces bounded non-symlink reads for trickplay, thumbnail, and subtitle', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_blob_cap_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_blob_cap_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -1248,7 +1354,8 @@ void main() {
       );
 
       if (!Platform.isWindows) {
-        final victim = File('${tempDir.path}/victim.dat')..writeAsBytesSync([1, 2, 3]);
+        final victim = File('${tempDir.path}/victim.dat')
+          ..writeAsBytesSync([1, 2, 3]);
         await bigTrick.delete();
         await bigThumb.delete();
         await bigSub.delete();
@@ -1296,7 +1403,10 @@ void main() {
     Future<int> countFilesWithExtension(Directory dir, String ext) async {
       if (!await dir.exists()) return 0;
       var count = 0;
-      await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      await for (final entity in dir.list(
+        recursive: true,
+        followLinks: false,
+      )) {
         if (entity is File && entity.path.endsWith(ext)) count++;
       }
       return count;
@@ -1319,8 +1429,10 @@ void main() {
       final payload = Uint8List.fromList(
         List.generate(140 * 1024 + 19, (i) => (i * 31 + 7) & 0xFF),
       );
-      final file1 = File('${ctx.root.path}/first.bin')..writeAsBytesSync(payload);
-      final file2 = File('${ctx.root.path}/second_copy.bin')..writeAsBytesSync(payload);
+      final file1 = File('${ctx.root.path}/first.bin')
+        ..writeAsBytesSync(payload);
+      final file2 = File('${ctx.root.path}/second_copy.bin')
+        ..writeAsBytesSync(payload);
       final thumb = Uint8List.fromList([1, 2, 3, 4, 5]);
 
       final first = await store.importFileChecked(
@@ -1371,7 +1483,9 @@ void main() {
       // Verify zero plaintext digest leak is irrelevant (hash is encrypted inside .tmm),
       // confirm digest never appears in manifest.tml or filenames.
       final digest = first.record.contentSha256!;
-      final manifestText = await store.paths.manifestFile(session.bundleDir).readAsString();
+      final manifestText = await store.paths
+          .manifestFile(session.bundleDir)
+          .readAsString();
       expect(manifestText.contains(digest), isFalse);
       await for (final entity in session.bundleDir.list(recursive: true)) {
         expect(entity.path.contains(digest), isFalse);
@@ -1389,8 +1503,12 @@ void main() {
         password: 'legacy-password',
       );
 
-      final matchBytes = Uint8List.fromList(List.generate(4096, (i) => (i + 3) & 0xFF));
-      final diffSizeBytes = Uint8List.fromList(List.generate(2048, (i) => (i + 9) & 0xFF));
+      final matchBytes = Uint8List.fromList(
+        List.generate(4096, (i) => (i + 3) & 0xFF),
+      );
+      final diffSizeBytes = Uint8List.fromList(
+        List.generate(2048, (i) => (i + 9) & 0xFF),
+      );
 
       // Seed two legacy items directly via blobs + UpsertItemOp with contentSha256 == null.
       final legacyMatchId = VaultUuid.generateV4();
@@ -1464,102 +1582,125 @@ void main() {
         boxId: session.boxId,
         password: 'legacy-password',
       );
-      expect(reopened.index.itemById(legacyMatchId)?.contentSha256, expectedHash);
+      expect(
+        reopened.index.itemById(legacyMatchId)?.contentSha256,
+        expectedHash,
+      );
       expect(reopened.index.itemById(legacyDiffId)?.contentSha256, isNull);
     });
 
-    test('deleting an item allows re-importing identical bytes with a new item ID', () async {
-      final ctx = await createFastTestStore(
-        prefix: 'tml2_dedup_reimport_',
-        deviceId: 'dedup-reimport-dev',
-      );
-      final store = ctx.store;
-      final session = await store.createBox(
-        name: 'Reimport Vault',
-        password: 'pw',
-      );
-      final bytes = Uint8List.fromList(utf8.encode('SAME_CONTENT_REIMPORT_TEST'));
+    test(
+      'deleting an item allows re-importing identical bytes with a new item ID',
+      () async {
+        final ctx = await createFastTestStore(
+          prefix: 'tml2_dedup_reimport_',
+          deviceId: 'dedup-reimport-dev',
+        );
+        final store = ctx.store;
+        final session = await store.createBox(
+          name: 'Reimport Vault',
+          password: 'pw',
+        );
+        final bytes = Uint8List.fromList(
+          utf8.encode('SAME_CONTENT_REIMPORT_TEST'),
+        );
 
-      final first = await store.importBytesChecked(
-        boxId: session.boxId,
-        bytes: bytes,
-        name: 'one.txt',
-        kind: 'file',
-        mimeType: 'text/plain',
-      );
-      expect(first.isDuplicate, isFalse);
+        final first = await store.importBytesChecked(
+          boxId: session.boxId,
+          bytes: bytes,
+          name: 'one.txt',
+          kind: 'file',
+          mimeType: 'text/plain',
+        );
+        expect(first.isDuplicate, isFalse);
 
-      await store.deleteItems(boxId: session.boxId, itemIds: [first.record.id]);
-      expect(session.index.itemById(first.record.id), isNull);
+        await store.deleteItems(
+          boxId: session.boxId,
+          itemIds: [first.record.id],
+        );
+        expect(session.index.itemById(first.record.id), isNull);
 
-      final second = await store.importBytesChecked(
-        boxId: session.boxId,
-        bytes: bytes,
-        name: 'two.txt',
-        kind: 'file',
-        mimeType: 'text/plain',
-      );
-      expect(second.isDuplicate, isFalse);
-      expect(second.record.id, isNot(first.record.id));
-    });
+        final second = await store.importBytesChecked(
+          boxId: session.boxId,
+          bytes: bytes,
+          name: 'two.txt',
+          kind: 'file',
+          mimeType: 'text/plain',
+        );
+        expect(second.isDuplicate, isFalse);
+        expect(second.record.id, isNot(first.record.id));
+      },
+    );
 
-    test('renameOrMoveItem, moveItems, and writeTrickplay preserve contentSha256', () async {
-      final ctx = await createFastTestStore(
-        prefix: 'tml2_dedup_preserve_',
-        deviceId: 'dedup-preserve-dev',
-      );
-      final store = ctx.store;
-      final session = await store.createBox(
-        name: 'Preserve Vault',
-        password: 'pw',
-      );
-      final f1 = await store.createFolder(boxId: session.boxId, name: 'F1');
-      final f2 = await store.createFolder(boxId: session.boxId, name: 'F2');
-      final bytes = Uint8List.fromList(utf8.encode('PRESERVE_HASH_CONTENT'));
+    test(
+      'renameOrMoveItem, moveItems, and writeTrickplay preserve contentSha256',
+      () async {
+        final ctx = await createFastTestStore(
+          prefix: 'tml2_dedup_preserve_',
+          deviceId: 'dedup-preserve-dev',
+        );
+        final store = ctx.store;
+        final session = await store.createBox(
+          name: 'Preserve Vault',
+          password: 'pw',
+        );
+        final f1 = await store.createFolder(boxId: session.boxId, name: 'F1');
+        final f2 = await store.createFolder(boxId: session.boxId, name: 'F2');
+        final bytes = Uint8List.fromList(utf8.encode('PRESERVE_HASH_CONTENT'));
 
-      final imported = await store.importBytesChecked(
-        boxId: session.boxId,
-        bytes: bytes,
-        name: 'orig.mp4',
-        kind: 'video',
-        mimeType: 'video/mp4',
-      );
-      final digest = imported.record.contentSha256!;
+        final imported = await store.importBytesChecked(
+          boxId: session.boxId,
+          bytes: bytes,
+          name: 'orig.mp4',
+          kind: 'video',
+          mimeType: 'video/mp4',
+        );
+        final digest = imported.record.contentSha256!;
 
-      final renamed = await store.renameOrMoveItem(
-        boxId: session.boxId,
-        itemId: imported.record.id,
-        newName: 'renamed.mp4',
-        newParentFolderId: f1.id,
-        updateParent: true,
-      );
-      expect(renamed.contentSha256, digest);
+        final renamed = await store.renameOrMoveItem(
+          boxId: session.boxId,
+          itemId: imported.record.id,
+          newName: 'renamed.mp4',
+          newParentFolderId: f1.id,
+          updateParent: true,
+        );
+        expect(renamed.contentSha256, digest);
 
-      await store.moveItems(
-        boxId: session.boxId,
-        itemIds: [imported.record.id],
-        newParentFolderId: f2.id,
-      );
-      expect(session.index.itemById(imported.record.id)?.contentSha256, digest);
+        await store.moveItems(
+          boxId: session.boxId,
+          itemIds: [imported.record.id],
+          newParentFolderId: f2.id,
+        );
+        expect(
+          session.index.itemById(imported.record.id)?.contentSha256,
+          digest,
+        );
 
-      await store.writeTrickplay(
-        boxId: session.boxId,
-        itemId: imported.record.id,
-        trickplayBytes: Uint8List.fromList([1, 2, 3, 4]),
-      );
-      expect(session.index.itemById(imported.record.id)?.contentSha256, digest);
-      expect(session.index.itemById(imported.record.id)?.hasTrickplay, isTrue);
+        await store.writeTrickplay(
+          boxId: session.boxId,
+          itemId: imported.record.id,
+          trickplayBytes: Uint8List.fromList([1, 2, 3, 4]),
+        );
+        expect(
+          session.index.itemById(imported.record.id)?.contentSha256,
+          digest,
+        );
+        expect(
+          session.index.itemById(imported.record.id)?.hasTrickplay,
+          isTrue,
+        );
 
-      final dup = await store.importBytesChecked(
-        boxId: session.boxId,
-        bytes: bytes,
-        name: 'again.mp4',
-        kind: 'video',
-        mimeType: 'video/mp4',
-      );
-      expect(dup.isDuplicate, isTrue);
-      expect(dup.record.id, imported.record.id);
-    });
+        final dup = await store.importBytesChecked(
+          boxId: session.boxId,
+          bytes: bytes,
+          name: 'again.mp4',
+          kind: 'video',
+          mimeType: 'video/mp4',
+        );
+        expect(dup.isDuplicate, isTrue);
+        expect(dup.record.id, imported.record.id);
+      },
+    );
 
     test('concurrent importFileChecked calls commit only 1 item with zero orphan .tmi/.tmt files', () async {
       final ctx = await createFastTestStore(
@@ -1574,8 +1715,10 @@ void main() {
       final payload = Uint8List.fromList(
         List.generate(128 * 1024 + 13, (i) => (i * 17 + 5) & 0xFF),
       );
-      final fileA = File('${ctx.root.path}/race_a.bin')..writeAsBytesSync(payload);
-      final fileB = File('${ctx.root.path}/race_b.bin')..writeAsBytesSync(payload);
+      final fileA = File('${ctx.root.path}/race_a.bin')
+        ..writeAsBytesSync(payload);
+      final fileB = File('${ctx.root.path}/race_b.bin')
+        ..writeAsBytesSync(payload);
       final thumb = Uint8List.fromList([7, 7, 7, 7]);
 
       final results = await Future.wait([
@@ -1607,61 +1750,67 @@ void main() {
       expect(await countFilesWithExtension(session.bundleDir, '.tmt'), 1);
     });
 
-    test('empty file dedup works and sidecars do not block main item import', () async {
-      final ctx = await createFastTestStore(
-        prefix: 'tml2_dedup_empty_sidecar_',
-        deviceId: 'dedup-empty-dev',
-      );
-      final store = ctx.store;
-      final session = await store.createBox(
-        name: 'Empty Sidecar Vault',
-        password: 'pw',
-      );
-      final emptyFile = File('${ctx.root.path}/empty.bin')..writeAsBytesSync(Uint8List(0));
+    test(
+      'empty file dedup works and sidecars do not block main item import',
+      () async {
+        final ctx = await createFastTestStore(
+          prefix: 'tml2_dedup_empty_sidecar_',
+          deviceId: 'dedup-empty-dev',
+        );
+        final store = ctx.store;
+        final session = await store.createBox(
+          name: 'Empty Sidecar Vault',
+          password: 'pw',
+        );
+        final emptyFile = File('${ctx.root.path}/empty.bin')
+          ..writeAsBytesSync(Uint8List(0));
 
-      final e1 = await store.importFileChecked(
-        boxId: session.boxId,
-        sourceFile: emptyFile,
-        name: 'empty1.bin',
-        kind: 'file',
-        mimeType: 'application/octet-stream',
-      );
-      final e2 = await store.importFileChecked(
-        boxId: session.boxId,
-        sourceFile: emptyFile,
-        name: 'empty2.bin',
-        kind: 'file',
-        mimeType: 'application/octet-stream',
-      );
-      expect(e1.isDuplicate, isFalse);
-      expect(e2.isDuplicate, isTrue);
-      expect(e2.record.id, e1.record.id);
-      expect(
-        e1.record.contentSha256,
-        'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
-      );
+        final e1 = await store.importFileChecked(
+          boxId: session.boxId,
+          sourceFile: emptyFile,
+          name: 'empty1.bin',
+          kind: 'file',
+          mimeType: 'application/octet-stream',
+        );
+        final e2 = await store.importFileChecked(
+          boxId: session.boxId,
+          sourceFile: emptyFile,
+          name: 'empty2.bin',
+          kind: 'file',
+          mimeType: 'application/octet-stream',
+        );
+        expect(e1.isDuplicate, isFalse);
+        expect(e2.isDuplicate, isTrue);
+        expect(e2.record.id, e1.record.id);
+        expect(
+          e1.record.contentSha256,
+          'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        );
 
-      final sidecarBytes = Uint8List.fromList(utf8.encode('SIDE_OR_MAIN_BYTES'));
-      final sidecar = await store.importBytesChecked(
-        boxId: session.boxId,
-        bytes: sidecarBytes,
-        name: 'sidecar.vtt',
-        kind: 'file',
-        mimeType: 'text/vtt',
-        attachedToItemId: e1.record.id,
-      );
-      expect(sidecar.isDuplicate, isFalse);
+        final sidecarBytes = Uint8List.fromList(
+          utf8.encode('SIDE_OR_MAIN_BYTES'),
+        );
+        final sidecar = await store.importBytesChecked(
+          boxId: session.boxId,
+          bytes: sidecarBytes,
+          name: 'sidecar.vtt',
+          kind: 'file',
+          mimeType: 'text/vtt',
+          attachedToItemId: e1.record.id,
+        );
+        expect(sidecar.isDuplicate, isFalse);
 
-      final mainItem = await store.importBytesChecked(
-        boxId: session.boxId,
-        bytes: sidecarBytes,
-        name: 'main.txt',
-        kind: 'file',
-        mimeType: 'text/plain',
-      );
-      expect(mainItem.isDuplicate, isFalse);
-      expect(mainItem.record.id, isNot(sidecar.record.id));
-    });
+        final mainItem = await store.importBytesChecked(
+          boxId: session.boxId,
+          bytes: sidecarBytes,
+          name: 'main.txt',
+          kind: 'file',
+          mimeType: 'text/plain',
+        );
+        expect(mainItem.isDuplicate, isFalse);
+        expect(mainItem.record.id, isNot(sidecar.record.id));
+      },
+    );
 
     test('importFileChecked deletes orphan .tmi blob when TOCTOU drift backfill throws', () async {
       final ctx = await createFastTestStore(
@@ -1730,10 +1879,7 @@ void main() {
         withICloud: true,
       );
       final store = ctx.store;
-      final session = await store.createBox(
-        name: 'Race Box',
-        password: 'pw',
-      );
+      final session = await store.createBox(name: 'Race Box', password: 'pw');
       final item = await store.importBytes(
         boxId: session.boxId,
         bytes: Uint8List.fromList([1, 2, 3, 4]),
@@ -1742,7 +1888,10 @@ void main() {
         mimeType: 'video/mp4',
       );
       store.debugBeforeWriteTrickplayCommit = () async {
-        throw const VaultCryptoException('io_error', 'Simulated commit failure');
+        throw const VaultCryptoException(
+          'io_error',
+          'Simulated commit failure',
+        );
       };
       addTearDown(() => store.debugBeforeWriteTrickplayCommit = null);
 

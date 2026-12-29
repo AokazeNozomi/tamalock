@@ -3,20 +3,18 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 
 /// Receives incoming OS share / "Save to Tamalock" batches across:
 /// - Android `ShareReceiverActivity` (`ACTION_SEND` / `ACTION_SEND_MULTIPLE`)
 /// - Windows Explorer right-click `Save to Tamalock` (`--save-files` IPC)
 /// - Linux `.desktop` `Save to Tamalock` (`--save-files` GApplication IPC)
 class ShareTargetService {
-  ShareTargetService({
-    MethodChannel? channel,
-    bool bindChannel = true,
-  }) : _channel =
-           channel ??
-           const MethodChannel('com.aokazenozomi.tamalock/share_target'),
-       _bindChannel = bindChannel {
+  ShareTargetService({MethodChannel? channel, bool bindChannel = true})
+    : _channel =
+          channel ??
+          const MethodChannel('com.aokazenozomi.tamalock/share_target'),
+      _bindChannel = bindChannel {
     if (bindChannel) {
       _channel.setMethodCallHandler(_handleMethodCall);
     }

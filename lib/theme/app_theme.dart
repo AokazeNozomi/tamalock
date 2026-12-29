@@ -1,8 +1,42 @@
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../domain/models/vault_models.dart';
+import '../core/models/app_preferences.dart';
+import '../core/models/vault_models.dart';
+
+/// UI-layer conversions between pure-Dart core preference enums and Flutter /
+/// `liquid_glass_suite` runtime types.
+extension AppThemeModeX on AppThemeMode {
+  ThemeMode toFlutterThemeMode() => switch (this) {
+    AppThemeMode.system => ThemeMode.system,
+    AppThemeMode.light => ThemeMode.light,
+    AppThemeMode.dark => ThemeMode.dark,
+  };
+}
+
+extension ThemeModeToAppX on ThemeMode {
+  AppThemeMode toAppThemeMode() => switch (this) {
+    ThemeMode.system => AppThemeMode.system,
+    ThemeMode.light => AppThemeMode.light,
+    ThemeMode.dark => AppThemeMode.dark,
+  };
+}
+
+extension AppGlassProfileX on AppGlassProfile {
+  GlassOpticalProfile toGlassOpticalProfile() => switch (this) {
+    AppGlassProfile.clear => GlassOpticalProfile.clear,
+    AppGlassProfile.regular => GlassOpticalProfile.regular,
+  };
+}
+
+extension GlassOpticalProfileToAppX on GlassOpticalProfile {
+  AppGlassProfile toAppGlassProfile() => switch (this) {
+    GlassOpticalProfile.clear => AppGlassProfile.clear,
+    GlassOpticalProfile.regular => AppGlassProfile.regular,
+  };
+}
 
 /// Monochrome Liquid Glass — iOS/iPadOS 17–26 HIG theme.
 /// Pure black canvas, floating translucent dark glass chrome, zero neon glow,
@@ -55,8 +89,10 @@ class AppTheme {
       BiometryKind.faceID ||
       BiometryKind.faceUnlock ||
       BiometryKind.opticID => GlassIcon.faceId(size: size, color: color),
-      BiometryKind.windowsHello =>
-        GlassIcon.windowsHello(size: size, color: color),
+      BiometryKind.windowsHello => GlassIcon.windowsHello(
+        size: size,
+        color: color,
+      ),
       BiometryKind.touchID ||
       BiometryKind.fingerprint ||
       BiometryKind.biometric ||

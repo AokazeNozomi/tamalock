@@ -1,8 +1,8 @@
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../domain/models/app_preferences.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/app_preferences.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../view_models/settings_view_model.dart';
 
@@ -112,11 +112,14 @@ class _GeneralSettingsCard extends StatelessWidget {
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
     final labelTertiary = colors.labelTertiary;
-    final selectedIdx = _modes.indexOf(preferences.themeMode).clamp(0, 2);
+    final selectedIdx = _modes
+        .indexOf(preferences.themeMode.toFlutterThemeMode())
+        .clamp(0, 2);
     final glassIdx = _glassProfiles
-        .indexOf(preferences.glassOpticalProfile)
+        .indexOf(preferences.glassOpticalProfile.toGlassOpticalProfile())
         .clamp(0, 1);
-    final syncedPath = capabilities.syncedFolderPath ?? preferences.syncedFolderPath;
+    final syncedPath =
+        capabilities.syncedFolderPath ?? preferences.syncedFolderPath;
 
     return GlassGroupedSection(
       margin: EdgeInsets.zero,

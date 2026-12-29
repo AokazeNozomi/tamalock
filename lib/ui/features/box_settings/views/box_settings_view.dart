@@ -3,7 +3,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../view_models/box_settings_view_model.dart';
 import 'change_password_sheet.dart';
@@ -76,9 +76,8 @@ class _BoxSettingsViewState extends State<BoxSettingsView> {
       onSubmit: _vm.changePassword,
     );
     if (changed == true && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Password updated')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('Password updated')));
     }
   }
 
@@ -86,8 +85,7 @@ class _BoxSettingsViewState extends State<BoxSettingsView> {
     final confirmed = await showGlassAlertConfirmation(
       context: context,
       title: 'Delete "${_vm.state.box.name}"?',
-      message:
-          'Permanently deletes this encrypted box and all items inside. This cannot be undone.',
+      message: 'Permanently deletes this encrypted box and all items inside. This cannot be undone.',
       confirmLabel: 'Delete Box',
       destructive: true,
     );

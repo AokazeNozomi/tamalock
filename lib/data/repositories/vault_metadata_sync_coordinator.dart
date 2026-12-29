@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../../core/storage/tamalock_bundle_store.dart';
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 import '../services/tamalock_platform_bridge.dart';
 
 /// Coordinates per-box encrypted metadata log watchers, debouncing, snapshots,
@@ -192,22 +192,19 @@ final class VaultMetadataSyncCoordinator {
           (_metaWatcherGenerations[key] ?? 0) != generation) {
         return;
       }
-      _metaWatchers[key] = metaDir.watch().listen(
-        (event) {
-          final normalized = event.path.replaceAll('\\', '/').toLowerCase();
-          if (!normalized.endsWith('.tmm') ||
-              normalized.endsWith('/$ownLogSuffix') ||
-              normalized == ownLogSuffix) {
-            return;
-          }
-          _metaSyncDebouncers[key]?.cancel();
-          _metaSyncDebouncers[key] = Timer(
-            const Duration(milliseconds: 350),
-            () => unawaited(_coalescedWatcherSync(session.boxId)),
-          );
-        },
-        onError: (_) => stop(key),
-      );
+      _metaWatchers[key] = metaDir.watch().listen((event) {
+        final normalized = event.path.replaceAll('\\', '/').toLowerCase();
+        if (!normalized.endsWith('.tmm') ||
+            normalized.endsWith('/$ownLogSuffix') ||
+            normalized == ownLogSuffix) {
+          return;
+        }
+        _metaSyncDebouncers[key]?.cancel();
+        _metaSyncDebouncers[key] = Timer(
+          const Duration(milliseconds: 350),
+          () => unawaited(_coalescedWatcherSync(session.boxId)),
+        );
+      }, onError: (_) => stop(key));
     } catch (_) {
       // Directory watching is optional best-effort; resume sync still runs.
     }

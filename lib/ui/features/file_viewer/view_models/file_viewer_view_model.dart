@@ -1,3 +1,5 @@
+import '../../../../app/error_formatter.dart';
+
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -6,10 +8,13 @@ import 'package:markdown/markdown.dart' as md;
 
 import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../core/documents/offline_document_sanitizer.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 
-typedef _PreparedDocument = ({String? renderedHtml, Uint8List? sanitizedSvgBytes});
+typedef _PreparedDocument = ({
+  String? renderedHtml,
+  Uint8List? sanitizedSvgBytes,
+});
 
 _PreparedDocument _prepareRenderedDocument(
   ({FileViewerMode mode, String text}) args,
@@ -17,10 +22,7 @@ _PreparedDocument _prepareRenderedDocument(
   switch (args.mode) {
     case FileViewerMode.markdown:
       final html = sanitizeOfflineHtml(
-        md.markdownToHtml(
-          args.text,
-          extensionSet: md.ExtensionSet.gitHubWeb,
-        ),
+        md.markdownToHtml(args.text, extensionSet: md.ExtensionSet.gitHubWeb),
       );
       return (renderedHtml: html, sanitizedSvgBytes: null);
     case FileViewerMode.html:
@@ -159,10 +161,7 @@ class FileViewerViewModel extends ChangeNotifier {
     required this.vaultRepository,
     required this.boxId,
     required VaultItem item,
-  }) : _state = FileViewerState(
-         item: item,
-         mode: detectMode(item),
-       ) {
+  }) : _state = FileViewerState(item: item, mode: detectMode(item)) {
     vaultRepository.addListener(_onVaultChanged);
     _load();
   }
@@ -170,11 +169,50 @@ class FileViewerViewModel extends ChangeNotifier {
   static const int maxPreviewBytes = 16 * 1024 * 1024; // 16 MiB RAM cap
 
   static const Set<String> _plainTextExtensions = {
-    'txt', 'text', 'log', 'ini', 'cfg', 'conf', 'env', 'yaml', 'yml', 'toml',
-    'xml', 'dart', 'swift', 'kt', 'kts', 'java', 'c', 'h', 'cpp', 'hpp', 'cc',
-    'rs', 'go', 'py', 'rb', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'css',
-    'scss', 'sql', 'sh', 'bash', 'zsh', 'fish', 'ps1', 'gradle', 'plist',
-    'gitignore', 'dockerfile', 'makefile',
+    'txt',
+    'text',
+    'log',
+    'ini',
+    'cfg',
+    'conf',
+    'env',
+    'yaml',
+    'yml',
+    'toml',
+    'xml',
+    'dart',
+    'swift',
+    'kt',
+    'kts',
+    'java',
+    'c',
+    'h',
+    'cpp',
+    'hpp',
+    'cc',
+    'rs',
+    'go',
+    'py',
+    'rb',
+    'js',
+    'mjs',
+    'cjs',
+    'ts',
+    'tsx',
+    'jsx',
+    'css',
+    'scss',
+    'sql',
+    'sh',
+    'bash',
+    'zsh',
+    'fish',
+    'ps1',
+    'gradle',
+    'plist',
+    'gitignore',
+    'dockerfile',
+    'makefile',
   };
 
   final VaultRepository vaultRepository;

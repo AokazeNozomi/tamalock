@@ -1,22 +1,26 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import 'dart:typed_data';
 
-import '../../core/crypto/pq_crypto.dart';
+import 'package:dart_mappable/dart_mappable.dart';
 
+part 'vault_models.mapper.dart';
+
+@MappableEnum(defaultValue: UnlockPolicy.passwordOnly)
 enum UnlockPolicy {
+  @MappableValue('password_only')
   passwordOnly('password_only'),
+  @MappableValue('biometric_only')
   biometricOnly('biometric_only'),
+  @MappableValue('biometric_or_password')
   biometricOrPassword('biometric_or_password');
 
   const UnlockPolicy(this.wireValue);
   final String wireValue;
 
-  static UnlockPolicy fromWire(String value) {
-    return UnlockPolicy.values.firstWhere(
-      (e) => e.wireValue == value,
-      orElse: () => UnlockPolicy.passwordOnly,
-    );
-  }
+  static UnlockPolicy fromWire(String value) =>
+      UnlockPolicy.values.firstWhere(
+        (e) => e.wireValue == value,
+        orElse: () => UnlockPolicy.passwordOnly,
+      );
 
   String label(BiometryKind biometry) {
     final bio = biometry.displayName;
@@ -36,60 +40,74 @@ enum UnlockPolicy {
       this == UnlockPolicy.biometricOrPassword;
 }
 
+@MappableEnum(defaultValue: StorageMode.local)
 enum StorageMode {
+  @MappableValue('local')
   local('local'),
+  @MappableValue('icloud')
   icloud('icloud'),
+  @MappableValue('synced_folder')
   syncedFolder('synced_folder');
 
   const StorageMode(this.wireValue);
   final String wireValue;
 
-  static StorageMode fromWire(String value) {
-    return StorageMode.values.firstWhere(
-      (e) => e.wireValue == value,
-      orElse: () => StorageMode.local,
-    );
-  }
+  static StorageMode fromWire(String value) =>
+      StorageMode.values.firstWhere(
+        (e) => e.wireValue == value,
+        orElse: () => StorageMode.local,
+      );
 
   bool get isSynced =>
       this == StorageMode.icloud || this == StorageMode.syncedFolder;
 }
 
+@MappableEnum(defaultValue: CloudSyncKind.none)
 enum CloudSyncKind {
+  @MappableValue('icloud')
   icloud('icloud'),
+  @MappableValue('synced_folder')
   syncedFolder('synced_folder'),
+  @MappableValue('none')
   none('none');
 
   const CloudSyncKind(this.wireValue);
   final String wireValue;
 
-  static CloudSyncKind fromWire(String value) {
-    return CloudSyncKind.values.firstWhere(
-      (e) => e.wireValue == value,
-      orElse: () => CloudSyncKind.none,
-    );
-  }
+  static CloudSyncKind fromWire(String value) =>
+      CloudSyncKind.values.firstWhere(
+        (e) => e.wireValue == value,
+        orElse: () => CloudSyncKind.none,
+      );
 }
 
+@MappableEnum(defaultValue: BiometryKind.none)
 enum BiometryKind {
+  @MappableValue('face_id')
   faceID('face_id'),
+  @MappableValue('touch_id')
   touchID('touch_id'),
+  @MappableValue('optic_id')
   opticID('optic_id'),
+  @MappableValue('fingerprint')
   fingerprint('fingerprint'),
+  @MappableValue('face_unlock')
   faceUnlock('face_unlock'),
+  @MappableValue('biometric')
   biometric('biometric'),
+  @MappableValue('windows_hello')
   windowsHello('windows_hello'),
+  @MappableValue('none')
   none('none');
 
   const BiometryKind(this.wireValue);
   final String wireValue;
 
-  static BiometryKind fromWire(String value) {
-    return BiometryKind.values.firstWhere(
-      (e) => e.wireValue == value,
-      orElse: () => BiometryKind.none,
-    );
-  }
+  static BiometryKind fromWire(String value) =>
+      BiometryKind.values.firstWhere(
+        (e) => e.wireValue == value,
+        orElse: () => BiometryKind.none,
+      );
 
   bool get isAvailable => this != BiometryKind.none;
 
@@ -105,27 +123,33 @@ enum BiometryKind {
   };
 }
 
+@MappableEnum(defaultValue: VaultItemKind.file)
 enum VaultItemKind {
+  @MappableValue('photo')
   photo('photo'),
+  @MappableValue('video')
   video('video'),
+  @MappableValue('audio')
   audio('audio'),
+  @MappableValue('comic')
   comic('comic'),
+  @MappableValue('file')
   file('file'),
+  @MappableValue('folder')
   folder('folder');
 
   const VaultItemKind(this.wireValue);
   final String wireValue;
 
-  static VaultItemKind fromWire(String value) {
-    return VaultItemKind.values.firstWhere(
-      (e) => e.wireValue == value,
-      orElse: () => VaultItemKind.file,
-    );
-  }
+  static VaultItemKind fromWire(String value) =>
+      VaultItemKind.values.firstWhere(
+        (e) => e.wireValue == value,
+        orElse: () => VaultItemKind.file,
+      );
 }
 
-@immutable
-class VaultCapabilities {
+@MappableClass()
+class VaultCapabilities with VaultCapabilitiesMappable {
   const VaultCapabilities({
     required this.biometryKind,
     required this.isICloudAvailable,
@@ -156,7 +180,6 @@ class VaultCapabilities {
   final bool supportsVisionOverlay;
   final bool supportsNativePageLift;
 
-  /// True when either Apple iCloud Drive or a user-configured Synced Folder is active.
   bool get hasSyncedStorage =>
       cloudSyncKind == CloudSyncKind.icloud ||
       (cloudSyncKind == CloudSyncKind.syncedFolder &&
@@ -171,8 +194,8 @@ class VaultCapabilities {
       cloudSyncKind == CloudSyncKind.icloud ? 'iCloud' : 'Synced Folder';
 }
 
-@immutable
-class BoxSummary {
+@MappableClass()
+class BoxSummary with BoxSummaryMappable {
   const BoxSummary({
     required this.id,
     required this.name,
@@ -192,31 +215,10 @@ class BoxSummary {
   final int? itemCount;
   final DateTime createdAt;
   final DateTime updatedAt;
-
-  BoxSummary copyWith({
-    String? name,
-    UnlockPolicy? unlockPolicy,
-    StorageMode? storageMode,
-    bool? isUnlocked,
-    int? itemCount,
-    bool clearItemCount = false,
-    DateTime? updatedAt,
-  }) {
-    return BoxSummary(
-      id: id,
-      name: name ?? this.name,
-      unlockPolicy: unlockPolicy ?? this.unlockPolicy,
-      storageMode: storageMode ?? this.storageMode,
-      isUnlocked: isUnlocked ?? this.isUnlocked,
-      itemCount: clearItemCount ? null : (itemCount ?? this.itemCount),
-      createdAt: createdAt,
-      updatedAt: updatedAt ?? this.updatedAt,
-    );
-  }
 }
 
-@immutable
-class ComicReadingProgress {
+@MappableClass()
+class ComicReadingProgress with ComicReadingProgressMappable {
   const ComicReadingProgress({
     required this.pageIndex,
     required this.totalPages,
@@ -232,8 +234,8 @@ class ComicReadingProgress {
   final bool offsetFirstPage;
 }
 
-@immutable
-class MediaPlaybackProgress {
+@MappableClass()
+class MediaPlaybackProgress with MediaPlaybackProgressMappable {
   const MediaPlaybackProgress({
     required this.positionMilliseconds,
     required this.durationMilliseconds,
@@ -259,6 +261,7 @@ class MediaPlaybackProgress {
       : (positionMilliseconds / durationMilliseconds).clamp(0.0, 1.0);
 }
 
+@MappableEnum()
 enum VaultSearchMatchReason {
   itemName,
   folderName,
@@ -266,8 +269,8 @@ enum VaultSearchMatchReason {
   bookmark,
 }
 
-@immutable
-class VaultSearchHit {
+@MappableClass()
+class VaultSearchHit with VaultSearchHitMappable {
   const VaultSearchHit({
     required this.item,
     this.folderPathNames = const [],
@@ -281,8 +284,8 @@ class VaultSearchHit {
   String get formattedFolderPath => folderPathNames.join(' › ');
 }
 
-@immutable
-class VaultDragPayload {
+@MappableClass()
+class VaultDragPayload with VaultDragPayloadMappable {
   const VaultDragPayload({
     required this.boxId,
     required this.itemIds,
@@ -294,8 +297,8 @@ class VaultDragPayload {
   final bool includesFolders;
 }
 
-@immutable
-class VaultItem {
+@MappableClass()
+class VaultItem with VaultItemMappable {
   const VaultItem({
     required this.id,
     required this.parentFolderId,
@@ -375,49 +378,11 @@ class VaultItem {
     }
     return '$mins:${secs.toString().padLeft(2, '0')}';
   }
-
-  VaultItem copyWith({
-    String? parentFolderId,
-    bool clearParentFolderId = false,
-    String? name,
-    bool? hasThumbnail,
-    bool? hasTrickplay,
-    ComicReadingProgress? comicProgress,
-    MediaPlaybackProgress? mediaProgress,
-    bool clearMediaProgress = false,
-    int? lastOpenedAtMilliseconds,
-  }) {
-    return VaultItem(
-      id: id,
-      parentFolderId: clearParentFolderId
-          ? null
-          : (parentFolderId ?? this.parentFolderId),
-      kind: kind,
-      name: name ?? this.name,
-      mimeType: mimeType,
-      sizeBytes: sizeBytes,
-      createdAt: createdAt,
-      width: width,
-      height: height,
-      durationSeconds: durationSeconds,
-      hasThumbnail: hasThumbnail ?? this.hasThumbnail,
-      hasTrickplay: hasTrickplay ?? this.hasTrickplay,
-      comicProgress: comicProgress ?? this.comicProgress,
-      mediaProgress: clearMediaProgress
-          ? null
-          : (mediaProgress ?? this.mediaProgress),
-      lastOpenedAtMilliseconds:
-          lastOpenedAtMilliseconds ?? this.lastOpenedAtMilliseconds,
-      attachedToItemId: attachedToItemId,
-      contentSha256: contentSha256,
-      exif: exif,
-    );
-  }
 }
 
 /// Hierarchical folder descriptor for deeply nested move/save pickers.
-@immutable
-class VaultFolderNode {
+@MappableClass()
+class VaultFolderNode with VaultFolderNodeMappable {
   const VaultFolderNode({
     required this.id,
     required this.name,
@@ -436,8 +401,8 @@ class VaultFolderNode {
 }
 
 /// Encrypted per-box user-defined collection persisted in CRDT `.tmm` logs.
-@immutable
-class VaultCollection {
+@MappableClass()
+class VaultCollection with VaultCollectionMappable {
   const VaultCollection({
     required this.id,
     required this.name,
@@ -450,8 +415,8 @@ class VaultCollection {
 }
 
 /// Non-blocking background import batch snapshot driving `FloatingProgressPill`.
-@immutable
-class ImportBatchProgress {
+@MappableClass()
+class ImportBatchProgress with ImportBatchProgressMappable {
   const ImportBatchProgress({
     required this.boxId,
     required this.completed,
@@ -471,8 +436,8 @@ class ImportBatchProgress {
       : 'Encrypting ${completed < total ? completed + 1 : total} of $total…';
 }
 
-@immutable
-class ImportResult {
+@MappableClass()
+class ImportResult with ImportResultMappable {
   const ImportResult({
     required this.importedItems,
     required this.originalsDeleted,
@@ -486,11 +451,11 @@ class ImportResult {
   final int duplicateCount;
 }
 
-@immutable
-class ComicPageEntry {
+@MappableClass()
+class ComicPageEntry with ComicPageEntryMappable {
   const ComicPageEntry({
     required this.index,
-    required this.name,
+    this.name = '',
     this.width,
     this.height,
   });
@@ -500,18 +465,12 @@ class ComicPageEntry {
   final double? width;
   final double? height;
 
-  factory ComicPageEntry.fromMap(Map<dynamic, dynamic> map) {
-    return ComicPageEntry(
-      index: (map['index'] as num).toInt(),
-      name: (map['name'] as String?) ?? '',
-      width: (map['width'] as num?)?.toDouble(),
-      height: (map['height'] as num?)?.toDouble(),
-    );
-  }
+  static ComicPageEntry fromMap(Map<dynamic, dynamic> map) =>
+      ComicPageEntryMapper.fromMap(Map<String, dynamic>.from(map));
 }
 
-@immutable
-class ComicChapterEntry {
+@MappableClass()
+class ComicChapterEntry with ComicChapterEntryMappable {
   const ComicChapterEntry({
     required this.title,
     required this.startPageIndex,
@@ -521,12 +480,12 @@ class ComicChapterEntry {
   final int startPageIndex;
 }
 
-@immutable
-class ComicSessionManifest {
+@MappableClass()
+class ComicSessionManifest with ComicSessionManifestMappable {
   const ComicSessionManifest({
     required this.sessionId,
     this.title = 'Comic',
-    required this.format,
+    this.format = 'CBZ',
     this.pageCount = 0,
     required this.pages,
     this.chapters = const [],
@@ -539,24 +498,17 @@ class ComicSessionManifest {
   final List<ComicPageEntry> pages;
   final List<ComicChapterEntry> chapters;
 
-  factory ComicSessionManifest.fromMap(Map<dynamic, dynamic> map) {
-    final rawPages = (map['pages'] as List<dynamic>?) ?? const [];
-    return ComicSessionManifest(
-      sessionId: map['sessionId'] as String,
-      title: (map['title'] as String?) ?? 'Comic',
-      format: (map['format'] as String?) ?? 'CBZ',
-      pageCount: (map['pageCount'] as num?)?.toInt() ?? rawPages.length,
-      pages: rawPages
-          .cast<Map<dynamic, dynamic>>()
-          .map(ComicPageEntry.fromMap)
-          .toList(),
-    );
+  static ComicSessionManifest fromMap(Map<dynamic, dynamic> map) {
+    final normalized = Map<String, dynamic>.from(map);
+    final rawPages = (normalized['pages'] as List<dynamic>?) ?? const [];
+    normalized.putIfAbsent('pageCount', () => rawPages.length);
+    return ComicSessionManifestMapper.fromMap(normalized);
   }
 }
 
 /// Encrypted manga/comic page bookmark persisted in CRDT `.tmm` logs.
-@immutable
-class VaultPageBookmark {
+@MappableClass()
+class VaultPageBookmark with VaultPageBookmarkMappable {
   const VaultPageBookmark({
     required this.id,
     required this.itemId,
@@ -575,8 +527,8 @@ class VaultPageBookmark {
 }
 
 /// Encrypted audio/video timestamp or A–B clip bookmark persisted in `.tmm`.
-@immutable
-class VaultClipBookmark {
+@MappableClass()
+class VaultClipBookmark with VaultClipBookmarkMappable {
   const VaultClipBookmark({
     required this.id,
     required this.itemId,
@@ -601,8 +553,8 @@ class VaultClipBookmark {
 }
 
 /// Encrypted sidecar / imported / transcribed subtitle track descriptor.
-@immutable
-class VaultSubtitleTrack {
+@MappableClass()
+class VaultSubtitleTrack with VaultSubtitleTrackMappable {
   const VaultSubtitleTrack({
     required this.subId,
     required this.itemId,
@@ -620,6 +572,7 @@ class VaultSubtitleTrack {
   final String source;
 }
 
+@MappableEnum()
 enum BrowserSortMode {
   newest('Newest'),
   oldest('Oldest'),
@@ -634,7 +587,7 @@ enum BrowserSortMode {
 }
 
 /// Deterministic sorting shared across repositories, folder preview builders,
-/// and [BoxBrowserViewModel].
+/// and browser controllers.
 List<VaultItem> sortVaultItems(
   List<VaultItem> items, {
   required BrowserSortMode sortMode,
@@ -720,25 +673,6 @@ String formatByteSize(int sizeBytes) {
     return '${(sizeBytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
   return '${(sizeBytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
-}
-
-/// Maps cryptographic, platform, and generic exceptions into concise user copy.
-abstract final class VaultErrorFormatter {
-  static String format(Object error) {
-    if (error is VaultCryptoException) {
-      return switch (error.code) {
-        'invalid_credentials' => 'Incorrect password.',
-        'box_locked' => 'Unlock this box first.',
-        'box_not_found' => 'Box could not be found.',
-        'biometric_auth_failed' => 'Biometric authentication failed.',
-        _ => error.message,
-      };
-    }
-    if (error is PlatformException) {
-      return error.message ?? error.code;
-    }
-    return error.toString().replaceFirst('Exception: ', '');
-  }
 }
 
 /// Staged file descriptor returned by native OS pickers and desktop

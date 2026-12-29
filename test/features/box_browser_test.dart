@@ -11,7 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/data/services/desktop_drop_service.dart';
 import 'package:tamalock/data/services/vault_external_drag_exporter.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/domain/use_cases/batch_import_use_case.dart';
 import 'package:tamalock/domain/use_cases/move_and_organize_items_use_case.dart';
 import 'package:tamalock/theme/app_theme.dart';
@@ -52,73 +52,86 @@ void main() {
   );
 
   group('BoxBrowserViewModel', () {
-    test('navigates nested folders, multi-selects, and assigns collections', () async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      await prefs.load();
-      final batchImport = BatchImportUseCase(vaultRepository: repo);
-      addTearDown(batchImport.dispose);
-      final moveUseCase = MoveAndOrganizeItemsUseCase(vaultRepository: repo);
+    test(
+      'navigates nested folders, multi-selects, and assigns collections',
+      () async {
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final batchImport = BatchImportUseCase(vaultRepository: repo);
+        addTearDown(batchImport.dispose);
+        final moveUseCase = MoveAndOrganizeItemsUseCase(vaultRepository: repo);
 
-      final vm = BoxBrowserViewModel(
-        vaultRepository: repo,
-        preferencesRepository: prefs,
-        batchImportUseCase: batchImport,
-        moveAndOrganizeUseCase: moveUseCase,
-        boxId: 'box-manga',
-      );
-      addTearDown(vm.dispose);
-      await vm.load();
+        final vm = BoxBrowserViewModel(
+          vaultRepository: repo,
+          preferencesRepository: prefs,
+          batchImportUseCase: batchImport,
+          moveAndOrganizeUseCase: moveUseCase,
+          boxId: 'box-manga',
+        );
+        addTearDown(vm.dispose);
+        await vm.load();
 
-      expect(vm.visibleItems, isNotEmpty);
-      final folder = vm.visibleItems.firstWhere((i) => i.isFolder);
-      vm.openFolder(folder);
-      await vm.load();
-      expect(vm.state.currentFolder?.id, folder.id);
-      vm.popFolder();
-      await vm.load();
-      expect(vm.state.currentFolder, isNull);
+        expect(vm.visibleItems, isNotEmpty);
+        final folder = vm.visibleItems.firstWhere((i) => i.isFolder);
+        vm.openFolder(folder);
+        await vm.load();
+        expect(vm.state.currentFolder?.id, folder.id);
+        vm.popFolder();
+        await vm.load();
+        expect(vm.state.currentFolder, isNull);
 
-      final media = vm.visibleItems.firstWhere((i) => !i.isFolder);
-      vm.toggleSelection(media.id);
-      expect(vm.state.isSelectionMode, isTrue);
-      await vm.createCollection('Archive');
-      final col = vm.state.collections.firstWhere((c) => c.name == 'Archive');
-      await vm.toggleCollectionForSelected(col.id);
-      expect(repo.collectionIdsForItem('box-manga', media.id), contains(col.id));
-      vm.clearSelection();
-      expect(vm.state.isSelectionMode, isFalse);
-    });
+        final media = vm.visibleItems.firstWhere((i) => !i.isFolder);
+        vm.toggleSelection(media.id);
+        expect(vm.state.isSelectionMode, isTrue);
+        await vm.createCollection('Archive');
+        final col = vm.state.collections.firstWhere((c) => c.name == 'Archive');
+        await vm.toggleCollectionForSelected(col.id);
+        expect(
+          repo.collectionIdsForItem('box-manga', media.id),
+          contains(col.id),
+        );
+        vm.clearSelection();
+        expect(vm.state.isSelectionMode, isFalse);
+      },
+    );
 
-    test('caches visibleItems and refreshes when metadataRevision changes', () async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      final batch = BatchImportUseCase(vaultRepository: repo);
-      addTearDown(batch.dispose);
-      final move = MoveAndOrganizeItemsUseCase(vaultRepository: repo);
-      final vm = BoxBrowserViewModel(
-        vaultRepository: repo,
-        preferencesRepository: prefs,
-        batchImportUseCase: batch,
-        moveAndOrganizeUseCase: move,
-        boxId: 'box-manga',
-      );
-      addTearDown(vm.dispose);
+    test(
+      'caches visibleItems and refreshes when metadataRevision changes',
+      () async {
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
+        addTearDown(prefs.dispose);
+        final batch = BatchImportUseCase(vaultRepository: repo);
+        addTearDown(batch.dispose);
+        final move = MoveAndOrganizeItemsUseCase(vaultRepository: repo);
+        final vm = BoxBrowserViewModel(
+          vaultRepository: repo,
+          preferencesRepository: prefs,
+          batchImportUseCase: batch,
+          moveAndOrganizeUseCase: move,
+          boxId: 'box-manga',
+        );
+        addTearDown(vm.dispose);
 
-      await vm.load();
-      final first = vm.visibleItems;
-      final second = vm.visibleItems;
-      expect(identical(first, second), isTrue);
+        await vm.load();
+        final first = vm.visibleItems;
+        final second = vm.visibleItems;
+        expect(identical(first, second), isTrue);
 
-      await repo.createFolder(boxId: 'box-manga', name: 'Synced Folder');
-      await vm.load();
-      expect(vm.visibleItems.any((i) => i.name == 'Synced Folder'), isTrue);
-    });
+        await repo.createFolder(boxId: 'box-manga', name: 'Synced Folder');
+        await vm.load();
+        expect(vm.visibleItems.any((i) => i.name == 'Synced Folder'), isTrue);
+      },
+    );
   });
 
   group('BoxBrowserView Layout, Filtering & Menus', () {
@@ -133,7 +146,9 @@ void main() {
         final repo = MockVaultRepository(seeded: true);
         addTearDown(repo.dispose);
         await repo.initialize();
-        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
         addTearDown(prefs.dispose);
         await prefs.load();
         final batch = BatchImportUseCase(vaultRepository: repo);
@@ -160,7 +175,10 @@ void main() {
         final grid = tester.widget<MinimalistMasonryGrid>(
           find.byType(MinimalistMasonryGrid),
         );
-        expect(grid.padding.resolve(TextDirection.ltr).top, greaterThanOrEqualTo(68.0));
+        expect(
+          grid.padding.resolve(TextDirection.ltr).top,
+          greaterThanOrEqualTo(68.0),
+        );
         expect(find.byType(GlassScrollEdgeEffect), findsOneWidget);
         expect(
           find.descendant(
@@ -240,7 +258,9 @@ void main() {
           children: [oldestItem, newestItem],
         );
 
-        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
         addTearDown(prefs.dispose);
         await prefs.load();
         final batch = BatchImportUseCase(vaultRepository: repo);
@@ -360,7 +380,9 @@ void main() {
         final repo = MockVaultRepository(seeded: true);
         addTearDown(repo.dispose);
         await repo.initialize();
-        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
         addTearDown(prefs.dispose);
         await prefs.load();
         final batch = BatchImportUseCase(vaultRepository: repo);
@@ -435,7 +457,9 @@ void main() {
           unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw',
         );
-        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
         addTearDown(prefs.dispose);
         await prefs.load();
         final batch = BatchImportUseCase(vaultRepository: repo);
@@ -534,7 +558,9 @@ void main() {
           unlockPolicy: UnlockPolicy.passwordOnly,
           password: 'pw',
         );
-        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
         addTearDown(prefs.dispose);
         await prefs.load();
         final batch = BatchImportUseCase(vaultRepository: repo);
@@ -612,7 +638,10 @@ void main() {
         await tester.tap(showFinder);
         await tester.pumpAndSettle();
         expect(find.bySemanticsLabel('Hide Sidebar'), findsOneWidget);
-        expect(tester.getRect(find.bySemanticsLabel('Hide Sidebar')), equals(openRect));
+        expect(
+          tester.getRect(find.bySemanticsLabel('Hide Sidebar')),
+          equals(openRect),
+        );
         expect(tester.takeException(), isNull);
       },
     );
@@ -628,7 +657,9 @@ void main() {
         final repo = MockVaultRepository(seeded: true);
         addTearDown(repo.dispose);
         await repo.initialize();
-        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
         addTearDown(prefs.dispose);
         await prefs.load();
         final batch = BatchImportUseCase(vaultRepository: repo);
@@ -760,7 +791,9 @@ void main() {
           children: [oldestItem, newestItem],
         );
 
-        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
         addTearDown(prefs.dispose);
         await prefs.load();
         final batch = BatchImportUseCase(vaultRepository: repo);
@@ -876,7 +909,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        final dockGlassFinder = find.byKey(const ValueKey('selection-dock-glass'));
+        final dockGlassFinder = find.byKey(
+          const ValueKey('selection-dock-glass'),
+        );
         expect(dockGlassFinder, findsOneWidget);
         final dockRect = tester.getRect(dockGlassFinder);
 
@@ -891,7 +926,10 @@ void main() {
           matching: find.byType(LiquidGlass),
         );
         expect(movePlatter, findsOneWidget);
-        expect(tester.getRect(movePlatter).center.dx, closeTo(dockRect.center.dx, 1.0));
+        expect(
+          tester.getRect(movePlatter).center.dx,
+          closeTo(dockRect.center.dx, 1.0),
+        );
 
         await tester.tapAt(const Offset(20, 40));
         await tester.pumpAndSettle();
@@ -912,7 +950,10 @@ void main() {
           matching: find.byType(LiquidGlass),
         );
         expect(colPlatter, findsOneWidget);
-        expect(tester.getRect(colPlatter).center.dx, closeTo(dockRect.center.dx, 1.0));
+        expect(
+          tester.getRect(colPlatter).center.dx,
+          closeTo(dockRect.center.dx, 1.0),
+        );
 
         await tester.tapAt(const Offset(20, 40));
         await tester.pumpAndSettle();
@@ -935,7 +976,15 @@ void main() {
         final state = BoxBrowserState(collections: collections);
 
         for (final searchExpanded in [false, true]) {
-          for (final width in [540.0, 560.0, 580.0, 600.0, 620.0, 640.0, 660.0]) {
+          for (final width in [
+            540.0,
+            560.0,
+            580.0,
+            600.0,
+            620.0,
+            640.0,
+            660.0,
+          ]) {
             await tester.pumpWidget(
               wrapApp(
                 Center(
@@ -990,7 +1039,9 @@ void main() {
         final repo = MockVaultRepository(seeded: true);
         addTearDown(repo.dispose);
         await repo.initialize();
-        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
         addTearDown(prefs.dispose);
         await prefs.load();
         final batch = BatchImportUseCase(vaultRepository: repo);
@@ -1080,117 +1131,119 @@ void main() {
       });
     }
 
-    testWidgets('fires onExternalDragStarted on Android LongPressDraggable edge drag', (
-      tester,
-    ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      try {
-        tester.view.physicalSize = const Size(800, 600);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'fires onExternalDragStarted on Android LongPressDraggable edge drag',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        try {
+          tester.view.physicalSize = const Size(800, 600);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
 
-        final item = makeItem('item-a', VaultItemKind.photo, 'page.png');
-        final calls = <(VaultDragPayload, Offset)>[];
-        await tester.pumpWidget(
-          wrapApp(
-            Center(
-              child: SizedBox(
-                width: 120,
-                height: 120,
-                child: BrowserDraggableTile(
-                  boxId: 'box-a',
-                  item: item,
-                  payload: const VaultDragPayload(
+          final item = makeItem('item-a', VaultItemKind.photo, 'page.png');
+          final calls = <(VaultDragPayload, Offset)>[];
+          await tester.pumpWidget(
+            wrapApp(
+              Center(
+                child: SizedBox(
+                  width: 120,
+                  height: 120,
+                  child: BrowserDraggableTile(
                     boxId: 'box-a',
-                    itemIds: ['item-a'],
+                    item: item,
+                    payload: const VaultDragPayload(
+                      boxId: 'box-a',
+                      itemIds: ['item-a'],
+                    ),
+                    borderRadius: 12,
+                    enableManualReorder: false,
+                    sameKindIds: const {'item-a'},
+                    externalHovered: false,
+                    onMoveIntoFolder: (_, _) {},
+                    onSpringLoadFolder: (_) {},
+                    onReorderItem: (_, _) {},
+                    onExternalDragStarted: (p, pos) => calls.add((p, pos)),
+                    child: const ColoredBox(color: Colors.green),
                   ),
-                  borderRadius: 12,
-                  enableManualReorder: false,
-                  sameKindIds: const {'item-a'},
-                  externalHovered: false,
-                  onMoveIntoFolder: (_, _) {},
-                  onSpringLoadFolder: (_) {},
-                  onReorderItem: (_, _) {},
-                  onExternalDragStarted: (p, pos) => calls.add((p, pos)),
-                  child: const ColoredBox(color: Colors.green),
                 ),
               ),
             ),
-          ),
-        );
+          );
 
-        final gesture = await tester.startGesture(
-          tester.getCenter(find.byType(BrowserDraggableTile)),
-        );
-        await tester.pump(const Duration(milliseconds: 600));
-        await gesture.moveTo(const Offset(8, 300));
-        await tester.pump(const Duration(milliseconds: 20));
-        await gesture.up();
-        await tester.pump();
+          final gesture = await tester.startGesture(
+            tester.getCenter(find.byType(BrowserDraggableTile)),
+          );
+          await tester.pump(const Duration(milliseconds: 600));
+          await gesture.moveTo(const Offset(8, 300));
+          await tester.pump(const Duration(milliseconds: 20));
+          await gesture.up();
+          await tester.pump();
 
-        expect(calls, hasLength(1));
-        expect(calls.single.$1.itemIds, ['item-a']);
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    });
+          expect(calls, hasLength(1));
+          expect(calls.single.$1.itemIds, ['item-a']);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      },
+    );
 
-    testWidgets('stationary long-press on Android triggers onStationaryLongPress without external drag', (
-      tester,
-    ) async {
-      debugDefaultTargetPlatformOverride = TargetPlatform.android;
-      try {
-        tester.view.physicalSize = const Size(800, 600);
-        tester.view.devicePixelRatio = 1.0;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets(
+      'stationary long-press on Android triggers onStationaryLongPress without external drag',
+      (tester) async {
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        try {
+          tester.view.physicalSize = const Size(800, 600);
+          tester.view.devicePixelRatio = 1.0;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
 
-        final item = makeItem('item-s', VaultItemKind.photo, 'still.png');
-        var externalDrags = 0;
-        var stationaryToggles = 0;
-        await tester.pumpWidget(
-          wrapApp(
-            Center(
-              child: SizedBox(
-                width: 120,
-                height: 120,
-                child: BrowserDraggableTile(
-                  boxId: 'box-a',
-                  item: item,
-                  payload: const VaultDragPayload(
+          final item = makeItem('item-s', VaultItemKind.photo, 'still.png');
+          var externalDrags = 0;
+          var stationaryToggles = 0;
+          await tester.pumpWidget(
+            wrapApp(
+              Center(
+                child: SizedBox(
+                  width: 120,
+                  height: 120,
+                  child: BrowserDraggableTile(
                     boxId: 'box-a',
-                    itemIds: ['item-s'],
+                    item: item,
+                    payload: const VaultDragPayload(
+                      boxId: 'box-a',
+                      itemIds: ['item-s'],
+                    ),
+                    borderRadius: 12,
+                    enableManualReorder: false,
+                    sameKindIds: const {'item-s'},
+                    externalHovered: false,
+                    onMoveIntoFolder: (_, _) {},
+                    onSpringLoadFolder: (_) {},
+                    onReorderItem: (_, _) {},
+                    onExternalDragStarted: (_, _) => externalDrags++,
+                    onStationaryLongPress: () => stationaryToggles++,
+                    child: const ColoredBox(color: Colors.purple),
                   ),
-                  borderRadius: 12,
-                  enableManualReorder: false,
-                  sameKindIds: const {'item-s'},
-                  externalHovered: false,
-                  onMoveIntoFolder: (_, _) {},
-                  onSpringLoadFolder: (_) {},
-                  onReorderItem: (_, _) {},
-                  onExternalDragStarted: (_, _) => externalDrags++,
-                  onStationaryLongPress: () => stationaryToggles++,
-                  child: const ColoredBox(color: Colors.purple),
                 ),
               ),
             ),
-          ),
-        );
+          );
 
-        final gesture = await tester.startGesture(
-          tester.getCenter(find.byType(BrowserDraggableTile)),
-        );
-        await tester.pump(const Duration(milliseconds: 600));
-        await gesture.up();
-        await tester.pump();
+          final gesture = await tester.startGesture(
+            tester.getCenter(find.byType(BrowserDraggableTile)),
+          );
+          await tester.pump(const Duration(milliseconds: 600));
+          await gesture.up();
+          await tester.pump();
 
-        expect(externalDrags, 0);
-        expect(stationaryToggles, 1);
-      } finally {
-        debugDefaultTargetPlatformOverride = null;
-      }
-    });
+          expect(externalDrags, 0);
+          expect(stationaryToggles, 1);
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      },
+    );
   });
 
   group('BoxBrowserView external drag initiation', () {
@@ -1203,7 +1256,9 @@ void main() {
       final startedCalls = <Map<String, dynamic>>[];
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      const channel = MethodChannel('com.aokazenozomi.tamalock/desktop_drop_box_1');
+      const channel = MethodChannel(
+        'com.aokazenozomi.tamalock/desktop_drop_box_1',
+      );
       messenger.setMockMethodCallHandler(channel, (call) async {
         if (call.method == 'startExternalDrag') {
           startedCalls.add(
@@ -1224,12 +1279,17 @@ void main() {
         final repo = MockVaultRepository(seeded: true);
         addTearDown(repo.dispose);
         await repo.initialize();
-        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
         addTearDown(prefs.dispose);
         await prefs.load();
         final batch = BatchImportUseCase(vaultRepository: repo);
         addTearDown(batch.dispose);
-        final dropService = DesktopDropService(channel: channel, bindChannel: true);
+        final dropService = DesktopDropService(
+          channel: channel,
+          bindChannel: true,
+        );
         final exporter = VaultExternalDragExporter(vaultRepository: repo);
         addTearDown(dropService.dispose);
         addTearDown(exporter.dispose);
@@ -1321,44 +1381,49 @@ void main() {
   });
 
   group('Folder Navigation Transitions', () {
-    test('tracks directional folderTransitionDirection on push and pop', () async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      await prefs.load();
-      final batch = BatchImportUseCase(vaultRepository: repo);
-      addTearDown(batch.dispose);
-      final move = MoveAndOrganizeItemsUseCase(vaultRepository: repo);
-      final vm = BoxBrowserViewModel(
-        vaultRepository: repo,
-        preferencesRepository: prefs,
-        batchImportUseCase: batch,
-        moveAndOrganizeUseCase: move,
-        boxId: 'box-manga',
-      );
-      addTearDown(vm.dispose);
-      await vm.load();
+    test(
+      'tracks directional folderTransitionDirection on push and pop',
+      () async {
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final batch = BatchImportUseCase(vaultRepository: repo);
+        addTearDown(batch.dispose);
+        final move = MoveAndOrganizeItemsUseCase(vaultRepository: repo);
+        final vm = BoxBrowserViewModel(
+          vaultRepository: repo,
+          preferencesRepository: prefs,
+          batchImportUseCase: batch,
+          moveAndOrganizeUseCase: move,
+          boxId: 'box-manga',
+        );
+        addTearDown(vm.dispose);
+        await vm.load();
 
-      expect(vm.state.folderTransitionDirection, 0);
-      final folder = vm.visibleItems.firstWhere((i) => i.isFolder);
-      vm.openFolder(folder);
-      expect(vm.state.folderTransitionDirection, 1);
-      await vm.load();
+        expect(vm.state.folderTransitionDirection, 0);
+        final folder = vm.visibleItems.firstWhere((i) => i.isFolder);
+        vm.openFolder(folder);
+        expect(vm.state.folderTransitionDirection, 1);
+        await vm.load();
 
-      vm.popFolder();
-      expect(vm.state.folderTransitionDirection, -1);
-      await vm.load();
+        vm.popFolder();
+        expect(vm.state.folderTransitionDirection, -1);
+        await vm.load();
 
-      vm.openFolder(folder);
-      expect(vm.state.folderTransitionDirection, 1);
-      await vm.load();
+        vm.openFolder(folder);
+        expect(vm.state.folderTransitionDirection, 1);
+        await vm.load();
 
-      vm.popToFolderDepth(0);
-      expect(vm.state.folderTransitionDirection, -1);
-      await vm.load();
-    });
+        vm.popToFolderDepth(0);
+        expect(vm.state.folderTransitionDirection, -1);
+        await vm.load();
+      },
+    );
 
     testWidgets(
       'BoxBrowserView slides folders cleanly with AnimatedSwitcher and handles rapid open/pop',
@@ -1491,7 +1556,9 @@ void main() {
           ];
         };
 
-        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
         addTearDown(prefs.dispose);
         await prefs.load();
         final batch = BatchImportUseCase(vaultRepository: repo);
@@ -1535,10 +1602,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(
-          find.text('Imported 1 · 1 duplicate skipped.'),
-          findsOneWidget,
-        );
+        expect(find.text('Imported 1 · 1 duplicate skipped.'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1551,7 +1615,9 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
 
-        final tmp = Directory.systemTemp.createTempSync('tamalock_ui_dup_race_');
+        final tmp = Directory.systemTemp.createTempSync(
+          'tamalock_ui_dup_race_',
+        );
         addTearDown(() {
           if (tmp.existsSync()) tmp.deleteSync(recursive: true);
         });
@@ -1589,7 +1655,9 @@ void main() {
           ),
         );
 
-        final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
         addTearDown(prefs.dispose);
         await prefs.load();
         final batch = BatchImportUseCase(vaultRepository: repo);
@@ -1771,78 +1839,71 @@ void main() {
       },
     );
 
-    testWidgets(
-      'macOS click-drag moves photo into subfolder',
-      (tester) async {
-        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-        try {
-          tester.view.physicalSize = const Size(1024, 800);
-          tester.view.devicePixelRatio = 1.0;
-          addTearDown(tester.view.resetPhysicalSize);
-          addTearDown(tester.view.resetDevicePixelRatio);
+    testWidgets('macOS click-drag moves photo into subfolder', (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      try {
+        tester.view.physicalSize = const Size(1024, 800);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
 
-          final repo = MockVaultRepository(seeded: true);
-          addTearDown(repo.dispose);
-          await repo.initialize();
-          final prefs = PreferencesRepository(
-            service: InMemoryPreferencesService(),
-          );
-          addTearDown(prefs.dispose);
-          await prefs.load();
-          final batch = BatchImportUseCase(vaultRepository: repo);
-          addTearDown(batch.dispose);
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final batch = BatchImportUseCase(vaultRepository: repo);
+        addTearDown(batch.dispose);
 
-          await tester.pumpWidget(
-            wrapApp(
-              BoxBrowserView(
+        await tester.pumpWidget(
+          wrapApp(
+            BoxBrowserView(
+              vaultRepository: repo,
+              preferencesRepository: prefs,
+              batchImportUseCase: batch,
+              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
                 vaultRepository: repo,
-                preferencesRepository: prefs,
-                batchImportUseCase: batch,
-                moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                  vaultRepository: repo,
-                ),
-                boxId: 'box-manga',
-                onOpenItem: (_, _) {},
-                onOpenBoxSettings: () {},
-                onLockBox: () {},
               ),
+              boxId: 'box-manga',
+              onOpenItem: (_, _) {},
+              onOpenBoxSettings: () {},
+              onLockBox: () {},
             ),
-          );
-          await tester.pumpAndSettle();
+          ),
+        );
+        await tester.pumpAndSettle();
 
-          final tiles = tester
-              .widgetList<BrowserDraggableTile>(
-                find.byType(BrowserDraggableTile),
-              )
-              .toList();
-          final photoTile = tiles.firstWhere(
-            (t) => t.item.id == 'item-photo-1',
-          );
-          final folderTile = tiles.firstWhere((t) => t.item.isFolder);
+        final tiles = tester
+            .widgetList<BrowserDraggableTile>(find.byType(BrowserDraggableTile))
+            .toList();
+        final photoTile = tiles.firstWhere((t) => t.item.id == 'item-photo-1');
+        final folderTile = tiles.firstWhere((t) => t.item.isFolder);
 
-          final photoCenter = tester.getCenter(find.byWidget(photoTile));
-          final folderCenter = tester.getCenter(find.byWidget(folderTile));
+        final photoCenter = tester.getCenter(find.byWidget(photoTile));
+        final folderCenter = tester.getCenter(find.byWidget(folderTile));
 
-          final gesture = await tester.startGesture(photoCenter);
-          await tester.pump(const Duration(milliseconds: 20));
-          await gesture.moveTo(folderCenter);
-          await tester.pump(const Duration(milliseconds: 40));
-          await gesture.up();
-          await tester.pumpAndSettle();
+        final gesture = await tester.startGesture(photoCenter);
+        await tester.pump(const Duration(milliseconds: 20));
+        await gesture.moveTo(folderCenter);
+        await tester.pump(const Duration(milliseconds: 40));
+        await gesture.up();
+        await tester.pumpAndSettle();
 
-          final rootItems = await repo.listItems(boxId: 'box-manga');
-          final folderItems = await repo.listItems(
-            boxId: 'box-manga',
-            parentFolderId: folderTile.item.id,
-          );
-          expect(rootItems.any((i) => i.id == 'item-photo-1'), isFalse);
-          expect(folderItems.any((i) => i.id == 'item-photo-1'), isTrue);
-          expect(tester.takeException(), isNull);
-        } finally {
-          debugDefaultTargetPlatformOverride = null;
-        }
-      },
-    );
+        final rootItems = await repo.listItems(boxId: 'box-manga');
+        final folderItems = await repo.listItems(
+          boxId: 'box-manga',
+          parentFolderId: folderTile.item.id,
+        );
+        expect(rootItems.any((i) => i.id == 'item-photo-1'), isFalse);
+        expect(folderItems.any((i) => i.id == 'item-photo-1'), isTrue);
+        expect(tester.takeException(), isNull);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+    });
 
     testWidgets(
       'Import menu Paste imports clipboard image, detects duplicate, and handles empty clipboard',
@@ -2151,17 +2212,14 @@ void main() {
         expect(dropService.hasActiveBrowserDropTarget, isFalse);
 
         final beforeCount = (await repo.listItems(boxId: 'box-manga')).length;
-        dropService.emitDroppedFiles(
-          const [
-            StagedImportFile(
-              path: '/mock/obscured_drop.png',
-              name: 'ObscuredDrop.png',
-              kind: VaultItemKind.photo,
-              mimeType: 'image/png',
-            ),
-          ],
-          position: folderCenter,
-        );
+        dropService.emitDroppedFiles(const [
+          StagedImportFile(
+            path: '/mock/obscured_drop.png',
+            name: 'ObscuredDrop.png',
+            kind: VaultItemKind.photo,
+            mimeType: 'image/png',
+          ),
+        ], position: folderCenter);
         await tester.pumpAndSettle();
 
         final afterCount = (await repo.listItems(boxId: 'box-manga')).length;
@@ -2185,8 +2243,11 @@ void main() {
       final repo = MockVaultRepository(seeded: true);
       addTearDown(repo.dispose);
       await repo.initialize();
-      repo.onListItems = (_, _) async => throw StateError('Corrupt folder index');
-      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      repo.onListItems = (_, _) async =>
+          throw StateError('Corrupt folder index');
+      final prefs = PreferencesRepository(
+        service: InMemoryPreferencesService(),
+      );
       addTearDown(prefs.dispose);
       await prefs.load();
       final batch = BatchImportUseCase(vaultRepository: repo);
@@ -2219,63 +2280,59 @@ void main() {
       expect(find.textContaining('Corrupt folder index'), findsNothing);
     });
 
-    testWidgets(
-      'cancels external drag session if loadThumbnail throws',
-      (WidgetTester tester) async {
-        final repo = MockVaultRepository(seeded: true);
-        addTearDown(repo.dispose);
-        await repo.initialize();
-        repo.onLoadThumbnail = (_, _) async =>
-            throw StateError('Thumbnail decrypt failed');
-        final prefs = PreferencesRepository(
-          service: InMemoryPreferencesService(),
-        );
-        addTearDown(prefs.dispose);
-        await prefs.load();
-        final batch = BatchImportUseCase(vaultRepository: repo);
-        addTearDown(batch.dispose);
-        final dropService = DesktopDropService();
-        addTearDown(dropService.dispose);
-        final exporter = VaultExternalDragExporter(
-          vaultRepository: repo,
-        );
-        addTearDown(exporter.dispose);
+    testWidgets('cancels external drag session if loadThumbnail throws', (
+      WidgetTester tester,
+    ) async {
+      final repo = MockVaultRepository(seeded: true);
+      addTearDown(repo.dispose);
+      await repo.initialize();
+      repo.onLoadThumbnail = (_, _) async =>
+          throw StateError('Thumbnail decrypt failed');
+      final prefs = PreferencesRepository(
+        service: InMemoryPreferencesService(),
+      );
+      addTearDown(prefs.dispose);
+      await prefs.load();
+      final batch = BatchImportUseCase(vaultRepository: repo);
+      addTearDown(batch.dispose);
+      final dropService = DesktopDropService();
+      addTearDown(dropService.dispose);
+      final exporter = VaultExternalDragExporter(vaultRepository: repo);
+      addTearDown(exporter.dispose);
 
-        await tester.pumpWidget(
-          wrapApp(
-            BoxBrowserView(
+      await tester.pumpWidget(
+        wrapApp(
+          BoxBrowserView(
+            vaultRepository: repo,
+            preferencesRepository: prefs,
+            batchImportUseCase: batch,
+            moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
               vaultRepository: repo,
-              preferencesRepository: prefs,
-              batchImportUseCase: batch,
-              moveAndOrganizeUseCase: MoveAndOrganizeItemsUseCase(
-                vaultRepository: repo,
-              ),
-              boxId: 'box-manga',
-              onOpenItem: (_, _) {},
-              onOpenBoxSettings: () {},
-              onLockBox: () {},
-              desktopDropService: dropService,
-              externalDragExporter: exporter,
             ),
+            boxId: 'box-manga',
+            onOpenItem: (_, _) {},
+            onOpenBoxSettings: () {},
+            onLockBox: () {},
+            desktopDropService: dropService,
+            externalDragExporter: exporter,
           ),
-        );
-        await tester.pumpAndSettle();
+        ),
+      );
+      await tester.pumpAndSettle();
 
-        final draggable = tester.widget<BrowserDraggableTile>(
-          find.byType(BrowserDraggableTile).first,
-        );
-        await tester.runAsync(() async {
-          try {
-            draggable.onExternalDragStarted?.call(
-              draggable.payload,
-              const Offset(50, 50),
-            );
-            await Future<void>.delayed(const Duration(milliseconds: 30));
-          } catch (_) {}
-        });
-        expect(exporter.activeSessionCount, 0);
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
-    );
+      final draggable = tester.widget<BrowserDraggableTile>(
+        find.byType(BrowserDraggableTile).first,
+      );
+      await tester.runAsync(() async {
+        try {
+          draggable.onExternalDragStarted?.call(
+            draggable.payload,
+            const Offset(50, 50),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        } catch (_) {}
+      });
+      expect(exporter.activeSessionCount, 0);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   });
 }

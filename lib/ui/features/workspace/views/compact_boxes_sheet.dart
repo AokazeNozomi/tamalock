@@ -2,7 +2,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 
 /// Reusable Boxes switcher content (boxes list + live search + upward-morphing
 /// `newKey` menu) hosted inside [GlassPopover] (morphed directly from the bottom
@@ -62,9 +62,8 @@ class _CompactBoxesPopoverContentState
         ? widget.boxes
         : widget.boxes
               .where(
-                (b) => b.name.toLowerCase().contains(
-                  _query.trim().toLowerCase(),
-                ),
+                (b) =>
+                    b.name.toLowerCase().contains(_query.trim().toLowerCase()),
               )
               .toList();
 

@@ -3,15 +3,12 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 
 /// Describes a dropped batch of external files paired with optional pointer
 /// coordinates inside the Flutter viewport so drops can target specific folders.
 class DesktopFileDropEvent {
-  const DesktopFileDropEvent({
-    required this.files,
-    this.position,
-  });
+  const DesktopFileDropEvent({required this.files, this.position});
 
   final List<StagedImportFile> files;
   final Offset? position;
@@ -39,13 +36,11 @@ typedef ExternalDragBeginHandler = String? Function({
 /// Stateless bridge handling bidirectional native desktop/iPadOS drag-and-drop
 /// over `com.aokazenozomi.tamalock/desktop_drop` without third-party plugins.
 class DesktopDropService {
-  DesktopDropService({
-    MethodChannel? channel,
-    bool bindChannel = true,
-  }) : _channel =
-           channel ??
-           const MethodChannel('com.aokazenozomi.tamalock/desktop_drop'),
-       _bindChannel = bindChannel {
+  DesktopDropService({MethodChannel? channel, bool bindChannel = true})
+    : _channel =
+          channel ??
+          const MethodChannel('com.aokazenozomi.tamalock/desktop_drop'),
+      _bindChannel = bindChannel {
     if (bindChannel) {
       _channel.setMethodCallHandler(_handleMethodCall);
     }
@@ -66,7 +61,8 @@ class DesktopDropService {
     bool rollback,
     String? itemId,
     String? destinationPath,
-  })? _cancelHandler;
+  })?
+  _cancelHandler;
 
   ValueListenable<bool> get isDragging => _isDragging;
   ValueListenable<Offset?> get dragPosition => _dragPosition;
@@ -88,7 +84,8 @@ class DesktopDropService {
       bool rollback,
       String? itemId,
       String? destinationPath,
-    })? onCancel,
+    })?
+    onCancel,
   }) {
     _beginHandler = onBegin;
     _fulfillHandler = onFulfill;
@@ -125,7 +122,9 @@ class DesktopDropService {
             .map(StagedImportFile.fromMap)
             .toList();
         if (staged.isNotEmpty) {
-          _droppedEvents.add(DesktopFileDropEvent(files: staged, position: pos));
+          _droppedEvents.add(
+            DesktopFileDropEvent(files: staged, position: pos),
+          );
         }
       case 'beginExternalDragSession':
         final boxId = args['boxId'] as String?;

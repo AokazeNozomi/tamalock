@@ -6,7 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/core/models/app_preferences.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/theme/app_theme.dart';
 import 'package:tamalock/ui/core/tamalock_shell.dart';
 import 'package:tamalock/ui/features/box_settings/view_models/box_settings_view_model.dart';
@@ -25,7 +26,9 @@ void main() {
       final repo = MockVaultRepository(seeded: true);
       addTearDown(repo.dispose);
       await repo.initialize();
-      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      final prefs = PreferencesRepository(
+        service: InMemoryPreferencesService(),
+      );
       addTearDown(prefs.dispose);
       await prefs.load();
 
@@ -36,7 +39,7 @@ void main() {
       addTearDown(settingsVm.dispose);
       await settingsVm.setThemeMode(ThemeMode.light);
       await settingsVm.setLockOnFold(false);
-      expect(settingsVm.preferences.themeMode, ThemeMode.light);
+      expect(settingsVm.preferences.themeMode, AppThemeMode.light);
       expect(settingsVm.preferences.lockOnFold, isFalse);
 
       final boxVm = BoxSettingsViewModel(
@@ -113,53 +116,54 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('Book-Pose Workspace & Box Settings render cleanly without overflow', (
-      WidgetTester tester,
-    ) async {
-      final deps = createMockAppDependencies(seeded: true);
-      await deps.initialize();
-      addTearDown(deps.dispose);
+    testWidgets(
+      'Book-Pose Workspace & Box Settings render cleanly without overflow',
+      (WidgetTester tester) async {
+        final deps = createMockAppDependencies(seeded: true);
+        await deps.initialize();
+        addTearDown(deps.dispose);
 
-      tester.view.physicalSize = const Size(890, 626);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(() {
-        tester.view.resetPhysicalSize();
-        tester.view.resetDevicePixelRatio();
-      });
+        tester.view.physicalSize = const Size(890, 626);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
 
-      const bookPosture = FoldPostureGeometry(
-        posture: FoldPosture.bookHalfOpened,
-        hingeBounds: ui.Rect.fromLTWH(437, 0, 16, 626),
-      );
+        const bookPosture = FoldPostureGeometry(
+          posture: FoldPosture.bookHalfOpened,
+          hingeBounds: ui.Rect.fromLTWH(437, 0, 16, 626),
+        );
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.darkTheme(),
-          home: WorkspaceView(
-            dependencies: deps,
-            postureOverride: bookPosture,
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme(),
+            home: WorkspaceView(
+              dependencies: deps,
+              postureOverride: bookPosture,
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Tamalock'), findsOneWidget);
-      expect(tester.takeException(), isNull);
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Tamalock'), findsOneWidget);
+        expect(tester.takeException(), isNull);
 
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: AppTheme.darkTheme(),
-          home: BoxSettingsView(
-            vaultRepository: deps.vaultRepository,
-            box: deps.vaultRepository.boxes.first,
-            postureOverride: bookPosture,
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.darkTheme(),
+            home: BoxSettingsView(
+              vaultRepository: deps.vaultRepository,
+              box: deps.vaultRepository.boxes.first,
+              postureOverride: bookPosture,
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Change Password'), findsOneWidget);
-      expect(find.text('Post-Quantum'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Change Password'), findsOneWidget);
+        expect(find.text('Post-Quantum'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets('gates platform capabilities cleanly for Windows/Desktop', (
       tester,
@@ -199,53 +203,54 @@ void main() {
       expect(find.text('Lock on Fold'), findsNothing);
     });
 
-    testWidgets('Toggling Glass Style in Settings updates GlassTheme.of(context).profile live', (
-      WidgetTester tester,
-    ) async {
-      final deps = createMockAppDependencies(seeded: true);
-      await deps.initialize();
-      addTearDown(deps.dispose);
+    testWidgets(
+      'Toggling Glass Style in Settings updates GlassTheme.of(context).profile live',
+      (WidgetTester tester) async {
+        final deps = createMockAppDependencies(seeded: true);
+        await deps.initialize();
+        addTearDown(deps.dispose);
 
-      GlassOpticalProfile? observedProfile;
+        GlassOpticalProfile? observedProfile;
 
-      await tester.pumpWidget(
-        TamalockMaterialShell(
-          dependencies: deps,
-          home: Builder(
-            builder: (context) {
-              observedProfile = GlassTheme.of(context).profile;
-              return SettingsView(
-                preferencesRepository: deps.preferencesRepository,
-                vaultRepository: deps.vaultRepository,
-              );
-            },
+        await tester.pumpWidget(
+          TamalockMaterialShell(
+            dependencies: deps,
+            home: Builder(
+              builder: (context) {
+                observedProfile = GlassTheme.of(context).profile;
+                return SettingsView(
+                  preferencesRepository: deps.preferencesRepository,
+                  vaultRepository: deps.vaultRepository,
+                );
+              },
+            ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
+        );
+        await tester.pumpAndSettle();
 
-      expect(find.text('Glass Style'), findsOneWidget);
-      expect(find.text('Clear'), findsOneWidget);
-      expect(find.text('Regular'), findsOneWidget);
-      expect(observedProfile, GlassOpticalProfile.regular);
+        expect(find.text('Glass Style'), findsOneWidget);
+        expect(find.text('Clear'), findsOneWidget);
+        expect(find.text('Regular'), findsOneWidget);
+        expect(observedProfile, GlassOpticalProfile.regular);
 
-      await tester.tap(find.text('Clear'));
-      await tester.pumpAndSettle();
-      expect(
-        deps.preferencesRepository.preferences.glassOpticalProfile,
-        GlassOpticalProfile.clear,
-      );
-      expect(observedProfile, GlassOpticalProfile.clear);
+        await tester.tap(find.text('Clear'));
+        await tester.pumpAndSettle();
+        expect(
+          deps.preferencesRepository.preferences.glassOpticalProfile,
+          AppGlassProfile.clear,
+        );
+        expect(observedProfile, GlassOpticalProfile.clear);
 
-      await tester.tap(find.text('Regular'));
-      await tester.pumpAndSettle();
-      expect(
-        deps.preferencesRepository.preferences.glassOpticalProfile,
-        GlassOpticalProfile.regular,
-      );
-      expect(observedProfile, GlassOpticalProfile.regular);
-      expect(tester.takeException(), isNull);
-    });
+        await tester.tap(find.text('Regular'));
+        await tester.pumpAndSettle();
+        expect(
+          deps.preferencesRepository.preferences.glassOpticalProfile,
+          AppGlassProfile.regular,
+        );
+        expect(observedProfile, GlassOpticalProfile.regular);
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     testWidgets(
       'BoxSettingsView Back pops route, Export shows busy indicator and ignores duplicate taps, and Delete pops on confirm',
@@ -273,10 +278,8 @@ void main() {
                   child: TextButton(
                     onPressed: () => Navigator.of(context).push<bool>(
                       MaterialPageRoute(
-                        builder: (_) => BoxSettingsView(
-                          vaultRepository: repo,
-                          box: box,
-                        ),
+                        builder: (_) =>
+                            BoxSettingsView(vaultRepository: repo, box: box),
                       ),
                     ),
                     child: const Text('Open Box Settings'),
@@ -320,83 +323,89 @@ void main() {
       },
     );
 
-    testWidgets('BoxSettingsView auto-pops when box is deleted externally and Settings About shows 0.5.3', (
-      WidgetTester tester,
-    ) async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      await prefs.load();
-      final box = repo.boxes.first;
+    testWidgets(
+      'BoxSettingsView auto-pops when box is deleted externally and Settings About shows 0.5.3',
+      (WidgetTester tester) async {
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final box = repo.boxes.first;
 
-      await tester.pumpWidget(
-        GlassTheme(
-          data: const GlassThemeData(),
-          child: MaterialApp(
-            theme: AppTheme.darkTheme(),
-            home: Builder(
-              builder: (ctx) => Scaffold(
-                body: ElevatedButton(
-                  onPressed: () => Navigator.of(ctx).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => BoxSettingsView(
-                        vaultRepository: repo,
-                        box: box,
+        await tester.pumpWidget(
+          GlassTheme(
+            data: const GlassThemeData(),
+            child: MaterialApp(
+              theme: AppTheme.darkTheme(),
+              home: Builder(
+                builder: (ctx) => Scaffold(
+                  body: ElevatedButton(
+                    onPressed: () => Navigator.of(ctx).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) =>
+                            BoxSettingsView(vaultRepository: repo, box: box),
                       ),
                     ),
+                    child: const Text('Launch BoxSettings'),
                   ),
-                  child: const Text('Launch BoxSettings'),
                 ),
               ),
             ),
           ),
-        ),
-      );
-      await tester.tap(find.text('Launch BoxSettings'));
-      await tester.pumpAndSettle();
-      expect(find.text('Delete Box'), findsOneWidget);
+        );
+        await tester.tap(find.text('Launch BoxSettings'));
+        await tester.pumpAndSettle();
+        expect(find.text('Delete Box'), findsOneWidget);
 
-      await repo.deleteBox(box.id);
-      await tester.pumpAndSettle();
-      expect(find.text('Launch BoxSettings'), findsOneWidget);
+        await repo.deleteBox(box.id);
+        await tester.pumpAndSettle();
+        expect(find.text('Launch BoxSettings'), findsOneWidget);
 
-      await tester.pumpWidget(
-        GlassTheme(
-          data: const GlassThemeData(),
-          child: MaterialApp(
-            theme: AppTheme.darkTheme(),
-            home: SettingsView(
-              preferencesRepository: prefs,
-              vaultRepository: repo,
+        await tester.pumpWidget(
+          GlassTheme(
+            data: const GlassThemeData(),
+            child: MaterialApp(
+              theme: AppTheme.darkTheme(),
+              home: SettingsView(
+                preferencesRepository: prefs,
+                vaultRepository: repo,
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('Tamalock 0.5.3'),
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      expect(find.text('Tamalock 0.5.3'), findsOneWidget);
-      expect(find.text('Tamalock 2.0'), findsNothing);
-    });
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('Tamalock 0.5.3'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Tamalock 0.5.3'), findsOneWidget);
+        expect(find.text('Tamalock 2.0'), findsNothing);
+      },
+    );
 
-    test('SettingsViewModel ignores preference notifications after dispose', () async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
-      addTearDown(prefs.dispose);
-      await prefs.load();
-      final vm = SettingsViewModel(
-        preferencesRepository: prefs,
-        vaultRepository: repo,
-      );
-      vm.dispose();
-      await expectLater(prefs.setThemeMode(ThemeMode.light), completes);
-    });
+    test(
+      'SettingsViewModel ignores preference notifications after dispose',
+      () async {
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final prefs = PreferencesRepository(
+          service: InMemoryPreferencesService(),
+        );
+        addTearDown(prefs.dispose);
+        await prefs.load();
+        final vm = SettingsViewModel(
+          preferencesRepository: prefs,
+          vaultRepository: repo,
+        );
+        vm.dispose();
+        await expectLater(prefs.setThemeMode(ThemeMode.light), completes);
+      },
+    );
   });
 }

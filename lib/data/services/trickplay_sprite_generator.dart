@@ -5,7 +5,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/trickplay_pack.dart';
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 import '../../domain/repositories/vault_repository.dart';
 import 'encrypted_media_server.dart';
 
@@ -42,10 +42,7 @@ abstract final class TrickplaySpriteGenerator {
         ),
       );
       await player.setVolume(0.0);
-      await player.open(
-        Media(mediaServer.videoUri.toString()),
-        play: false,
-      );
+      await player.open(Media(mediaServer.videoUri.toString()), play: false);
       if (isCancelled()) return null;
 
       for (var i = 0; i < targetCount; i++) {
@@ -84,8 +81,7 @@ abstract final class TrickplaySpriteGenerator {
         itemId: item.id,
         trickplayBytes: encoded,
       );
-      if (isCancelled() ||
-          vaultRepository.findBox(boxId)?.isUnlocked != true) {
+      if (isCancelled() || vaultRepository.findBox(boxId)?.isUnlocked != true) {
         return null;
       }
       final pack = TrickplayPack.decode(encoded);

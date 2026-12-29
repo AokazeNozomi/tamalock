@@ -1,7 +1,8 @@
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../domain/models/app_preferences.dart';
+import '../../core/models/app_preferences.dart';
+import '../../theme/app_theme.dart';
 import '../services/preferences_service.dart';
 
 /// Single source of truth for non-sensitive app preferences (`ThemeMode`,
@@ -22,23 +23,19 @@ class PreferencesRepository extends ChangeNotifier {
   }
 
   Future<void> setThemeMode(ThemeMode mode) async {
-    if (_preferences.themeMode == mode) return;
-    _preferences = _preferences.copyWith(themeMode: mode);
+    final next = mode.toAppThemeMode();
+    if (_preferences.themeMode == next) return;
+    _preferences = _preferences.copyWith(themeMode: next);
     notifyListeners();
-    await service.write(
-      AppPreferences.keyThemeMode,
-      AppPreferences.themeModeToWire(mode),
-    );
+    await service.write(AppPreferences.keyThemeMode, next.wireValue);
   }
 
   Future<void> setGlassOpticalProfile(GlassOpticalProfile profile) async {
-    if (_preferences.glassOpticalProfile == profile) return;
-    _preferences = _preferences.copyWith(glassOpticalProfile: profile);
+    final next = profile.toAppGlassProfile();
+    if (_preferences.glassOpticalProfile == next) return;
+    _preferences = _preferences.copyWith(glassOpticalProfile: next);
     notifyListeners();
-    await service.write(
-      AppPreferences.keyGlassOpticalProfile,
-      AppPreferences.glassOpticalProfileToWire(profile),
-    );
+    await service.write(AppPreferences.keyGlassOpticalProfile, next.wireValue);
   }
 
   Future<void> setAutoLockOnBackground(bool enabled) async {
@@ -67,10 +64,7 @@ class PreferencesRepository extends ChangeNotifier {
         ? path.trim()
         : null;
     if (_preferences.syncedFolderPath == normalized) return;
-    _preferences = _preferences.copyWith(
-      syncedFolderPath: normalized,
-      clearSyncedFolderPath: normalized == null,
-    );
+    _preferences = _preferences.copyWith(syncedFolderPath: normalized);
     notifyListeners();
     await service.write(AppPreferences.keySyncedFolderPath, normalized);
   }
@@ -99,10 +93,7 @@ class PreferencesRepository extends ChangeNotifier {
 
   Future<void> setReaderDefaultsJson(String? json) async {
     if (_preferences.readerDefaultsJson == json) return;
-    _preferences = _preferences.copyWith(
-      readerDefaultsJson: json,
-      clearReaderDefaultsJson: json == null,
-    );
+    _preferences = _preferences.copyWith(readerDefaultsJson: json);
     notifyListeners();
     await service.write(AppPreferences.keyReaderDefaultsJson, json);
   }

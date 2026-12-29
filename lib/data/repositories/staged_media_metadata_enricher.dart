@@ -8,7 +8,7 @@ import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/audio_metadata_extractor.dart';
 import '../../core/media/cross_platform_image_decoder.dart';
 import '../../core/storage/atomic_file_io.dart';
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 import '../../reader/cross_platform_pdf_reader.dart';
 import '../../reader/encrypted_cbz_reader.dart';
 import 'comic_reader_session_manager.dart';
@@ -300,8 +300,10 @@ abstract final class StagedMediaMetadataEnricher {
           );
         }
         try {
-          final coverBytes = await CrossPlatformImageDecoder
-              .normalizeForFlutter(pages.first.bytes);
+          final coverBytes =
+              await CrossPlatformImageDecoder.normalizeForFlutter(
+                pages.first.bytes,
+              );
           try {
             final dims = EncryptedCbzReader.sniffDimensions(coverBytes);
             final thumb = coverBytes.length <= _maxFallbackCoverBytes

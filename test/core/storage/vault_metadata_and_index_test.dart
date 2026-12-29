@@ -16,7 +16,7 @@ void main() {
       const t2 = HlcTimestamp(wallMs: 2000, counter: 0, deviceId: 'dev-a');
       final unknownJson = <String, dynamic>{
         'opId': 'op-future-1',
-        'ts': t1.toJson(),
+        'ts': t1.toMap(),
         'kind': 'future_reaction_v9',
         'targetId': 'item-1',
         'payload': {
@@ -54,7 +54,7 @@ void main() {
 
       final compacted = log.compact();
       expect(compacted.ops.length, 2);
-      final roundTripped = EncryptedMetadataLog.fromJson(compacted.toJson());
+      final roundTripped = EncryptedMetadataLog.fromJson(compacted.toMap());
       final prog = roundTripped.ops.whereType<UpsertMediaProgressOp>().single;
       expect(prog.positionMilliseconds, 15000);
       expect(prog.playbackRate, 1.5);
@@ -82,17 +82,18 @@ void main() {
         createdAtMs: 1000,
         contentSha256: digest,
       );
-      final encodedWithHash = withHash.toJson();
+      final encodedWithHash = withHash.toMap();
       expect(
         (encodedWithHash['payload'] as Map<String, dynamic>)['contentSha256'],
         digest,
       );
-      final decodedWithHash = VaultMetaOp.fromJson(encodedWithHash) as UpsertItemOp;
+      final decodedWithHash =
+          VaultMetaOp.fromJson(encodedWithHash) as UpsertItemOp;
       expect(decodedWithHash.contentSha256, digest);
 
       final legacyJson = <String, dynamic>{
         'opId': 'op-legacy-1',
-        'ts': t1.toJson(),
+        'ts': t1.toMap(),
         'kind': 'upsert_item',
         'targetId': 'item-legacy',
         'payload': {
@@ -106,8 +107,9 @@ void main() {
       final decodedLegacy = VaultMetaOp.fromJson(legacyJson) as UpsertItemOp;
       expect(decodedLegacy.contentSha256, isNull);
       expect(
-        (decodedLegacy.toJson()['payload'] as Map<String, dynamic>)
-            .containsKey('contentSha256'),
+        (decodedLegacy.toMap()['payload'] as Map<String, dynamic>).containsKey(
+          'contentSha256',
+        ),
         isFalse,
       );
     });
@@ -191,10 +193,9 @@ void main() {
           attachedToItemId: 'legacy-1',
         ),
       );
-      expect(
-        index.activeLegacyItemsBySize(42).map((i) => i.id).toList(),
-        ['legacy-1'],
-      );
+      expect(index.activeLegacyItemsBySize(42).map((i) => i.id).toList(), [
+        'legacy-1',
+      ]);
 
       // Active items with matching hash: oldest createdAtMs then id wins deterministically.
       index.applyOp(
@@ -341,7 +342,10 @@ void main() {
         );
       }
 
-      expect(index.collectionIdsForItem('item-0').contains(deletedColId), isFalse);
+      expect(
+        index.collectionIdsForItem('item-0').contains(deletedColId),
+        isFalse,
+      );
       expect(index.collectionIdsForItem('item-0'), {colIds[0]});
 
       final sw = Stopwatch()..start();
@@ -365,191 +369,201 @@ void main() {
   });
 
   group('VaultMetadataStore.loadAllLogs fail-closed checks', () {
-    test('fails closed on tampered local .tmm and lone tampered peer .tmm', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_tmm_');
-      addTearDown(() async {
-        if (await tempDir.exists()) await tempDir.delete(recursive: true);
-      });
-      final paths = BundlePaths(localRootDir: tempDir);
-      final bundleDir = Directory('${tempDir.path}/box.tamalock');
-      await paths.ensureBundleStructure(bundleDir);
-      final masterKey = Uint8List.fromList(List.generate(32, (i) => i + 9));
-      const boxId = '55555555-5555-4555-8555-555555555555';
-      const localDev = 'device-local-tmm';
-      const peerDev = 'device-peer-tmm';
-      final store = VaultMetadataStore(paths: paths, deviceId: localDev);
+    test(
+      'fails closed on tampered local .tmm and lone tampered peer .tmm',
+      () async {
+        final tempDir = await Directory.systemTemp.createTemp('tamalock_tmm_');
+        addTearDown(() async {
+          if (await tempDir.exists()) await tempDir.delete(recursive: true);
+        });
+        final paths = BundlePaths(localRootDir: tempDir);
+        final bundleDir = Directory('${tempDir.path}/box.tamalock');
+        await paths.ensureBundleStructure(bundleDir);
+        final masterKey = Uint8List.fromList(List.generate(32, (i) => i + 9));
+        const boxId = '55555555-5555-4555-8555-555555555555';
+        const localDev = 'device-local-tmm';
+        const peerDev = 'device-peer-tmm';
+        final store = VaultMetadataStore(paths: paths, deviceId: localDev);
 
-      await store.writeInitialLog(
-        bundleDir: bundleDir,
-        boxId: boxId,
-        masterKey: masterKey,
-      );
-      final loaded = await store.loadAllLogs(
-        bundleDir: bundleDir,
-        boxId: boxId,
-        masterKey: masterKey,
-      );
-      expect(loaded.length, 1);
-
-      final localFile = paths.metaLogFile(bundleDir, localDev);
-      final raf = await localFile.open(mode: FileMode.write);
-      await raf.truncate(VaultMetadataStore.maxMetadataLogBytes + 1);
-      await raf.close();
-      await expectLater(
-        store.loadAllLogs(
+        await store.writeInitialLog(
           bundleDir: bundleDir,
           boxId: boxId,
           masterKey: masterKey,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
-          ),
-        ),
-      );
-
-      if (Platform.isWindows) {
-        markTestSkipped('POSIX symlink checks require non-Windows host.');
-        return;
-      }
-
-      final victim = File('${tempDir.path}/victim.tmm')
-        ..writeAsBytesSync(Uint8List(8));
-      await localFile.delete();
-      Link(localFile.path).createSync(victim.path);
-      await expectLater(
-        store.loadAllLogs(
+        );
+        final loaded = await store.loadAllLogs(
           bundleDir: bundleDir,
           boxId: boxId,
           masterKey: masterKey,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
-          ),
-        ),
-      );
+        );
+        expect(loaded.length, 1);
 
-      await Link(localFile.path).delete();
-      final peerFile = paths.metaLogFile(bundleDir, peerDev);
-      Link(peerFile.path).createSync(victim.path);
-      await expectLater(
-        store.loadAllLogs(
+        final localFile = paths.metaLogFile(bundleDir, localDev);
+        final raf = await localFile.open(mode: FileMode.write);
+        await raf.truncate(VaultMetadataStore.maxMetadataLogBytes + 1);
+        await raf.close();
+        await expectLater(
+          store.loadAllLogs(
+            bundleDir: bundleDir,
+            boxId: boxId,
+            masterKey: masterKey,
+          ),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
+          ),
+        );
+
+        if (Platform.isWindows) {
+          markTestSkipped('POSIX symlink checks require non-Windows host.');
+          return;
+        }
+
+        final victim = File('${tempDir.path}/victim.tmm')
+          ..writeAsBytesSync(Uint8List(8));
+        await localFile.delete();
+        Link(localFile.path).createSync(victim.path);
+        await expectLater(
+          store.loadAllLogs(
+            bundleDir: bundleDir,
+            boxId: boxId,
+            masterKey: masterKey,
+          ),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
+          ),
+        );
+
+        await Link(localFile.path).delete();
+        final peerFile = paths.metaLogFile(bundleDir, peerDev);
+        Link(peerFile.path).createSync(victim.path);
+        await expectLater(
+          store.loadAllLogs(
+            bundleDir: bundleDir,
+            boxId: boxId,
+            masterKey: masterKey,
+          ),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
+          ),
+        );
+
+        await store.writeInitialLog(
           bundleDir: bundleDir,
           boxId: boxId,
           masterKey: masterKey,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
-          ),
-        ),
-      );
-
-      await store.writeInitialLog(
-        bundleDir: bundleDir,
-        boxId: boxId,
-        masterKey: masterKey,
-      );
-      final withBadPeer = await store.loadAllLogs(
-        bundleDir: bundleDir,
-        boxId: boxId,
-        masterKey: masterKey,
-      );
-      expect(withBadPeer.length, 1);
-      expect(withBadPeer.single.deviceId, localDev);
-    });
-
-    test('fails closed on symlinked meta/ and 0-byte truncated .tmm logs', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_tmm_trunc_');
-      addTearDown(() async {
-        if (await tempDir.exists()) await tempDir.delete(recursive: true);
-      });
-      final paths = BundlePaths(localRootDir: tempDir);
-      final bundleDir = Directory('${tempDir.path}/box.tamalock');
-      await paths.ensureBundleStructure(bundleDir);
-      final masterKey = Uint8List.fromList(List.generate(32, (i) => i + 11));
-      const boxId = '77777777-7777-4777-8777-777777777777';
-      const localDev = 'device-local-trunc';
-      const peerDev = 'device-peer-trunc';
-      final store = VaultMetadataStore(paths: paths, deviceId: localDev);
-
-      final localFile = paths.metaLogFile(bundleDir, localDev)
-        ..writeAsBytesSync(Uint8List(0));
-      await expectLater(
-        store.loadAllLogs(
+        );
+        final withBadPeer = await store.loadAllLogs(
           bundleDir: bundleDir,
           boxId: boxId,
           masterKey: masterKey,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
-          ),
-        ),
-      );
+        );
+        expect(withBadPeer.length, 1);
+        expect(withBadPeer.single.deviceId, localDev);
+      },
+    );
 
-      await localFile.delete();
-      paths.metaLogFile(bundleDir, peerDev).writeAsBytesSync(Uint8List(0));
-      await expectLater(
-        store.loadAllLogs(
+    test(
+      'fails closed on symlinked meta/ and 0-byte truncated .tmm logs',
+      () async {
+        final tempDir = await Directory.systemTemp.createTemp(
+          'tamalock_tmm_trunc_',
+        );
+        addTearDown(() async {
+          if (await tempDir.exists()) await tempDir.delete(recursive: true);
+        });
+        final paths = BundlePaths(localRootDir: tempDir);
+        final bundleDir = Directory('${tempDir.path}/box.tamalock');
+        await paths.ensureBundleStructure(bundleDir);
+        final masterKey = Uint8List.fromList(List.generate(32, (i) => i + 11));
+        const boxId = '77777777-7777-4777-8777-777777777777';
+        const localDev = 'device-local-trunc';
+        const peerDev = 'device-peer-trunc';
+        final store = VaultMetadataStore(paths: paths, deviceId: localDev);
+
+        final localFile = paths.metaLogFile(bundleDir, localDev)
+          ..writeAsBytesSync(Uint8List(0));
+        await expectLater(
+          store.loadAllLogs(
+            bundleDir: bundleDir,
+            boxId: boxId,
+            masterKey: masterKey,
+          ),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
+          ),
+        );
+
+        await localFile.delete();
+        paths.metaLogFile(bundleDir, peerDev).writeAsBytesSync(Uint8List(0));
+        await expectLater(
+          store.loadAllLogs(
+            bundleDir: bundleDir,
+            boxId: boxId,
+            masterKey: masterKey,
+          ),
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
+          ),
+        );
+
+        await store.writeInitialLog(
           bundleDir: bundleDir,
           boxId: boxId,
           masterKey: masterKey,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
-          ),
-        ),
-      );
-
-      await store.writeInitialLog(
-        bundleDir: bundleDir,
-        boxId: boxId,
-        masterKey: masterKey,
-      );
-      final withBadPeer = await store.loadAllLogs(
-        bundleDir: bundleDir,
-        boxId: boxId,
-        masterKey: masterKey,
-      );
-      expect(withBadPeer.length, 1);
-      expect(withBadPeer.single.deviceId, localDev);
-
-      if (Platform.isWindows) {
-        markTestSkipped('POSIX symlink meta/ check requires non-Windows host.');
-        return;
-      }
-
-      final fakeMeta = Directory('${tempDir.path}/fake_meta')..createSync();
-      final mDir = paths.metaDir(bundleDir);
-      await mDir.delete(recursive: true);
-      Link(mDir.path).createSync(fakeMeta.path);
-      await expectLater(
-        store.loadAllLogs(
+        );
+        final withBadPeer = await store.loadAllLogs(
           bundleDir: bundleDir,
           boxId: boxId,
           masterKey: masterKey,
-        ),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
+        );
+        expect(withBadPeer.length, 1);
+        expect(withBadPeer.single.deviceId, localDev);
+
+        if (Platform.isWindows) {
+          markTestSkipped(
+            'POSIX symlink meta/ check requires non-Windows host.',
+          );
+          return;
+        }
+
+        final fakeMeta = Directory('${tempDir.path}/fake_meta')..createSync();
+        final mDir = paths.metaDir(bundleDir);
+        await mDir.delete(recursive: true);
+        Link(mDir.path).createSync(fakeMeta.path);
+        await expectLater(
+          store.loadAllLogs(
+            bundleDir: bundleDir,
+            boxId: boxId,
+            masterKey: masterKey,
           ),
-        ),
-      );
-    });
+          throwsA(
+            isA<VaultCryptoException>().having(
+              (e) => e.code,
+              'code',
+              'corrupted_container',
+            ),
+          ),
+        );
+      },
+    );
   });
 }

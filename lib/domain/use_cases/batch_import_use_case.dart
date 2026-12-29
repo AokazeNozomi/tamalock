@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import '../models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 import '../repositories/vault_repository.dart';
 
 /// Orchestrates non-blocking background encryption of picked photos/files with
@@ -89,6 +89,7 @@ class BatchImportUseCase {
         abortForBox(boxId);
       }
     }
+
     vaultRepository.addListener(onVaultLockWatch);
 
     try {
@@ -159,7 +160,9 @@ class BatchImportUseCase {
     }
   }
 
-  Future<void> _cleanupRemainingStaging(List<StagedImportFile> remaining) async {
+  Future<void> _cleanupRemainingStaging(
+    List<StagedImportFile> remaining,
+  ) async {
     for (final f in remaining) {
       if (!f.deleteStagingFileAfterImport) continue;
       final file = File(f.path);

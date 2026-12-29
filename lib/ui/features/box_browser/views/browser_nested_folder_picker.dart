@@ -2,7 +2,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 
 /// Deeply nested collapsible folder tree rendered inside a `GlassPopover` for
@@ -112,7 +112,8 @@ class _BrowserNestedFolderPickerState extends State<BrowserNestedFolderPicker> {
                         : null,
                     onSelect: () => widget.onSelectFolder(null),
                   ),
-                  if (rootExpanded) ..._flattenNodes(context, widget.folderTree, 1),
+                  if (rootExpanded)
+                    ..._flattenNodes(context, widget.folderTree, 1),
                 ],
               ),
             ),

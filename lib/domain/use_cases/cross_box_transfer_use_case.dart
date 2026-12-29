@@ -5,7 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/crypto/chunked_cipher_v2.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/storage/atomic_file_io.dart';
-import '../models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 import '../repositories/vault_repository.dart';
 
 /// Streams items and nested folder trees between two unlocked `.tamalock` v2
@@ -180,7 +180,8 @@ class CrossBoxTransferUseCase {
         if (_cancelRequested || _generation != myGen) break;
         final entry = plan[i];
         final sourceItem = entry.item;
-        final mappedParent = sourceItem.parentFolderId != null &&
+        final mappedParent =
+            sourceItem.parentFolderId != null &&
                 folderTargets.containsKey(sourceItem.parentFolderId)
             ? folderTargets[sourceItem.parentFolderId]
             : entry.destinationParentId;
@@ -369,7 +370,9 @@ class CrossBoxTransferUseCase {
     required bool Function() isActive,
   }) async {
     if (!isActive()) return false;
-    final tempFile = File('${stagingDir.path}/${PqCrypto.generateUuidV4()}.bin');
+    final tempFile = File(
+      '${stagingDir.path}/${PqCrypto.generateUuidV4()}.bin',
+    );
     Uint8List? thumbnailBytes;
     Uint8List? trickplayBytes;
     try {

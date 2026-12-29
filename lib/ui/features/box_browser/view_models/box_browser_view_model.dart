@@ -1,14 +1,16 @@
+import '../../../../app/error_formatter.dart';
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../domain/use_cases/batch_import_use_case.dart';
 import '../../../../domain/use_cases/move_and_organize_items_use_case.dart';
 
-export '../../../../domain/models/vault_models.dart' show BrowserSortMode;
+export '../../../../core/models/vault_models.dart' show BrowserSortMode;
 
 @immutable
 class FolderCrumb {
@@ -216,7 +218,9 @@ class BoxBrowserViewModel extends ChangeNotifier {
     Set<String>? shared;
     for (final id in _state.selectedIds) {
       final cols = vaultRepository.collectionIdsForItem(boxId, id);
-      shared = shared == null ? Set<String>.from(cols) : shared.intersection(cols);
+      shared = shared == null
+          ? Set<String>.from(cols)
+          : shared.intersection(cols);
     }
     return shared ?? const {};
   }
@@ -431,10 +435,7 @@ class BoxBrowserViewModel extends ChangeNotifier {
   }
 
   void setTypeFilter(VaultItemKind? kind) {
-    _state = _state.copyWith(
-      typeFilter: kind,
-      clearTypeFilter: kind == null,
-    );
+    _state = _state.copyWith(typeFilter: kind, clearTypeFilter: kind == null);
     _safeNotify();
   }
 
@@ -481,7 +482,8 @@ class BoxBrowserViewModel extends ChangeNotifier {
         searchResults: [for (final hit in hits) hit.item],
         searchResultFolderPaths: {
           for (final hit in hits)
-            if (hit.folderPathNames.isNotEmpty) hit.item.id: hit.folderPathNames,
+            if (hit.folderPathNames.isNotEmpty)
+              hit.item.id: hit.folderPathNames,
         },
       );
       _safeNotify();

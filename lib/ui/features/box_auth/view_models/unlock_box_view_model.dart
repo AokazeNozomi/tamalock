@@ -1,7 +1,9 @@
+import '../../../../app/error_formatter.dart';
+
 import 'package:flutter/foundation.dart';
 
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 
 @immutable
 class UnlockBoxState {
@@ -99,10 +101,7 @@ class UnlockBoxViewModel extends ChangeNotifier {
     _state = _state.copyWith(isUnlocking: true, clearError: true);
     _safeNotify();
     try {
-      return await vaultRepository.unlockBox(
-        boxId: box.id,
-        useBiometric: true,
-      );
+      return await vaultRepository.unlockBox(boxId: box.id, useBiometric: true);
     } catch (e) {
       if (_disposed) return null;
       _state = _state.copyWith(

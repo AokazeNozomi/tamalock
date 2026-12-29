@@ -9,14 +9,17 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/core/crypto/chunked_cipher_v2.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/theme/app_theme.dart';
 import 'package:tamalock/ui/features/file_viewer/view_models/file_viewer_view_model.dart';
 import 'package:tamalock/ui/features/file_viewer/views/file_viewer_view.dart';
 
 import '../fakes/mock_vault_repository.dart';
 
-Future<void> _waitUntil(ChangeNotifier notifier, bool Function() predicate) async {
+Future<void> _waitUntil(
+  ChangeNotifier notifier,
+  bool Function() predicate,
+) async {
   if (predicate()) return;
   final c = Completer<void>();
   void listener() {
@@ -25,6 +28,7 @@ Future<void> _waitUntil(ChangeNotifier notifier, bool Function() predicate) asyn
       c.complete();
     }
   }
+
   notifier.addListener(listener);
   await c.future.timeout(const Duration(seconds: 2));
 }
@@ -56,7 +60,8 @@ void main() {
         unlockPolicy: UnlockPolicy.passwordOnly,
         password: 'pw',
       );
-      const svgText = '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
+      const svgText =
+          '<svg viewBox="0 0 10 10"><rect width="10" height="10"/></svg>';
       final source = Uint8List.fromList(utf8.encode(svgText));
       final item = VaultItem(
         id: 'svg-1',
@@ -87,7 +92,9 @@ void main() {
     });
 
     test('ChunkedCipherV2.decryptFile and FileViewerViewModel enforce maxPlaintextBytes single-handle cap', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_tmi_cap_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_tmi_cap_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -186,7 +193,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.textContaining('Offline Doc', findRichText: true), findsWidgets);
+        expect(
+          find.textContaining('Offline Doc', findRichText: true),
+          findsWidgets,
+        );
         expect(find.text('External media blocked'), findsOneWidget);
         expect(blockedUrls, contains('https://example.com/tracker.png'));
 
@@ -202,7 +212,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(find.textContaining('Vault Notes', findRichText: true), findsWidgets);
+        expect(
+          find.textContaining('Vault Notes', findRichText: true),
+          findsWidgets,
+        );
         expect(find.text('Raw'), findsOneWidget);
 
         final svgItem = makeFile('f-svg', 'icon.svg', 'image/svg+xml');
@@ -251,7 +264,11 @@ void main() {
         expect(find.byType(DataTable), findsOneWidget);
         expect(find.text('Alpha'), findsOneWidget);
 
-        final binItem = makeFile('f-bin', 'archive.bin', 'application/octet-stream');
+        final binItem = makeFile(
+          'f-bin',
+          'archive.bin',
+          'application/octet-stream',
+        );
         await tester.pumpWidget(
           wrap(
             FileViewerView(

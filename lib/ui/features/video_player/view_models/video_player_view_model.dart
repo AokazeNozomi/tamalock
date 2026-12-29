@@ -1,3 +1,5 @@
+import '../../../../app/error_formatter.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -10,17 +12,14 @@ import 'package:media_kit_video/media_kit_video.dart';
 import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../core/media/trickplay_pack.dart';
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../data/services/trickplay_sprite_generator.dart';
 import '../../../core/encrypted_media_session.dart';
 import '../../../core/media_clip_store.dart';
 
 @immutable
 class VideoAudioTrackOption {
-  const VideoAudioTrackOption({
-    required this.id,
-    required this.label,
-  });
+  const VideoAudioTrackOption({required this.id, required this.label});
 
   final String id;
   final String label;

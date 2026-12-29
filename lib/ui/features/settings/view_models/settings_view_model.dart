@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../data/repositories/preferences_repository.dart';
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../domain/models/app_preferences.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/app_preferences.dart';
+import '../../../../core/models/vault_models.dart';
 
 /// App Settings categories shown in the adaptive Settings view.
 enum SettingsCategory {

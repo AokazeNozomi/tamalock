@@ -5,7 +5,7 @@ import 'dart:typed_data';
 import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 import 'package:pdfrx_engine/pdfrx_engine.dart';
 
-import '../domain/models/vault_models.dart';
+import '../core/models/vault_models.dart';
 
 /// Cross-platform RAM-only PDFium reader (`pdfrx_engine`) used on Android,
 /// Windows, and Linux (and as a fallback whenever Apple PDFKit is unavailable).

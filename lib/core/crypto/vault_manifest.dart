@@ -1,13 +1,21 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'vault_uuid.dart';
+import 'package:dart_mappable/dart_mappable.dart';
+
+import '../models/wire_hooks.dart';
 import 'ml_kem_1024.dart';
 import 'pq_crypto.dart';
+import 'vault_uuid.dart';
+
+part 'vault_manifest.mapper.dart';
 
 /// Slot types supported in `.tamalock` v2 (`manifest.tml`).
+@MappableEnum()
 enum VaultKeySlotKind {
+  @MappableValue('password_argon2id')
   password('password_argon2id'),
+  @MappableValue('hybrid_mlkem1024_x25519')
   hybridPqBiometric('hybrid_mlkem1024_x25519');
 
   const VaultKeySlotKind(this.wireValue);
@@ -23,7 +31,11 @@ enum VaultKeySlotKind {
 }
 
 /// Public key slot entry inside `manifest.tml` (zero plaintext secrets).
-final class VaultKeySlot {
+@MappableClass(
+  ignoreNull: true,
+  includeCustomMappers: [Base64Uint8ListMapper(), Argon2idParamsMapper()],
+)
+final class VaultKeySlot with VaultKeySlotMappable {
   const VaultKeySlot({
     required this.slotId,
     required this.kind,
@@ -37,92 +49,56 @@ final class VaultKeySlot {
 
   final String slotId;
   final VaultKeySlotKind kind;
+
+  @MappableField(key: 'saltB64')
   final Uint8List salt;
+
+  @MappableField(key: 'wrappedMasterKeyB64')
   final Uint8List wrappedMasterKey;
+
+  @MappableField(key: 'argon2')
   final Argon2idParams? argon2Params;
+
   final String? biometricAccount;
+
+  @MappableField(key: 'pqCiphertextB64')
   final Uint8List? pqCiphertext;
+
+  @MappableField(key: 'x25519EphemeralPublicKeyB64')
   final Uint8List? x25519EphemeralPublicKey;
 
-  Map<String, dynamic> toJson() => {
-    'slotId': slotId,
-    'kind': kind.wireValue,
-    'saltB64': base64Encode(salt),
-    'wrappedMasterKeyB64': base64Encode(wrappedMasterKey),
-    if (argon2Params != null) 'argon2': argon2Params!.toJson(),
-    if (biometricAccount != null) 'biometricAccount': biometricAccount,
-    if (pqCiphertext != null) 'pqCiphertextB64': base64Encode(pqCiphertext!),
-    if (x25519EphemeralPublicKey != null)
-      'x25519EphemeralPublicKeyB64': base64Encode(x25519EphemeralPublicKey!),
-  };
-
-  factory VaultKeySlot.fromJson(Map<String, dynamic> json) => VaultKeySlot(
-    slotId: json['slotId'] as String,
-    kind: VaultKeySlotKind.fromWire(json['kind'] as String),
-    salt: base64Decode(json['saltB64'] as String),
-    wrappedMasterKey: base64Decode(json['wrappedMasterKeyB64'] as String),
-    argon2Params: json['argon2'] != null
-        ? Argon2idParams.fromJson(
-            Map<String, dynamic>.from(json['argon2'] as Map),
-          )
-        : null,
-    biometricAccount: json['biometricAccount'] as String?,
-    pqCiphertext: json['pqCiphertextB64'] != null
-        ? base64Decode(json['pqCiphertextB64'] as String)
-        : null,
-    x25519EphemeralPublicKey: json['x25519EphemeralPublicKeyB64'] != null
-        ? base64Decode(json['x25519EphemeralPublicKeyB64'] as String)
-        : null,
-  );
+  factory VaultKeySlot.fromJson(Map<String, dynamic> json) {
+    final kindRaw = json['kind'];
+    if (kindRaw is String) {
+      VaultKeySlotKind.fromWire(kindRaw);
+    }
+    return VaultKeySlotMapper.fromMap(json);
+  }
 }
 
 /// Encrypted box metadata payload sealed inside `manifest.tml`.
 ///
 /// Never stored in plaintext on disk or in iCloud Drive.
-final class DecryptedBoxHeader {
+@MappableClass(includeCustomMappers: [EpochMillisDateTimeMapper()])
+final class DecryptedBoxHeader with DecryptedBoxHeaderMappable {
   const DecryptedBoxHeader({
     required this.name,
-    required this.storageLocation,
+    this.storageLocation = 'local',
     required this.createdAt,
     required this.updatedAt,
   });
 
   final String name;
-  final String storageLocation; // 'local' | 'icloud'
+  final String storageLocation; // 'local' | 'icloud' | 'synced_folder'
+
+  @MappableField(key: 'createdAtMs')
   final DateTime createdAt;
+
+  @MappableField(key: 'updatedAtMs')
   final DateTime updatedAt;
 
-  DecryptedBoxHeader copyWith({
-    String? name,
-    String? storageLocation,
-    DateTime? updatedAt,
-  }) => DecryptedBoxHeader(
-    name: name ?? this.name,
-    storageLocation: storageLocation ?? this.storageLocation,
-    createdAt: createdAt,
-    updatedAt: updatedAt ?? this.updatedAt,
-  );
-
-  Map<String, dynamic> toJson() => {
-    'name': name,
-    'storageLocation': storageLocation,
-    'createdAtMs': createdAt.toUtc().millisecondsSinceEpoch,
-    'updatedAtMs': updatedAt.toUtc().millisecondsSinceEpoch,
-  };
-
   factory DecryptedBoxHeader.fromJson(Map<String, dynamic> json) =>
-      DecryptedBoxHeader(
-        name: json['name'] as String,
-        storageLocation: (json['storageLocation'] as String?) ?? 'local',
-        createdAt: DateTime.fromMillisecondsSinceEpoch(
-          (json['createdAtMs'] as num).toInt(),
-          isUtc: true,
-        ),
-        updatedAt: DateTime.fromMillisecondsSinceEpoch(
-          (json['updatedAtMs'] as num).toInt(),
-          isUtc: true,
-        ),
-      );
+      DecryptedBoxHeaderMapper.fromMap(json);
 }
 
 /// Public `.tamalock/manifest.tml` v2 document.
@@ -130,7 +106,11 @@ final class DecryptedBoxHeader {
 /// Contains **zero** plaintext box names, item names, folder names, or media
 /// metadata — only the opaque `boxId`, cipher suite identifier, PQ/Argon2id
 /// key slots, and the AES-256-GCM encrypted [DecryptedBoxHeader].
-final class VaultManifestV2 {
+@MappableClass(
+  ignoreNull: true,
+  includeCustomMappers: [Base64Uint8ListMapper(), Argon2idParamsMapper()],
+)
+final class VaultManifestV2 with VaultManifestV2Mappable {
   const VaultManifestV2({
     required this.boxId,
     required this.slots,
@@ -140,11 +120,16 @@ final class VaultManifestV2 {
   });
 
   static const int currentVersion = 2;
+  static const int maxSlotCount = 16;
+  static const int maxPasswordSlotCount = 4;
+  static const int maxManifestBytes = 256 * 1024;
 
   final int version;
   final String boxId;
   final String cipherSuite;
   final List<VaultKeySlot> slots;
+
+  @MappableField(key: 'encryptedHeaderB64')
   final Uint8List encryptedHeader;
 
   bool get hasPasswordSlot =>
@@ -153,8 +138,9 @@ final class VaultManifestV2 {
   bool get hasBiometricPqSlot =>
       slots.any((s) => s.kind == VaultKeySlotKind.hybridPqBiometric);
 
-  static Uint8List headerAad(String boxId) =>
-      Uint8List.fromList(utf8.encode('tamalock.v2.header:${boxId.toLowerCase()}'));
+  static Uint8List headerAad(String boxId) => Uint8List.fromList(
+    utf8.encode('tamalock.v2.header:${boxId.toLowerCase()}'),
+  );
 
   /// Encrypts [header] with `HKDF-SHA-512(MK, "tamalock.v2.header")`.
   static Future<Uint8List> sealHeader({
@@ -164,7 +150,7 @@ final class VaultManifestV2 {
     Uint8List? nonceOverride,
   }) async {
     final key = await PqCrypto.deriveHeaderKey(masterKey);
-    final plain = Uint8List.fromList(utf8.encode(jsonEncode(header.toJson())));
+    final plain = Uint8List.fromList(utf8.encode(jsonEncode(header.toMap())));
     try {
       return await PqCrypto.sealBlob(
         plaintext: plain,
@@ -196,8 +182,6 @@ final class VaultManifestV2 {
     }
   }
 
-  static const int maxSlotCount = 16;
-
   /// Attempts to unwrap the Master Key via any Argon2id password slot.
   Future<Uint8List> unlockWithPassword(String password) async {
     final pwSlots = slots
@@ -228,7 +212,6 @@ final class VaultManifestV2 {
             e.code != 'authentication_failed') {
           rethrow;
         }
-        // Try next slot if multiple exist.
       } finally {
         PqCrypto.zeroize(kek);
       }
@@ -285,7 +268,6 @@ final class VaultManifestV2 {
             e.code != 'authentication_failed') {
           rethrow;
         }
-        // Try next matching slot.
       } on ArgumentError {
         continue;
       }
@@ -296,104 +278,55 @@ final class VaultManifestV2 {
     );
   }
 
-  VaultManifestV2 copyWith({
-    List<VaultKeySlot>? slots,
-    Uint8List? encryptedHeader,
-  }) => VaultManifestV2(
-    version: version,
-    boxId: boxId,
-    cipherSuite: cipherSuite,
-    slots: slots ?? this.slots,
-    encryptedHeader: encryptedHeader ?? this.encryptedHeader,
-  );
-
-  Map<String, dynamic> toJson() => {
-    'version': version,
-    'boxId': boxId,
-    'cipherSuite': cipherSuite,
-    'slots': slots.map((s) => s.toJson()).toList(),
-    'encryptedHeaderB64': base64Encode(encryptedHeader),
-  };
-
   Uint8List encodeBytes() =>
-      Uint8List.fromList(utf8.encode(jsonEncode(toJson())));
-
-  static const int maxPasswordSlotCount = 4;
-  static const int maxManifestBytes = 256 * 1024;
+      Uint8List.fromList(utf8.encode(jsonEncode(toMap())));
 
   factory VaultManifestV2.fromJson(Map<String, dynamic> json) {
     try {
-      final version = (json['version'] as num).toInt();
+      final rawVersion = json['version'];
+      if (rawVersion is! num) {
+        throw const VaultCryptoException(
+          'corrupted_container',
+          'Malformed manifest version field.',
+        );
+      }
+      final version = rawVersion.toInt();
       if (version != currentVersion) {
         throw VaultCryptoException(
           'unsupported_version',
           'Unsupported manifest version: $version (expected $currentVersion).',
         );
       }
-      final cipherSuite = json['cipherSuite'] as String;
+      final cipherSuite = json['cipherSuite'];
       if (cipherSuite != PqCrypto.cipherSuiteId) {
         throw VaultCryptoException(
           'corrupted_container',
           'Unsupported cipherSuite: $cipherSuite.',
         );
       }
-      final rawSlots = (json['slots'] as List).cast<Map<dynamic, dynamic>>();
-      if (rawSlots.isEmpty || rawSlots.length > maxSlotCount) {
+      final rawSlots = json['slots'];
+      if (rawSlots is! List ||
+          rawSlots.isEmpty ||
+          rawSlots.length > maxSlotCount) {
         throw const VaultCryptoException(
           'corrupted_container',
           'Manifest slot count out of bounds.',
         );
       }
-      final safeBoxId = VaultUuid.requireSafeId(
-        json['boxId'] as String,
-        fieldName: 'boxId',
-      );
-      final seenSlotIds = <String>{};
-      var passwordSlotCount = 0;
-      final parsedSlots = <VaultKeySlot>[];
-      for (final raw in rawSlots) {
-        final s = VaultKeySlot.fromJson(Map<String, dynamic>.from(raw));
-        final safeSlotId = VaultUuid.requireSafeId(
-          s.slotId,
-          fieldName: 'slotId',
-        );
-        if (!seenSlotIds.add(safeSlotId)) {
-          throw VaultCryptoException(
-            'corrupted_container',
-            'Duplicate slotId $safeSlotId in manifest.',
-          );
+      for (final rawSlot in rawSlots) {
+        if (rawSlot is Map && rawSlot['kind'] is String) {
+          VaultKeySlotKind.fromWire(rawSlot['kind'] as String);
         }
-        if (s.kind == VaultKeySlotKind.password) {
-          passwordSlotCount++;
-          if (passwordSlotCount > maxPasswordSlotCount) {
-            throw const VaultCryptoException(
-              'corrupted_container',
-              'Manifest exceeds maximum password slot count.',
-            );
-          }
-        }
-        parsedSlots.add(
-          VaultKeySlot(
-            slotId: safeSlotId,
-            kind: s.kind,
-            salt: s.salt,
-            wrappedMasterKey: s.wrappedMasterKey,
-            argon2Params: s.argon2Params,
-            biometricAccount: s.biometricAccount,
-            pqCiphertext: s.pqCiphertext,
-            x25519EphemeralPublicKey: s.x25519EphemeralPublicKey,
-          ),
-        );
       }
-      return VaultManifestV2(
-        version: version,
-        boxId: safeBoxId,
-        cipherSuite: cipherSuite,
-        slots: parsedSlots,
-        encryptedHeader: base64Decode(json['encryptedHeaderB64'] as String),
-      );
+      final decoded = VaultManifestV2Mapper.fromMap(json);
+      return _validateBounds(decoded);
     } on VaultCryptoException {
       rethrow;
+    } on MapperException catch (e) {
+      throw VaultCryptoException(
+        'corrupted_container',
+        'Malformed manifest JSON field: $e',
+      );
     } on TypeError catch (e) {
       throw VaultCryptoException(
         'corrupted_container',
@@ -405,6 +338,36 @@ final class VaultManifestV2 {
         'Malformed manifest encoding: $e',
       );
     }
+  }
+
+  static VaultManifestV2 _validateBounds(VaultManifestV2 manifest) {
+    final safeBoxId = VaultUuid.requireSafeId(
+      manifest.boxId,
+      fieldName: 'boxId',
+    );
+    final seenSlotIds = <String>{};
+    var passwordSlotCount = 0;
+    final sanitizedSlots = <VaultKeySlot>[];
+    for (final s in manifest.slots) {
+      final safeSlotId = VaultUuid.requireSafeId(s.slotId, fieldName: 'slotId');
+      if (!seenSlotIds.add(safeSlotId)) {
+        throw VaultCryptoException(
+          'corrupted_container',
+          'Duplicate slotId $safeSlotId in manifest.',
+        );
+      }
+      if (s.kind == VaultKeySlotKind.password) {
+        passwordSlotCount++;
+        if (passwordSlotCount > maxPasswordSlotCount) {
+          throw const VaultCryptoException(
+            'corrupted_container',
+            'Manifest exceeds maximum password slot count.',
+          );
+        }
+      }
+      sanitizedSlots.add(s.copyWith(slotId: safeSlotId));
+    }
+    return manifest.copyWith(boxId: safeBoxId, slots: sanitizedSlots);
   }
 
   factory VaultManifestV2.decodeBytes(Uint8List bytes) {

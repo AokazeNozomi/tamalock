@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/storage/atomic_file_io.dart';
-import '../models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 
 /// Random-access encrypted byte-range reader holding an open handle for
 /// streaming decrypted media in RAM without reopening/re-parsing headers per
@@ -31,7 +31,10 @@ final class _FallbackVaultItemRangeReader implements VaultItemRangeReader {
   final int plaintextSize;
 
   @override
-  Future<Uint8List> readRange({required int offset, required int length}) async {
+  Future<Uint8List> readRange({
+    required int offset,
+    required int length,
+  }) async {
     final raw = await repository.readItemRange(
       boxId: boxId,
       itemId: itemId,
@@ -181,6 +184,7 @@ abstract class VaultRepository extends ChangeNotifier {
       plaintextSize: size,
     );
   }
+
   Future<void> decryptItemToFile({
     required String boxId,
     required String itemId,
@@ -238,6 +242,7 @@ abstract class VaultRepository extends ChangeNotifier {
       }
     }
   }
+
   Future<Uint8List?> loadThumbnail(String boxId, String itemId);
   Future<Uint8List?> loadTrickplay(String boxId, String itemId) async => null;
   Future<void> saveTrickplay({

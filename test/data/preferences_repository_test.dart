@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
-import 'package:tamalock/domain/models/app_preferences.dart';
+import 'package:tamalock/core/models/app_preferences.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
 
@@ -13,7 +13,7 @@ void main() {
       final repo = PreferencesRepository(service: service);
       addTearDown(repo.dispose);
       await repo.load();
-      expect(repo.preferences.themeMode, ThemeMode.dark);
+      expect(repo.preferences.themeMode, AppThemeMode.dark);
       expect(repo.preferences.lockOnFold, isTrue);
 
       await repo.setThemeMode(ThemeMode.light);
@@ -25,7 +25,7 @@ void main() {
       final reloaded = PreferencesRepository(service: service);
       addTearDown(reloaded.dispose);
       await reloaded.load();
-      expect(reloaded.preferences.themeMode, ThemeMode.light);
+      expect(reloaded.preferences.themeMode, AppThemeMode.light);
       expect(reloaded.preferences.lockOnFold, isFalse);
       expect(reloaded.preferences.autoLockOnBackground, isFalse);
       expect(reloaded.preferences.deleteOriginalsByDefault, isFalse);
@@ -48,47 +48,37 @@ void main() {
         '/Users/test/Syncthing/Tamalock',
       );
 
-      final reloaded = AppPreferences.fromMap(await prefsRepo.service.loadAll());
+      final reloaded = AppPreferences.fromMap(
+        await prefsRepo.service.loadAll(),
+      );
       expect(reloaded, prefsRepo.preferences);
     });
 
-    test('glassOpticalProfile round-trips through PreferencesRepository', () async {
-      const defaults = AppPreferences();
-      expect(defaults.glassOpticalProfile, GlassOpticalProfile.regular);
-      expect(
-        AppPreferences.glassOpticalProfileFromWire('regular'),
-        GlassOpticalProfile.regular,
-      );
-      expect(
-        AppPreferences.glassOpticalProfileFromWire('clear'),
-        GlassOpticalProfile.clear,
-      );
-      expect(
-        AppPreferences.glassOpticalProfileFromWire(null),
-        GlassOpticalProfile.regular,
-      );
-      expect(
-        AppPreferences.glassOpticalProfileToWire(GlassOpticalProfile.clear),
-        'clear',
-      );
-      expect(
-        defaults.copyWith(glassOpticalProfile: GlassOpticalProfile.clear),
-        isNot(equals(defaults)),
-      );
+    test(
+      'glassOpticalProfile round-trips through PreferencesRepository',
+      () async {
+        const defaults = AppPreferences();
+        expect(defaults.glassOpticalProfile, AppGlassProfile.regular);
+        expect(AppGlassProfile.fromWire('regular'), AppGlassProfile.regular);
+        expect(AppGlassProfile.fromWire('clear'), AppGlassProfile.clear);
+        expect(AppGlassProfile.fromWire(null), AppGlassProfile.regular);
+        expect(AppGlassProfile.clear.wireValue, 'clear');
+        expect(
+          defaults.copyWith(glassOpticalProfile: AppGlassProfile.clear),
+          isNot(equals(defaults)),
+        );
 
-      final service = InMemoryPreferencesService();
-      final repo = PreferencesRepository(service: service);
-      addTearDown(repo.dispose);
-      await repo.setGlassOpticalProfile(GlassOpticalProfile.clear);
-      expect(repo.preferences.glassOpticalProfile, GlassOpticalProfile.clear);
+        final service = InMemoryPreferencesService();
+        final repo = PreferencesRepository(service: service);
+        addTearDown(repo.dispose);
+        await repo.setGlassOpticalProfile(GlassOpticalProfile.clear);
+        expect(repo.preferences.glassOpticalProfile, AppGlassProfile.clear);
 
-      final reloaded = PreferencesRepository(service: service);
-      addTearDown(reloaded.dispose);
-      await reloaded.load();
-      expect(
-        reloaded.preferences.glassOpticalProfile,
-        GlassOpticalProfile.clear,
-      );
-    });
+        final reloaded = PreferencesRepository(service: service);
+        addTearDown(reloaded.dispose);
+        await reloaded.load();
+        expect(reloaded.preferences.glassOpticalProfile, AppGlassProfile.clear);
+      },
+    );
   });
 }

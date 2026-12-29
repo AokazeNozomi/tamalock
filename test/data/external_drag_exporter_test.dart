@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/data/repositories/preferences_repository.dart';
 import 'package:tamalock/data/services/desktop_drop_service.dart';
 import 'package:tamalock/data/services/vault_external_drag_exporter.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/ui/core/app_dependencies.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
@@ -68,7 +68,9 @@ void main() {
     });
 
     test('refuses symlink file destination, symlink folder destination, and symlink child', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_drag_sym_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_drag_sym_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -156,7 +158,9 @@ void main() {
     });
 
     test('deletes already-decrypted folder contents when cancelled or locked mid-export', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_drag_mid_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_drag_mid_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -240,7 +244,9 @@ void main() {
     });
 
     test('cleans every written file inside pre-existing subfolders and colliding files on lock', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_drag_rb_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_drag_rb_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -329,7 +335,10 @@ void main() {
 
       final exporter = VaultExternalDragExporter(vaultRepository: repo);
       addTearDown(exporter.dispose);
-      final dragId = exporter.registerSession(boxId: box.id, itemIds: [root.id]);
+      final dragId = exporter.registerSession(
+        boxId: box.id,
+        itemIds: [root.id],
+      );
 
       final future = exporter.fulfillItem(
         dragId: dragId,
@@ -349,7 +358,9 @@ void main() {
     });
 
     test('keeps pre-existing untouched files when decrypt fails pre-commit and deletes overwritten files', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_drag_pre_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_drag_pre_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -447,7 +458,9 @@ void main() {
     });
 
     test('cancelSession(rollback: true) after folder export removes only exported files and new dirs', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_drag_cancel_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_drag_cancel_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -503,7 +516,10 @@ void main() {
 
       final exporter = VaultExternalDragExporter(vaultRepository: repo);
       addTearDown(exporter.dispose);
-      final dragId = exporter.registerSession(boxId: box.id, itemIds: [root.id]);
+      final dragId = exporter.registerSession(
+        boxId: box.id,
+        itemIds: [root.id],
+      );
 
       expect(
         await exporter.fulfillItem(
@@ -513,17 +529,25 @@ void main() {
         ),
         isTrue,
       );
-      expect(File('${preExistingDir.path}/NewSub/secret.txt').existsSync(), isTrue);
+      expect(
+        File('${preExistingDir.path}/NewSub/secret.txt').existsSync(),
+        isTrue,
+      );
 
       exporter.cancelSession(dragId, rollback: true);
-      expect(File('${preExistingDir.path}/NewSub/secret.txt').existsSync(), isFalse);
+      expect(
+        File('${preExistingDir.path}/NewSub/secret.txt').existsSync(),
+        isFalse,
+      );
       expect(Directory('${preExistingDir.path}/NewSub').existsSync(), isFalse);
       expect(preExistingDir.existsSync(), isTrue);
       expect(unrelatedUserFile.readAsStringSync(), 'unrelated');
     });
 
     test('retains rollback metadata across lockBox and cancelSession(rollback: false)', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_drag_meta_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_drag_meta_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -572,13 +596,17 @@ void main() {
         ..treeByFolder[sub.id] = [file]
         ..putUtf8(file.id, 'secret');
 
-      final preExistingDir = Directory('${tempDir.path}/existing')..createSync();
+      final preExistingDir = Directory('${tempDir.path}/existing')
+        ..createSync();
       final userFile = File('${preExistingDir.path}/user.txt')
         ..writeAsStringSync('keep-me');
 
       final exporter = VaultExternalDragExporter(vaultRepository: repo);
       addTearDown(exporter.dispose);
-      final dragId = exporter.registerSession(boxId: box.id, itemIds: [root.id]);
+      final dragId = exporter.registerSession(
+        boxId: box.id,
+        itemIds: [root.id],
+      );
 
       expect(
         await exporter.fulfillItem(
@@ -589,7 +617,10 @@ void main() {
         isTrue,
       );
       expect(exporter.uncommittedExportCount, 1);
-      expect(File('${preExistingDir.path}/NewSub/secret.txt').existsSync(), isTrue);
+      expect(
+        File('${preExistingDir.path}/NewSub/secret.txt').existsSync(),
+        isTrue,
+      );
 
       await repo.lockBox(box.id);
       expect(exporter.activeSessionCount, 0);
@@ -603,116 +634,126 @@ void main() {
         destinationPath: preExistingDir.path,
       );
       expect(exporter.uncommittedExportCount, 0);
-      expect(File('${preExistingDir.path}/NewSub/secret.txt').existsSync(), isFalse);
+      expect(
+        File('${preExistingDir.path}/NewSub/secret.txt').existsSync(),
+        isFalse,
+      );
       expect(Directory('${preExistingDir.path}/NewSub').existsSync(), isFalse);
       expect(preExistingDir.existsSync(), isTrue);
       expect(userFile.readAsStringSync(), 'keep-me');
     });
 
-    test('multi-item drag rollback preserves already-committed sibling', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_drag_sib_');
-      addTearDown(() async {
-        if (await tempDir.exists()) await tempDir.delete(recursive: true);
-      });
-      final repo = MockVaultRepository(seeded: false);
-      await repo.initialize();
-      addTearDown(repo.dispose);
-      final box = await repo.createBox(
-        name: 'DragSib',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
-      final item1 = VaultItem(
-        id: 'item-1',
-        parentFolderId: null,
-        kind: VaultItemKind.file,
-        name: 'one.txt',
-        mimeType: 'text/plain',
-        sizeBytes: 3,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: false,
-      );
-      final item2 = VaultItem(
-        id: 'folder-2',
-        parentFolderId: null,
-        kind: VaultItemKind.folder,
-        name: 'Two',
-        mimeType: 'inode/directory',
-        sizeBytes: 0,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: false,
-      );
-      final nested = VaultItem(
-        id: 'item-2-child',
-        parentFolderId: item2.id,
-        kind: VaultItemKind.file,
-        name: 'two.txt',
-        mimeType: 'text/plain',
-        sizeBytes: 3,
-        createdAt: DateTime.utc(2026),
-        hasThumbnail: false,
-      );
-      repo
-        ..useTreeOverride = true
-        ..treeByFolder[null] = [item1, item2]
-        ..treeByFolder[item2.id] = [nested]
-        ..putUtf8(item1.id, 'one')
-        ..putUtf8(nested.id, 'two');
+    test(
+      'multi-item drag rollback preserves already-committed sibling',
+      () async {
+        final tempDir = await Directory.systemTemp.createTemp(
+          'tamalock_drag_sib_',
+        );
+        addTearDown(() async {
+          if (await tempDir.exists()) await tempDir.delete(recursive: true);
+        });
+        final repo = MockVaultRepository(seeded: false);
+        await repo.initialize();
+        addTearDown(repo.dispose);
+        final box = await repo.createBox(
+          name: 'DragSib',
+          unlockPolicy: UnlockPolicy.passwordOnly,
+          password: 'pw',
+        );
+        final item1 = VaultItem(
+          id: 'item-1',
+          parentFolderId: null,
+          kind: VaultItemKind.file,
+          name: 'one.txt',
+          mimeType: 'text/plain',
+          sizeBytes: 3,
+          createdAt: DateTime.utc(2026),
+          hasThumbnail: false,
+        );
+        final item2 = VaultItem(
+          id: 'folder-2',
+          parentFolderId: null,
+          kind: VaultItemKind.folder,
+          name: 'Two',
+          mimeType: 'inode/directory',
+          sizeBytes: 0,
+          createdAt: DateTime.utc(2026),
+          hasThumbnail: false,
+        );
+        final nested = VaultItem(
+          id: 'item-2-child',
+          parentFolderId: item2.id,
+          kind: VaultItemKind.file,
+          name: 'two.txt',
+          mimeType: 'text/plain',
+          sizeBytes: 3,
+          createdAt: DateTime.utc(2026),
+          hasThumbnail: false,
+        );
+        repo
+          ..useTreeOverride = true
+          ..treeByFolder[null] = [item1, item2]
+          ..treeByFolder[item2.id] = [nested]
+          ..putUtf8(item1.id, 'one')
+          ..putUtf8(nested.id, 'two');
 
-      final path1 = '${tempDir.path}/one.txt';
-      final dir2 = Directory('${tempDir.path}/dir2')..createSync();
-      final unrelated = File('${dir2.path}/unrelated.txt')
-        ..writeAsStringSync('stay');
+        final path1 = '${tempDir.path}/one.txt';
+        final dir2 = Directory('${tempDir.path}/dir2')..createSync();
+        final unrelated = File('${dir2.path}/unrelated.txt')
+          ..writeAsStringSync('stay');
 
-      final exporter = VaultExternalDragExporter(vaultRepository: repo);
-      addTearDown(exporter.dispose);
-      final dragId = exporter.registerSession(
-        boxId: box.id,
-        itemIds: [item1.id, item2.id],
-      );
+        final exporter = VaultExternalDragExporter(vaultRepository: repo);
+        addTearDown(exporter.dispose);
+        final dragId = exporter.registerSession(
+          boxId: box.id,
+          itemIds: [item1.id, item2.id],
+        );
 
-      expect(
-        await exporter.fulfillItem(
+        expect(
+          await exporter.fulfillItem(
+            dragId: dragId,
+            itemId: item1.id,
+            destinationPath: path1,
+          ),
+          isTrue,
+        );
+        exporter.commitItem(
           dragId: dragId,
           itemId: item1.id,
           destinationPath: path1,
-        ),
-        isTrue,
-      );
-      exporter.commitItem(
-        dragId: dragId,
-        itemId: item1.id,
-        destinationPath: path1,
-      );
-      expect(exporter.uncommittedExportCount, 0);
+        );
+        expect(exporter.uncommittedExportCount, 0);
 
-      expect(
-        await exporter.fulfillItem(
-          dragId: dragId,
+        expect(
+          await exporter.fulfillItem(
+            dragId: dragId,
+            itemId: item2.id,
+            destinationPath: dir2.path,
+          ),
+          isTrue,
+        );
+        expect(exporter.uncommittedExportCount, 1);
+
+        await repo.lockBox(box.id);
+        exporter.cancelSession(
+          dragId,
+          rollback: true,
           itemId: item2.id,
           destinationPath: dir2.path,
-        ),
-        isTrue,
-      );
-      expect(exporter.uncommittedExportCount, 1);
+        );
 
-      await repo.lockBox(box.id);
-      exporter.cancelSession(
-        dragId,
-        rollback: true,
-        itemId: item2.id,
-        destinationPath: dir2.path,
-      );
-
-      expect(File(path1).readAsStringSync(), 'one');
-      expect(File('${dir2.path}/two.txt').existsSync(), isFalse);
-      expect(dir2.existsSync(), isTrue);
-      expect(unrelated.readAsStringSync(), 'stay');
-      expect(exporter.uncommittedExportCount, 0);
-    });
+        expect(File(path1).readAsStringSync(), 'one');
+        expect(File('${dir2.path}/two.txt').existsSync(), isFalse);
+        expect(dir2.existsSync(), isTrue);
+        expect(unrelated.readAsStringSync(), 'stay');
+        expect(exporter.uncommittedExportCount, 0);
+      },
+    );
 
     test('DesktopDropService and AppDependencies route commit and scoped rollback messages', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_drag_ch_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_drag_ch_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -724,7 +765,10 @@ void main() {
         password: 'pw',
       );
       const channel = MethodChannel('com.aokazenozomi.tamalock/desktop_drop');
-      final dropService = DesktopDropService(channel: channel, bindChannel: true);
+      final dropService = DesktopDropService(
+        channel: channel,
+        bindChannel: true,
+      );
       final deps = AppDependencies(
         vaultRepository: localRepo,
         preferencesRepository: PreferencesRepository(
@@ -734,7 +778,10 @@ void main() {
       );
       addTearDown(deps.dispose);
 
-      Future<void> invokeFromNative(String method, Map<String, Object?> args) async {
+      Future<void> invokeFromNative(
+        String method,
+        Map<String, Object?> args,
+      ) async {
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
         final encoded = const StandardMethodCodec().encodeMethodCall(
@@ -807,7 +854,9 @@ void main() {
     });
 
     test('fails closed at maxUncommittedExports without evicting rollback metadata', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_drag_cap_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_drag_cap_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -844,7 +893,11 @@ void main() {
         itemIds: items.map((e) => e.id).toList(),
       );
 
-      for (var i = 0; i < VaultExternalDragExporter.maxUncommittedExports; i++) {
+      for (
+        var i = 0;
+        i < VaultExternalDragExporter.maxUncommittedExports;
+        i++
+      ) {
         final ok = await exporter.fulfillItem(
           dragId: dragId,
           itemId: items[i].id,
@@ -896,7 +949,9 @@ void main() {
     });
 
     test('handles colliding 180-byte .pdf names in a folder export', () async {
-      final tempDir = await Directory.systemTemp.createTemp('tamalock_drag_dup_');
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_drag_dup_',
+      );
       addTearDown(() async {
         if (await tempDir.exists()) await tempDir.delete(recursive: true);
       });
@@ -948,7 +1003,10 @@ void main() {
 
       final exporter = VaultExternalDragExporter(vaultRepository: repo);
       addTearDown(exporter.dispose);
-      final dragId = exporter.registerSession(boxId: box.id, itemIds: [folder.id]);
+      final dragId = exporter.registerSession(
+        boxId: box.id,
+        itemIds: [folder.id],
+      );
       final outDir = Directory('${tempDir.path}/out');
       expect(
         await exporter.fulfillItem(

@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/theme/app_theme.dart';
 import 'package:tamalock/ui/features/box_auth/view_models/create_box_view_model.dart';
 import 'package:tamalock/ui/features/box_auth/view_models/unlock_box_view_model.dart';
@@ -38,21 +38,24 @@ void main() {
       expect(created.isUnlocked, isTrue);
     });
 
-    test('UnlockBoxViewModel rejects wrong password and unlocks with correct one', () async {
-      final repo = MockVaultRepository(seeded: true);
-      addTearDown(repo.dispose);
-      await repo.initialize();
-      final locked = repo.boxes.firstWhere((b) => !b.isUnlocked);
-      final vm = UnlockBoxViewModel(vaultRepository: repo, box: locked);
-      addTearDown(vm.dispose);
+    test(
+      'UnlockBoxViewModel rejects wrong password and unlocks with correct one',
+      () async {
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final locked = repo.boxes.firstWhere((b) => !b.isUnlocked);
+        final vm = UnlockBoxViewModel(vaultRepository: repo, box: locked);
+        addTearDown(vm.dispose);
 
-      expect(await vm.unlockWithPassword('wrong-pw'), isNull);
-      expect(vm.state.errorMessage, isNotNull);
+        expect(await vm.unlockWithPassword('wrong-pw'), isNull);
+        expect(vm.state.errorMessage, isNotNull);
 
-      final unlocked = await vm.unlockWithPassword('demo123');
-      expect(unlocked, isNotNull);
-      expect(unlocked!.isUnlocked, isTrue);
-    });
+        final unlocked = await vm.unlockWithPassword('demo123');
+        expect(unlocked, isNotNull);
+        expect(unlocked!.isUnlocked, isTrue);
+      },
+    );
 
     test('UnlockBoxViewModel returns unlocked BoxSummary even when biometric enrollment throws', () async {
       final repo = MockVaultRepository(
@@ -192,7 +195,10 @@ void main() {
 
         final menuFinder = find.byType(GlassMenu);
         expect(menuFinder, findsOneWidget);
-        expect(tester.widget<GlassMenu>(menuFinder).menuBorderRadius, equals(30));
+        expect(
+          tester.widget<GlassMenu>(menuFinder).menuBorderRadius,
+          equals(30),
+        );
         expect(tester.takeException(), isNull);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),

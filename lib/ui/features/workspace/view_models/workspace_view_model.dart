@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../domain/use_cases/lock_vault_use_case.dart';
 
 enum WorkspaceDestination { box, settings }
@@ -91,7 +91,8 @@ class WorkspaceViewModel extends ChangeNotifier {
     final boxes = vaultRepository.boxes;
     var nextSelected = _state.selectedBoxId;
     if (nextSelected == null || !boxes.any((b) => b.id == nextSelected)) {
-      nextSelected = boxes.where((b) => b.isUnlocked).firstOrNull?.id ??
+      nextSelected =
+          boxes.where((b) => b.isUnlocked).firstOrNull?.id ??
           boxes.firstOrNull?.id;
     }
     _state = _state.copyWith(

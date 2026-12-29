@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/storage/biometric_seed_store.dart';
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 
 /// Environment paths and capabilities returned by native OS platform bridges
 /// across iOS, iPadOS, macOS, Android, Windows, and Linux.
@@ -140,7 +140,8 @@ class TamalockPlatformBridge {
       supportsSyncedFolderConfig: map['supportsSyncedFolderConfig'] as bool?,
       supportsPhotoLibrary: map['supportsPhotoLibrary'] as bool?,
       supportsCamera: map['supportsCamera'] as bool?,
-      supportsDeletePhotoOriginals: map['supportsDeletePhotoOriginals'] as bool?,
+      supportsDeletePhotoOriginals:
+          map['supportsDeletePhotoOriginals'] as bool?,
       supportsFoldPostures: map['supportsFoldPostures'] as bool?,
       supportsScreenCaptureBlock: map['supportsScreenCaptureBlock'] as bool?,
       supportsVisionOverlay: map['supportsVisionOverlay'] as bool?,
@@ -171,10 +172,7 @@ class TamalockPlatformBridge {
           e.message ?? 'Biometric PQ seed not found on this device.',
         );
       }
-      throw VaultCryptoException(
-        'biometric_auth_failed',
-        e.message ?? e.code,
-      );
+      throw VaultCryptoException('biometric_auth_failed', e.message ?? e.code);
     }
   }
 
@@ -204,10 +202,7 @@ class TamalockPlatformBridge {
           e.message ?? 'Biometric PQ seed not found on this device.',
         );
       }
-      throw VaultCryptoException(
-        'biometric_auth_failed',
-        e.message ?? e.code,
-      );
+      throw VaultCryptoException('biometric_auth_failed', e.message ?? e.code);
     }
   }
 
@@ -345,10 +340,7 @@ class TamalockPlatformBridge {
 
   Future<void> setPref(String key, Object? value) async {
     try {
-      await channel.invokeMethod<void>('setPref', {
-        'key': key,
-        'value': value,
-      });
+      await channel.invokeMethod<void>('setPref', {'key': key, 'value': value});
     } on MissingPluginException {
       // No-op outside supported hosts.
     }
@@ -528,9 +520,7 @@ class TamalockPlatformBridge {
         {'bytes': pdfBytes},
       );
       if (map == null) return null;
-      return {
-        for (final e in map.entries) e.key.toString(): e.value,
-      };
+      return {for (final e in map.entries) e.key.toString(): e.value};
     } on MissingPluginException {
       return null;
     }

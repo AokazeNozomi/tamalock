@@ -1,4 +1,4 @@
-import '../models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 import '../repositories/vault_repository.dart';
 
 /// Validates folder-tree invariants (preventing moving a folder into itself or

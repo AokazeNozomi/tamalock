@@ -1,7 +1,7 @@
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 import '../../domain/repositories/vault_repository.dart';
 import '../features/box_browser/views/browser_nested_folder_picker.dart';
 import 'vault_lockout_guard.dart';
@@ -134,10 +134,7 @@ Future<void> showVaultMoveToFolderDialog({
                 vaultRepository.findBox(boxId)?.isUnlocked != true) {
               return;
             }
-            await vaultRepository.createFolder(
-              boxId: boxId,
-              name: name.trim(),
-            );
+            await vaultRepository.createFolder(boxId: boxId, name: name.trim());
             final refreshed = await vaultRepository.listFolderTree(boxId);
             if (!ctx.mounted ||
                 vaultRepository.findBox(boxId)?.isUnlocked != true) {

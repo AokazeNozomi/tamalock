@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../core/app_dependencies.dart';
 import '../../audio_player/views/audio_player_view.dart';
 import '../../box_settings/views/box_settings_view.dart';
@@ -159,11 +159,8 @@ Future<void> openWorkspaceVaultItem({
     case VaultItemKind.file:
       await Navigator.of(context).push<bool>(
         MaterialPageRoute(
-          builder: (_) => FileViewerView(
-            vaultRepository: repo,
-            boxId: box.id,
-            item: item,
-          ),
+          builder: (_) =>
+              FileViewerView(vaultRepository: repo, boxId: box.id, item: item),
         ),
       );
     case VaultItemKind.folder:

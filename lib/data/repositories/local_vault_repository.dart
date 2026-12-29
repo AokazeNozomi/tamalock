@@ -1,3 +1,5 @@
+import '../../app/error_formatter.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -8,7 +10,7 @@ import '../../core/crypto/vault_manifest.dart';
 import '../../core/storage/atomic_file_io.dart';
 import '../../core/storage/tamalock_bundle_store.dart';
 import '../../core/vault/vault_index.dart';
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 import '../../domain/repositories/vault_repository.dart';
 import '../../reader/subtitle_parser.dart';
 import '../services/tamalock_platform_bridge.dart';
@@ -175,9 +177,7 @@ class LocalVaultRepository extends VaultRepository {
     _boxes = out;
     _lastError = null;
     notifyListeners();
-    await _bridge.syncDomains([
-      for (final b in out) (id: b.id, name: b.name),
-    ]);
+    await _bridge.syncDomains([for (final b in out) (id: b.id, name: b.name)]);
   }
 
   @override
@@ -202,7 +202,9 @@ class LocalVaultRepository extends VaultRepository {
     final normalized = (path != null && path.trim().isNotEmpty)
         ? path.trim()
         : null;
-    store.updateSyncedRootDir(normalized != null ? Directory(normalized) : null);
+    store.updateSyncedRootDir(
+      normalized != null ? Directory(normalized) : null,
+    );
     final env = _environment;
     if (env != null) {
       _capabilities = env.toCapabilities(
@@ -219,7 +221,8 @@ class LocalVaultRepository extends VaultRepository {
         supportsSyncedFolderConfig: _capabilities.supportsSyncedFolderConfig,
         supportsPhotoLibrary: _capabilities.supportsPhotoLibrary,
         supportsCamera: _capabilities.supportsCamera,
-        supportsDeletePhotoOriginals: _capabilities.supportsDeletePhotoOriginals,
+        supportsDeletePhotoOriginals:
+            _capabilities.supportsDeletePhotoOriginals,
         supportsFoldPostures: _capabilities.supportsFoldPostures,
         supportsScreenCaptureBlock: _capabilities.supportsScreenCaptureBlock,
         supportsVisionOverlay: _capabilities.supportsVisionOverlay,
@@ -325,7 +328,7 @@ class LocalVaultRepository extends VaultRepository {
     _boxes = [
       for (final b in _boxes)
         if (b.id == boxId)
-          b.copyWith(isUnlocked: false, clearItemCount: true)
+          b.copyWith(isUnlocked: false, itemCount: null)
         else
           b,
     ];
@@ -343,8 +346,7 @@ class LocalVaultRepository extends VaultRepository {
     store.lockAllBoxes();
     onBoxLocked?.call();
     _boxes = [
-      for (final b in _boxes)
-        b.copyWith(isUnlocked: false, clearItemCount: true),
+      for (final b in _boxes) b.copyWith(isUnlocked: false, itemCount: null),
     ];
     notifyListeners();
     _metaSync.stopAll();
@@ -691,10 +693,8 @@ class LocalVaultRepository extends VaultRepository {
   }
 
   @override
-  Future<void> deleteItem({
-    required String boxId,
-    required String itemId,
-  }) => deleteItems(boxId: boxId, itemIds: [itemId]);
+  Future<void> deleteItem({required String boxId, required String itemId}) =>
+      deleteItems(boxId: boxId, itemIds: [itemId]);
 
   @override
   Future<void> deleteItems({
@@ -811,17 +811,16 @@ class LocalVaultRepository extends VaultRepository {
       return path.reversed.toList(growable: false);
     }
 
-    VaultSearchMatchReason mapReason(VaultIndexSearchMatchReason reason) =>
-        switch (reason) {
-          VaultIndexSearchMatchReason.itemName =>
-            VaultSearchMatchReason.itemName,
-          VaultIndexSearchMatchReason.folderName =>
-            VaultSearchMatchReason.folderName,
-          VaultIndexSearchMatchReason.collection =>
-            VaultSearchMatchReason.collection,
-          VaultIndexSearchMatchReason.bookmark =>
-            VaultSearchMatchReason.bookmark,
-        };
+    VaultSearchMatchReason mapReason(
+      VaultIndexSearchMatchReason reason,
+    ) => switch (reason) {
+      VaultIndexSearchMatchReason.itemName => VaultSearchMatchReason.itemName,
+      VaultIndexSearchMatchReason.folderName =>
+        VaultSearchMatchReason.folderName,
+      VaultIndexSearchMatchReason.collection =>
+        VaultSearchMatchReason.collection,
+      VaultIndexSearchMatchReason.bookmark => VaultSearchMatchReason.bookmark,
+    };
 
     final hits = <VaultSearchHit>[];
     for (final folder in matched.folders) {
@@ -1296,10 +1295,7 @@ class LocalVaultRepository extends VaultRepository {
   Future<Uint8List> readSubtitleBytes({
     required String boxId,
     required String subId,
-  }) => _requireStore.readSubtitleBytes(
-    boxId: boxId,
-    subId: subId,
-  );
+  }) => _requireStore.readSubtitleBytes(boxId: boxId, subId: subId);
 
   @override
   Future<VaultSubtitleTrack?> importSubtitleForItem({

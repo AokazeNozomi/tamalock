@@ -1,3 +1,5 @@
+import '../../app/error_formatter.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -10,7 +12,7 @@ import '../../core/crypto/pq_crypto.dart';
 import '../../data/repositories/preferences_repository.dart';
 import '../../domain/repositories/vault_repository.dart';
 import '../../data/services/tamalock_platform_bridge.dart';
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 import 'encrypted_media_session.dart';
 import 'media_clip_store.dart';
 
@@ -18,10 +20,7 @@ enum AudioRepeatMode { off, all, one }
 
 @immutable
 class AudioQueueEntry {
-  const AudioQueueEntry({
-    required this.boxId,
-    required this.item,
-  });
+  const AudioQueueEntry({required this.boxId, required this.item});
 
   final String boxId;
   final VaultItem item;
@@ -82,8 +81,7 @@ class VaultAudioPlaybackState {
   bool get hasActiveTrack => currentEntry != null;
   bool get hasNext =>
       repeatMode == AudioRepeatMode.all || currentIndex < queue.length - 1;
-  bool get hasPrevious =>
-      repeatMode == AudioRepeatMode.all || currentIndex > 0;
+  bool get hasPrevious => repeatMode == AudioRepeatMode.all || currentIndex > 0;
   double get progress => durationSeconds <= 0
       ? 0.0
       : (positionSeconds / durationSeconds).clamp(0.0, 1.0);
@@ -244,7 +242,9 @@ class VaultAudioPlaybackController extends ChangeNotifier {
     if (_state.currentEntry != null) {
       await _persistProgressNow();
     }
-    final entries = [for (final item in items) AudioQueueEntry(boxId: boxId, item: item)];
+    final entries = [
+      for (final item in items) AudioQueueEntry(boxId: boxId, item: item),
+    ];
     final clampedIndex = initialIndex.clamp(0, entries.length - 1);
     _state = _state.copyWith(
       queue: List<AudioQueueEntry>.unmodifiable(entries),
@@ -337,7 +337,10 @@ class VaultAudioPlaybackController extends ChangeNotifier {
           final server = started.server;
           _bindPlayerStreams(player);
           try {
-            await player.open(Media(server.videoUri.toString()), play: autoPlay);
+            await player.open(
+              Media(server.videoUri.toString()),
+              play: autoPlay,
+            );
             if (_disposed || myGen != _loadGeneration) {
               _teardownActiveStream();
               return;
@@ -388,9 +391,7 @@ class VaultAudioPlaybackController extends ChangeNotifier {
   static List<double> _extractWaveform(VaultItem item) {
     final raw = item.exif['waveform'];
     if (raw is List && raw.isNotEmpty) {
-      return [
-        for (final v in raw) ((v as num).toDouble()).clamp(0.14, 1.0),
-      ];
+      return [for (final v in raw) ((v as num).toDouble()).clamp(0.14, 1.0)];
     }
     return const <double>[];
   }

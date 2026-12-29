@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../data/services/tamalock_platform_bridge.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_lockout_guard.dart';
 import '../../photo_viewer/views/photo_viewer_view.dart';

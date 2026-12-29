@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../core/documents/offline_document_sanitizer.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_item_action_dialogs.dart';
@@ -148,7 +148,8 @@ class _FileViewerViewState extends State<FileViewerView> {
             LogicalKeyboardKey.keyF,
             meta: isApple,
             control: !isApple,
-          ): () => _vm.setFindVisible(true),
+          ): () =>
+              _vm.setFindVisible(true),
           const SingleActivator(LogicalKeyboardKey.escape): () {
             if (_vm.state.findVisible) {
               _findController.clear();
@@ -660,7 +661,10 @@ class _FileViewerBodyState extends State<_FileViewerBody> {
           child: Padding(
             padding: EdgeInsets.fromLTRB(28, topPadding, 28, bottomPadding),
             child: GlassEmptyState(
-              emblem: GlassIcon.document(size: 36, color: colors.labelSecondary),
+              emblem: GlassIcon.document(
+                size: 36,
+                color: colors.labelSecondary,
+              ),
               title: state.item.name,
               subtitle: state.exceedsPreviewLimit
                   ? '${state.item.formattedSize} exceeds the 16 MiB in-RAM preview limit.'
@@ -689,9 +693,6 @@ class _FileViewerBodyState extends State<_FileViewerBody> {
       sanitized,
       () => Uint8List.fromList(utf8.encode(sanitized)),
     );
-    return SvgPicture.memory(
-      cached,
-      fit: BoxFit.contain,
-    );
+    return SvgPicture.memory(cached, fit: BoxFit.contain);
   }
 }

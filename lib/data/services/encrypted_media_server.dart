@@ -4,7 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import '../../core/crypto/pq_crypto.dart';
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 import '../../domain/repositories/vault_repository.dart';
 
 /// Cross-platform RAM-only localhost HTTP byte-range proxy for `media_kit`
@@ -282,7 +282,10 @@ class EncryptedMediaLoopbackServer {
         final suffix = int.tryParse(rawEnd);
         if (suffix == null || suffix <= 0) {
           response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
-          response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+          response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes */$total',
+          );
           onHeadersSent();
           await response.close();
           return;
@@ -294,7 +297,10 @@ class EncryptedMediaLoopbackServer {
         final parsedEnd = rawEnd.isEmpty ? total - 1 : int.tryParse(rawEnd);
         if (parsedStart == null || parsedEnd == null) {
           response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
-          response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */$total');
+          response.headers.set(
+            HttpHeaders.contentRangeHeader,
+            'bytes */$total',
+          );
           onHeadersSent();
           await response.close();
           return;

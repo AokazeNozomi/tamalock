@@ -1,17 +1,14 @@
 import 'dart:io';
 
 import '../../core/storage/atomic_file_io.dart';
-import '../../domain/models/vault_models.dart';
+import '../../core/models/vault_models.dart';
 
 /// Safely deletes leftover plaintext import staging files (and empty staging
 /// directories) strictly inside verified OS temp / Android no_backup staging
 /// roots, refusing symlinks or escaped paths.
 abstract final class ImportStagingCleaner {
-  static List<String> _pathSegments(String path) => path
-      .replaceAll('\\', '/')
-      .split('/')
-      .where((s) => s.isNotEmpty)
-      .toList();
+  static List<String> _pathSegments(String path) =>
+      path.replaceAll('\\', '/').split('/').where((s) => s.isNotEmpty).toList();
 
   static bool _isStagingDirName(String name) =>
       name == 'import_staging' ||

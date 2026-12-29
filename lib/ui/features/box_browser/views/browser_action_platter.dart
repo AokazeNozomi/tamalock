@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 
 /// Grouped `[Filter/Sort | Search | •••]` Liquid Glass pill that morphs
@@ -180,42 +180,38 @@ class _BrowserActionPlatterState extends State<BrowserActionPlatter> {
     ),
     VaultItemKind.audio => GlassIcon.waveform(size: 16, color: color),
     VaultItemKind.comic => GlassIcon.library(size: 16, color: color),
-    VaultItemKind.file || VaultItemKind.folder => GlassIcon.document(
-      size: 16,
-      color: color,
-    ),
+    VaultItemKind.file ||
+    VaultItemKind.folder => GlassIcon.document(size: 16, color: color),
   };
 
-  Widget _buildIconsPlaceholder(Color iconColor, Color filterIconColor) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(
-              width: 36,
-              height: 36,
-              child: Center(
-                child: GlassIcon.filterSort(size: 17, color: filterIconColor),
-              ),
-            ),
-            SizedBox(
-              width: 36,
-              height: 36,
-              child: Center(
-                child: GlassIcon.search(size: 17, color: iconColor),
-              ),
-            ),
-            SizedBox(
-              width: 36,
-              height: 36,
-              child: Center(
-                child: GlassIcon.ellipsis(size: 17, color: iconColor),
-              ),
-            ),
-          ],
+  Widget _buildIconsPlaceholder(
+    Color iconColor,
+    Color filterIconColor,
+  ) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 4),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 36,
+          height: 36,
+          child: Center(
+            child: GlassIcon.filterSort(size: 17, color: filterIconColor),
+          ),
         ),
-      );
+        SizedBox(
+          width: 36,
+          height: 36,
+          child: Center(child: GlassIcon.search(size: 17, color: iconColor)),
+        ),
+        SizedBox(
+          width: 36,
+          height: 36,
+          child: Center(child: GlassIcon.ellipsis(size: 17, color: iconColor)),
+        ),
+      ],
+    ),
+  );
 
   Widget _buildSearchFieldRow({
     required Color labelPrimary,

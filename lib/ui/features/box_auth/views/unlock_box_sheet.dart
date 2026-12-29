@@ -3,7 +3,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/repositories/vault_repository.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../view_models/unlock_box_view_model.dart';
 
@@ -22,10 +22,7 @@ Future<BoxSummary?> showUnlockBoxSheet({
       final colors = GlassTheme.colorsOf(ctx);
       return Center(
         child: GlassEmptyState(
-          emblem: GlassIcon.solidLock(
-            size: 32,
-            color: colors.labelPrimary,
-          ),
+          emblem: GlassIcon.solidLock(size: 32, color: colors.labelPrimary),
           title: box.name,
           subtitle: 'Locked Box',
         ),

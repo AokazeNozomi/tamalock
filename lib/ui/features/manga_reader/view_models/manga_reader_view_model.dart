@@ -1,3 +1,5 @@
+import '../../../../app/error_formatter.dart';
+
 import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
@@ -8,7 +10,7 @@ import 'package:manga_reader_kit/manga_reader_kit.dart';
 
 import '../../../../core/crypto/pq_crypto.dart';
 import '../../../../data/repositories/preferences_repository.dart';
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../domain/repositories/vault_repository.dart';
 import '../../../../reader/encrypted_cbz_reader.dart';
 
@@ -527,10 +529,7 @@ class MangaReaderViewModel extends ChangeNotifier {
       if (sid != null) {
         unawaited(vaultRepository.closeComicSession(sid).catchError((_) {}));
       }
-      _state = const MangaReaderState(
-        title: '',
-        isLoading: false,
-      );
+      _state = const MangaReaderState(title: '', isLoading: false);
       _safeNotify();
     }
   }

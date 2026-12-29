@@ -3,7 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_thumbnail_image_provider.dart';
 
@@ -95,10 +95,7 @@ class _BrowserMasonryTileState extends State<BrowserMasonryTile> {
           );
 
     if (!item.isFolder && item.isPhoto && widget.boxId.isNotEmpty) {
-      card = Hero(
-        tag: 'vault-item-${widget.boxId}-${item.id}',
-        child: card,
-      );
+      card = Hero(tag: 'vault-item-${widget.boxId}-${item.id}', child: card);
     }
 
     if (item.isFolder &&
@@ -123,7 +120,9 @@ class _BrowserMasonryTileState extends State<BrowserMasonryTile> {
             top: 8,
             child: Semantics(
               button: true,
-              label: widget.selected ? 'Deselect ${item.name}' : 'Select ${item.name}',
+              label: widget.selected
+                  ? 'Deselect ${item.name}'
+                  : 'Select ${item.name}',
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: widget.onToggleSelect,

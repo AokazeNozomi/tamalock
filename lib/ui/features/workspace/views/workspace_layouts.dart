@@ -6,7 +6,7 @@ import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../../domain/models/vault_models.dart';
+import '../../../../core/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/app_dependencies.dart';
 import '../../../core/vault_audio_playback_controller.dart';
@@ -440,9 +440,8 @@ class _CompactDockWorkspaceLayoutState
                                 ),
                               ),
                               contentBuilder: (popCtx, close) {
-                                final kbInset = MediaQuery.viewInsetsOf(
-                                  popCtx,
-                                ).bottom;
+                                final kbInset = MediaQuery.viewInsetsOf(popCtx)
+                                    .bottom;
                                 final lift = math.max(
                                   0.0,
                                   kbInset - bottomOffset,
