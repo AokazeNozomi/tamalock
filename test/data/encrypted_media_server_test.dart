@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tamalock/ui/core/encrypted_media_session.dart';
 import 'package:tamalock/data/services/encrypted_media_server.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 
@@ -381,6 +382,25 @@ void main() {
           client.close(force: true);
         }
       }, RealLoopbackHttpOverrides());
+    });
+    test('teardownPlayerHandle disposes player even when stop throws sync or async', () async {
+      var disposedSync = 0;
+      await EncryptedMediaSession.teardownPlayerHandle(
+        stop: () => throw StateError('sync stop failure'),
+        dispose: () async {
+          disposedSync++;
+        },
+      );
+      expect(disposedSync, 1);
+
+      var disposedAsync = 0;
+      await EncryptedMediaSession.teardownPlayerHandle(
+        stop: () => Future<void>.error(StateError('async stop failure')),
+        dispose: () async {
+          disposedAsync++;
+        },
+      );
+      expect(disposedAsync, 1);
     });
   });
 }

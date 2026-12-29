@@ -37,17 +37,20 @@ final class VaultBlobRepository {
     await BundlePaths.atomicWrite(paths.itemFile(bundleDir, safeId), encrypted);
   }
 
-  Future<ChunkedHeaderV2> writeItemFile({
+  Future<({ChunkedHeaderV2 header, String contentSha256})>
+  writeItemFromReaderWithHash({
     required Directory bundleDir,
     required Uint8List masterKey,
     required String itemId,
-    required File sourceFile,
+    required int plaintextSize,
+    required Future<Uint8List> Function(int offset, int length) readRange,
     int chunkSize = ChunkedHeaderV2.defaultChunkSize,
     void Function()? assertActive,
   }) async {
     final safeId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
-    return ChunkedCipherV2.encryptFile(
-      sourceFile: sourceFile,
+    return ChunkedCipherV2.encryptFromReaderWithHash(
+      plaintextSize: plaintextSize,
+      readRange: readRange,
       destFile: paths.itemFile(bundleDir, safeId),
       masterKey: masterKey,
       itemUuid: safeId,
@@ -99,12 +102,6 @@ final class VaultBlobRepository {
   }) async {
     final safeId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
     final file = paths.itemFile(bundleDir, safeId);
-    if (await FileSystemEntity.isLink(file.path)) {
-      throw const VaultCryptoException(
-        'corrupted_container',
-        'Refusing to read symlinked item blob.',
-      );
-    }
     return ChunkedCipherV2.decryptFile(
       encryptedFile: file,
       masterKey: masterKey,
@@ -122,12 +119,6 @@ final class VaultBlobRepository {
   }) async {
     final safeId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
     final file = paths.itemFile(bundleDir, safeId);
-    if (await FileSystemEntity.isLink(file.path)) {
-      throw const VaultCryptoException(
-        'corrupted_container',
-        'Refusing to read symlinked item blob.',
-      );
-    }
     return ChunkedCipherV2.readRangeFromFile(
       encryptedFile: file,
       masterKey: masterKey,

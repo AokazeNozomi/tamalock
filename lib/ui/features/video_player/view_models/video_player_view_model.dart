@@ -310,7 +310,6 @@ class VideoPlayerViewModel extends ChangeNotifier {
 
       if (enableNativePlayback && plaintextSize > 0) {
         onBeforeNativePlayback?.call();
-        VideoController? pendingController;
         final started = await _session.startNative(
           vaultRepository: vaultRepository,
           boxId: boxId,
@@ -320,12 +319,11 @@ class VideoPlayerViewModel extends ChangeNotifier {
             title: 'Tamalock',
           ),
           isCancelled: () => _disposed || _boxLockedOut,
-          beforeAttach: (p) => pendingController = VideoController(p),
         );
         if (started != null) {
           final player = started.player;
           final server = started.server;
-          _videoController = pendingController;
+          _videoController = VideoController(player);
           _bindPlayerStreams(player);
           try {
             await player.open(Media(server.videoUri.toString()), play: true);

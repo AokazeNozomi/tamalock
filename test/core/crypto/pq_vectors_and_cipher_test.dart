@@ -661,4 +661,91 @@ void main() {
       expect(unlocked.header.name, 'Art References');
     });
   });
+
+  group('ChunkedCipherV2.encryptFromReaderWithHash', () {
+    test('matches encryptFileWithHash, handles 0-byte input, and cleans temp on cancel', () async {
+      final dir = await Directory.systemTemp.createTemp('tamalock_reader_enc_');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final masterKey = Uint8List.fromList(List.generate(32, (i) => (i * 7) & 0xFF));
+      final itemUuid = VaultUuid.generateV4();
+      final payload = Uint8List.fromList(List.generate(200 * 1024 + 13, (i) => i % 251));
+      final srcFile = File('${dir.path}/src.bin')..writeAsBytesSync(payload, flush: true);
+      final fileEnc = File('${dir.path}/file.tmi');
+      final readerEnc = File('${dir.path}/reader.tmi');
+
+      final expected = await ChunkedCipherV2.encryptFileWithHash(
+        sourceFile: srcFile,
+        destFile: fileEnc,
+        masterKey: masterKey,
+        itemUuid: itemUuid,
+      );
+
+      final actual = await ChunkedCipherV2.encryptFromReaderWithHash(
+        plaintextSize: payload.length,
+        readRange: (offset, length) async =>
+            Uint8List.fromList(payload.sublist(offset, offset + length)),
+        destFile: readerEnc,
+        masterKey: masterKey,
+        itemUuid: itemUuid,
+      );
+      expect(actual.contentSha256, expected.contentSha256);
+      expect(actual.header, expected.header);
+      expect(
+        await ChunkedCipherV2.decryptFile(
+          encryptedFile: readerEnc,
+          masterKey: masterKey,
+          expectedItemUuid: itemUuid,
+        ),
+        payload,
+      );
+
+      // 0-byte empty file
+      final emptyEnc = File('${dir.path}/empty.tmi');
+      final emptyResult = await ChunkedCipherV2.encryptFromReaderWithHash(
+        plaintextSize: 0,
+        readRange: (offset, length) async => Uint8List(0),
+        destFile: emptyEnc,
+        masterKey: masterKey,
+        itemUuid: itemUuid,
+      );
+      expect(emptyResult.header.plaintextSize, 0);
+      expect(
+        await ChunkedCipherV2.decryptFile(
+          encryptedFile: emptyEnc,
+          masterKey: masterKey,
+          expectedItemUuid: itemUuid,
+        ),
+        isEmpty,
+      );
+
+      // Cancel mid-stream cleans up temp files and leaves no destination file.
+      final cancelEnc = File('${dir.path}/cancel.tmi');
+      var calls = 0;
+      await expectLater(
+        ChunkedCipherV2.encryptFromReaderWithHash(
+          plaintextSize: payload.length,
+          readRange: (offset, length) async =>
+              Uint8List.fromList(payload.sublist(offset, offset + length)),
+          destFile: cancelEnc,
+          masterKey: masterKey,
+          itemUuid: itemUuid,
+          assertActive: () {
+            calls++;
+            if (calls >= 3) {
+              throw const VaultCryptoException('operation_cancelled', 'Cancelled');
+            }
+          },
+        ),
+        throwsA(isA<VaultCryptoException>()),
+      );
+      expect(await cancelEnc.exists(), isFalse);
+      final leftovers = dir
+          .listSync()
+          .where((e) => e.path.contains('cancel.tmi'))
+          .toList();
+      expect(leftovers, isEmpty);
+    });
+  });
 }

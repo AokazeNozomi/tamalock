@@ -20,8 +20,9 @@ sealed class _ComicSession {
 }
 
 final class _CbzComicSession extends _ComicSession {
-  const _CbzComicSession(super.boxId, this.reader);
+  const _CbzComicSession(super.boxId, this.rangeReader, this.reader);
 
+  final TamalockItemRangeReader rangeReader;
   final EncryptedCbzReader reader;
 }
 
@@ -73,39 +74,41 @@ final class ComicReaderSessionManager {
 
     // 1. Pure-Dart random-access encrypted CBZ / ZIP (all platforms, zero temp files)
     if (ext == 'cbz' || ext == 'zip') {
-      final totalSize = await store.readItemPlaintextSize(
+      final rangeReader = await store.openItemRangeReader(
         boxId: boxId,
         itemId: itemId,
       );
-      final reader = await EncryptedCbzReader.open(
-        totalSize: totalSize,
-        readRange: (offset, length) => store.readItemRange(
-          boxId: boxId,
-          itemId: itemId,
-          offset: offset,
-          length: length,
-        ),
-      );
-      final sid = 'cbz-${++_nextSessionSeq}';
-      if (!store.isUnlocked(boxId)) {
-        throw VaultCryptoException('box_locked', 'Box $boxId is locked.');
+      try {
+        final reader = await EncryptedCbzReader.open(
+          totalSize: rangeReader.plaintextSize,
+          readRange: (offset, length) =>
+              rangeReader.readRange(offset: offset, length: length),
+        );
+        if (!store.isUnlocked(boxId)) {
+          await rangeReader.close();
+          throw VaultCryptoException('box_locked', 'Box $boxId is locked.');
+        }
+        final sid = 'cbz-${++_nextSessionSeq}';
+        _sessions[sid] = _CbzComicSession(boxId, rangeReader, reader);
+        return ComicSessionManifest(
+          sessionId: sid,
+          title:
+              reader.comicTitle ?? rec!.name.replaceAll(RegExp(r'\.[^.]+$'), ''),
+          format: 'CBZ',
+          pageCount: reader.pages.length,
+          pages: [
+            for (final p in reader.pages)
+              ComicPageEntry(index: p.index, name: p.displayName),
+          ],
+          chapters: [
+            for (final c in reader.chapters)
+              ComicChapterEntry(title: c.title, startPageIndex: c.startPageIndex),
+          ],
+        );
+      } catch (_) {
+        await rangeReader.close();
+        rethrow;
       }
-      _sessions[sid] = _CbzComicSession(boxId, reader);
-      return ComicSessionManifest(
-        sessionId: sid,
-        title:
-            reader.comicTitle ?? rec!.name.replaceAll(RegExp(r'\.[^.]+$'), ''),
-        format: 'CBZ',
-        pageCount: reader.pages.length,
-        pages: [
-          for (final p in reader.pages)
-            ComicPageEntry(index: p.index, name: p.displayName),
-        ],
-        chapters: [
-          for (final c in reader.chapters)
-            ComicChapterEntry(title: c.title, startPageIndex: c.startPageIndex),
-        ],
-      );
     }
 
     // 2. Native Apple PDFKit on iOS/macOS, or cross-platform RAM PDFium (`pdfrx_engine`)
@@ -177,6 +180,7 @@ final class ComicReaderSessionManager {
           PqCrypto.zeroize(bytes);
         }
       }
+      throw StateError('Unable to open PDF document.');
     }
 
     // 3. Cross-platform RAM-only CBR (RAR/RAR5) & CB7 (7z) via libarchive FFI
@@ -283,18 +287,26 @@ final class ComicReaderSessionManager {
         }
         return data;
       case _NativeComicSession():
-      case null:
         return _bridge.readComicPage(
           sessionId: sessionId,
           pageIndex: pageIndex,
         );
+      case null:
+        throw StateError('Comic session $sessionId is not open.');
     }
   }
+
+  static bool _isDartSessionId(String sessionId) =>
+      sessionId.startsWith('cbz-') ||
+      sessionId.startsWith('pdfium-') ||
+      sessionId.startsWith('ffi-arc-');
 
   Future<void> closeSession(String sessionId) async {
     final session = _sessions.remove(sessionId);
     if (session == null) {
-      await _bridge.closeComicSession(sessionId);
+      if (!_isDartSessionId(sessionId)) {
+        await _bridge.closeComicSession(sessionId);
+      }
       return;
     }
     await _teardownSession(sessionId, session);
@@ -326,8 +338,8 @@ final class ComicReaderSessionManager {
     _sessions.clear();
     for (final entry in entries) {
       switch (entry.value) {
-        case _CbzComicSession():
-          break;
+        case _CbzComicSession(:final rangeReader):
+          unawaited(rangeReader.close());
         case _FfiArchiveComicSession(:final pages):
           zeroizeArchivePages(pages);
         case _PdfiumComicSession(:final reader):
@@ -342,8 +354,8 @@ final class ComicReaderSessionManager {
 
   Future<void> _teardownSession(String sessionId, _ComicSession session) async {
     switch (session) {
-      case _CbzComicSession():
-        break;
+      case _CbzComicSession(:final rangeReader):
+        await rangeReader.close();
       case _FfiArchiveComicSession(:final pages):
         zeroizeArchivePages(pages);
       case _PdfiumComicSession(:final reader):

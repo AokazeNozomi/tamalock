@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -44,7 +45,15 @@ class _TamalockAppState extends State<TamalockApp> {
     super.initState();
     _ownsDependencies = widget.dependencies == null;
     _dependencies = widget.dependencies ?? AppDependencies.production();
-    _dependencies.initialize();
+    _initializeSafely(_dependencies);
+  }
+
+  void _initializeSafely(AppDependencies deps) {
+    unawaited(
+      deps.initialize().catchError((Object _) {
+        // Errors are surfaced via repository lastError / WorkspaceState.
+      }),
+    );
   }
 
   @override
@@ -56,7 +65,7 @@ class _TamalockAppState extends State<TamalockApp> {
       }
       _ownsDependencies = widget.dependencies == null;
       _dependencies = widget.dependencies ?? AppDependencies.production();
-      _dependencies.initialize();
+      _initializeSafely(_dependencies);
     }
   }
 

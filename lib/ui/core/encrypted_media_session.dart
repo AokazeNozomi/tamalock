@@ -136,18 +136,37 @@ class EncryptedMediaSession {
     final player = _player;
     _player = null;
     if (player != null) {
-      if (stopBeforeDispose) {
-        unawaited(
-          player.stop().then((_) => player.dispose()).catchError((_) {}),
-        );
-      } else {
-        unawaited(player.dispose().catchError((_) {}));
-      }
+      teardownPlayerHandle(
+        stop: player.stop,
+        dispose: player.dispose,
+        stopBeforeDispose: stopBeforeDispose,
+      );
     }
     final server = _mediaServer;
     _mediaServer = null;
     if (server != null) {
       unawaited(server.close().catchError((_) {}));
+    }
+  }
+
+  /// Stops and unconditionally disposes a player handle even when [stop]
+  /// throws synchronously or rejects asynchronously.
+  @visibleForTesting
+  static Future<void> teardownPlayerHandle({
+    required Future<void> Function() stop,
+    required Future<void> Function() dispose,
+    bool stopBeforeDispose = true,
+  }) async {
+    try {
+      if (stopBeforeDispose) {
+        try {
+          await Future<void>.sync(stop);
+        } catch (_) {}
+      }
+    } finally {
+      try {
+        await Future<void>.sync(dispose);
+      } catch (_) {}
     }
   }
 }

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:meta/meta.dart' show visibleForTesting;
+
 import '../../core/storage/tamalock_bundle_store.dart';
 import '../../domain/models/vault_models.dart';
 import '../services/tamalock_platform_bridge.dart';
@@ -35,6 +37,9 @@ final class VaultMetadataSyncCoordinator {
 
   int metadataRevision(String boxId) =>
       _metadataRevisions[boxId.toLowerCase()] ?? 0;
+
+  @visibleForTesting
+  int get activeWatcherCountForTesting => _metaWatchers.length;
 
   void bumpMetadataRevision(String boxId) {
     final key = boxId.toLowerCase();
@@ -149,18 +154,21 @@ final class VaultMetadataSyncCoordinator {
   }
 
   void watch(UnlockedBoxSession session) {
-    stop(session.boxId);
-    final generation = _metaWatcherGenerations[session.boxId] ?? 0;
+    final key = session.boxId.toLowerCase();
+    stop(key);
+    final generation = _metaWatcherGenerations[key] ?? 0;
     final store = _getStore();
     final metaDir = store?.paths.metaDir(session.bundleDir);
     if (store == null || metaDir == null) return;
     unawaited(
-      _readMetaSnapshot(session).then((snap) {
-        if (_getStore()?.isUnlocked(session.boxId) == true &&
-            (_metaWatcherGenerations[session.boxId] ?? 0) == generation) {
-          _metaFileSnapshots[session.boxId.toLowerCase()] = snap;
-        }
-      }),
+      _readMetaSnapshot(session)
+          .then((snap) {
+            if (_getStore()?.isUnlocked(session.boxId) == true &&
+                (_metaWatcherGenerations[key] ?? 0) == generation) {
+              _metaFileSnapshots[key] = snap;
+            }
+          })
+          .catchError((Object _) {}),
     );
     if (!FileSystemEntity.isWatchSupported) {
       return;
@@ -174,30 +182,31 @@ final class VaultMetadataSyncCoordinator {
     Directory metaDir,
     int generation,
   ) async {
-    final ownLogSuffix = '${store.deviceId}.tmm';
+    final key = session.boxId.toLowerCase();
+    final ownLogSuffix = '${store.deviceId}.tmm'.toLowerCase();
     try {
       if (!await metaDir.exists()) return;
       if (session.isDisposed ||
           !identical(_getStore(), store) ||
           !store.isUnlocked(session.boxId) ||
-          (_metaWatcherGenerations[session.boxId] ?? 0) != generation) {
+          (_metaWatcherGenerations[key] ?? 0) != generation) {
         return;
       }
-      _metaWatchers[session.boxId] = metaDir.watch().listen(
+      _metaWatchers[key] = metaDir.watch().listen(
         (event) {
-          final normalized = event.path.replaceAll('\\', '/');
+          final normalized = event.path.replaceAll('\\', '/').toLowerCase();
           if (!normalized.endsWith('.tmm') ||
               normalized.endsWith('/$ownLogSuffix') ||
               normalized == ownLogSuffix) {
             return;
           }
-          _metaSyncDebouncers[session.boxId]?.cancel();
-          _metaSyncDebouncers[session.boxId] = Timer(
+          _metaSyncDebouncers[key]?.cancel();
+          _metaSyncDebouncers[key] = Timer(
             const Duration(milliseconds: 350),
             () => unawaited(_coalescedWatcherSync(session.boxId)),
           );
         },
-        onError: (_) => stop(session.boxId),
+        onError: (_) => stop(key),
       );
     } catch (_) {
       // Directory watching is optional best-effort; resume sync still runs.
@@ -228,11 +237,12 @@ final class VaultMetadataSyncCoordinator {
   }
 
   void stop(String boxId) {
-    _metaWatcherGenerations[boxId] = (_metaWatcherGenerations[boxId] ?? 0) + 1;
-    _metaSyncDebouncers.remove(boxId)?.cancel();
-    unawaited(_metaWatchers.remove(boxId)?.cancel());
-    _metaFileSnapshots.remove(boxId.toLowerCase());
-    _boxSyncDirty.remove(boxId.toLowerCase());
+    final key = boxId.toLowerCase();
+    _metaWatcherGenerations[key] = (_metaWatcherGenerations[key] ?? 0) + 1;
+    _metaSyncDebouncers.remove(key)?.cancel();
+    unawaited(_metaWatchers.remove(key)?.cancel());
+    _metaFileSnapshots.remove(key);
+    _boxSyncDirty.remove(key);
   }
 
   void stopAll() {

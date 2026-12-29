@@ -76,14 +76,6 @@ abstract final class AtomicFileIo {
   static int posixReadOnlyNoFollowFlagsForAbi(ffi.Abi abi) =>
       NativeFileHandles.posixReadOnlyNoFollowFlagsForAbi(abi);
 
-  /// Atomically creates a new private regular file (`0600` on POSIX via
-  /// `open(O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600)`, or on Windows via
-  /// `CreateFileW(CREATE_NEW, shareMode=0, FILE_FLAG_OPEN_REPARSE_POINT)`) and
-  /// immediately closes it. Prefer [openExclusivePrivateFile] when writing
-  /// decrypted bytes.
-  static void createExclusivePrivateFile(String path) =>
-      NativeFileHandles.createExclusivePrivateFile(path);
-
   /// Atomically opens a new private regular file (`0600` on POSIX, or
   /// `CREATE_NEW` with exclusive share mode and `FILE_FLAG_OPEN_REPARSE_POINT`
   /// on Windows) and keeps the verified handle open for TOCTOU-free writing via

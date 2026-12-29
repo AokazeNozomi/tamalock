@@ -1722,5 +1722,104 @@ void main() {
       );
       expect(await countFilesWithExtension(session.bundleDir, '.tmi'), 0);
     });
+
+    test('writeTrickplay rolls back orphan .tpt on commit failure and serializes with storage move', () async {
+      final ctx = await createFastTestStore(
+        prefix: 'tml2_trickplay_race_',
+        deviceId: 'dev-race',
+        withICloud: true,
+      );
+      final store = ctx.store;
+      final session = await store.createBox(
+        name: 'Race Box',
+        password: 'pw',
+      );
+      final item = await store.importBytes(
+        boxId: session.boxId,
+        bytes: Uint8List.fromList([1, 2, 3, 4]),
+        name: 'clip.mp4',
+        kind: 'video',
+        mimeType: 'video/mp4',
+      );
+      store.debugBeforeWriteTrickplayCommit = () async {
+        throw const VaultCryptoException('io_error', 'Simulated commit failure');
+      };
+      addTearDown(() => store.debugBeforeWriteTrickplayCommit = null);
+
+      await expectLater(
+        store.writeTrickplay(
+          boxId: session.boxId,
+          itemId: item.id,
+          trickplayBytes: Uint8List.fromList(List.filled(64, 0x5A)),
+        ),
+        throwsA(
+          isA<VaultCryptoException>().having((e) => e.code, 'code', 'io_error'),
+        ),
+      );
+      expect(session.index.itemById(item.id)!.hasTrickplay, isFalse);
+      expect(
+        store.paths.trickplayFile(session.bundleDir, item.id).existsSync(),
+        isFalse,
+      );
+
+      // Now verify concurrent writeTrickplay + setBoxStorageLocation never
+      // leaves an orphan .tpt in the old dir or inconsistent metadata.
+      store.debugBeforeWriteTrickplayCommit = null;
+      final oldBundleDir = session.bundleDir;
+      await Future.wait([
+        store.writeTrickplay(
+          boxId: session.boxId,
+          itemId: item.id,
+          trickplayBytes: Uint8List.fromList(List.filled(64, 0x5A)),
+        ),
+        store.setBoxStorageLocation(
+          boxId: session.boxId,
+          storageLocation: StorageMode.icloud.wireValue,
+        ),
+      ]);
+      expect(
+        store.paths.trickplayFile(oldBundleDir, item.id).existsSync(),
+        isFalse,
+      );
+      expect(session.index.itemById(item.id)!.hasTrickplay, isTrue);
+      expect(
+        store.paths.trickplayFile(session.bundleDir, item.id).existsSync(),
+        isTrue,
+      );
+    });
+
+    test('deleteItems removes blobs before releasing box lock during concurrent move', () async {
+      final ctx = await createFastTestStore(
+        prefix: 'tml2_delete_race_',
+        deviceId: 'dev-del-race',
+        withICloud: true,
+      );
+      final store = ctx.store;
+      final session = await store.createBox(
+        name: 'Delete Race Box',
+        password: 'pw',
+      );
+      final item = await store.importBytes(
+        boxId: session.boxId,
+        bytes: Uint8List.fromList(List.filled(4096, 0x42)),
+        name: 'secret.bin',
+        kind: 'file',
+        mimeType: 'application/octet-stream',
+      );
+      final deleteFuture = store.deleteItems(
+        boxId: session.boxId,
+        itemIds: [item.id],
+      );
+      final moveFuture = store.setBoxStorageLocation(
+        boxId: session.boxId,
+        storageLocation: StorageMode.icloud.wireValue,
+      );
+      await Future.wait([deleteFuture, moveFuture]);
+      expect(
+        store.paths.itemFile(session.bundleDir, item.id).existsSync(),
+        isFalse,
+        reason: 'Tombstoned blob must not be copied to the new bundle dir',
+      );
+    });
   });
 }

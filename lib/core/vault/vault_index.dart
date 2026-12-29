@@ -58,6 +58,36 @@ final class VaultItemRecord {
   final String? attachedToItemId;
   final Map<String, dynamic> exif;
   final String? contentSha256;
+
+  /// Builds an [UpsertItemOp] copying every field of this record, applying only
+  /// the explicitly provided overrides.
+  UpsertItemOp toUpsertOp({
+    required String opId,
+    required HlcTimestamp timestamp,
+    String? name,
+    String? parentFolderId,
+    bool updateParent = false,
+    bool? hasTrickplay,
+    String? contentSha256,
+  }) => UpsertItemOp(
+    opId: opId,
+    timestamp: timestamp,
+    targetId: id,
+    itemKind: kind,
+    name: name ?? this.name,
+    mimeType: mimeType,
+    sizeBytes: sizeBytes,
+    createdAtMs: createdAtMs,
+    parentFolderId: updateParent ? parentFolderId : this.parentFolderId,
+    width: width,
+    height: height,
+    durationSeconds: durationSeconds,
+    hasThumbnail: hasThumbnail,
+    hasTrickplay: hasTrickplay ?? this.hasTrickplay,
+    attachedToItemId: attachedToItemId,
+    exif: exif,
+    contentSha256: contentSha256 ?? this.contentSha256,
+  );
 }
 
 /// User-created collection materialized strictly in RAM while unlocked.

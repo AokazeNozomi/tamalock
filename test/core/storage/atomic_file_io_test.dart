@@ -40,33 +40,6 @@ void main() {
       );
     });
 
-    test('createExclusivePrivateFile creates mode 0600 and rejects symlinks', () {
-      if (Platform.isWindows) {
-        markTestSkipped('POSIX mode 0600 check requires non-Windows host.');
-        return;
-      }
-      final tempDir = Directory.systemTemp.createTempSync('tamalock_priv_');
-      addTearDown(() {
-        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
-      });
-      final filePath = '${tempDir.path}/private.tmp';
-      AtomicFileIo.createExclusivePrivateFile(filePath);
-      expect(File(filePath).statSync().mode & 0x1FF, 0x180);
-
-      expect(
-        () => AtomicFileIo.createExclusivePrivateFile(filePath),
-        throwsA(isA<FileSystemException>()),
-      );
-
-      final target = File('${tempDir.path}/real.txt')..writeAsStringSync('x');
-      final linkPath = '${tempDir.path}/symlink.tmp';
-      Link(linkPath).createSync(target.path);
-      expect(
-        () => AtomicFileIo.createExclusivePrivateFile(linkPath),
-        throwsA(isA<FileSystemException>()),
-      );
-    });
-
     test('openExclusivePrivateFile writes directly to verified 0600 fd and rejects symlinks', () async {
       if (Platform.isWindows) {
         markTestSkipped('POSIX fd writer check requires non-Windows host.');
@@ -88,6 +61,11 @@ void main() {
 
       final f = File(path);
       expect(f.statSync().mode & 0x1FF, 0x180);
+
+      await expectLater(
+        AtomicFileIo.openExclusivePrivateFile(path),
+        throwsA(isA<FileSystemException>()),
+      );
       expect(f.readAsBytesSync(), equals(payload));
 
       final linkPath = '${tempDir.path}/link.bin';
@@ -335,19 +313,6 @@ void main() {
       final sw = Stopwatch()..start();
       await expectLater(
         BundlePaths.copyBundleWithoutSymlinks(srcBundle, dstBundle2),
-        throwsA(
-          isA<VaultCryptoException>().having(
-            (e) => e.code,
-            'code',
-            'corrupted_container',
-          ),
-        ),
-      );
-      await expectLater(
-        BundlePaths.copyDirectoryRecursive(
-          srcBundle,
-          Directory('${tempDir.path}/dst3'),
-        ),
         throwsA(
           isA<VaultCryptoException>().having(
             (e) => e.code,

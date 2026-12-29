@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
@@ -153,7 +154,7 @@ class _FoldContinuityObserverState extends State<FoldContinuityObserver>
         widget.vaultRepository.hasAnyUnlockedBox) {
       widget.lockVaultUseCase.lockAll();
     } else if (state == AppLifecycleState.resumed) {
-      widget.vaultRepository.syncUnlockedBoxes();
+      unawaited(widget.vaultRepository.syncUnlockedBoxes().catchError((Object _) {}));
     }
   }
 

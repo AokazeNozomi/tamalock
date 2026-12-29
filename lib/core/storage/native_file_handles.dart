@@ -1041,18 +1041,6 @@ abstract final class NativeFileHandles {
     }
   }
 
-  static void createExclusivePrivateFile(String path) {
-    if (Platform.isWindows) {
-      final closeFn = _Win32Kernel32.resolve()?.closeHandle;
-      final handle = _openExclusiveWin32Handle(path);
-      closeFn?.call(handle);
-      return;
-    }
-    final closeFn = _PosixLibc.resolve()?.close;
-    final fd = _openExclusivePosixFd(path);
-    closeFn?.call(fd);
-  }
-
   static Future<ExclusivePrivateFileWriter> openExclusivePrivateFile(
     String path,
   ) async {

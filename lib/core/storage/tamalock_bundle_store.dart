@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import '../crypto/chunked_cipher_v2.dart';
 import '../crypto/pq_crypto.dart';
@@ -47,6 +47,9 @@ final class UnlockedBoxSession {
   bool _disposed = false;
 
   bool get isDisposed => _disposed;
+
+  @visibleForTesting
+  int get openRangeReaderCount => _openRangeReaders.length;
 
   void _registerRangeReader(TamalockItemRangeReader reader) {
     if (_disposed) {
@@ -241,6 +244,9 @@ final class TamalockBundleStore {
 
   @visibleForTesting
   Future<void> Function(File sourceFile)? debugBeforeEncrypt;
+
+  @visibleForTesting
+  Future<void> Function()? debugBeforeWriteTrickplayCommit;
 
   final Map<String, UnlockedBoxSession> _unlocked = {};
   final Map<String, Future<void>> _boxLocks = {};
@@ -828,58 +834,11 @@ final class TamalockBundleStore {
   }
 
   /// Recursively tombstones [folderId] and all descendant folders, items, and
-  /// subtitles, deleting their encrypted blobs from disk in a single log write.
+  /// subtitles, deleting their encrypted blobs from disk inside the box lock.
   Future<void> deleteFolder({
     required String boxId,
     required String folderId,
-  }) async {
-    final safeId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
-    final (bundleDir, thumbCache, desc) = await _withBoxLock(safeId, () async {
-      final session = requireUnlocked(safeId);
-      final desc = session.index.collectDescendants(folderId);
-      final subs = <SubtitleTrackRecord>[
-        for (final iId in desc.itemIds) ...session.index.subtitlesForItem(iId),
-      ];
-      final ops = <VaultMetaOp>[
-        for (final fId in desc.folderIds)
-          DeleteFolderOp(
-            opId: VaultUuid.generateV4(),
-            timestamp: session.clock.tick(),
-            targetId: fId,
-          ),
-        for (final iId in desc.itemIds)
-          DeleteItemOp(
-            opId: VaultUuid.generateV4(),
-            timestamp: session.clock.tick(),
-            targetId: iId,
-          ),
-        for (final s in subs)
-          AttachSubtitleTrackOp(
-            opId: VaultUuid.generateV4(),
-            timestamp: session.clock.tick(),
-            targetId: s.subId,
-            itemId: s.itemId,
-            label: s.label,
-            languageCode: s.languageCode,
-            format: s.format,
-            source: s.source,
-            deleted: true,
-          ),
-      ];
-      await _commitOpsUnlocked(session, ops);
-      return (session.bundleDir, session.thumbCache, desc);
-    });
-    for (final iId in desc.itemIds) {
-      await blobs.deleteItemBlobs(
-        bundleDir: bundleDir,
-        cache: thumbCache,
-        itemId: iId,
-      );
-    }
-    for (final sId in desc.subIds) {
-      await blobs.deleteSubtitleBlob(bundleDir: bundleDir, subId: sId);
-    }
-  }
+  }) => deleteItems(boxId: boxId, itemIds: [folderId]);
 
   Future<VaultItemRecord> importBytes({
     required String boxId,
@@ -1135,26 +1094,12 @@ final class TamalockBundleStore {
         throw VaultCryptoException('item_not_found', 'Item $itemId not found.');
       }
       await _commitOpsUnlocked(session, [
-        UpsertItemOp(
+        existing.toUpsertOp(
           opId: VaultUuid.generateV4(),
           timestamp: session.clock.tick(),
-          targetId: existing.id,
-          itemKind: existing.kind,
-          name: newName ?? existing.name,
-          mimeType: existing.mimeType,
-          sizeBytes: existing.sizeBytes,
-          createdAtMs: existing.createdAtMs,
-          parentFolderId: updateParent
-              ? newParentFolderId
-              : existing.parentFolderId,
-          width: existing.width,
-          height: existing.height,
-          durationSeconds: existing.durationSeconds,
-          hasThumbnail: existing.hasThumbnail,
-          hasTrickplay: existing.hasTrickplay,
-          attachedToItemId: existing.attachedToItemId,
-          exif: existing.exif,
-          contentSha256: existing.contentSha256,
+          name: newName,
+          parentFolderId: newParentFolderId,
+          updateParent: updateParent,
         ),
       ]);
       return session.index.itemById(itemId)!;
@@ -1167,12 +1112,6 @@ final class TamalockBundleStore {
   }) async {
     final session = requireUnlocked(boxId);
     final file = paths.itemFile(session.bundleDir, itemId);
-    if (await FileSystemEntity.isLink(file.path)) {
-      throw const VaultCryptoException(
-        'corrupted_container',
-        'Refusing to read symlinked item blob.',
-      );
-    }
     final header = await ChunkedCipherV2.readHeaderFromFile(
       file,
       expectedItemUuid: itemId,
@@ -1346,24 +1285,11 @@ final class TamalockBundleStore {
           continue;
         }
         ops.add(
-          UpsertItemOp(
+          existing.toUpsertOp(
             opId: VaultUuid.generateV4(),
             timestamp: session.clock.tick(),
-            targetId: existing.id,
-            itemKind: existing.kind,
-            name: existing.name,
-            mimeType: existing.mimeType,
-            sizeBytes: existing.sizeBytes,
-            createdAtMs: existing.createdAtMs,
             parentFolderId: newParentFolderId,
-            width: existing.width,
-            height: existing.height,
-            durationSeconds: existing.durationSeconds,
-            hasThumbnail: existing.hasThumbnail,
-            hasTrickplay: existing.hasTrickplay,
-            attachedToItemId: existing.attachedToItemId,
-            exif: existing.exif,
-            contentSha256: existing.contentSha256,
+            updateParent: true,
           ),
         );
       }
@@ -1415,77 +1341,70 @@ final class TamalockBundleStore {
     final ids = itemIds.toList(growable: false);
     if (ids.isEmpty) return;
     final safeId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
-    final (bundleDir, thumbCache, allItemIds, allSubIds) = await _withBoxLock(
-      safeId,
-      () async {
-        final session = requireUnlocked(safeId);
-        final folderIdsToDelete = <String>{};
-        final itemIdsToDelete = <String>{};
-        for (final id in ids) {
-          if (session.index.folderById(id) != null) {
-            final desc = session.index.collectDescendants(id);
-            folderIdsToDelete.addAll(desc.folderIds);
-            itemIdsToDelete.addAll(desc.itemIds);
-          } else {
-            itemIdsToDelete.add(id);
-          }
+    await _withBoxLock(safeId, () async {
+      final session = requireUnlocked(safeId);
+      final folderIdsToDelete = <String>{};
+      final itemIdsToDelete = <String>{};
+      for (final id in ids) {
+        if (session.index.folderById(id) != null) {
+          final desc = session.index.collectDescendants(id);
+          folderIdsToDelete.addAll(desc.folderIds);
+          itemIdsToDelete.addAll(desc.itemIds);
+        } else {
+          itemIdsToDelete.add(id);
         }
-        final subsById = <String, SubtitleTrackRecord>{};
-        for (final itemId in itemIdsToDelete) {
-          for (final s in session.index.subtitlesForItem(itemId)) {
-            subsById[s.subId] = s;
-          }
+      }
+      final subsById = <String, SubtitleTrackRecord>{};
+      for (final itemId in itemIdsToDelete) {
+        for (final s in session.index.subtitlesForItem(itemId)) {
+          subsById[s.subId] = s;
         }
-        final ops = <VaultMetaOp>[
-          for (final fId in folderIdsToDelete)
-            DeleteFolderOp(
-              opId: VaultUuid.generateV4(),
-              timestamp: session.clock.tick(),
-              targetId: fId,
-            ),
-          for (final itemId in itemIdsToDelete)
-            DeleteItemOp(
-              opId: VaultUuid.generateV4(),
-              timestamp: session.clock.tick(),
-              targetId: itemId,
-            ),
-          for (final s in subsById.values)
-            AttachSubtitleTrackOp(
-              opId: VaultUuid.generateV4(),
-              timestamp: session.clock.tick(),
-              targetId: s.subId,
-              itemId: s.itemId,
-              label: s.label,
-              languageCode: s.languageCode,
-              format: s.format,
-              source: s.source,
-              deleted: true,
-            ),
-        ];
-        if (ops.isNotEmpty) {
-          await _commitOpsUnlocked(session, ops);
-        }
-        return (
-          session.bundleDir,
-          session.thumbCache,
-          itemIdsToDelete,
-          subsById.keys.toSet(),
+      }
+      final ops = <VaultMetaOp>[
+        for (final fId in folderIdsToDelete)
+          DeleteFolderOp(
+            opId: VaultUuid.generateV4(),
+            timestamp: session.clock.tick(),
+            targetId: fId,
+          ),
+        for (final itemId in itemIdsToDelete)
+          DeleteItemOp(
+            opId: VaultUuid.generateV4(),
+            timestamp: session.clock.tick(),
+            targetId: itemId,
+          ),
+        for (final s in subsById.values)
+          AttachSubtitleTrackOp(
+            opId: VaultUuid.generateV4(),
+            timestamp: session.clock.tick(),
+            targetId: s.subId,
+            itemId: s.itemId,
+            label: s.label,
+            languageCode: s.languageCode,
+            format: s.format,
+            source: s.source,
+            deleted: true,
+          ),
+      ];
+      if (ops.isNotEmpty) {
+        await _commitOpsUnlocked(session, ops);
+      }
+      // Delete ciphertext blobs before releasing _withBoxLock so a concurrent
+      // setBoxStorageLocation cannot copy tombstoned blobs to a new root.
+      for (final itemId in itemIdsToDelete) {
+        await blobs.deleteItemBlobs(
+          bundleDir: session.bundleDir,
+          cache: session.thumbCache,
+          itemId: itemId,
         );
-      },
-    );
-    for (final itemId in allItemIds) {
-      await blobs.deleteItemBlobs(
-        bundleDir: bundleDir,
-        cache: thumbCache,
-        itemId: itemId,
-      );
-    }
-    for (final subId in allSubIds) {
-      await blobs.deleteSubtitleBlob(
-        bundleDir: bundleDir,
-        subId: subId,
-      );
-    }
+      }
+      for (final subId in subsById.keys) {
+        await blobs.deleteSubtitleBlob(
+          bundleDir: session.bundleDir,
+          subId: subId,
+        );
+      }
+    });
   }
 
   /// Recursively tombstones multiple folders and all descendant folders, items,
@@ -1671,47 +1590,54 @@ final class TamalockBundleStore {
     required String itemId,
     required Uint8List trickplayBytes,
   }) async {
-    final safeId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
-    final session = requireUnlocked(safeId);
-    _requireActiveSession(session);
-    final keyCopy = Uint8List.fromList(session.masterKey);
-    try {
-      await blobs.writeTrickplay(
-        bundleDir: session.bundleDir,
-        masterKey: keyCopy,
-        cache: session.thumbCache,
-        itemId: itemId,
-        trickplayBytes: trickplayBytes,
-        assertActive: () => _requireActiveSession(session),
-      );
-    } finally {
-      PqCrypto.zeroize(keyCopy);
-    }
-    await _withBoxLock(safeId, () async {
-      final active = requireUnlocked(safeId);
-      final existing = active.index.itemById(itemId);
-      if (existing == null || existing.hasTrickplay) return;
-      await _commitOpsUnlocked(active, [
-        UpsertItemOp(
-          opId: VaultUuid.generateV4(),
-          timestamp: active.clock.tick(),
-          targetId: existing.id,
-          itemKind: existing.kind,
-          name: existing.name,
-          mimeType: existing.mimeType,
-          sizeBytes: existing.sizeBytes,
-          createdAtMs: existing.createdAtMs,
-          parentFolderId: existing.parentFolderId,
-          width: existing.width,
-          height: existing.height,
-          durationSeconds: existing.durationSeconds,
-          hasThumbnail: existing.hasThumbnail,
-          hasTrickplay: true,
-          attachedToItemId: existing.attachedToItemId,
-          exif: existing.exif,
-          contentSha256: existing.contentSha256,
-        ),
-      ]);
+    final safeBoxId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
+    final safeItemId = VaultUuid.requireSafeId(itemId, fieldName: 'itemId');
+    // Hold _withBoxLock across both blob write and metadata commit so a
+    // concurrent setBoxStorageLocation can never copy an uncommitted .tpt blob.
+    await _withBoxLock(safeBoxId, () async {
+      final session = requireUnlocked(safeBoxId);
+      _requireActiveSession(session);
+      final existing = session.index.itemById(safeItemId);
+      if (existing == null) return;
+      final bundleDir = session.bundleDir;
+      final keyCopy = Uint8List.fromList(session.masterKey);
+      var committed = false;
+      final previouslyHadTrickplay = existing.hasTrickplay;
+      try {
+        try {
+          await blobs.writeTrickplay(
+            bundleDir: bundleDir,
+            masterKey: keyCopy,
+            cache: session.thumbCache,
+            itemId: safeItemId,
+            trickplayBytes: trickplayBytes,
+            assertActive: () => _requireActiveSession(session),
+          );
+        } finally {
+          PqCrypto.zeroize(keyCopy);
+        }
+        await debugBeforeWriteTrickplayCommit?.call();
+        _requireActiveSession(session);
+        if (!previouslyHadTrickplay) {
+          await _commitOpsUnlocked(session, [
+            existing.toUpsertOp(
+              opId: VaultUuid.generateV4(),
+              timestamp: session.clock.tick(),
+              hasTrickplay: true,
+            ),
+          ]);
+        }
+        committed = true;
+      } catch (_) {
+        if (!committed && !previouslyHadTrickplay) {
+          session.thumbCache.remove('trickplay:$safeItemId');
+          try {
+            final orphan = paths.trickplayFile(bundleDir, safeItemId);
+            if (await orphan.exists()) await orphan.delete();
+          } catch (_) {}
+        }
+        rethrow;
+      }
     });
   }
 
@@ -2202,23 +2128,9 @@ final class TamalockBundleStore {
         if (current.contentSha256 == null &&
             current.sizeBytes == candidate.sizeBytes) {
           await _commitOpsUnlocked(session, [
-            UpsertItemOp(
+            current.toUpsertOp(
               opId: VaultUuid.generateV4(),
               timestamp: session.clock.tick(),
-              targetId: current.id,
-              itemKind: current.kind,
-              name: current.name,
-              mimeType: current.mimeType,
-              sizeBytes: current.sizeBytes,
-              createdAtMs: current.createdAtMs,
-              parentFolderId: current.parentFolderId,
-              width: current.width,
-              height: current.height,
-              durationSeconds: current.durationSeconds,
-              hasThumbnail: current.hasThumbnail,
-              hasTrickplay: current.hasTrickplay,
-              attachedToItemId: current.attachedToItemId,
-              exif: current.exif,
               contentSha256: computed,
             ),
           ]);

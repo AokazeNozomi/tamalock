@@ -489,6 +489,35 @@ abstract final class ChunkedCipherV2 {
     return (header: header, contentSha256: _bytesToHex(digest.bytes));
   }
 
+  /// Streams plaintext from [readRange] in encrypted chunk batches into
+  /// [destFile] while computing the lowercase hex SHA-256 digest of the exact
+  /// plaintext bytes encrypted in a single pass, zeroizing every batch buffer.
+  static Future<({ChunkedHeaderV2 header, String contentSha256})>
+  encryptFromReaderWithHash({
+    required int plaintextSize,
+    required Future<Uint8List> Function(int offset, int length) readRange,
+    required File destFile,
+    required Uint8List masterKey,
+    required String itemUuid,
+    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
+    void Function()? assertActive,
+  }) async {
+    final sink = Sha256().toSync().newHashSink();
+    final header = await _encryptFromSourceInternal(
+      plaintextSize: plaintextSize,
+      readBatch: readRange,
+      destFile: destFile,
+      masterKey: masterKey,
+      itemUuid: itemUuid,
+      chunkSize: chunkSize,
+      assertActive: assertActive,
+      plaintextHashSink: sink,
+    );
+    sink.close();
+    final digest = await sink.hash();
+    return (header: header, contentSha256: _bytesToHex(digest.bytes));
+  }
+
   static Future<ChunkedHeaderV2> _encryptFileInternal({
     required File sourceFile,
     required File destFile,
@@ -499,7 +528,6 @@ abstract final class ChunkedCipherV2 {
     Sink<List<int>>? plaintextHashSink,
   }) async {
     assertActive?.call();
-    final canonical = itemUuid.toLowerCase();
     final RegularFileReader reader;
     try {
       reader = await AtomicFileIo.openRegularFileReadOnly(sourceFile);
@@ -509,11 +537,41 @@ abstract final class ChunkedCipherV2 {
         'Refusing to encrypt symlinked, missing, or non-regular file: ${e.message}',
       );
     }
+    try {
+      final plaintextSize = await reader.length();
+      return await _encryptFromSourceInternal(
+        plaintextSize: plaintextSize,
+        readBatch: (offset, expectedLen) => reader.read(expectedLen),
+        destFile: destFile,
+        masterKey: masterKey,
+        itemUuid: itemUuid,
+        chunkSize: chunkSize,
+        assertActive: assertActive,
+        plaintextHashSink: plaintextHashSink,
+      );
+    } finally {
+      try {
+        await reader.close();
+      } catch (_) {}
+    }
+  }
+
+  static Future<ChunkedHeaderV2> _encryptFromSourceInternal({
+    required int plaintextSize,
+    required Future<Uint8List> Function(int offset, int length) readBatch,
+    required File destFile,
+    required Uint8List masterKey,
+    required String itemUuid,
+    int chunkSize = ChunkedHeaderV2.defaultChunkSize,
+    void Function()? assertActive,
+    Sink<List<int>>? plaintextHashSink,
+  }) async {
+    assertActive?.call();
+    final canonical = itemUuid.toLowerCase();
     final tempFile = File('${destFile.path}.tmp.${VaultUuid.generateV4()}');
     ExclusivePrivateFileWriter? writer;
     ItemCipherContext? ctx;
     try {
-      final plaintextSize = await reader.length();
       final header = ChunkedHeaderV2(
         itemUuid: canonical,
         plaintextSize: plaintextSize,
@@ -558,7 +616,7 @@ abstract final class ChunkedCipherV2 {
             batchChunks * chunkSize,
             plaintextSize - startOffset,
           );
-          final batch = await reader.read(expectedLen);
+          final batch = await readBatch(startOffset, expectedLen);
           try {
             if (batch.length != expectedLen) {
               throw const VaultCryptoException(
@@ -586,7 +644,6 @@ abstract final class ChunkedCipherV2 {
       await writer.flush();
       await writer.close();
       writer = null;
-      await reader.close();
 
       assertActive?.call();
       await _atomicReplace(tempFile, destFile);
@@ -602,9 +659,6 @@ abstract final class ChunkedCipherV2 {
       }
       rethrow;
     } finally {
-      try {
-        await reader.close();
-      } catch (_) {}
       ctx?.dispose();
     }
   }

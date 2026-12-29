@@ -119,7 +119,7 @@ class LocalVaultRepository extends VaultRepository {
       await refreshBoxes();
       if (storeOverride == null) {
         _bridge.setVaultStateChangedHandler(() {
-          syncUnlockedBoxes();
+          unawaited(syncUnlockedBoxes().catchError((Object _) {}));
         });
       }
     } catch (e) {
@@ -273,7 +273,14 @@ class LocalVaultRepository extends VaultRepository {
     await _syncSessionUnlockSafely(store, session);
     _metaSync.watch(session);
     await refreshBoxes();
-    return findBox(session.boxId)!;
+    final updated = findBox(session.boxId);
+    if (updated == null) {
+      throw VaultCryptoException(
+        'not_found',
+        'Box ${session.boxId} was removed during unlock.',
+      );
+    }
+    return updated;
   }
 
   Future<void> _syncSessionUnlockSafely(
@@ -353,7 +360,11 @@ class LocalVaultRepository extends VaultRepository {
   }) async {
     await _requireStore.renameBox(boxId: boxId, newName: name);
     await refreshBoxes();
-    return findBox(boxId)!;
+    final updated = findBox(boxId);
+    if (updated == null) {
+      throw VaultCryptoException('not_found', 'Box $boxId not found.');
+    }
+    return updated;
   }
 
   @override
@@ -369,7 +380,11 @@ class LocalVaultRepository extends VaultRepository {
       _metaSync.watch(_requireStore.requireUnlocked(boxId));
     }
     await refreshBoxes();
-    return findBox(boxId)!;
+    final updated = findBox(boxId);
+    if (updated == null) {
+      throw VaultCryptoException('not_found', 'Box $boxId not found.');
+    }
+    return updated;
   }
 
   @override
@@ -393,7 +408,11 @@ class LocalVaultRepository extends VaultRepository {
   }) async {
     await _requireStore.setBiometricEnabled(boxId: boxId, enabled: enabled);
     await refreshBoxes();
-    return findBox(boxId)!;
+    final updated = findBox(boxId);
+    if (updated == null) {
+      throw VaultCryptoException('not_found', 'Box $boxId not found.');
+    }
+    return updated;
   }
 
   @override
@@ -1277,19 +1296,10 @@ class LocalVaultRepository extends VaultRepository {
   Future<Uint8List> readSubtitleBytes({
     required String boxId,
     required String subId,
-  }) async {
-    final bytes = await _requireStore.readSubtitleBytes(
-      boxId: boxId,
-      subId: subId,
-    );
-    if (bytes.length > maxSubtitleBytes) {
-      throw const VaultCryptoException(
-        'corrupted_container',
-        'Subtitle track exceeds maximum allowed size (10 MiB).',
-      );
-    }
-    return bytes;
-  }
+  }) => _requireStore.readSubtitleBytes(
+    boxId: boxId,
+    subId: subId,
+  );
 
   @override
   Future<VaultSubtitleTrack?> importSubtitleForItem({
@@ -1433,7 +1443,10 @@ class LocalVaultRepository extends VaultRepository {
       offsetFirstPage: offsetFirstPage,
     );
     final session = _requireStore.requireUnlocked(boxId);
-    final rec = session.index.itemById(itemId)!;
+    final rec = session.index.itemById(itemId);
+    if (rec == null) {
+      throw VaultCryptoException('not_found', 'Item $itemId not found.');
+    }
     _metaSync.bumpMetadataRevision(boxId);
     return _itemFromRecord(rec, session.index);
   }
