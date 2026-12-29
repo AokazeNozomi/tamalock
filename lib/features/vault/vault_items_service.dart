@@ -7,7 +7,7 @@ import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/storage/export_filename_sanitizer.dart';
-import '../../core/storage/native_file_handles.dart';
+import '../../core/io/file_handles.dart';
 import '../../platform/tamalock_platform_bridge.dart';
 import '../../platform/vault_external_drag_exporter.dart'
     show ExternalDragVaultSource;
@@ -329,7 +329,7 @@ class VaultItemsService implements ExternalDragVaultSource {
         boxId: boxId,
         sourceFile: source,
         name: file.name,
-        kind: file.kind.wireValue,
+        kind: file.kind,
         mimeType: file.mimeType,
         parentFolderId: parentFolderId,
         width: enriched.width,
@@ -394,7 +394,7 @@ class VaultItemsService implements ExternalDragVaultSource {
       plaintextSize: plaintextSize,
       readRange: readRange,
       name: name,
-      kind: kind.wireValue,
+      kind: kind,
       mimeType: mimeType,
       parentFolderId: parentFolderId,
       width: width,

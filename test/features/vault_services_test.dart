@@ -730,7 +730,7 @@ void main() {
         boxId: created.boxId,
         bytes: Uint8List.fromList(utf8.encode('archived-payload')),
         name: 'doc.txt',
-        kind: 'file',
+        kind: VaultItemKind.file,
         mimeType: 'text/plain',
       );
 

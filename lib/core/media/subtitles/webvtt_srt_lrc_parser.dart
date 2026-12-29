@@ -11,7 +11,9 @@ final RegExp _vttSrtTimingRegex = RegExp(
 );
 
 /// Shared LRC timestamp regex reused by `SubtitleParser` auto-detection.
-final RegExp lrcTimeTagRegex = RegExp(r'\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]');
+final RegExp lrcTimeTagRegex = RegExp(
+  r'\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]',
+);
 
 /// Parses `.lrc` synchronized lyrics/audio transcripts (`[mm:ss.xx]Text`).
 List<SubtitleCue> parseLrcSubtitles(String text) {
@@ -105,9 +107,8 @@ List<SubtitleCue> _parseCueBlocks(
   required bool isVtt,
   required SubtitleStyle baseStyle,
 }) {
-  final normalized = normalizeSubtitleText(
-    text,
-  ).replaceAll(_whitespaceOnlyLine, '');
+  final normalized = normalizeSubtitleText(text)
+      .replaceAll(_whitespaceOnlyLine, '');
   final cues = <SubtitleCue>[];
 
   for (final block in normalized.split(_blankLineSplit)) {

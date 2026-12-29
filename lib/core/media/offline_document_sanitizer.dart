@@ -41,7 +41,15 @@ const List<String> _allowedRasterDataMimes = [
 /// Sanitizes untrusted HTML strictly in RAM using `package:html`'s HTML5 DOM
 /// parser, removing active elements, event handlers, external references, and
 /// remote CSS `@import` / `url(...)` rules in linear time.
-String sanitizeOfflineHtml(String rawHtml) {
+///
+/// When [preserveImgSrcForWidgetInterception] is `true`, `img[src]` is left for
+/// `OfflineVaultHtmlWidgetFactory` to intercept synchronously and render the
+/// `"External media blocked"` badge; by default unsafe `img[src]` attributes
+/// are stripped fail-closed.
+String sanitizeOfflineHtml(
+  String rawHtml, {
+  bool preserveImgSrcForWidgetInterception = false,
+}) {
   final fragment = html_parser.parseFragment(rawHtml);
   final stack = <html_dom.Node>[...fragment.nodes];
 
@@ -73,9 +81,11 @@ String sanitizeOfflineHtml(String rawHtml) {
         attrsToUpdate[entry.key] = _sanitizeCssLinear(entry.value);
       } else if (_htmlUrlAttrs.contains(lowerKey) ||
           lowerKey.endsWith(':href')) {
-        // Leave `img[src]` for OfflineVaultHtmlWidgetFactory to intercept
-        // synchronously and render the "External media blocked" badge.
-        if (tag == 'img' && lowerKey == 'src') continue;
+        if (preserveImgSrcForWidgetInterception &&
+            tag == 'img' &&
+            lowerKey == 'src') {
+          continue;
+        }
         if (!_isAllowedOfflineReference(entry.value)) {
           attrsToRemove.add(entry.key);
         }

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/features/vault/comic_reader_session_manager.dart';
 import 'package:tamalock/platform/generated/apple_media_api.g.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
@@ -126,7 +127,7 @@ void main() {
         boxId: session.boxId,
         bytes: cbzBytes,
         name: 'issue01.cbz',
-        kind: 'comic',
+        kind: VaultItemKind.comic,
         mimeType: 'application/vnd.comicbook+zip',
       );
       final manager = ComicReaderSessionManager(
@@ -169,7 +170,7 @@ void main() {
           boxId: session.boxId,
           bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x00, 0x01]),
           name: 'corrupt.pdf',
-          kind: 'comic',
+          kind: VaultItemKind.comic,
           mimeType: 'application/pdf',
         );
         final manager = ComicReaderSessionManager(
@@ -213,7 +214,7 @@ void main() {
           boxId: session.boxId,
           bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31]),
           name: 'manual.pdf',
-          kind: 'comic',
+          kind: VaultItemKind.comic,
           mimeType: 'application/pdf',
         );
         final manager = ComicReaderSessionManager(
@@ -250,7 +251,7 @@ void main() {
           boxId: session.boxId,
           bytes: Uint8List.fromList([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31]),
           name: 'manual.pdf',
-          kind: 'comic',
+          kind: VaultItemKind.comic,
           mimeType: 'application/pdf',
         );
         final api = _RecordingAppleMediaApi(

@@ -11,46 +11,50 @@ typedef _ArchiveReadNew = ffi.Pointer<ffi.Void> Function();
 typedef _ArchiveIntFnNative = ffi.Int32 Function(ffi.Pointer<ffi.Void>);
 typedef _ArchiveIntFn = int Function(ffi.Pointer<ffi.Void>);
 
-typedef _ArchiveOpenMemNative =
-    ffi.Int32 Function(
-      ffi.Pointer<ffi.Void>,
-      ffi.Pointer<ffi.Void>,
-      ffi.Size,
-    );
-typedef _ArchiveOpenMem =
-    int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Void>, int);
+typedef _ArchiveOpenMemNative = ffi.Int32 Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Void>,
+  ffi.Size,
+);
+typedef _ArchiveOpenMem = int Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Void>,
+  int,
+);
 
-typedef _ArchiveNextHeaderNative =
-    ffi.Int32 Function(
-      ffi.Pointer<ffi.Void>,
-      ffi.Pointer<ffi.Pointer<ffi.Void>>,
-    );
-typedef _ArchiveNextHeader =
-    int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Pointer<ffi.Void>>);
+typedef _ArchiveNextHeaderNative = ffi.Int32 Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Pointer<ffi.Void>>,
+);
+typedef _ArchiveNextHeader = int Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Pointer<ffi.Void>>,
+);
 
-typedef _ArchiveEntryPathNative =
-    ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Void>);
-typedef _ArchiveEntryPath =
-    ffi.Pointer<ffi.Uint8> Function(ffi.Pointer<ffi.Void>);
+typedef _ArchiveEntryPathNative = ffi.Pointer<ffi.Uint8> Function(
+  ffi.Pointer<ffi.Void>,
+);
+typedef _ArchiveEntryPath = ffi.Pointer<ffi.Uint8> Function(
+  ffi.Pointer<ffi.Void>,
+);
 
 typedef _ArchiveEntrySizeNative = ffi.Int64 Function(ffi.Pointer<ffi.Void>);
 typedef _ArchiveEntrySize = int Function(ffi.Pointer<ffi.Void>);
 
-typedef _ArchiveReadDataNative =
-    ffi.IntPtr Function(
-      ffi.Pointer<ffi.Void>,
-      ffi.Pointer<ffi.Void>,
-      ffi.Size,
-    );
-typedef _ArchiveReadData =
-    int Function(ffi.Pointer<ffi.Void>, ffi.Pointer<ffi.Void>, int);
+typedef _ArchiveReadDataNative = ffi.IntPtr Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Void>,
+  ffi.Size,
+);
+typedef _ArchiveReadData = int Function(
+  ffi.Pointer<ffi.Void>,
+  ffi.Pointer<ffi.Void>,
+  int,
+);
 
 /// Metadata for a single decoded comic image page extracted strictly in RAM.
 class InMemoryArchivePage {
-  const InMemoryArchivePage({
-    required this.name,
-    required this.bytes,
-  });
+  const InMemoryArchivePage({required this.name, required this.bytes});
 
   final String name;
   final Uint8List bytes;
@@ -91,9 +95,10 @@ final class TamalockArchiveFfi {
     } catch (_) {
       _entryPathnameUtf8 = null;
     }
-    _entrySize = _lib.lookupFunction<_ArchiveEntrySizeNative, _ArchiveEntrySize>(
-      'archive_entry_size',
-    );
+    _entrySize = _lib
+        .lookupFunction<_ArchiveEntrySizeNative, _ArchiveEntrySize>(
+          'archive_entry_size',
+        );
     _readData = _lib.lookupFunction<_ArchiveReadDataNative, _ArchiveReadData>(
       'archive_read_data',
     );
@@ -208,7 +213,9 @@ final class TamalockArchiveFfi {
         while (true) {
           final n = _readData(archive, chunkPtr.cast(), 65536);
           if (n < 0) {
-            throw StateError('libarchive read error ($n) while skipping entry.');
+            throw StateError(
+              'libarchive read error ($n) while skipping entry.',
+            );
           }
           if (n == 0) break;
           totalDecompressed += n;
@@ -328,7 +335,9 @@ final class TamalockArchiveFfi {
         if (bestCoverBytes == null || bestCoverName == null) {
           return const [];
         }
-        return [InMemoryArchivePage(name: bestCoverName, bytes: bestCoverBytes)];
+        return [
+          InMemoryArchivePage(name: bestCoverName, bytes: bestCoverBytes),
+        ];
       }
       pages.sort((a, b) => _naturalCompare(a.name, b.name));
       return pages;
@@ -337,7 +346,9 @@ final class TamalockArchiveFfi {
         _readFree(archive);
       }
       chunkPtr.asTypedList(65536).fillRange(0, 65536, 0);
-      bufPtr.asTypedList(archiveBytes.length).fillRange(0, archiveBytes.length, 0);
+      bufPtr
+          .asTypedList(archiveBytes.length)
+          .fillRange(0, archiveBytes.length, 0);
       pkg_ffi.calloc.free(bufPtr);
       pkg_ffi.calloc.free(entryOut);
       pkg_ffi.calloc.free(chunkPtr);
@@ -409,7 +420,8 @@ final class TamalockArchiveFfi {
     return ta.length.compareTo(tb.length);
   }
 
-  static bool _isAsciiDigit(int codeUnit) => codeUnit >= 0x30 && codeUnit <= 0x39;
+  static bool _isAsciiDigit(int codeUnit) =>
+      codeUnit >= 0x30 && codeUnit <= 0x39;
 
   static int _compareDigitRuns(String a, String b) {
     var ia = 0;

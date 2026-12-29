@@ -6,7 +6,8 @@ import 'package:path/path.dart' as p;
 import '../crypto/pq_crypto.dart';
 import '../crypto/vault_manifest.dart';
 import '../crypto/vault_uuid.dart';
-import 'native_file_handles.dart';
+import '../io/file_handles.dart';
+import '../models/vault_models.dart';
 
 /// Strict, path-traversal-safe path resolver and atomic file writer for
 /// `.tamalock` v2 directory bundles.
@@ -33,33 +34,26 @@ final class BundlePaths {
     _syncedRootDir = dir;
   }
 
-  Directory rootForLocation(String storageLocation) {
-    if (storageLocation == 'icloud' || storageLocation == 'synced_folder') {
+  Directory rootForLocation(StorageMode storageLocation) {
+    if (storageLocation.isSynced) {
       final dir = _syncedRootDir;
       if (dir == null) {
+        final isICloud = storageLocation == StorageMode.icloud;
         throw VaultCryptoException(
-          storageLocation == 'icloud'
-              ? 'icloud_unavailable'
-              : 'synced_folder_unavailable',
-          storageLocation == 'icloud'
+          isICloud ? 'icloud_unavailable' : 'synced_folder_unavailable',
+          isICloud
               ? 'iCloud Drive container is not available.'
               : 'Synced Folder is not configured.',
         );
       }
       return dir;
     }
-    if (storageLocation != 'local') {
-      throw VaultCryptoException(
-        'invalid_argument',
-        'Unsupported storage location: $storageLocation.',
-      );
-    }
     return localRootDir;
   }
 
   List<Directory> get searchRoots => [localRootDir, ?_syncedRootDir];
 
-  Directory bundleDir(String boxId, {required String storageLocation}) {
+  Directory bundleDir(String boxId, {required StorageMode storageLocation}) {
     final safeBox = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
     return Directory(
       p.join(rootForLocation(storageLocation).path, '$safeBox.tamalock'),

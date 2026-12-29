@@ -3,12 +3,30 @@ import 'dart:typed_data';
 
 import 'package:dart_mappable/dart_mappable.dart';
 
-import '../models/wire_hooks.dart';
+import '../models/json_mappers.dart';
 import 'ml_kem_1024.dart';
 import 'pq_crypto.dart';
 import 'vault_uuid.dart';
 
 part 'vault_manifest.mapper.dart';
+
+/// Bridges immutable [Argon2idParams] (kept untouched inside `pq_crypto.dart`)
+/// into `dart_mappable` serialization with its existing bounds checks intact.
+final class Argon2idParamsMapper extends SimpleMapper<Argon2idParams> {
+  const Argon2idParamsMapper();
+
+  @override
+  Argon2idParams decode(dynamic value) {
+    if (value is Argon2idParams) return value;
+    if (value is Map) {
+      return Argon2idParams.fromJson(Map<String, dynamic>.from(value));
+    }
+    throw FormatException('Expected map for Argon2idParams, got $value');
+  }
+
+  @override
+  dynamic encode(Argon2idParams self) => self.toJson();
+}
 
 /// Slot types supported in `.tamalock` v2 (`manifest.tml`).
 @MappableEnum()

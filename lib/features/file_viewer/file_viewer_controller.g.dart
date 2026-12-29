@@ -71,7 +71,7 @@ final class FileViewerControllerProvider
 }
 
 String _$fileViewerControllerHash() =>
-    r'27fe0dc359f98e973f0a34c0c205b61f0ae47015';
+    r'32da739031966acf359d707358fb2d570ee51b36';
 
 /// RAM-only Riverpod controller for viewing Markdown, HTML, SVG, JSON,
 /// CSV/TSV, and plain-text/code files strictly offline (capped at 16 MiB).

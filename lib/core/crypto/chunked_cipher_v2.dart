@@ -7,7 +7,7 @@ import 'package:cryptography/cryptography.dart';
 import 'crypto_worker.dart';
 import 'pq_crypto.dart';
 import 'vault_uuid.dart';
-import '../storage/native_file_handles.dart';
+import '../io/file_handles.dart';
 
 /// 48-byte big-endian binary header for `.tmi` v2 chunked encrypted blobs.
 final class ChunkedHeaderV2 {

@@ -8,6 +8,130 @@ import 'package:cryptography/cryptography.dart';
 
 import 'pq_crypto.dart';
 
+sealed class _CryptoRequest {
+  const _CryptoRequest();
+}
+
+final class _ShutdownRequest extends _CryptoRequest {
+  const _ShutdownRequest();
+}
+
+final class _EncryptChunksRequest extends _CryptoRequest {
+  const _EncryptChunksRequest({
+    required this.id,
+    required this.fileKey,
+    required this.noncePrefix,
+    required this.uuidBytes,
+    required this.plaintext,
+    required this.chunkSize,
+    required this.startChunkIndex,
+    required this.totalChunks,
+    required this.isEmptyFile,
+  });
+
+  final int id;
+  final TransferableTypedData fileKey;
+  final TransferableTypedData noncePrefix;
+  final TransferableTypedData uuidBytes;
+  final TransferableTypedData plaintext;
+  final int chunkSize;
+  final int startChunkIndex;
+  final int totalChunks;
+  final bool isEmptyFile;
+}
+
+final class _DecryptChunksRequest extends _CryptoRequest {
+  const _DecryptChunksRequest({
+    required this.id,
+    required this.fileKey,
+    required this.noncePrefix,
+    required this.uuidBytes,
+    required this.encryptedBlocks,
+    required this.chunkSize,
+    required this.plaintextSize,
+    required this.firstChunk,
+    required this.lastChunk,
+    required this.totalChunks,
+    required this.sliceOffsetInFirstChunk,
+    required this.outputLength,
+  });
+
+  final int id;
+  final TransferableTypedData fileKey;
+  final TransferableTypedData noncePrefix;
+  final TransferableTypedData uuidBytes;
+  final TransferableTypedData encryptedBlocks;
+  final int chunkSize;
+  final int plaintextSize;
+  final int firstChunk;
+  final int lastChunk;
+  final int totalChunks;
+  final int sliceOffsetInFirstChunk;
+  final int outputLength;
+}
+
+final class _SealMetadataLogRequest extends _CryptoRequest {
+  const _SealMetadataLogRequest({
+    required this.id,
+    required this.masterKey,
+    required this.canonicalDeviceId,
+    required this.aad,
+    required this.logJson,
+    this.nonceOverride,
+  });
+
+  final int id;
+  final TransferableTypedData masterKey;
+  final String canonicalDeviceId;
+  final TransferableTypedData aad;
+  final Map<String, dynamic> logJson;
+  final TransferableTypedData? nonceOverride;
+}
+
+final class _OpenMetadataLogRequest extends _CryptoRequest {
+  const _OpenMetadataLogRequest({
+    required this.id,
+    required this.sealedBytes,
+    required this.masterKey,
+    required this.canonicalDeviceId,
+    required this.aad,
+  });
+
+  final int id;
+  final TransferableTypedData sealedBytes;
+  final TransferableTypedData masterKey;
+  final String canonicalDeviceId;
+  final TransferableTypedData aad;
+}
+
+sealed class _CryptoResponse {
+  const _CryptoResponse();
+}
+
+final class _CryptoWorkerReady extends _CryptoResponse {
+  const _CryptoWorkerReady(this.sendPort);
+  final SendPort sendPort;
+}
+
+final class _CryptoOkResponse extends _CryptoResponse {
+  const _CryptoOkResponse(this.id, this.payload);
+  final int id;
+  final Object? payload;
+}
+
+final class _CryptoVaultErrorResponse extends _CryptoResponse {
+  const _CryptoVaultErrorResponse(this.id, this.code, this.message);
+  final int id;
+  final String code;
+  final String message;
+}
+
+final class _CryptoErrorResponse extends _CryptoResponse {
+  const _CryptoErrorResponse(this.id, this.message);
+  final int id;
+  final String message;
+}
+
 /// Lazy, reusable persistent background [Isolate] worker for offloading
 /// CPU-bound AES-256-GCM chunk encryption/decryption and `.tmm` metadata
 /// sealing/opening off the main UI isolate.
@@ -80,17 +204,16 @@ final class CryptoWorker {
 
     final result = await _sendRequest(
       port,
-      (id) => (
-        'encrypt_chunks',
-        id,
-        TransferableTypedData.fromList([fileKey]),
-        TransferableTypedData.fromList([noncePrefix]),
-        TransferableTypedData.fromList([uuidBytes]),
-        TransferableTypedData.fromList([plaintext]),
-        chunkSize,
-        startChunkIndex,
-        totalChunks,
-        isEmptyFile,
+      (id) => _EncryptChunksRequest(
+        id: id,
+        fileKey: TransferableTypedData.fromList([fileKey]),
+        noncePrefix: TransferableTypedData.fromList([noncePrefix]),
+        uuidBytes: TransferableTypedData.fromList([uuidBytes]),
+        plaintext: TransferableTypedData.fromList([plaintext]),
+        chunkSize: chunkSize,
+        startChunkIndex: startChunkIndex,
+        totalChunks: totalChunks,
+        isEmptyFile: isEmptyFile,
       ),
     );
     return (result as TransferableTypedData).materialize().asUint8List();
@@ -135,20 +258,19 @@ final class CryptoWorker {
 
     final result = await _sendRequest(
       port,
-      (id) => (
-        'decrypt_chunks',
-        id,
-        TransferableTypedData.fromList([fileKey]),
-        TransferableTypedData.fromList([noncePrefix]),
-        TransferableTypedData.fromList([uuidBytes]),
-        TransferableTypedData.fromList([encryptedBlocks]),
-        chunkSize,
-        plaintextSize,
-        firstChunk,
-        lastChunk,
-        totalChunks,
-        sliceOffsetInFirstChunk,
-        outputLength,
+      (id) => _DecryptChunksRequest(
+        id: id,
+        fileKey: TransferableTypedData.fromList([fileKey]),
+        noncePrefix: TransferableTypedData.fromList([noncePrefix]),
+        uuidBytes: TransferableTypedData.fromList([uuidBytes]),
+        encryptedBlocks: TransferableTypedData.fromList([encryptedBlocks]),
+        chunkSize: chunkSize,
+        plaintextSize: plaintextSize,
+        firstChunk: firstChunk,
+        lastChunk: lastChunk,
+        totalChunks: totalChunks,
+        sliceOffsetInFirstChunk: sliceOffsetInFirstChunk,
+        outputLength: outputLength,
       ),
     );
     return (result as TransferableTypedData).materialize().asUint8List();
@@ -180,14 +302,13 @@ final class CryptoWorker {
 
     final result = await _sendRequest(
       port,
-      (id) => (
-        'seal_meta',
-        id,
-        TransferableTypedData.fromList([masterKey]),
-        canonicalDeviceId,
-        TransferableTypedData.fromList([aad]),
-        logJson,
-        nonceOverride != null
+      (id) => _SealMetadataLogRequest(
+        id: id,
+        masterKey: TransferableTypedData.fromList([masterKey]),
+        canonicalDeviceId: canonicalDeviceId,
+        aad: TransferableTypedData.fromList([aad]),
+        logJson: logJson,
+        nonceOverride: nonceOverride != null
             ? TransferableTypedData.fromList([nonceOverride])
             : null,
       ),
@@ -219,13 +340,12 @@ final class CryptoWorker {
 
     final result = await _sendRequest(
       port,
-      (id) => (
-        'open_meta',
-        id,
-        TransferableTypedData.fromList([sealedBytes]),
-        TransferableTypedData.fromList([masterKey]),
-        canonicalDeviceId,
-        TransferableTypedData.fromList([aad]),
+      (id) => _OpenMetadataLogRequest(
+        id: id,
+        sealedBytes: TransferableTypedData.fromList([sealedBytes]),
+        masterKey: TransferableTypedData.fromList([masterKey]),
+        canonicalDeviceId: canonicalDeviceId,
+        aad: TransferableTypedData.fromList([aad]),
       ),
     );
     return result as Map<String, dynamic>;
@@ -263,7 +383,7 @@ final class CryptoWorker {
 
     if (sendPort != null) {
       try {
-        sendPort.send(const ('shutdown',));
+        sendPort.send(const _ShutdownRequest());
       } catch (_) {}
     }
     responsePort?.close();
@@ -354,41 +474,42 @@ final class CryptoWorker {
       return;
     }
 
-    if (message is SendPort) {
-      _workerSendPort = message;
+    if (message is _CryptoWorkerReady) {
+      _workerSendPort = message.sendPort;
       final hs = _handshakeCompleter;
       _handshakeCompleter = null;
       if (hs != null && !hs.isCompleted) {
-        hs.complete(message);
+        hs.complete(message.sendPort);
       }
       _scheduleIdleShutdownIfEmpty();
       return;
     }
 
-    if (message is (String, int, Object?)) {
-      final (status, id, payload) = message;
-      final completer = _pending.remove(id);
+    if (message is _CryptoOkResponse) {
+      final completer = _pending.remove(message.id);
       _scheduleIdleShutdownIfEmpty();
-      if (completer == null || completer.isCompleted) return;
-      if (status == 'ok') {
-        completer.complete(payload);
-      } else {
+      if (completer != null && !completer.isCompleted) {
+        completer.complete(message.payload);
+      }
+      return;
+    }
+
+    if (message is _CryptoVaultErrorResponse) {
+      final completer = _pending.remove(message.id);
+      _scheduleIdleShutdownIfEmpty();
+      if (completer != null && !completer.isCompleted) {
         completer.completeError(
-          StateError(payload?.toString() ?? 'Crypto worker error'),
+          VaultCryptoException(message.code, message.message),
         );
       }
       return;
     }
 
-    if (message is (String, int, String, String)) {
-      final (status, id, code, errMsg) = message;
-      final completer = _pending.remove(id);
+    if (message is _CryptoErrorResponse) {
+      final completer = _pending.remove(message.id);
       _scheduleIdleShutdownIfEmpty();
-      if (completer == null || completer.isCompleted) return;
-      if (status == 'vault_err') {
-        completer.completeError(VaultCryptoException(code, errMsg));
-      } else {
-        completer.completeError(StateError('$code: $errMsg'));
+      if (completer != null && !completer.isCompleted) {
+        completer.completeError(StateError(message.message));
       }
     }
   }
@@ -439,7 +560,7 @@ final class CryptoWorker {
     _isolate = null;
     if (sendPort != null) {
       try {
-        sendPort.send(const ('shutdown',));
+        sendPort.send(const _ShutdownRequest());
       } catch (_) {}
     }
     responsePort?.close();
@@ -447,7 +568,7 @@ final class CryptoWorker {
 
   Future<Object?> _sendRequest(
     SendPort port,
-    Object Function(int id) buildMessage,
+    _CryptoRequest Function(int id) buildMessage,
   ) {
     if (!identical(port, _workerSendPort)) {
       return Future<Object?>.error(
@@ -478,209 +599,139 @@ final AesGcm _workerAesGcm = AesGcm.with256bits();
 
 void _cryptoWorkerEntryPoint(SendPort replyPort) {
   final commandPort = ReceivePort();
-  replyPort.send(commandPort.sendPort);
+  replyPort.send(_CryptoWorkerReady(commandPort.sendPort));
 
   commandPort.listen((message) async {
-    if (message is (String,) && message.$1 == 'shutdown') {
-      commandPort.close();
-      return;
-    }
-
-    if (message
-        is (
-          String,
-          int,
-          TransferableTypedData,
-          TransferableTypedData,
-          TransferableTypedData,
-          TransferableTypedData,
-          int,
-          int,
-          int,
-          bool,
-        )) {
-      final (
-        op,
-        id,
-        fileKeyTtd,
-        noncePrefixTtd,
-        uuidBytesTtd,
-        plaintextTtd,
-        chunkSize,
-        startChunkIndex,
-        totalChunks,
-        isEmptyFile,
-      ) = message;
-      if (op != 'encrypt_chunks') return;
-      final fileKey = fileKeyTtd.materialize().asUint8List();
-      final noncePrefix = noncePrefixTtd.materialize().asUint8List();
-      final uuidBytes = uuidBytesTtd.materialize().asUint8List();
-      final plaintext = plaintextTtd.materialize().asUint8List();
-      try {
-        final encrypted = await _encryptChunksLocal(
-          fileKey: fileKey,
-          noncePrefix: noncePrefix,
-          uuidBytes: uuidBytes,
-          plaintext: plaintext,
-          chunkSize: chunkSize,
-          startChunkIndex: startChunkIndex,
-          totalChunks: totalChunks,
-          isEmptyFile: isEmptyFile,
-        );
-        replyPort.send(('ok', id, TransferableTypedData.fromList([encrypted])));
-      } on VaultCryptoException catch (e) {
-        replyPort.send(('vault_err', id, e.code, e.message));
-      } catch (e) {
-        replyPort.send(('err', id, e.toString()));
-      } finally {
-        PqCrypto.zeroize(fileKey);
-        PqCrypto.zeroize(noncePrefix);
-        PqCrypto.zeroize(uuidBytes);
-        PqCrypto.zeroize(plaintext);
-      }
-      return;
-    }
-
-    if (message
-        is (
-          String,
-          int,
-          TransferableTypedData,
-          TransferableTypedData,
-          TransferableTypedData,
-          TransferableTypedData,
-          int,
-          int,
-          int,
-          int,
-          int,
-          int,
-          int,
-        )) {
-      final (
-        op,
-        id,
-        fileKeyTtd,
-        noncePrefixTtd,
-        uuidBytesTtd,
-        encryptedBlocksTtd,
-        chunkSize,
-        plaintextSize,
-        firstChunk,
-        lastChunk,
-        totalChunks,
-        sliceOffsetInFirstChunk,
-        outputLength,
-      ) = message;
-      if (op != 'decrypt_chunks') return;
-      final fileKey = fileKeyTtd.materialize().asUint8List();
-      final noncePrefix = noncePrefixTtd.materialize().asUint8List();
-      final uuidBytes = uuidBytesTtd.materialize().asUint8List();
-      final encryptedBlocks = encryptedBlocksTtd.materialize().asUint8List();
-      Uint8List? decrypted;
-      try {
-        decrypted = await _decryptChunksLocal(
-          fileKey: fileKey,
-          noncePrefix: noncePrefix,
-          uuidBytes: uuidBytes,
-          encryptedBlocks: encryptedBlocks,
-          chunkSize: chunkSize,
-          plaintextSize: plaintextSize,
-          firstChunk: firstChunk,
-          lastChunk: lastChunk,
-          totalChunks: totalChunks,
-          sliceOffsetInFirstChunk: sliceOffsetInFirstChunk,
-          outputLength: outputLength,
-        );
-        final ttd = TransferableTypedData.fromList([decrypted]);
-        replyPort.send(('ok', id, ttd));
-      } on VaultCryptoException catch (e) {
-        replyPort.send(('vault_err', id, e.code, e.message));
-      } catch (e) {
-        replyPort.send(('err', id, e.toString()));
-      } finally {
-        PqCrypto.zeroize(fileKey);
-        PqCrypto.zeroize(noncePrefix);
-        PqCrypto.zeroize(uuidBytes);
-        PqCrypto.zeroize(encryptedBlocks);
-        if (decrypted != null) PqCrypto.zeroize(decrypted);
-      }
-      return;
-    }
-
-    if (message
-        is (
-          String,
-          int,
-          TransferableTypedData,
-          String,
-          TransferableTypedData,
-          Map<String, dynamic>,
-          TransferableTypedData?,
-        )) {
-      final (
-        op,
-        id,
-        masterKeyTtd,
-        canonicalDeviceId,
-        aadTtd,
-        logJson,
-        nonceOverrideTtd,
-      ) = message;
-      if (op != 'seal_meta') return;
-      final masterKey = masterKeyTtd.materialize().asUint8List();
-      final aad = aadTtd.materialize().asUint8List();
-      final nonceOverride = nonceOverrideTtd?.materialize().asUint8List();
-      try {
-        final sealed = await _sealMetadataLogLocal(
-          masterKey: masterKey,
-          canonicalDeviceId: canonicalDeviceId,
-          aad: aad,
-          logJson: logJson,
-          nonceOverride: nonceOverride,
-        );
-        replyPort.send(('ok', id, TransferableTypedData.fromList([sealed])));
-      } on VaultCryptoException catch (e) {
-        replyPort.send(('vault_err', id, e.code, e.message));
-      } catch (e) {
-        replyPort.send(('err', id, e.toString()));
-      } finally {
-        PqCrypto.zeroize(masterKey);
-        if (nonceOverride != null) PqCrypto.zeroize(nonceOverride);
-      }
-      return;
-    }
-
-    if (message
-        is (
-          String,
-          int,
-          TransferableTypedData,
-          TransferableTypedData,
-          String,
-          TransferableTypedData,
-        )) {
-      final (op, id, sealedBytesTtd, masterKeyTtd, canonicalDeviceId, aadTtd) =
-          message;
-      if (op != 'open_meta') return;
-      final sealedBytes = sealedBytesTtd.materialize().asUint8List();
-      final masterKey = masterKeyTtd.materialize().asUint8List();
-      final aad = aadTtd.materialize().asUint8List();
-      try {
-        final decoded = await _openMetadataLogLocal(
-          sealedBytes: sealedBytes,
-          masterKey: masterKey,
-          canonicalDeviceId: canonicalDeviceId,
-          aad: aad,
-        );
-        replyPort.send(('ok', id, decoded));
-      } on VaultCryptoException catch (e) {
-        replyPort.send(('vault_err', id, e.code, e.message));
-      } catch (e) {
-        replyPort.send(('err', id, e.toString()));
-      } finally {
-        PqCrypto.zeroize(masterKey);
-      }
+    if (message is! _CryptoRequest) return;
+    switch (message) {
+      case _ShutdownRequest():
+        commandPort.close();
+      case _EncryptChunksRequest():
+        final fileKey = message.fileKey.materialize().asUint8List();
+        final noncePrefix = message.noncePrefix.materialize().asUint8List();
+        final uuidBytes = message.uuidBytes.materialize().asUint8List();
+        final plaintext = message.plaintext.materialize().asUint8List();
+        try {
+          final encrypted = await _encryptChunksLocal(
+            fileKey: fileKey,
+            noncePrefix: noncePrefix,
+            uuidBytes: uuidBytes,
+            plaintext: plaintext,
+            chunkSize: message.chunkSize,
+            startChunkIndex: message.startChunkIndex,
+            totalChunks: message.totalChunks,
+            isEmptyFile: message.isEmptyFile,
+          );
+          replyPort.send(
+            _CryptoOkResponse(
+              message.id,
+              TransferableTypedData.fromList([encrypted]),
+            ),
+          );
+        } on VaultCryptoException catch (e) {
+          replyPort.send(
+            _CryptoVaultErrorResponse(message.id, e.code, e.message),
+          );
+        } catch (e) {
+          replyPort.send(_CryptoErrorResponse(message.id, e.toString()));
+        } finally {
+          PqCrypto.zeroize(fileKey);
+          PqCrypto.zeroize(noncePrefix);
+          PqCrypto.zeroize(uuidBytes);
+          PqCrypto.zeroize(plaintext);
+        }
+      case _DecryptChunksRequest():
+        final fileKey = message.fileKey.materialize().asUint8List();
+        final noncePrefix = message.noncePrefix.materialize().asUint8List();
+        final uuidBytes = message.uuidBytes.materialize().asUint8List();
+        final encryptedBlocks = message.encryptedBlocks
+            .materialize()
+            .asUint8List();
+        Uint8List? decrypted;
+        try {
+          decrypted = await _decryptChunksLocal(
+            fileKey: fileKey,
+            noncePrefix: noncePrefix,
+            uuidBytes: uuidBytes,
+            encryptedBlocks: encryptedBlocks,
+            chunkSize: message.chunkSize,
+            plaintextSize: message.plaintextSize,
+            firstChunk: message.firstChunk,
+            lastChunk: message.lastChunk,
+            totalChunks: message.totalChunks,
+            sliceOffsetInFirstChunk: message.sliceOffsetInFirstChunk,
+            outputLength: message.outputLength,
+          );
+          replyPort.send(
+            _CryptoOkResponse(
+              message.id,
+              TransferableTypedData.fromList([decrypted]),
+            ),
+          );
+        } on VaultCryptoException catch (e) {
+          replyPort.send(
+            _CryptoVaultErrorResponse(message.id, e.code, e.message),
+          );
+        } catch (e) {
+          replyPort.send(_CryptoErrorResponse(message.id, e.toString()));
+        } finally {
+          PqCrypto.zeroize(fileKey);
+          PqCrypto.zeroize(noncePrefix);
+          PqCrypto.zeroize(uuidBytes);
+          PqCrypto.zeroize(encryptedBlocks);
+          if (decrypted != null) PqCrypto.zeroize(decrypted);
+        }
+      case _SealMetadataLogRequest():
+        final masterKey = message.masterKey.materialize().asUint8List();
+        final aad = message.aad.materialize().asUint8List();
+        final nonceOverride = message.nonceOverride
+            ?.materialize()
+            .asUint8List();
+        try {
+          final sealed = await _sealMetadataLogLocal(
+            masterKey: masterKey,
+            canonicalDeviceId: message.canonicalDeviceId,
+            aad: aad,
+            logJson: message.logJson,
+            nonceOverride: nonceOverride,
+          );
+          replyPort.send(
+            _CryptoOkResponse(
+              message.id,
+              TransferableTypedData.fromList([sealed]),
+            ),
+          );
+        } on VaultCryptoException catch (e) {
+          replyPort.send(
+            _CryptoVaultErrorResponse(message.id, e.code, e.message),
+          );
+        } catch (e) {
+          replyPort.send(_CryptoErrorResponse(message.id, e.toString()));
+        } finally {
+          PqCrypto.zeroize(masterKey);
+          if (nonceOverride != null) PqCrypto.zeroize(nonceOverride);
+        }
+      case _OpenMetadataLogRequest():
+        final sealedBytes = message.sealedBytes.materialize().asUint8List();
+        final masterKey = message.masterKey.materialize().asUint8List();
+        final aad = message.aad.materialize().asUint8List();
+        try {
+          final decoded = await _openMetadataLogLocal(
+            sealedBytes: sealedBytes,
+            masterKey: masterKey,
+            canonicalDeviceId: message.canonicalDeviceId,
+            aad: aad,
+          );
+          replyPort.send(_CryptoOkResponse(message.id, decoded));
+        } on VaultCryptoException catch (e) {
+          replyPort.send(
+            _CryptoVaultErrorResponse(message.id, e.code, e.message),
+          );
+        } catch (e) {
+          replyPort.send(_CryptoErrorResponse(message.id, e.toString()));
+        } finally {
+          PqCrypto.zeroize(masterKey);
+        }
     }
   });
 }

@@ -7,7 +7,7 @@ import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/audio_metadata_extractor.dart';
 import '../../platform/cross_platform_image_decoder.dart';
-import '../../core/storage/native_file_handles.dart';
+import '../../core/io/file_handles.dart';
 import '../../core/models/vault_models.dart';
 import '../../platform/cross_platform_pdf_reader.dart';
 import '../../core/media/encrypted_cbz_reader.dart';

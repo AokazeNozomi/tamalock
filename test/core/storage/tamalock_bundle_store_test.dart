@@ -66,7 +66,7 @@ void main() {
         boxId: boxId,
         bytes: mediaBytes,
         name: 'MY_SECRET_MANGA_VOL1.cbz',
-        kind: 'comic',
+        kind: VaultItemKind.comic,
         mimeType: 'application/vnd.comicbook+zip',
         parentFolderId: nestedFolder.id,
         thumbnailBytes: thumbBytes,
@@ -226,7 +226,7 @@ void main() {
       final session = await store.createBox(
         name: 'Cross OS Vault',
         password: 'password123',
-        storageLocation: StorageMode.syncedFolder.wireValue,
+        storageLocation: StorageMode.syncedFolder,
       );
       expect(
         ExportFilenameSanitizer.isPathInsideRoot(
@@ -632,7 +632,7 @@ void main() {
         await expectLater(
           store.openExistingBox(
             sourceBundleDir: existingBundle,
-            storageLocation: 'local',
+            storageLocation: StorageMode.local,
           ),
           throwsA(isA<VaultCryptoException>()),
         );
@@ -652,7 +652,7 @@ void main() {
         await expectLater(
           store.openExistingBox(
             sourceBundleDir: evilDir,
-            storageLocation: 'local',
+            storageLocation: StorageMode.local,
           ),
           throwsA(isA<VaultCryptoException>()),
         );
@@ -690,7 +690,7 @@ void main() {
           boxId: session.boxId,
           bytes: Uint8List.fromList([1, 2, 3, 4]),
           name: 'nested.bin',
-          kind: 'file',
+          kind: VaultItemKind.file,
           mimeType: 'application/octet-stream',
           parentFolderId: child.id,
           thumbnailBytes: Uint8List.fromList([9, 8, 7]),
@@ -748,14 +748,14 @@ void main() {
         boxId: session.boxId,
         bytes: Uint8List.fromList([1, 2, 3]),
         name: 'a.bin',
-        kind: 'file',
+        kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
       );
       final nestedItem = await store.importBytes(
         boxId: session.boxId,
         bytes: Uint8List.fromList([4, 5, 6]),
         name: 'nested.bin',
-        kind: 'file',
+        kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
         parentFolderId: f1.id,
       );
@@ -919,7 +919,7 @@ void main() {
         boxId: session.boxId,
         bytes: Uint8List.fromList(utf8.encode('Hello from Dart PQ Core!')),
         name: 'from_dart.txt',
-        kind: 'file',
+        kind: VaultItemKind.file,
         mimeType: 'text/plain',
         parentFolderId: folder.id,
         thumbnailBytes: Uint8List.fromList(utf8.encode('DART_THUMB_BYTES')),
@@ -988,7 +988,7 @@ void main() {
         boxId: session.boxId,
         bytes: payload,
         name: 'movie.mp4',
-        kind: 'video',
+        kind: VaultItemKind.video,
         mimeType: 'video/mp4',
       );
 
@@ -1073,7 +1073,7 @@ void main() {
         boxId: session.boxId,
         sourceFile: input,
         name: 'in.txt',
-        kind: 'file',
+        kind: VaultItemKind.file,
         mimeType: 'text/plain',
       );
       final deletedParent = Directory('${ctx.root.path}/gone_staging');
@@ -1108,7 +1108,7 @@ void main() {
         boxId: session.boxId,
         sourceFile: input,
         name: 'src.txt',
-        kind: 'file',
+        kind: VaultItemKind.file,
         mimeType: 'text/plain',
       );
 
@@ -1204,7 +1204,7 @@ void main() {
           boxId: session.boxId,
           bytes: Uint8List.fromList([1, 2, 3, 4, 5, 6, 7, 8]),
           name: 'test.bin',
-          kind: 'file',
+          kind: VaultItemKind.file,
           mimeType: 'application/octet-stream',
         );
 
@@ -1474,7 +1474,7 @@ void main() {
         boxId: session.boxId,
         sourceFile: file1,
         name: 'first.bin',
-        kind: 'photo',
+        kind: VaultItemKind.photo,
         mimeType: 'application/octet-stream',
         parentFolderId: folderA.id,
         thumbnailBytes: thumb,
@@ -1491,7 +1491,7 @@ void main() {
         boxId: session.boxId,
         sourceFile: file2,
         name: 'renamed_copy.bin',
-        kind: 'photo',
+        kind: VaultItemKind.photo,
         mimeType: 'application/octet-stream',
         parentFolderId: folderB.id,
         thumbnailBytes: Uint8List.fromList([9, 9, 9]),
@@ -1503,7 +1503,7 @@ void main() {
         boxId: session.boxId,
         bytes: payload,
         name: 'from_bytes.bin',
-        kind: 'photo',
+        kind: VaultItemKind.photo,
         mimeType: 'application/octet-stream',
         parentFolderId: folderB.id,
         thumbnailBytes: Uint8List.fromList([8, 8, 8]),
@@ -1602,7 +1602,7 @@ void main() {
         boxId: session.boxId,
         bytes: matchBytes,
         name: 'new_name.bin',
-        kind: 'file',
+        kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
       );
       expect(reimport.isDuplicate, isTrue);
@@ -1644,7 +1644,7 @@ void main() {
           boxId: session.boxId,
           bytes: bytes,
           name: 'one.txt',
-          kind: 'file',
+          kind: VaultItemKind.file,
           mimeType: 'text/plain',
         );
         expect(first.isDuplicate, isFalse);
@@ -1659,7 +1659,7 @@ void main() {
           boxId: session.boxId,
           bytes: bytes,
           name: 'two.txt',
-          kind: 'file',
+          kind: VaultItemKind.file,
           mimeType: 'text/plain',
         );
         expect(second.isDuplicate, isFalse);
@@ -1687,7 +1687,7 @@ void main() {
           boxId: session.boxId,
           bytes: bytes,
           name: 'orig.mp4',
-          kind: 'video',
+          kind: VaultItemKind.video,
           mimeType: 'video/mp4',
         );
         final digest = imported.record.contentSha256!;
@@ -1729,7 +1729,7 @@ void main() {
           boxId: session.boxId,
           bytes: bytes,
           name: 'again.mp4',
-          kind: 'video',
+          kind: VaultItemKind.video,
           mimeType: 'video/mp4',
         );
         expect(dup.isDuplicate, isTrue);
@@ -1761,7 +1761,7 @@ void main() {
           boxId: session.boxId,
           sourceFile: fileA,
           name: 'race_a.bin',
-          kind: 'photo',
+          kind: VaultItemKind.photo,
           mimeType: 'application/octet-stream',
           thumbnailBytes: thumb,
         ),
@@ -1769,7 +1769,7 @@ void main() {
           boxId: session.boxId,
           sourceFile: fileB,
           name: 'race_b.bin',
-          kind: 'photo',
+          kind: VaultItemKind.photo,
           mimeType: 'application/octet-stream',
           thumbnailBytes: thumb,
         ),
@@ -1804,14 +1804,14 @@ void main() {
           boxId: session.boxId,
           sourceFile: emptyFile,
           name: 'empty1.bin',
-          kind: 'file',
+          kind: VaultItemKind.file,
           mimeType: 'application/octet-stream',
         );
         final e2 = await store.importFileChecked(
           boxId: session.boxId,
           sourceFile: emptyFile,
           name: 'empty2.bin',
-          kind: 'file',
+          kind: VaultItemKind.file,
           mimeType: 'application/octet-stream',
         );
         expect(e1.isDuplicate, isFalse);
@@ -1829,7 +1829,7 @@ void main() {
           boxId: session.boxId,
           bytes: sidecarBytes,
           name: 'sidecar.vtt',
-          kind: 'file',
+          kind: VaultItemKind.file,
           mimeType: 'text/vtt',
           attachedToItemId: e1.record.id,
         );
@@ -1839,7 +1839,7 @@ void main() {
           boxId: session.boxId,
           bytes: sidecarBytes,
           name: 'main.txt',
-          kind: 'file',
+          kind: VaultItemKind.file,
           mimeType: 'text/plain',
         );
         expect(mainItem.isDuplicate, isFalse);
@@ -1899,7 +1899,7 @@ void main() {
           boxId: session.boxId,
           sourceFile: sourceFile,
           name: 'mutating.bin',
-          kind: 'file',
+          kind: VaultItemKind.file,
           mimeType: 'application/octet-stream',
         ),
         throwsA(isA<VaultCryptoException>()),
@@ -1919,7 +1919,7 @@ void main() {
         boxId: session.boxId,
         bytes: Uint8List.fromList([1, 2, 3, 4]),
         name: 'clip.mp4',
-        kind: 'video',
+        kind: VaultItemKind.video,
         mimeType: 'video/mp4',
       );
       store.debugBeforeWriteTrickplayCommit = () async {
@@ -1958,7 +1958,7 @@ void main() {
         ),
         store.setBoxStorageLocation(
           boxId: session.boxId,
-          storageLocation: StorageMode.icloud.wireValue,
+          storageLocation: StorageMode.icloud,
         ),
       ]);
       expect(
@@ -1987,7 +1987,7 @@ void main() {
         boxId: session.boxId,
         bytes: Uint8List.fromList(List.filled(4096, 0x42)),
         name: 'secret.bin',
-        kind: 'file',
+        kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
       );
       final deleteFuture = store.deleteItems(
@@ -1996,7 +1996,7 @@ void main() {
       );
       final moveFuture = store.setBoxStorageLocation(
         boxId: session.boxId,
-        storageLocation: StorageMode.icloud.wireValue,
+        storageLocation: StorageMode.icloud,
       );
       await Future.wait([deleteFuture, moveFuture]);
       expect(
@@ -2034,7 +2034,7 @@ void main() {
           return Uint8List.fromList(payload.sublist(offset, end));
         },
         name: 'streamed.bin',
-        kind: 'file',
+        kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
         thumbnailBytes: thumb,
       );
@@ -2042,7 +2042,7 @@ void main() {
       await readEntered.future;
       final moveFuture = store.setBoxStorageLocation(
         boxId: session.boxId,
-        storageLocation: StorageMode.icloud.wireValue,
+        storageLocation: StorageMode.icloud,
       );
       await Future<void>.delayed(const Duration(milliseconds: 25));
       allowReadFinish.complete();
@@ -2083,7 +2083,7 @@ void main() {
           boxId: session.boxId,
           bytes: Uint8List.fromList([1, 2, 3, 4]),
           name: 'video.mp4',
-          kind: 'video',
+          kind: VaultItemKind.video,
           mimeType: 'video/mp4',
         );
         final oldDir = session.bundleDir;
@@ -2102,7 +2102,7 @@ void main() {
           ),
           store.setBoxStorageLocation(
             boxId: session.boxId,
-            storageLocation: StorageMode.icloud.wireValue,
+            storageLocation: StorageMode.icloud,
           ),
         ]);
         final sub = results[0]! as SubtitleTrackRecord;
@@ -2116,130 +2116,126 @@ void main() {
       },
     );
 
-    test(
-      'deleteItems cascades attached sidecars, attachSubtitle cleans up orphan, search excludes sidecars',
-      () async {
-        final ctx = await createFastTestStore(prefix: 'tml2_sidecar_cascade_');
-        final store = ctx.store;
-        final session = await store.createBox(name: 'Cascade', password: 'pw');
-        final video = await store.importBytes(
+    test('deleteItems cascades attached sidecars, attachSubtitle cleans up orphan, search excludes sidecars', () async {
+      final ctx = await createFastTestStore(prefix: 'tml2_sidecar_cascade_');
+      final store = ctx.store;
+      final session = await store.createBox(name: 'Cascade', password: 'pw');
+      final video = await store.importBytes(
+        boxId: session.boxId,
+        bytes: Uint8List.fromList([1, 2, 3, 4]),
+        name: 'movie.mp4',
+        kind: VaultItemKind.video,
+        mimeType: 'video/mp4',
+      );
+      final attached = await store.importBytes(
+        boxId: session.boxId,
+        bytes: Uint8List.fromList([5, 6, 7]),
+        name: 'poster.jpg',
+        kind: VaultItemKind.photo,
+        mimeType: 'image/jpeg',
+        attachedToItemId: video.id,
+      );
+      final sub = await store.attachSubtitle(
+        boxId: session.boxId,
+        itemId: attached.id,
+        subtitleBytes: Uint8List.fromList(
+          '1\n00:00:00,000 --> 00:00:01,000\nHi\n'.codeUnits,
+        ),
+        label: 'EN',
+        languageCode: 'en',
+        format: 'srt',
+      );
+
+      final emptyHits = session.index.searchWithReasons('');
+      expect(emptyHits.items.map((e) => e.item.id), [video.id]);
+
+      await store.deleteItems(boxId: session.boxId, itemIds: [video.id]);
+      expect(session.index.itemById(video.id), isNull);
+      expect(session.index.itemById(attached.id), isNull);
+      expect(session.index.subtitlesForItem(attached.id), isEmpty);
+      expect(
+        store.paths.itemFile(session.bundleDir, attached.id).existsSync(),
+        isFalse,
+      );
+      expect(
+        store.paths.subFile(session.bundleDir, sub.subId).existsSync(),
+        isFalse,
+      );
+
+      await expectLater(
+        store.attachSubtitle(
           boxId: session.boxId,
-          bytes: Uint8List.fromList([1, 2, 3, 4]),
-          name: 'movie.mp4',
-          kind: 'video',
-          mimeType: 'video/mp4',
-        );
-        final attached = await store.importBytes(
-          boxId: session.boxId,
-          bytes: Uint8List.fromList([5, 6, 7]),
-          name: 'poster.jpg',
-          kind: 'photo',
-          mimeType: 'image/jpeg',
-          attachedToItemId: video.id,
-        );
-        final sub = await store.attachSubtitle(
-          boxId: session.boxId,
-          itemId: attached.id,
-          subtitleBytes: Uint8List.fromList('1\n00:00:00,000 --> 00:00:01,000\nHi\n'.codeUnits),
+          itemId: video.id,
+          subtitleBytes: Uint8List.fromList('hi'.codeUnits),
           label: 'EN',
           languageCode: 'en',
           format: 'srt',
-        );
-
-        final emptyHits = session.index.searchWithReasons('');
-        expect(emptyHits.items.map((e) => e.item.id), [video.id]);
-
-        await store.deleteItems(boxId: session.boxId, itemIds: [video.id]);
-        expect(session.index.itemById(video.id), isNull);
-        expect(session.index.itemById(attached.id), isNull);
-        expect(session.index.subtitlesForItem(attached.id), isEmpty);
-        expect(
-          store.paths.itemFile(session.bundleDir, attached.id).existsSync(),
-          isFalse,
-        );
-        expect(
-          store.paths.subFile(session.bundleDir, sub.subId).existsSync(),
-          isFalse,
-        );
-
-        await expectLater(
-          store.attachSubtitle(
-            boxId: session.boxId,
-            itemId: video.id,
-            subtitleBytes: Uint8List.fromList('hi'.codeUnits),
-            label: 'EN',
-            languageCode: 'en',
-            format: 'srt',
+        ),
+        throwsA(
+          isA<VaultCryptoException>().having(
+            (e) => e.code,
+            'code',
+            'item_not_found',
           ),
-          throwsA(
-            isA<VaultCryptoException>().having(
-              (e) => e.code,
-              'code',
-              'item_not_found',
-            ),
-          ),
-        );
-        expect(await countFilesWithExtension(session.bundleDir, '.tms'), 0);
-      },
-    );
+        ),
+      );
+      expect(await countFilesWithExtension(session.bundleDir, '.tms'), 0);
+    });
 
-    test(
-      'writeThumbnail enforces 8 MiB limit and setBoxStorageLocation revokes open range readers',
-      () async {
-        final ctx = await createFastTestStore(
-          prefix: 'tml2_thumb_cap_reloc_',
-          withICloud: true,
-        );
-        final store = ctx.store;
-        final session = await store.createBox(name: 'Limits', password: 'pw');
-        final item = await store.importBytes(
-          boxId: session.boxId,
-          bytes: Uint8List.fromList([1, 2, 3, 4, 5]),
-          name: 'clip.mp4',
-          kind: 'video',
-          mimeType: 'video/mp4',
-        );
+    test('writeThumbnail enforces 8 MiB limit and setBoxStorageLocation revokes open range readers', () async {
+      final ctx = await createFastTestStore(
+        prefix: 'tml2_thumb_cap_reloc_',
+        withICloud: true,
+      );
+      final store = ctx.store;
+      final session = await store.createBox(name: 'Limits', password: 'pw');
+      final item = await store.importBytes(
+        boxId: session.boxId,
+        bytes: Uint8List.fromList([1, 2, 3, 4, 5]),
+        name: 'clip.mp4',
+        kind: VaultItemKind.video,
+        mimeType: 'video/mp4',
+      );
 
-        await expectLater(
-          store.blobs.writeThumbnail(
-            bundleDir: session.bundleDir,
-            masterKey: Uint8List.fromList(session.masterKey),
-            cache: session.thumbCache,
-            itemId: item.id,
-            thumbnailBytes: Uint8List(VaultBlobRepository.maxThumbnailBytes + 1),
-          ),
-          throwsA(
-            isA<VaultCryptoException>().having(
-              (e) => e.code,
-              'code',
-              'invalid_argument',
-            ),
-          ),
-        );
-
-        final reader = await store.openItemRangeReader(
-          boxId: session.boxId,
-          itemId: item.id,
-        );
-        expect(session.openRangeReaderCount, 1);
-
-        final updatedHeader = await store.setBoxStorageLocation(
-          boxId: session.boxId,
-          storageLocation: StorageMode.icloud.wireValue,
-        );
-        expect(updatedHeader.storageLocation, StorageMode.icloud.wireValue);
-        expect(session.openRangeReaderCount, 0);
-        await expectLater(
-          reader.readRange(offset: 0, length: 1),
-          throwsA(isA<VaultCryptoException>()),
-        );
-        final reopened = await store.blobs.readItemBytes(
+      await expectLater(
+        store.blobs.writeThumbnail(
           bundleDir: session.bundleDir,
           masterKey: Uint8List.fromList(session.masterKey),
+          cache: session.thumbCache,
           itemId: item.id,
-        );
-        expect(reopened, [1, 2, 3, 4, 5]);
-      },
-    );
+          thumbnailBytes: Uint8List(VaultBlobRepository.maxThumbnailBytes + 1),
+        ),
+        throwsA(
+          isA<VaultCryptoException>().having(
+            (e) => e.code,
+            'code',
+            'invalid_argument',
+          ),
+        ),
+      );
+
+      final reader = await store.openItemRangeReader(
+        boxId: session.boxId,
+        itemId: item.id,
+      );
+      expect(session.openRangeReaderCount, 1);
+
+      final updatedHeader = await store.setBoxStorageLocation(
+        boxId: session.boxId,
+        storageLocation: StorageMode.icloud,
+      );
+      expect(updatedHeader.storageLocation, StorageMode.icloud.wireValue);
+      expect(session.openRangeReaderCount, 0);
+      await expectLater(
+        reader.readRange(offset: 0, length: 1),
+        throwsA(isA<VaultCryptoException>()),
+      );
+      final reopened = await store.blobs.readItemBytes(
+        bundleDir: session.bundleDir,
+        masterKey: Uint8List.fromList(session.masterKey),
+        itemId: item.id,
+      );
+      expect(reopened, [1, 2, 3, 4, 5]);
+    });
   });
 }

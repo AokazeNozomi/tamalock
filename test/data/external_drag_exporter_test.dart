@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/models/vault_models.dart';
-import 'package:tamalock/core/storage/native_file_handles.dart';
+import 'package:tamalock/core/io/file_handles.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/platform/desktop_drop_service.dart';
 import 'package:tamalock/platform/vault_external_drag_exporter.dart';
@@ -186,7 +186,7 @@ void main() {
         boxId: session.boxId,
         sourceFile: f1,
         name: 'a.txt',
-        kind: 'file',
+        kind: VaultItemKind.file,
         mimeType: 'text/plain',
         parentFolderId: folder.id,
       );

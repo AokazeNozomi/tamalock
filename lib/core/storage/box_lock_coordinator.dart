@@ -11,7 +11,7 @@ import '../crypto/vault_uuid.dart';
 import '../vault/metadata_log.dart';
 import '../vault/vault_index.dart';
 import 'bundle_paths.dart';
-import 'native_file_handles.dart';
+import '../io/file_handles.dart';
 import 'vault_blob_repository.dart';
 import 'vault_metadata_store.dart';
 

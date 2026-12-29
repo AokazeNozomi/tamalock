@@ -1,8 +1,29 @@
 import 'package:dart_mappable/dart_mappable.dart';
 
-import 'wire_hooks.dart';
-
 part 'app_preferences.mapper.dart';
+
+/// Ensures non-empty trimmed strings decode to `null` when blank/whitespace.
+final class TrimNullableStringHook extends MappingHook {
+  const TrimNullableStringHook();
+
+  @override
+  Object? beforeDecode(Object? value) {
+    if (value is! String) return value;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+}
+
+/// Clamps `mangaPagesGridColumns` to the valid `[4, 8]` layout range on decode.
+final class ClampGridColumnsHook extends MappingHook {
+  const ClampGridColumnsHook();
+
+  @override
+  Object? beforeDecode(Object? value) {
+    if (value is num) return value.toInt().clamp(4, 8);
+    return 6;
+  }
+}
 
 /// Pure-Dart theme selection persisted in `AppPreferences` without importing
 /// Flutter/Material UI kits into `lib/core/`.

@@ -34,6 +34,7 @@ _PreparedDocument _prepareRenderedDocument(
     case FileViewerMode.markdown:
       final html = sanitizeOfflineHtml(
         md.markdownToHtml(args.text, extensionSet: md.ExtensionSet.gitHubWeb),
+        preserveImgSrcForWidgetInterception: true,
       );
       return (
         formattedText: args.text,
@@ -44,7 +45,10 @@ _PreparedDocument _prepareRenderedDocument(
     case FileViewerMode.html:
       return (
         formattedText: args.text,
-        renderedHtml: sanitizeOfflineHtml(args.text),
+        renderedHtml: sanitizeOfflineHtml(
+          args.text,
+          preserveImgSrcForWidgetInterception: true,
+        ),
         sanitizedSvgBytes: null,
         csvRows: const [],
       );

@@ -68,7 +68,7 @@ final class PhotoViewerControllerProvider
 }
 
 String _$photoViewerControllerHash() =>
-    r'8f0e606deba8d23c86fa4bbc6b09c483526df321';
+    r'8754b89ed787cef9642ce1946c46f789116aa979';
 
 /// Riverpod controller for Tamalock's encrypted Photo Viewer with bounded
 /// zeroizing RAM LRU caches for decoded photos and thumbnails, EXIF + CRDT

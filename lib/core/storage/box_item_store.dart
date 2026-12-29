@@ -4,11 +4,12 @@ import 'dart:typed_data';
 import '../crypto/chunked_cipher_v2.dart';
 import '../crypto/pq_crypto.dart';
 import '../crypto/vault_uuid.dart';
+import '../models/vault_models.dart';
 import '../vault/metadata_log.dart';
 import '../vault/vault_index.dart';
 import 'box_lock_coordinator.dart';
 import 'bundle_paths.dart';
-import 'native_file_handles.dart';
+import '../io/file_handles.dart';
 import 'vault_blob_repository.dart';
 
 /// Handles encrypted folder and item CRUD, streaming imports with SHA-256
@@ -103,7 +104,7 @@ final class BoxItemStore {
     required String boxId,
     required Uint8List bytes,
     required String name,
-    required String kind,
+    required VaultItemKind kind,
     required String mimeType,
     String? parentFolderId,
     int? width,
@@ -138,7 +139,7 @@ final class BoxItemStore {
     required String boxId,
     required Uint8List bytes,
     required String name,
-    required String kind,
+    required VaultItemKind kind,
     required String mimeType,
     String? parentFolderId,
     int? width,
@@ -219,7 +220,7 @@ final class BoxItemStore {
     required String boxId,
     required File sourceFile,
     required String name,
-    required String kind,
+    required VaultItemKind kind,
     required String mimeType,
     String? parentFolderId,
     int? width,
@@ -256,7 +257,7 @@ final class BoxItemStore {
     required String boxId,
     required File sourceFile,
     required String name,
-    required String kind,
+    required VaultItemKind kind,
     required String mimeType,
     String? parentFolderId,
     int? width,
@@ -376,7 +377,7 @@ final class BoxItemStore {
     required int plaintextSize,
     required Future<Uint8List> Function(int offset, int length) readRange,
     required String name,
-    required String kind,
+    required VaultItemKind kind,
     required String mimeType,
     String? parentFolderId,
     int? width,
@@ -1020,7 +1021,7 @@ final class BoxItemStore {
     required String itemId,
     required int sizeBytes,
     required String name,
-    required String kind,
+    required VaultItemKind kind,
     required String mimeType,
     String? parentFolderId,
     int? width,
@@ -1079,7 +1080,7 @@ final class BoxItemStore {
                 opId: VaultUuid.generateV4(),
                 timestamp: ts,
                 targetId: itemId,
-                itemKind: kind,
+                itemKind: kind.wireValue,
                 name: name,
                 mimeType: mimeType,
                 sizeBytes: sizeBytes,

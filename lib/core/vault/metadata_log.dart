@@ -6,9 +6,112 @@ import 'package:dart_mappable/dart_mappable.dart';
 import '../crypto/crypto_worker.dart';
 import '../crypto/pq_crypto.dart';
 import '../crypto/vault_uuid.dart';
-import '../models/wire_hooks.dart';
 
 part 'metadata_log.mapper.dart';
+
+/// Flattens and restores the `.tmm` CRDT envelope
+/// `{ opId, ts, kind, targetId, payload }` around polymorphic `VaultMetaOp`
+/// subtypes while preserving unknown future operation kinds losslessly.
+final class VaultMetaOpEnvelopeHook extends MappingHook {
+  const VaultMetaOpEnvelopeHook();
+
+  static const Set<String> _knownKinds = {
+    'upsert_folder',
+    'delete_folder',
+    'upsert_item',
+    'delete_item',
+    'upsert_collection',
+    'delete_collection',
+    'set_item_collections',
+    'upsert_reading_progress',
+    'upsert_page_bookmark',
+    'set_wide_spread_override',
+    'upsert_clip_bookmark',
+    'attach_subtitle_track',
+    'set_manual_order',
+    'upsert_media_progress',
+  };
+
+  @override
+  Object? beforeDecode(Object? value) {
+    if (value is! Map) return value;
+    final raw = Map<String, dynamic>.from(value);
+    final rawKind = raw['kind'] as String? ?? 'unknown';
+    final payload = Map<String, dynamic>.from(
+      (raw['payload'] as Map?) ?? const {},
+    );
+    if (!_knownKinds.contains(rawKind)) {
+      return <String, dynamic>{
+        'opId': raw['opId'],
+        'ts': raw['ts'],
+        'targetId': raw['targetId'],
+        'kind': 'unknown',
+        'rawKind': rawKind,
+        'rawPayload': payload,
+      };
+    }
+    final flattened = <String, dynamic>{
+      ...payload,
+      'opId': raw['opId'],
+      'ts': raw['ts'],
+      'targetId': raw['targetId'],
+      'kind': rawKind,
+    };
+    final tsMap = raw['ts'];
+    final fallbackWallMs = tsMap is Map && tsMap['wallMs'] is num
+        ? (tsMap['wallMs'] as num).toInt()
+        : 0;
+    if (rawKind == 'upsert_folder' || rawKind == 'upsert_item') {
+      flattened.putIfAbsent('createdAtMs', () => fallbackWallMs);
+    }
+    if (rawKind == 'upsert_media_progress') {
+      flattened.putIfAbsent('lastOpenedAtMilliseconds', () => fallbackWallMs);
+    }
+    if (rawKind == 'upsert_item' && payload.containsKey('kind')) {
+      flattened['itemKind'] = payload['kind'];
+    }
+    return flattened;
+  }
+
+  @override
+  Object? afterEncode(Object? value) {
+    if (value is! Map) return value;
+    final flat = Map<String, dynamic>.from(value);
+    final kind = flat.remove('kind') as String? ?? 'unknown';
+    final opId = flat.remove('opId');
+    final ts = flat.remove('ts');
+    final targetId = flat.remove('targetId');
+
+    if (kind == 'unknown') {
+      return <String, dynamic>{
+        'opId': opId,
+        'ts': ts,
+        'kind': flat['rawKind'] ?? 'unknown',
+        'targetId': targetId,
+        'payload': Map<String, dynamic>.from(
+          (flat['rawPayload'] as Map?) ?? const {},
+        ),
+      };
+    }
+
+    if (kind == 'upsert_item') {
+      if (flat.containsKey('itemKind')) {
+        flat['kind'] = flat.remove('itemKind');
+      }
+      if (flat['contentSha256'] == null) {
+        flat.remove('contentSha256');
+      }
+    }
+
+    return <String, dynamic>{
+      'opId': opId,
+      'ts': ts,
+      'kind': kind,
+      'targetId': targetId,
+      'payload': flat,
+    };
+  }
+}
 
 final class _LowercaseStringHook extends MappingHook {
   const _LowercaseStringHook();

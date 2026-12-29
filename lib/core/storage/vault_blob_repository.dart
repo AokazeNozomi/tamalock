@@ -6,7 +6,7 @@ import '../crypto/chunked_cipher_v2.dart';
 import '../crypto/pq_crypto.dart';
 import '../crypto/vault_uuid.dart';
 import '../vault/vault_index.dart';
-import 'native_file_handles.dart';
+import '../io/file_handles.dart';
 import 'bundle_paths.dart';
 
 /// Dedicated encrypted blob I/O repository handling `.tmi` chunked media blobs,

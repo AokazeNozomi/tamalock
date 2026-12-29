@@ -280,7 +280,7 @@ class BoxCatalogController extends _$BoxCatalogController {
       name: name,
       password: unlockPolicy.usesPassword ? password : null,
       enableBiometricPq: unlockPolicy.usesBiometric,
-      storageLocation: storageMode.wireValue,
+      storageLocation: storageMode,
     );
     await _syncSessionUnlockSafely(store, session);
     _metaSync.watch(session);
@@ -437,7 +437,7 @@ class BoxCatalogController extends _$BoxCatalogController {
     final store = requireStore;
     await store.setBoxStorageLocation(
       boxId: boxId,
-      storageLocation: storageMode.wireValue,
+      storageLocation: storageMode,
     );
     if (store.isUnlocked(boxId)) {
       _metaSync.watch(store.requireUnlocked(boxId));

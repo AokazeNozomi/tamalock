@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/crypto/chunked_cipher_v2.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/storage/export_filename_sanitizer.dart';
-import 'package:tamalock/core/storage/native_file_handles.dart';
+import 'package:tamalock/core/io/file_handles.dart';
 import 'package:tamalock/core/storage/bundle_paths.dart';
 
 void main() {

@@ -555,7 +555,7 @@ void main() {
         boxId: src.id,
         bytes: Uint8List.fromList([10, 20, 30, 40, 50]),
         name: 'sunset.jpg',
-        kind: VaultItemKind.photo.wireValue,
+        kind: VaultItemKind.photo,
         mimeType: 'image/jpeg',
         width: 1920,
         height: 1080,
@@ -568,7 +568,7 @@ void main() {
         boxId: src.id,
         bytes: Uint8List.fromList(List.generate(512, (i) => (i * 3) & 0xFF)),
         name: 'movie.mp4',
-        kind: VaultItemKind.video.wireValue,
+        kind: VaultItemKind.video,
         mimeType: 'video/mp4',
         width: 1280,
         height: 720,
@@ -625,7 +625,7 @@ void main() {
         boxId: src.id,
         bytes: Uint8List.fromList(List.generate(256, (i) => (i + 7) & 0xFF)),
         name: 'vol1.cbz',
-        kind: VaultItemKind.comic.wireValue,
+        kind: VaultItemKind.comic,
         mimeType: 'application/vnd.comicbook+zip',
       );
       await comic.updateComicProgress(
@@ -733,7 +733,7 @@ void main() {
         boxId: src.id,
         bytes: Uint8List(0),
         name: 'empty.bin',
-        kind: VaultItemKind.file.wireValue,
+        kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
       );
       final beforeTemp = _snapshotTempEntries();

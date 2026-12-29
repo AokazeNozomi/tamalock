@@ -212,7 +212,7 @@ void main() {
           boxId: session.boxId,
           sourceFile: mediaFile,
           name: 'clip.mp4',
-          kind: 'video',
+          kind: VaultItemKind.video,
           mimeType: 'video/mp4',
         );
         final lockStream = StreamController<String?>.broadcast(sync: true);

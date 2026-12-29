@@ -460,7 +460,7 @@ void main() {
         boxId: src.id,
         bytes: payload,
         name: 'large.bin',
-        kind: VaultItemKind.file.wireValue,
+        kind: VaultItemKind.file,
         mimeType: 'application/octet-stream',
       );
 

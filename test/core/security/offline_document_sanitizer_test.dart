@@ -356,5 +356,22 @@ void main() {
       expect(cleanSvgUnclosed, contains('<text>kept</text>'));
       expect(cleanSvgUnclosed, isNot(contains('evil.test')));
     });
+
+    test(
+      'strips unsafe img[src] by default and preserves only when opted in',
+      () {
+        const htmlWithImg =
+            '<p>hi</p><img src="https://evil.test/tracker.png" alt="x">';
+        final stripped = sanitizeOfflineHtml(htmlWithImg);
+        expect(stripped, isNot(contains('evil.test')));
+        expect(stripped, isNot(contains('src=')));
+
+        final preserved = sanitizeOfflineHtml(
+          htmlWithImg,
+          preserveImgSrcForWidgetInterception: true,
+        );
+        expect(preserved, contains('src="https://evil.test/tracker.png"'));
+      },
+    );
   });
 }

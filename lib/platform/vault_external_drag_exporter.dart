@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/storage/export_filename_sanitizer.dart';
-import '../../core/storage/native_file_handles.dart';
+import '../core/io/file_handles.dart';
 
 /// Narrow source contract used by [VaultExternalDragExporter] to lazily
 /// decrypt dragged items/folders and abort immediately on box lock.

@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/models/app_preferences.dart';
-import '../core/storage/native_file_handles.dart';
+import '../core/io/file_handles.dart';
 import 'vault_platform_client.dart';
 
 /// Persistence boundary for non-sensitive [AppPreferences].

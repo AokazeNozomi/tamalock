@@ -410,6 +410,8 @@ class PhotoViewerRoute extends _i10.PageRouteInfo<PhotoViewerRouteArgs> {
     required int initialIndex,
     int? galleryIndexOverride,
     int? galleryTotalOverride,
+    bool? isSlideshowPlayingOverride,
+    _i15.VoidCallback? onToggleSlideshowOverride,
     _i15.VoidCallback? onNavigatePrevious,
     _i15.VoidCallback? onNavigateNext,
     _i15.VoidCallback? onItemDeleted,
@@ -424,6 +426,8 @@ class PhotoViewerRoute extends _i10.PageRouteInfo<PhotoViewerRouteArgs> {
            initialIndex: initialIndex,
            galleryIndexOverride: galleryIndexOverride,
            galleryTotalOverride: galleryTotalOverride,
+           isSlideshowPlayingOverride: isSlideshowPlayingOverride,
+           onToggleSlideshowOverride: onToggleSlideshowOverride,
            onNavigatePrevious: onNavigatePrevious,
            onNavigateNext: onNavigateNext,
            onItemDeleted: onItemDeleted,
@@ -445,6 +449,8 @@ class PhotoViewerRoute extends _i10.PageRouteInfo<PhotoViewerRouteArgs> {
         initialIndex: args.initialIndex,
         galleryIndexOverride: args.galleryIndexOverride,
         galleryTotalOverride: args.galleryTotalOverride,
+        isSlideshowPlayingOverride: args.isSlideshowPlayingOverride,
+        onToggleSlideshowOverride: args.onToggleSlideshowOverride,
         onNavigatePrevious: args.onNavigatePrevious,
         onNavigateNext: args.onNavigateNext,
         onItemDeleted: args.onItemDeleted,
@@ -462,6 +468,8 @@ class PhotoViewerRouteArgs {
     required this.initialIndex,
     this.galleryIndexOverride,
     this.galleryTotalOverride,
+    this.isSlideshowPlayingOverride,
+    this.onToggleSlideshowOverride,
     this.onNavigatePrevious,
     this.onNavigateNext,
     this.onItemDeleted,
@@ -480,6 +488,10 @@ class PhotoViewerRouteArgs {
 
   final int? galleryTotalOverride;
 
+  final bool? isSlideshowPlayingOverride;
+
+  final _i15.VoidCallback? onToggleSlideshowOverride;
+
   final _i15.VoidCallback? onNavigatePrevious;
 
   final _i15.VoidCallback? onNavigateNext;
@@ -490,7 +502,7 @@ class PhotoViewerRouteArgs {
 
   @override
   String toString() {
-    return 'PhotoViewerRouteArgs{key: $key, boxId: $boxId, photos: $photos, initialIndex: $initialIndex, galleryIndexOverride: $galleryIndexOverride, galleryTotalOverride: $galleryTotalOverride, onNavigatePrevious: $onNavigatePrevious, onNavigateNext: $onNavigateNext, onItemDeleted: $onItemDeleted, onZoomChanged: $onZoomChanged}';
+    return 'PhotoViewerRouteArgs{key: $key, boxId: $boxId, photos: $photos, initialIndex: $initialIndex, galleryIndexOverride: $galleryIndexOverride, galleryTotalOverride: $galleryTotalOverride, isSlideshowPlayingOverride: $isSlideshowPlayingOverride, onToggleSlideshowOverride: $onToggleSlideshowOverride, onNavigatePrevious: $onNavigatePrevious, onNavigateNext: $onNavigateNext, onItemDeleted: $onItemDeleted, onZoomChanged: $onZoomChanged}';
   }
 
   @override
@@ -506,6 +518,8 @@ class PhotoViewerRouteArgs {
         initialIndex == other.initialIndex &&
         galleryIndexOverride == other.galleryIndexOverride &&
         galleryTotalOverride == other.galleryTotalOverride &&
+        isSlideshowPlayingOverride == other.isSlideshowPlayingOverride &&
+        onToggleSlideshowOverride == other.onToggleSlideshowOverride &&
         onNavigatePrevious == other.onNavigatePrevious &&
         onNavigateNext == other.onNavigateNext &&
         onItemDeleted == other.onItemDeleted &&
@@ -520,6 +534,8 @@ class PhotoViewerRouteArgs {
       initialIndex.hashCode ^
       galleryIndexOverride.hashCode ^
       galleryTotalOverride.hashCode ^
+      isSlideshowPlayingOverride.hashCode ^
+      onToggleSlideshowOverride.hashCode ^
       onNavigatePrevious.hashCode ^
       onNavigateNext.hashCode ^
       onItemDeleted.hashCode ^

@@ -7,7 +7,7 @@ import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/subtitle_parser.dart';
 import '../../core/models/vault_models.dart';
-import '../../core/storage/native_file_handles.dart';
+import '../../core/io/file_handles.dart';
 import '../../core/storage/tamalock_bundle_store.dart';
 import '../../platform/encrypted_media_server.dart' show EncryptedMediaSource;
 import '../../platform/import_staging_cleaner.dart';

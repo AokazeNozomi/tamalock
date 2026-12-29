@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import '../crypto/pq_crypto.dart';
 import '../crypto/vault_manifest.dart';
 import '../crypto/vault_uuid.dart';
+import '../models/vault_models.dart';
 import '../vault/metadata_log.dart';
 import '../vault/vault_index.dart';
 import 'box_lock_coordinator.dart';
@@ -65,7 +66,7 @@ final class BoxLifecycleStore {
     required String name,
     String? password,
     bool enableBiometricPq = false,
-    String storageLocation = 'local',
+    StorageMode storageLocation = StorageMode.local,
     Argon2idParams? argon2Params,
   }) async {
     if (name.trim().isEmpty) {
@@ -87,7 +88,7 @@ final class BoxLifecycleStore {
     final now = DateTime.now().toUtc();
     final header = DecryptedBoxHeader(
       name: name.trim(),
-      storageLocation: storageLocation,
+      storageLocation: storageLocation.wireValue,
       createdAt: now,
       updatedAt: now,
     );
@@ -366,7 +367,7 @@ final class BoxLifecycleStore {
 
   Future<DecryptedBoxHeader> setBoxStorageLocation({
     required String boxId,
-    required String storageLocation,
+    required StorageMode storageLocation,
   }) {
     final safeId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
     return coordinator.withExclusiveBundleDir(
@@ -378,7 +379,7 @@ final class BoxLifecycleStore {
           storageLocation: storageLocation,
         );
         final updated = session.header.copyWith(
-          storageLocation: storageLocation,
+          storageLocation: storageLocation.wireValue,
           updatedAt: DateTime.now().toUtc(),
         );
         if (session.bundleDir.path != destDir.path) {
@@ -452,7 +453,7 @@ final class BoxLifecycleStore {
 
   Future<VaultManifestV2> openExistingBox({
     required Directory sourceBundleDir,
-    String storageLocation = 'local',
+    StorageMode storageLocation = StorageMode.local,
   }) async {
     if (await FileSystemEntity.isLink(sourceBundleDir.path)) {
       throw const VaultCryptoException(

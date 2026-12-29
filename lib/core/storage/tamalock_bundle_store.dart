@@ -7,6 +7,7 @@ import '../crypto/chunked_cipher_v2.dart';
 import '../crypto/pq_crypto.dart';
 import '../crypto/vault_manifest.dart';
 import '../crypto/vault_uuid.dart';
+import '../models/vault_models.dart';
 import '../vault/vault_index.dart';
 import 'biometric_seed_store.dart';
 import 'box_item_store.dart';
@@ -112,7 +113,7 @@ final class TamalockBundleStore {
     required String name,
     String? password,
     bool enableBiometricPq = false,
-    String storageLocation = 'local',
+    StorageMode storageLocation = StorageMode.local,
     Argon2idParams? argon2Params,
   }) => lifecycle.createBox(
     name: name,
@@ -163,7 +164,7 @@ final class TamalockBundleStore {
 
   Future<DecryptedBoxHeader> setBoxStorageLocation({
     required String boxId,
-    required String storageLocation,
+    required StorageMode storageLocation,
   }) => lifecycle.setBoxStorageLocation(
     boxId: boxId,
     storageLocation: storageLocation,
@@ -173,7 +174,7 @@ final class TamalockBundleStore {
 
   Future<VaultManifestV2> openExistingBox({
     required Directory sourceBundleDir,
-    String storageLocation = 'local',
+    StorageMode storageLocation = StorageMode.local,
   }) => lifecycle.openExistingBox(
     sourceBundleDir: sourceBundleDir,
     storageLocation: storageLocation,
@@ -214,7 +215,7 @@ final class TamalockBundleStore {
     required String boxId,
     required Uint8List bytes,
     required String name,
-    required String kind,
+    required VaultItemKind kind,
     required String mimeType,
     String? parentFolderId,
     int? width,
@@ -244,7 +245,7 @@ final class TamalockBundleStore {
     required String boxId,
     required Uint8List bytes,
     required String name,
-    required String kind,
+    required VaultItemKind kind,
     required String mimeType,
     String? parentFolderId,
     int? width,
@@ -274,7 +275,7 @@ final class TamalockBundleStore {
     required String boxId,
     required File sourceFile,
     required String name,
-    required String kind,
+    required VaultItemKind kind,
     required String mimeType,
     String? parentFolderId,
     int? width,
@@ -304,7 +305,7 @@ final class TamalockBundleStore {
     required String boxId,
     required File sourceFile,
     required String name,
-    required String kind,
+    required VaultItemKind kind,
     required String mimeType,
     String? parentFolderId,
     int? width,
@@ -335,7 +336,7 @@ final class TamalockBundleStore {
     required int plaintextSize,
     required Future<Uint8List> Function(int offset, int length) readRange,
     required String name,
-    required String kind,
+    required VaultItemKind kind,
     required String mimeType,
     String? parentFolderId,
     int? width,
