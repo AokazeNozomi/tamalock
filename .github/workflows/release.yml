@@ -198,46 +198,38 @@ jobs:
     needs: [build-apple, build-linux-android, build-windows]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref_name }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: release-assets
           merge-multiple: true
 
       - name: Generate SHA-256 checksums & release body
         run: |
-          cd release-assets
-          sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
           TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          BASE="https://github.com/${{ github.repository }}/releases/download/${TAG}"
+          (
+            cd release-assets
+            find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt
+            cat SHA256SUMS.txt
+          )
 
-          MAC_ZIP="$(ls Tamalock-*-macos-arm64.zip | head -n 1)"
-          IOS_IPA="$(ls Tamalock-*-ios-unsigned.ipa | head -n 1)"
-          ANDROID_APK="$(ls Tamalock-*-android.apk | head -n 1)"
-          WIN_ZIP="$(ls Tamalock-*-windows-x64-portable.zip | head -n 1)"
-          WIN_MSIX="$(ls Tamalock-*-windows-x64.msix | head -n 1)"
-          LINUX_APPIMAGE="$(ls Tamalock-*-x86_64.AppImage | head -n 1)"
-          LINUX_TAR="$(ls Tamalock-*-linux-x86_64.tar.gz | head -n 1)"
-
-          cat > "${GITHUB_WORKSPACE}/release-body.md" <<EOF
-          Cross-platform builds for **Tamalock** — offline-first, post-quantum encrypted media vault.
-
-          ### Downloads
-          - **macOS (Apple Silicon)**: [\`${MAC_ZIP}\`](${BASE}/${MAC_ZIP}) *(unsigned — right-click → Open or remove quarantine)*
-          - **iOS / iPadOS**: [\`${IOS_IPA}\`](${BASE}/${IOS_IPA}) *(unsigned — for AltStore, SideStore, or local Xcode signing)*
-          - **Android**: [\`${ANDROID_APK}\`](${BASE}/${ANDROID_APK})
-          - **Windows (x64)**: [\`${WIN_ZIP}\`](${BASE}/${WIN_ZIP}) (portable + Explorer context menu helper) & [\`${WIN_MSIX}\`](${BASE}/${WIN_MSIX})
-          - **Linux (x86_64)**: [\`${LINUX_APPIMAGE}\`](${BASE}/${LINUX_APPIMAGE}) & [\`${LINUX_TAR}\`](${BASE}/${LINUX_TAR})
-          - **Checksums**: [\`SHA256SUMS.txt\`](${BASE}/SHA256SUMS.txt)
-          EOF
+          python3 .github/scripts/generate_release_body.py \
+            --tag "${TAG}" \
+            --repo "${{ github.repository }}" \
+            --assets-dir release-assets \
+            --changelog CHANGELOG.md \
+            --output "${GITHUB_WORKSPACE}/release-body.md"
           cat "${GITHUB_WORKSPACE}/release-body.md"
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           tag_name: ${{ github.event.inputs.tag || github.ref_name }}
           name: "Tamalock ${{ github.event.inputs.tag || github.ref_name }}"
-          generate_release_notes: true
+          generate_release_notes: false
           body_path: release-body.md
           files: release-assets/*

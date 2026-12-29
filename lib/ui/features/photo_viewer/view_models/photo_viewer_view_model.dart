@@ -101,6 +101,11 @@ class PhotoViewerViewModel extends ChangeNotifier {
 
   bool get isBoxLockedOut => _boxLockedOut;
 
+  /// Returns already-decrypted photo bytes synchronously if present in RAM
+  /// cache so Hero shuttles and rebuilds never drop to a waiting frame.
+  Uint8List? cachedPhotoBytes(String itemId) =>
+      _boxLockedOut || _disposed ? null : _resolvedBuffers[itemId];
+
   void _zeroizeAndClearCache() {
     for (final buffer in _resolvedBuffers.values) {
       PqCrypto.zeroize(buffer);

@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
@@ -7,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../domain/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
+import '../../../core/vault_thumbnail_image_provider.dart';
 
 /// Minimalist Masonry tile card supporting:
 /// - Editorial frosted-bar masonry folder tiles (`FannedFolderCard`, matching
@@ -418,7 +417,7 @@ class _FolderPreviewThumb extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         return Image(
-          image: _VaultThumbnailImageProvider(
+          image: VaultThumbnailImageProvider(
             boxId: boxId,
             itemId: itemId,
             cacheWidth: _quantizedCacheWidth(context, constraints),
@@ -492,10 +491,12 @@ class _AsyncVaultThumbnail extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         return Image(
-          image: _VaultThumbnailImageProvider(
+          image: VaultThumbnailImageProvider(
             boxId: boxId,
             itemId: item.id,
-            cacheWidth: _quantizedCacheWidth(context, constraints),
+            cacheWidth: item.isPhoto
+                ? VaultThumbnailImageProvider.photoThumbnailMaxWidth
+                : _quantizedCacheWidth(context, constraints),
             loadThumbnail: loadThumbnail,
           ),
           fit: BoxFit.cover,
@@ -509,98 +510,4 @@ class _AsyncVaultThumbnail extends StatelessWidget {
       },
     );
   }
-}
-
-@immutable
-final class _VaultThumbnailCacheKey {
-  const _VaultThumbnailCacheKey({
-    required this.boxId,
-    required this.itemId,
-    required this.cacheWidth,
-  });
-
-  final String boxId;
-  final String itemId;
-  final int cacheWidth;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is _VaultThumbnailCacheKey &&
-          other.boxId == boxId &&
-          other.itemId == itemId &&
-          other.cacheWidth == cacheWidth;
-
-  @override
-  int get hashCode => Object.hash(boxId, itemId, cacheWidth);
-}
-
-final class _VaultThumbnailImageProvider
-    extends ImageProvider<_VaultThumbnailCacheKey> {
-  const _VaultThumbnailImageProvider({
-    required this.boxId,
-    required this.itemId,
-    required this.cacheWidth,
-    required this.loadThumbnail,
-  });
-
-  final String boxId;
-  final String itemId;
-  final int cacheWidth;
-  final Future<Uint8List?> Function(String itemId) loadThumbnail;
-
-  @override
-  Future<_VaultThumbnailCacheKey> obtainKey(ImageConfiguration configuration) {
-    return SynchronousFuture<_VaultThumbnailCacheKey>(
-      _VaultThumbnailCacheKey(
-        boxId: boxId,
-        itemId: itemId,
-        cacheWidth: cacheWidth,
-      ),
-    );
-  }
-
-  @override
-  ImageStreamCompleter loadImage(
-    _VaultThumbnailCacheKey key,
-    ImageDecoderCallback decode,
-  ) {
-    return MultiFrameImageStreamCompleter(
-      codec: _loadAsync(key, decode),
-      scale: 1.0,
-      debugLabel: 'VaultThumbnail(${key.boxId}/${key.itemId}@${key.cacheWidth})',
-    );
-  }
-
-  Future<ui.Codec> _loadAsync(
-    _VaultThumbnailCacheKey key,
-    ImageDecoderCallback decode,
-  ) async {
-    final bytes = await loadThumbnail(key.itemId);
-    if (bytes == null || bytes.isEmpty) {
-      PaintingBinding.instance.imageCache.evict(key);
-      throw StateError('No thumbnail bytes available for ${key.itemId}.');
-    }
-    final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-    return decode(
-      buffer,
-      getTargetSize: (int intrinsicWidth, int intrinsicHeight) {
-        if (key.cacheWidth > 0 && intrinsicWidth > key.cacheWidth) {
-          return ui.TargetImageSize(width: key.cacheWidth);
-        }
-        return const ui.TargetImageSize();
-      },
-    );
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is _VaultThumbnailImageProvider &&
-          other.boxId == boxId &&
-          other.itemId == itemId &&
-          other.cacheWidth == cacheWidth;
-
-  @override
-  int get hashCode => Object.hash(boxId, itemId, cacheWidth);
 }

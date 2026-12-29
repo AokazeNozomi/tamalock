@@ -13,6 +13,7 @@ import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
 import 'package:tamalock/domain/models/vault_models.dart';
 import 'package:tamalock/theme/app_theme.dart';
 import 'package:tamalock/ui/core/vision_overlay_controller.dart';
+import 'package:tamalock/ui/features/box_browser/views/browser_item_cards.dart';
 import 'package:tamalock/ui/features/manga_reader/view_models/manga_reader_view_model.dart';
 import 'package:tamalock/ui/features/manga_reader/views/manga_reader_view.dart';
 import 'package:tamalock/ui/features/media_gallery/views/media_gallery_view.dart';
@@ -35,6 +36,19 @@ Future<void> _waitUntil(ChangeNotifier notifier, bool Function() predicate) asyn
   }
   notifier.addListener(listener);
   await c.future.timeout(const Duration(seconds: 2));
+}
+
+Future<void> _waitForDecodedRawImage(WidgetTester tester) async {
+  for (var i = 0; i < 40; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+    await tester.pump();
+    final hasDecoded = tester
+        .widgetList<RawImage>(find.byType(RawImage))
+        .any((img) => img.image != null);
+    if (hasDecoded) return;
+  }
 }
 
 void main() {
@@ -690,6 +704,13 @@ void main() {
 
         gate.complete();
         await tester.pumpAndSettle();
+        for (var i = 0; i < 40; i++) {
+          if (find.byType(Image).evaluate().length == 1) break;
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
 
         Image displayedImage() => tester.widget<Image>(find.byType(Image));
         final unzoomedProvider = displayedImage().image;
@@ -713,6 +734,237 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
         expect(thumbBytes.every((b) => b == 0), isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'PhotoViewerView Hero flight reuses cached grid thumbnail with zero black flash on frame 0 and mid-flight decode',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 2.0;
+        addTearDown(() {
+          PaintingBinding.instance.imageCache.clear();
+          PaintingBinding.instance.imageCache.clearLiveImages();
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final pngBytes = base64Decode(kTestPng1x1TransparentBase64);
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+
+        final gate = Completer<void>();
+        final photo = VaultItem(
+          id: 'hero-flash-photo-1',
+          parentFolderId: null,
+          kind: VaultItemKind.photo,
+          name: 'FlashCheck.png',
+          mimeType: 'image/png',
+          sizeBytes: pngBytes.length,
+          createdAt: DateTime.utc(2026, 1, 1),
+          width: 1000,
+          height: 2000,
+          hasThumbnail: true,
+        );
+        repo
+          ..itemGates[photo.id] = gate
+          ..bytesByItem[photo.id] = Uint8List.fromList(pngBytes)
+          ..thumbsByItem[photo.id] = Uint8List.fromList(pngBytes);
+
+        final navKey = GlobalKey<NavigatorState>();
+        await tester.pumpWidget(
+          GlassTheme(
+            data: const GlassThemeData(),
+            child: MaterialApp(
+              navigatorKey: navKey,
+              theme: AppTheme.darkTheme(),
+              home: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: 200,
+                    child: BrowserMasonryTile(
+                      boxId: 'box-manga',
+                      item: photo,
+                      selected: false,
+                      selectionMode: false,
+                      loadThumbnail: (id) => repo.loadThumbnail('box-manga', id),
+                      onTap: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _waitForDecodedRawImage(tester);
+
+        // Confirm the grid tile populated the shared thumbnail texture.
+        expect(
+          tester
+              .widgetList<RawImage>(find.byType(RawImage))
+              .any((img) => img.image != null),
+          isTrue,
+        );
+
+        unawaited(
+          navKey.currentState!.push<void>(
+            PageRouteBuilder<void>(
+              opaque: false,
+              barrierColor: Colors.transparent,
+              transitionDuration: const Duration(milliseconds: 300),
+              reverseTransitionDuration: const Duration(milliseconds: 260),
+              pageBuilder: (_, _, _) => PhotoViewerView(
+                vaultRepository: repo,
+                boxId: 'box-manga',
+                photos: [photo],
+                initialIndex: 0,
+              ),
+              transitionsBuilder: (_, _, _, child) => child,
+            ),
+          ),
+        );
+
+        // Frame 0 and mid-flight while full bytes are still gated.
+        await tester.pump();
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is ColoredBox && w.color == const Color(0xFF12151E),
+          ),
+          findsNothing,
+        );
+        expect(
+          tester
+              .widgetList<RawImage>(find.byType(RawImage))
+              .any((img) => img.image != null),
+          isTrue,
+        );
+
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is ColoredBox && w.color == const Color(0xFF12151E),
+          ),
+          findsNothing,
+        );
+        expect(
+          tester
+              .widgetList<RawImage>(find.byType(RawImage))
+              .any((img) => img.image != null),
+          isTrue,
+        );
+
+        // Resolve full bytes mid-flight before ResizeImage finishes decoding.
+        gate.complete();
+        await tester.pump();
+        final midFlightImages = tester
+            .widgetList<RawImage>(find.byType(RawImage))
+            .toList();
+        expect(midFlightImages, isNotEmpty);
+        expect(midFlightImages.every((img) => img.image != null), isTrue);
+
+        await tester.pumpAndSettle();
+        await _waitForDecodedRawImage(tester);
+        final settledImage = tester.widget<Image>(find.byType(Image));
+        expect(settledImage.image, isA<ResizeImage>());
+        expect(
+          tester.widget<RawImage>(find.byType(RawImage)).image,
+          isNotNull,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'PhotoViewerView keeps cached thumbnail visible on frame 0 when full bytes resolve immediately',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 2.0;
+        addTearDown(() {
+          PaintingBinding.instance.imageCache.clear();
+          PaintingBinding.instance.imageCache.clearLiveImages();
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final pngBytes = base64Decode(kTestPng1x1TransparentBase64);
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+
+        final photo = VaultItem(
+          id: 'hero-flash-photo-2',
+          parentFolderId: null,
+          kind: VaultItemKind.photo,
+          name: 'Immediate.png',
+          mimeType: 'image/png',
+          sizeBytes: pngBytes.length,
+          createdAt: DateTime.utc(2026, 1, 1),
+          width: 1000,
+          height: 2000,
+          hasThumbnail: true,
+        );
+        repo
+          ..bytesByItem[photo.id] = Uint8List.fromList(pngBytes)
+          ..thumbsByItem[photo.id] = Uint8List.fromList(pngBytes);
+
+        final navKey = GlobalKey<NavigatorState>();
+        await tester.pumpWidget(
+          GlassTheme(
+            data: const GlassThemeData(),
+            child: MaterialApp(
+              navigatorKey: navKey,
+              theme: AppTheme.darkTheme(),
+              home: Scaffold(
+                body: Center(
+                  child: SizedBox(
+                    width: 200,
+                    child: BrowserMasonryTile(
+                      boxId: 'box-manga',
+                      item: photo,
+                      selected: false,
+                      selectionMode: false,
+                      loadThumbnail: (id) => repo.loadThumbnail('box-manga', id),
+                      onTap: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await _waitForDecodedRawImage(tester);
+
+        unawaited(
+          navKey.currentState!.push<void>(
+            PageRouteBuilder<void>(
+              opaque: false,
+              barrierColor: Colors.transparent,
+              transitionDuration: const Duration(milliseconds: 300),
+              reverseTransitionDuration: const Duration(milliseconds: 260),
+              pageBuilder: (_, _, _) => PhotoViewerView(
+                vaultRepository: repo,
+                boxId: 'box-manga',
+                photos: [photo],
+                initialIndex: 0,
+              ),
+              transitionsBuilder: (_, _, _, child) => child,
+            ),
+          ),
+        );
+
+        await tester.pump();
+        await tester.pump();
+        final frameImages = tester
+            .widgetList<RawImage>(find.byType(RawImage))
+            .toList();
+        expect(frameImages, isNotEmpty);
+        expect(frameImages.every((img) => img.image != null), isTrue);
+
+        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       },
     );

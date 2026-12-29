@@ -12,6 +12,7 @@ import '../../../../domain/models/vault_models.dart';
 import '../../../../theme/app_theme.dart';
 import '../../../core/vault_item_action_dialogs.dart';
 import '../../../core/vault_lockout_guard.dart';
+import '../../../core/vault_thumbnail_image_provider.dart';
 import '../../../core/vision_overlay_controller.dart';
 import '../view_models/photo_viewer_view_model.dart';
 import 'photo_viewer_layouts.dart';
@@ -554,7 +555,11 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
                                         child: RotatedBox(
                                           quarterTurns: quarterTurns,
                                           child: _PhotoImageContent(
+                                            boxId: widget.boxId,
                                             item: item,
+                                            cachedFullBytes: _vm
+                                                .cachedPhotoBytes(item.id),
+                                            hasKnownDimensions: hasDims,
                                             loadBytes: _vm.loadPhotoBytes,
                                             loadThumbnail: _vm.loadThumbnail,
                                             isZoomed:
@@ -629,9 +634,12 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
   }
 }
 
-class _PhotoImageContent extends StatelessWidget {
+class _PhotoImageContent extends StatefulWidget {
   const _PhotoImageContent({
+    required this.boxId,
     required this.item,
+    required this.cachedFullBytes,
+    required this.hasKnownDimensions,
     required this.loadBytes,
     required this.loadThumbnail,
     required this.isZoomed,
@@ -639,7 +647,10 @@ class _PhotoImageContent extends StatelessWidget {
     required this.targetPhysicalHeight,
   });
 
+  final String boxId;
   final VaultItem item;
+  final Uint8List? cachedFullBytes;
+  final bool hasKnownDimensions;
   final Future<Uint8List> Function(VaultItem item) loadBytes;
   final Future<Uint8List?> Function(VaultItem item) loadThumbnail;
   final bool isZoomed;
@@ -647,57 +658,98 @@ class _PhotoImageContent extends StatelessWidget {
   final int targetPhysicalHeight;
 
   @override
+  State<_PhotoImageContent> createState() => _PhotoImageContentState();
+}
+
+class _PhotoImageContentState extends State<_PhotoImageContent> {
+  bool _hasPaintedImage = false;
+
+  @override
+  void didUpdateWidget(covariant _PhotoImageContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.boxId != widget.boxId || oldWidget.item.id != widget.item.id) {
+      _hasPaintedImage = false;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final item = widget.item;
+    final ImageProvider? thumbProvider = item.hasThumbnail
+        ? VaultThumbnailImageProvider(
+            boxId: widget.boxId,
+            itemId: item.id,
+            cacheWidth: VaultThumbnailImageProvider.photoThumbnailMaxWidth,
+            loadThumbnail: (_) => widget.loadThumbnail(item),
+          )
+        : null;
+    final fit = widget.hasKnownDimensions ? BoxFit.cover : BoxFit.contain;
+
     return FutureBuilder<Uint8List>(
-      future: loadBytes(item),
+      initialData: widget.cachedFullBytes,
+      future: widget.loadBytes(item),
       builder: (ctx, snap) {
         final bytes = snap.data;
-        if (bytes != null && bytes.isNotEmpty) {
+        final isShowingFullRes = bytes != null && bytes.isNotEmpty;
+        final ImageProvider? provider;
+        if (isShowingFullRes) {
           final memoryProvider = MemoryImage(bytes);
-          final ImageProvider provider = isZoomed
+          provider = widget.isZoomed
               ? memoryProvider
               : ResizeImage(
                   memoryProvider,
-                  width: targetPhysicalWidth,
-                  height: targetPhysicalHeight,
+                  width: widget.targetPhysicalWidth,
+                  height: widget.targetPhysicalHeight,
                   policy: ResizeImagePolicy.fit,
                   allowUpscaling: false,
                 );
+        } else if (snap.connectionState == ConnectionState.waiting &&
+            thumbProvider != null) {
+          provider = thumbProvider;
+        } else {
+          provider = null;
+        }
+
+        if (provider != null) {
           return Image(
+            key: const ValueKey<String>('photo-stage-image'),
             image: provider,
             width: double.infinity,
             height: double.infinity,
-            fit: BoxFit.contain,
-            filterQuality: isZoomed ? FilterQuality.medium : FilterQuality.low,
+            fit: fit,
+            filterQuality: isShowingFullRes && widget.isZoomed
+                ? FilterQuality.medium
+                : FilterQuality.low,
             isAntiAlias: true,
             gaplessPlayback: true,
-            errorBuilder: (_, _, _) => _PhotoPreviewPlaceholder(item: item),
+            frameBuilder: (ctx, child, frame, wasSynchronouslyLoaded) {
+              if (wasSynchronouslyLoaded || frame != null) {
+                _hasPaintedImage = true;
+                return child;
+              }
+              if (_hasPaintedImage) {
+                return child;
+              }
+              if (isShowingFullRes && thumbProvider != null) {
+                return Image(
+                  image: thumbProvider,
+                  width: double.infinity,
+                  height: double.infinity,
+                  fit: fit,
+                  filterQuality: FilterQuality.low,
+                  isAntiAlias: true,
+                  gaplessPlayback: true,
+                  errorBuilder: (_, _, _) => const SizedBox.expand(),
+                );
+              }
+              return child;
+            },
+            errorBuilder: (_, _, _) => isShowingFullRes
+                ? _PhotoPreviewPlaceholder(item: item)
+                : const SizedBox.expand(),
           );
         }
         if (snap.connectionState == ConnectionState.waiting) {
-          if (item.hasThumbnail) {
-            return FutureBuilder<Uint8List?>(
-              future: loadThumbnail(item),
-              builder: (_, thumbSnap) {
-                final thumbBytes = thumbSnap.data;
-                if (thumbBytes != null && thumbBytes.isNotEmpty) {
-                  return Image.memory(
-                    thumbBytes,
-                    width: double.infinity,
-                    height: double.infinity,
-                    fit: BoxFit.contain,
-                    filterQuality: FilterQuality.low,
-                    isAntiAlias: true,
-                    gaplessPlayback: true,
-                    errorBuilder: (_, _, _) => const SizedBox.expand(),
-                  );
-                }
-                return const SizedBox.expand(
-                  child: ColoredBox(color: Color(0xFF12151E)),
-                );
-              },
-            );
-          }
           return const SizedBox.expand(
             child: ColoredBox(
               color: Color(0xFF12151E),
