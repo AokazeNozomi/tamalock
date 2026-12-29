@@ -14,7 +14,7 @@ import 'package:tamalock/features/box_settings/box_settings_view.dart';
 import 'package:tamalock/features/box_settings/change_password_sheet.dart';
 import 'package:tamalock/features/manga_reader/native_page_context_menu.dart';
 import 'package:tamalock/features/media_gallery/media_gallery_view.dart';
-import 'package:tamalock/features/photo_viewer/media_viewer_backdrop.dart';
+import 'package:tamalock/features/vault/media_viewer_backdrop.dart';
 import 'package:tamalock/features/photo_viewer/photo_viewer_view.dart';
 import 'package:tamalock/features/settings/settings_view.dart';
 import 'package:tamalock/features/workspace/desktop_shortcuts.dart';
@@ -297,7 +297,7 @@ void main() {
         );
 
         // Lock source box closes Move confirmation.
-        sidebar.onDropItemsToBox!(payload, seeded.secondaryBox, true);
+        sidebar.actions.onDropItemsToBox(payload, seeded.secondaryBox, true);
         await tester.pumpAndSettle();
         expect(
           find.text('Move to "${seeded.secondaryBox.name}"?'),
@@ -318,7 +318,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        sidebar.onDropItemsToBox!(payload, seeded.secondaryBox, true);
+        sidebar.actions.onDropItemsToBox(payload, seeded.secondaryBox, true);
         await tester.pumpAndSettle();
         expect(
           find.text('Move to "${seeded.secondaryBox.name}"?'),

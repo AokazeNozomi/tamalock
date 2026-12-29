@@ -4,8 +4,8 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../app/i18n/strings.g.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/theme.dart';
 import '../vault/vault_thumbnail_image_provider.dart';
 
 /// Minimalist Masonry tile card supporting:
@@ -189,7 +189,8 @@ class _MediaItemCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
     final aspect = switch (item.kind) {
       VaultItemKind.comic => 2 / 3,
       VaultItemKind.audio || VaultItemKind.file => 1.0,
@@ -253,8 +254,8 @@ class _MediaItemCard extends StatelessWidget {
                     child: LinearProgressIndicator(
                       value: mediaFraction,
                       backgroundColor: const Color(0x45FFFFFF),
-                      valueColor: const AlwaysStoppedAnimation<Color>(
-                        Color(0xFF409CFF),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        colors.accentLink,
                       ),
                     ),
                   ),
@@ -325,6 +326,7 @@ class _ComicCoverOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = GlassTheme.colorsOf(context);
     final progress = item.comicProgress;
     final frac = (progress != null && progress.totalPages > 0)
         ? ((progress.pageIndex + 1) / progress.totalPages).clamp(0.0, 1.0)
@@ -368,8 +370,8 @@ class _ComicCoverOverlay extends StatelessWidget {
                     child: LinearProgressIndicator(
                       value: frac,
                       backgroundColor: const Color(0x40FFFFFF),
-                      valueColor: const AlwaysStoppedAnimation<Color>(
-                        Color(0xFF409CFF),
+                      valueColor: AlwaysStoppedAnimation<Color>(
+                        colors.accentLink,
                       ),
                     ),
                   ),
@@ -445,18 +447,13 @@ class _AsyncVaultThumbnail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardFill = isDark ? const Color(0xFF16181F) : const Color(0xFFEAECEF);
-    final cardBorder = isDark
-        ? const Color(0x1EFFFFFF)
-        : const Color(0x14000000);
     final colors = GlassTheme.colorsOf(context);
     final labelSecondary = colors.labelSecondary;
 
     final placeholder = DecoratedBox(
       decoration: BoxDecoration(
-        color: cardFill,
-        border: Border.all(color: cardBorder, width: 0.5),
+        color: colors.cardFill,
+        border: Border.all(color: colors.cardBorder, width: 0.5),
       ),
       child: Center(
         child: switch (item.kind) {

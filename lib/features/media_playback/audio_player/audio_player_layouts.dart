@@ -3,8 +3,8 @@ import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/i18n/strings.g.dart';
-import '../../../app/theme.dart';
+import '../../../i18n/strings.g.dart';
+import '../../../shared/theme.dart';
 import 'audio_playback_controller.dart';
 import 'audio_playback_model.dart';
 import 'audio_top_chrome.dart';

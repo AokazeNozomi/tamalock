@@ -4,7 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:media_kit/media_kit.dart';
 
-import '../../../app/i18n/strings.g.dart';
+import '../../../i18n/strings.g.dart';
 import '../../../core/models/vault_models.dart';
 import '../../../platform/encrypted_media_server.dart';
 import '../../vault/vault_media_data_service.dart';

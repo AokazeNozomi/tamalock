@@ -9,9 +9,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
 import '../../platform/desktop_drop_service.dart';
-import '../../app/i18n/strings.g.dart';
-import '../../app/localized_labels.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/localized_labels.dart';
+import '../../shared/theme.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/vault_item_action_dialogs.dart';
 import '../vault/vault_providers.dart';
@@ -400,97 +400,43 @@ class _BoxBrowserViewState extends ConsumerState<BoxBrowserView> {
                     state: s,
                     items: items,
                     mediaItems: mediaItems,
-                    folderTransitionSeq: _folderTransitionSeq,
-                    topSafe: topSafe,
-                    topChromeH: topChromeH,
-                    bottomInset: bottomInset,
-                    bottomChromeClearance: widget.bottomChromeClearance,
-                    effectiveColumns: effectiveColumns,
-                    spacing: spacing,
-                    cornerRadius: cornerRadius,
-                    hoveredExternalFolderId: _hoveredExternalFolderId,
-                    folderDropRegions: _folderDropRegions,
-                    activeFolderIds: activeFolderIds,
-                    folderIds: folderIds,
-                    mediaIds: mediaIds,
-                    enableManualReorder: enableManualReorder,
                     supportsPhotoLibrary: caps.supportsPhotoLibrary,
                     supportsCamera: caps.supportsCamera,
                     isApple: isApple,
-                    onColumnsChanged: (next) =>
-                        setState(() => _columnOverride = next),
-                    onOpenItem: widget.onOpenItem,
-                    onShowContextMenu: (item, pos) => unawaited(
-                      BrowserItemActions.showItemContextMenu(
-                        context,
-                        ref,
-                        boxId: boxId,
-                        item: item,
-                        siblings: mediaItems,
-                        globalPosition: pos,
-                        onOpenItem: widget.onOpenItem,
-                      ),
+                    metrics: BrowserGridLayoutMetrics(
+                      folderTransitionSeq: _folderTransitionSeq,
+                      topSafe: topSafe,
+                      topChromeH: topChromeH,
+                      bottomInset: bottomInset,
+                      bottomChromeClearance: widget.bottomChromeClearance,
+                      effectiveColumns: effectiveColumns,
+                      spacing: spacing,
+                      cornerRadius: cornerRadius,
                     ),
-                    onDropPayloadToFolder: (payload, targetFolderId) =>
-                        unawaited(
-                          BrowserItemActions.dropPayloadToFolder(
-                            context,
-                            ref,
-                            boxId,
-                            payload,
-                            targetFolderId,
-                          ),
-                        ),
-                    onExternalDragStarted: (payload, origin) => unawaited(
-                      BrowserItemActions.startExternalDrag(
-                        context,
-                        ref,
-                        payload: payload,
-                        origin: origin,
-                      ),
+                    dragConfig: BrowserGridDragConfig(
+                      hoveredExternalFolderId: _hoveredExternalFolderId,
+                      folderDropRegions: _folderDropRegions,
+                      activeFolderIds: activeFolderIds,
+                      folderIds: folderIds,
+                      mediaIds: mediaIds,
+                      enableManualReorder: enableManualReorder,
                     ),
-                    onImportPhotos: () => BrowserItemActions.importPhotos(
-                      context,
-                      ref,
-                      boxId,
-                      isActiveBox: () => _isActiveBox(boxId),
-                    ),
-                    onImportFromCamera: () =>
-                        BrowserItemActions.importFromCamera(
+                    callbacks: BrowserGridCallbacks(
+                      onColumnsChanged: (next) =>
+                          setState(() => _columnOverride = next),
+                      onOpenItem: widget.onOpenItem,
+                      onShowContextMenu: (item, pos) => unawaited(
+                        BrowserItemActions.showItemContextMenu(
                           context,
                           ref,
-                          boxId,
-                          isActiveBox: () => _isActiveBox(boxId),
+                          boxId: boxId,
+                          item: item,
+                          siblings: mediaItems,
+                          globalPosition: pos,
+                          onOpenItem: widget.onOpenItem,
                         ),
-                    onImportFiles: () => BrowserItemActions.importFiles(
-                      context,
-                      ref,
-                      boxId,
-                      isActiveBox: () => _isActiveBox(boxId),
-                    ),
-                    onCreateFolder: () => unawaited(
-                      BrowserItemActions.promptCreateFolder(
-                        context,
-                        ref,
-                        boxId,
                       ),
-                    ),
-                  ),
-                  Positioned(
-                    top: topSafe + 14,
-                    left: 14,
-                    right: 14,
-                    child: BrowserTopBar(
-                      state: s,
-                      boxId: boxId,
-                      showSidebarButton: widget.showSidebarButton,
-                      leadingClearance: widget.leadingChromeClearance,
-                      supportsPhotoLibrary: caps.supportsPhotoLibrary,
-                      supportsCamera: caps.supportsCamera,
-                      onShowSidebar: widget.onShowSidebar,
-                      onPopFolder: controller.popFolder,
-                      onPopToFolderDepth: controller.popToFolderDepth,
-                      onDropItemsToFolder: (payload, targetFolderId) =>
+                      onDropPayloadToFolder: (payload, targetFolderId) =>
                           unawaited(
                             BrowserItemActions.dropPayloadToFolder(
                               context,
@@ -500,46 +446,14 @@ class _BoxBrowserViewState extends ConsumerState<BoxBrowserView> {
                               targetFolderId,
                             ),
                           ),
-                      onDropItemsToCollection: (payload, collectionId) {
-                        if (payload.boxId == boxId) {
-                          unawaited(
-                            controller.assignItemsToCollection(
-                              payload.itemIds,
-                              collectionId,
-                            ),
-                          );
-                        }
-                      },
-                      onSelectCollection: controller.selectCollection,
-                      onCreateCollection: () => unawaited(
-                        BrowserItemActions.promptCreateCollection(
+                      onExternalDragStarted: (payload, origin) => unawaited(
+                        BrowserItemActions.startExternalDrag(
                           context,
                           ref,
-                          boxId,
+                          payload: payload,
+                          origin: origin,
                         ),
                       ),
-                      onRenameCollection: (c) => unawaited(
-                        BrowserItemActions.promptRenameCollection(
-                          context,
-                          ref,
-                          boxId,
-                          c,
-                        ),
-                      ),
-                      onDeleteCollection: (c) => unawaited(
-                        BrowserItemActions.confirmDeleteCollection(
-                          context,
-                          ref,
-                          boxId,
-                          c,
-                        ),
-                      ),
-                      onSortChanged: controller.setSortMode,
-                      onTypeFilterChanged: controller.setTypeFilter,
-                      onSearchExpandedChanged: controller.setSearchExpanded,
-                      onSearchChanged: controller.setSearchQuery,
-                      onOpenBoxSettings: widget.onOpenBoxSettings,
-                      onLockBox: widget.onLockBox,
                       onImportPhotos: () => BrowserItemActions.importPhotos(
                         context,
                         ref,
@@ -559,13 +473,6 @@ class _BoxBrowserViewState extends ConsumerState<BoxBrowserView> {
                         boxId,
                         isActiveBox: () => _isActiveBox(boxId),
                       ),
-                      onPasteFromClipboard: () =>
-                          BrowserItemActions.pasteFromClipboard(
-                            context,
-                            ref,
-                            boxId,
-                            isActiveBox: () => _isActiveBox(boxId),
-                          ),
                       onCreateFolder: () => unawaited(
                         BrowserItemActions.promptCreateFolder(
                           context,
@@ -573,7 +480,108 @@ class _BoxBrowserViewState extends ConsumerState<BoxBrowserView> {
                           boxId,
                         ),
                       ),
-                      onClearSelection: controller.clearSelection,
+                    ),
+                  ),
+                  Positioned(
+                    top: topSafe + 14,
+                    left: 14,
+                    right: 14,
+                    child: BrowserTopBar(
+                      state: s,
+                      boxId: boxId,
+                      showSidebarButton: widget.showSidebarButton,
+                      leadingClearance: widget.leadingChromeClearance,
+                      supportsPhotoLibrary: caps.supportsPhotoLibrary,
+                      supportsCamera: caps.supportsCamera,
+                      actions: BrowserTopBarActions(
+                        onShowSidebar: widget.onShowSidebar,
+                        onPopFolder: controller.popFolder,
+                        onPopToFolderDepth: controller.popToFolderDepth,
+                        onDropItemsToFolder: (payload, targetFolderId) =>
+                            unawaited(
+                              BrowserItemActions.dropPayloadToFolder(
+                                context,
+                                ref,
+                                boxId,
+                                payload,
+                                targetFolderId,
+                              ),
+                            ),
+                        onDropItemsToCollection: (payload, collectionId) {
+                          if (payload.boxId == boxId) {
+                            unawaited(
+                              controller.assignItemsToCollection(
+                                payload.itemIds,
+                                collectionId,
+                              ),
+                            );
+                          }
+                        },
+                        onSelectCollection: controller.selectCollection,
+                        onCreateCollection: () => unawaited(
+                          BrowserItemActions.promptCreateCollection(
+                            context,
+                            ref,
+                            boxId,
+                          ),
+                        ),
+                        onRenameCollection: (c) => unawaited(
+                          BrowserItemActions.promptRenameCollection(
+                            context,
+                            ref,
+                            boxId,
+                            c,
+                          ),
+                        ),
+                        onDeleteCollection: (c) => unawaited(
+                          BrowserItemActions.confirmDeleteCollection(
+                            context,
+                            ref,
+                            boxId,
+                            c,
+                          ),
+                        ),
+                        onSortChanged: controller.setSortMode,
+                        onTypeFilterChanged: controller.setTypeFilter,
+                        onSearchExpandedChanged: controller.setSearchExpanded,
+                        onSearchChanged: controller.setSearchQuery,
+                        onOpenBoxSettings: widget.onOpenBoxSettings,
+                        onLockBox: widget.onLockBox,
+                        onImportPhotos: () => BrowserItemActions.importPhotos(
+                          context,
+                          ref,
+                          boxId,
+                          isActiveBox: () => _isActiveBox(boxId),
+                        ),
+                        onImportFromCamera: () =>
+                            BrowserItemActions.importFromCamera(
+                              context,
+                              ref,
+                              boxId,
+                              isActiveBox: () => _isActiveBox(boxId),
+                            ),
+                        onImportFiles: () => BrowserItemActions.importFiles(
+                          context,
+                          ref,
+                          boxId,
+                          isActiveBox: () => _isActiveBox(boxId),
+                        ),
+                        onPasteFromClipboard: () =>
+                            BrowserItemActions.pasteFromClipboard(
+                              context,
+                              ref,
+                              boxId,
+                              isActiveBox: () => _isActiveBox(boxId),
+                            ),
+                        onCreateFolder: () => unawaited(
+                          BrowserItemActions.promptCreateFolder(
+                            context,
+                            ref,
+                            boxId,
+                          ),
+                        ),
+                        onClearSelection: controller.clearSelection,
+                      ),
                     ),
                   ),
                   _BrowserProgressOverlay(

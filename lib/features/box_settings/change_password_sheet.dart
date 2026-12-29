@@ -1,8 +1,8 @@
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/i18n/strings.g.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/theme.dart';
 import '../vault/box_modal_lockout.dart';
 
 /// Unified `38pt` concentric Liquid Glass Change Password modal (`52pt` solid

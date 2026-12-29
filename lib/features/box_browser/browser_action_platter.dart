@@ -4,9 +4,9 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../app/i18n/strings.g.dart';
-import '../../app/localized_labels.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/localized_labels.dart';
+import '../../shared/theme.dart';
 
 /// Grouped `[Filter/Sort | Search | •••]` Liquid Glass pill that morphs
 /// continuously into an expanded search capsule paired with a sliding close

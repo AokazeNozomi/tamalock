@@ -5,7 +5,7 @@ import 'dart:typed_data';
 
 import 'package:tamalock_native_ffi/tamalock_native_ffi.dart';
 
-import '../../app/i18n/strings.g.dart';
+import '../../i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/encrypted_cbz_reader.dart';
 import '../../core/models/vault_models.dart';

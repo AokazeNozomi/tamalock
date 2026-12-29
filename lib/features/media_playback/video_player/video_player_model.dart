@@ -2,7 +2,7 @@ import 'package:dart_mappable/dart_mappable.dart';
 import 'package:flutter/foundation.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
 
-import '../../../app/i18n/strings.g.dart';
+import '../../../i18n/strings.g.dart';
 import '../../../core/media/trickplay_pack.dart';
 import '../../../core/models/vault_models.dart';
 

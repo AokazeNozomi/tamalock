@@ -8,14 +8,12 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/features/settings/preferences_controller.dart';
-import 'package:tamalock/features/settings/settings_controller.dart';
-import 'package:tamalock/features/settings/settings_model.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
 import 'package:tamalock/features/vault/vault_comic_service.dart';
 import 'package:tamalock/features/vault/vault_items_service.dart';
 import 'package:tamalock/features/vault/vault_media_data_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
-import 'package:tamalock/app/theme.dart';
+import 'package:tamalock/shared/theme.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
 import '../fakes/test_media_fixtures.dart';
@@ -234,33 +232,28 @@ void main() {
       await comic.closeComicSession(manifest.sessionId);
     });
 
-    test('SettingsController updates preferences and category', () async {
-      final prefsStore = InMemoryPreferencesService();
-      final container = ProviderContainer.test(
-        overrides: [preferencesStoreProvider.overrideWithValue(prefsStore)],
-      );
+    test(
+      'PreferencesController updates theme mode and glass optical profile',
+      () async {
+        final prefsStore = InMemoryPreferencesService();
+        final container = ProviderContainer.test(
+          overrides: [preferencesStoreProvider.overrideWithValue(prefsStore)],
+        );
 
-      final sub = container.listen(settingsControllerProvider, (_, _) {});
-      addTearDown(sub.close);
-      final ctrl = container.read(settingsControllerProvider.notifier);
-      ctrl.selectCategory(SettingsCategory.security);
-      expect(
-        container.read(settingsControllerProvider).selectedCategory,
-        SettingsCategory.security,
-      );
-
-      await ctrl.setThemeMode(ThemeMode.light);
-      await ctrl.setGlassOpticalProfile(GlassOpticalProfile.regular);
-      final prefs = container.read(preferencesControllerProvider);
-      expect(prefs.themeMode.toFlutterThemeMode(), ThemeMode.light);
-      expect(
-        prefs.glassOpticalProfile.toGlassOpticalProfile(),
-        GlassOpticalProfile.regular,
-      );
-      expect(
-        (await prefsStore.load()).themeMode.toFlutterThemeMode(),
-        ThemeMode.light,
-      );
-    });
+        final ctrl = container.read(preferencesControllerProvider.notifier);
+        await ctrl.setThemeMode(ThemeMode.light);
+        await ctrl.setGlassOpticalProfile(GlassOpticalProfile.regular);
+        final prefs = container.read(preferencesControllerProvider);
+        expect(prefs.themeMode.toFlutterThemeMode(), ThemeMode.light);
+        expect(
+          prefs.glassOpticalProfile.toGlassOpticalProfile(),
+          GlassOpticalProfile.regular,
+        );
+        expect(
+          (await prefsStore.load()).themeMode.toFlutterThemeMode(),
+          ThemeMode.light,
+        );
+      },
+    );
   });
 }

@@ -6,11 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/i18n/strings.g.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/theme.dart';
 import '../../core/models/vault_models.dart';
 import '../media_playback/video_player/video_player_view.dart';
-import '../photo_viewer/media_viewer_backdrop.dart';
+import '../vault/media_viewer_backdrop.dart';
 import '../photo_viewer/photo_viewer_view.dart';
 import '../vault/vault_media_data_service.dart';
 import '../vault/vault_thumbnail_image_provider.dart';

@@ -1,5 +1,5 @@
 import '../core/models/vault_models.dart';
-import 'i18n/strings.g.dart';
+import '../i18n/strings.g.dart';
 
 /// Localized display labels for pure-Dart [BiometryKind] enum values.
 extension LocalizedBiometryKind on BiometryKind {

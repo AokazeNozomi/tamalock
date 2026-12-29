@@ -8,46 +8,17 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../app/i18n/strings.g.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/theme.dart';
 import '../box_auth/unlock_box_sheet.dart';
 import '../box_browser/box_browser_view.dart';
 import '../media_playback/audio_player/audio_playback_controller.dart';
 import '../settings/settings_view.dart';
-import 'compact_boxes_sheet.dart';
+import 'compact_boxes_popover.dart';
 import 'vault_sidebar.dart';
 import 'workspace_model.dart';
 
-/// Cohesive callback bundle shared across sidebar, book-pose, and compact-dock
-/// workspace layouts.
-@immutable
-class WorkspaceLayoutActions {
-  const WorkspaceLayoutActions({
-    required this.onToggleSidebar,
-    required this.onOpenSettings,
-    required this.onCreateBox,
-    required this.onOpenExisting,
-    required this.onLockAll,
-    required this.onSelectBox,
-    required this.onOpenBoxSettings,
-    required this.onLockBox,
-    required this.onDropItemsToBox,
-    required this.onOpenAudioPlayer,
-    required this.onOpenItem,
-  });
-
-  final VoidCallback onToggleSidebar;
-  final VoidCallback onOpenSettings;
-  final VoidCallback onCreateBox;
-  final VoidCallback onOpenExisting;
-  final VoidCallback onLockAll;
-  final ValueChanged<BoxSummary> onSelectBox;
-  final ValueChanged<BoxSummary> onOpenBoxSettings;
-  final ValueChanged<BoxSummary> onLockBox;
-  final void Function(VaultDragPayload, BoxSummary, bool) onDropItemsToBox;
-  final VoidCallback onOpenAudioPlayer;
-  final void Function(VaultItem item, List<VaultItem> siblings) onOpenItem;
-}
+export 'vault_sidebar.dart' show WorkspaceLayoutActions;
 
 /// Wide-screen floating collapsible Liquid Glass sidebar workspace layout.
 class SidebarWorkspaceLayout extends StatelessWidget {
@@ -136,15 +107,7 @@ class SidebarWorkspaceLayout extends StatelessWidget {
                 state.destination == WorkspaceDestination.settings,
             unlockedCount: unlockedCount,
             pinnedLeadingToggle: true,
-            onToggleSidebar: actions.onToggleSidebar,
-            onOpenSettings: actions.onOpenSettings,
-            onCreateBox: actions.onCreateBox,
-            onOpenExisting: actions.onOpenExisting,
-            onLockAll: actions.onLockAll,
-            onSelectBox: actions.onSelectBox,
-            onOpenBoxSettings: actions.onOpenBoxSettings,
-            onLockBox: actions.onLockBox,
-            onDropItemsToBox: actions.onDropItemsToBox,
+            actions: actions,
           ),
         ),
         // Single persistent sidebar toggle pinned above VaultSidebar so the
@@ -219,15 +182,7 @@ class BookPoseWorkspaceLayout extends StatelessWidget {
             settingsSelected:
                 state.destination == WorkspaceDestination.settings,
             unlockedCount: unlockedCount,
-            onToggleSidebar: actions.onToggleSidebar,
-            onOpenSettings: actions.onOpenSettings,
-            onCreateBox: actions.onCreateBox,
-            onOpenExisting: actions.onOpenExisting,
-            onLockAll: actions.onLockAll,
-            onSelectBox: actions.onSelectBox,
-            onOpenBoxSettings: actions.onOpenBoxSettings,
-            onLockBox: actions.onLockBox,
-            onDropItemsToBox: actions.onDropItemsToBox,
+            actions: actions,
           ),
         ),
       ),

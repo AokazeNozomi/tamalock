@@ -3,8 +3,8 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../app/i18n/strings.g.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/theme.dart';
 import 'box_browser_model.dart';
 import 'browser_action_platter.dart';
 import 'browser_collections_control.dart';
@@ -18,13 +18,11 @@ import 'browser_collections_control.dart';
 /// - [BrowserActionPlatter] (`[Filter/Sort | Search | •••]` morphing into the
 ///   expanded search capsule)
 /// - Trailing import menu orb (`Photo Library`, `Camera`, `Files`, `New Folder`)
-class BrowserTopBar extends StatelessWidget {
-  const BrowserTopBar({
-    super.key,
-    required this.state,
-    required this.boxId,
-    required this.showSidebarButton,
-    required this.onShowSidebar,
+/// Cohesive action callback bundle for [BrowserTopBar].
+@immutable
+class BrowserTopBarActions {
+  const BrowserTopBarActions({
+    this.onShowSidebar,
     required this.onPopFolder,
     required this.onPopToFolderDepth,
     required this.onDropItemsToFolder,
@@ -40,22 +38,13 @@ class BrowserTopBar extends StatelessWidget {
     required this.onOpenBoxSettings,
     required this.onLockBox,
     required this.onImportPhotos,
+    this.onImportFromCamera,
     required this.onImportFiles,
+    this.onPasteFromClipboard,
     required this.onCreateFolder,
     required this.onClearSelection,
-    this.onPasteFromClipboard,
-    this.supportsPhotoLibrary = true,
-    this.supportsCamera = false,
-    this.onImportFromCamera,
-    this.leadingClearance = 0.0,
   });
 
-  final BoxBrowserState state;
-  final String boxId;
-  final bool showSidebarButton;
-  final bool supportsPhotoLibrary;
-  final bool supportsCamera;
-  final double leadingClearance;
   final VoidCallback? onShowSidebar;
   final VoidCallback onPopFolder;
   final ValueChanged<int> onPopToFolderDepth;
@@ -79,6 +68,27 @@ class BrowserTopBar extends StatelessWidget {
   final VoidCallback? onPasteFromClipboard;
   final VoidCallback onCreateFolder;
   final VoidCallback onClearSelection;
+}
+
+class BrowserTopBar extends StatelessWidget {
+  const BrowserTopBar({
+    super.key,
+    required this.state,
+    required this.boxId,
+    required this.showSidebarButton,
+    required this.actions,
+    this.supportsPhotoLibrary = true,
+    this.supportsCamera = false,
+    this.leadingClearance = 0.0,
+  });
+
+  final BoxBrowserState state;
+  final String boxId;
+  final bool showSidebarButton;
+  final bool supportsPhotoLibrary;
+  final bool supportsCamera;
+  final double leadingClearance;
+  final BrowserTopBarActions actions;
 
   @override
   Widget build(BuildContext context) {
@@ -95,11 +105,11 @@ class BrowserTopBar extends StatelessWidget {
           useBackdropGroup: true,
           child: Row(
             children: [
-              if (showSidebarButton && onShowSidebar != null) ...[
+              if (showSidebarButton && actions.onShowSidebar != null) ...[
                 GlassIconButton(
                   semanticLabel: context.t.app.common.showSidebar,
                   icon: GlassIcon.sidebarLeft(size: 18, color: labelPrimary),
-                  onPressed: onShowSidebar,
+                  onPressed: actions.onShowSidebar,
                 ),
                 const SizedBox(width: 6),
               ] else if (leadingClearance > 0) ...[
@@ -128,7 +138,7 @@ class BrowserTopBar extends StatelessWidget {
                 GlassIconButton(
                   semanticLabel: context.t.app.common.done,
                   icon: GlassIcon.close(size: 16, color: labelPrimary),
-                  onPressed: onClearSelection,
+                  onPressed: actions.onClearSelection,
                 ),
               ] else ...[
                 if (state.currentFolder != null)
@@ -136,9 +146,9 @@ class BrowserTopBar extends StatelessWidget {
                     child: _FolderBreadcrumbLeading(
                       boxId: boxId,
                       folderStack: state.folderStack,
-                      onBack: onPopFolder,
-                      onPopToDepth: onPopToFolderDepth,
-                      onDropItemsToFolder: onDropItemsToFolder,
+                      onBack: actions.onPopFolder,
+                      onPopToDepth: actions.onPopToFolderDepth,
+                      onDropItemsToFolder: actions.onDropItemsToFolder,
                     ),
                   )
                 else
@@ -150,11 +160,12 @@ class BrowserTopBar extends StatelessWidget {
                         collections: state.collections,
                         activeCollectionId: state.activeCollectionId,
                         useInlineBar: useInlineCollections,
-                        onSelect: onSelectCollection,
-                        onCreateCollection: onCreateCollection,
-                        onRenameCollection: onRenameCollection,
-                        onDeleteCollection: onDeleteCollection,
-                        onDropItemsToCollection: onDropItemsToCollection,
+                        onSelect: actions.onSelectCollection,
+                        onCreateCollection: actions.onCreateCollection,
+                        onRenameCollection: actions.onRenameCollection,
+                        onDeleteCollection: actions.onDeleteCollection,
+                        onDropItemsToCollection:
+                            actions.onDropItemsToCollection,
                       ),
                     ),
                   ),
@@ -167,27 +178,27 @@ class BrowserTopBar extends StatelessWidget {
                       : (paneW * 0.42).clamp(210.0, 300.0),
                   sortMode: state.sortMode,
                   typeFilter: state.typeFilter,
-                  onSortChanged: onSortChanged,
-                  onTypeFilterChanged: onTypeFilterChanged,
-                  onOpenSearch: () => onSearchExpandedChanged(true),
+                  onSortChanged: actions.onSortChanged,
+                  onTypeFilterChanged: actions.onTypeFilterChanged,
+                  onOpenSearch: () => actions.onSearchExpandedChanged(true),
                   onCloseSearch: () {
-                    onSearchChanged('');
-                    onSearchExpandedChanged(false);
+                    actions.onSearchChanged('');
+                    actions.onSearchExpandedChanged(false);
                   },
-                  onSearchChanged: onSearchChanged,
-                  onOpenBoxSettings: onOpenBoxSettings,
-                  onLockBox: onLockBox,
+                  onSearchChanged: actions.onSearchChanged,
+                  onOpenBoxSettings: actions.onOpenBoxSettings,
+                  onLockBox: actions.onLockBox,
                 ),
                 if (!state.searchExpanded || paneW >= 460) ...[
                   const SizedBox(width: 8),
                   _ImportMenuButton(
                     supportsPhotoLibrary: supportsPhotoLibrary,
                     supportsCamera: supportsCamera,
-                    onImportPhotos: onImportPhotos,
-                    onImportFromCamera: onImportFromCamera,
-                    onImportFiles: onImportFiles,
-                    onPasteFromClipboard: onPasteFromClipboard,
-                    onCreateFolder: onCreateFolder,
+                    onImportPhotos: actions.onImportPhotos,
+                    onImportFromCamera: actions.onImportFromCamera,
+                    onImportFiles: actions.onImportFiles,
+                    onPasteFromClipboard: actions.onPasteFromClipboard,
+                    onCreateFolder: actions.onCreateFolder,
                   ),
                 ],
               ],

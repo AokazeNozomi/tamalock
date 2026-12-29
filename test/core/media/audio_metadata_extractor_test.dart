@@ -506,52 +506,49 @@ void main() {
       },
     );
 
-    test(
-      'validates trailing ID3v2 frames within tagSize and ID3v2.3 extended headers',
-      () async {
-        final validFrame =
-            (BytesBuilder()
-                  ..add(ascii.encode('TIT2'))
-                  ..add(u32be(4))
-                  ..add(const [0, 0])
-                  ..add(const [3, 0x4F, 0x4B, 0x21]))
-                .toBytes();
-        final extHeader =
-            (BytesBuilder()
-                  ..add(u32be(6)) // ID3v2.3 ext header excludes its own 4 bytes
-                  ..add(const [0, 0, 0, 0, 0, 0]))
-                .toBytes();
-        final body = Uint8List.fromList([...extHeader, ...validFrame]);
-        final v23 =
-            (BytesBuilder()
-                  ..add(ascii.encode('ID3'))
-                  ..add(const [3, 0, 0x40])
-                  ..add(syncSafeBytes(body.length))
-                  ..add(body))
-                .toBytes();
-        // audio_metadata_reader 1.8.1 skips (extSize - 4) on ID3v2.3 extended
-        // headers (which exclude their 4-byte length field), so the validator
-        // rejects them rather than misparsing extended header bytes as frames.
-        final meta = await AudioMetadataExtractor.extractFromFile(
-          writeTempAudio('id3v23_ext.mp3', v23),
-        );
-        expect(meta.title, isNull);
+    test('validates trailing ID3v2 frames within tagSize and ID3v2.3 extended headers', () async {
+      final validFrame =
+          (BytesBuilder()
+                ..add(ascii.encode('TIT2'))
+                ..add(u32be(4))
+                ..add(const [0, 0])
+                ..add(const [3, 0x4F, 0x4B, 0x21]))
+              .toBytes();
+      final extHeader =
+          (BytesBuilder()
+                ..add(u32be(6)) // ID3v2.3 ext header excludes its own 4 bytes
+                ..add(const [0, 0, 0, 0, 0, 0]))
+              .toBytes();
+      final body = Uint8List.fromList([...extHeader, ...validFrame]);
+      final v23 =
+          (BytesBuilder()
+                ..add(ascii.encode('ID3'))
+                ..add(const [3, 0, 0x40])
+                ..add(syncSafeBytes(body.length))
+                ..add(body))
+              .toBytes();
+      // audio_metadata_reader 1.8.1 skips (extSize - 4) on ID3v2.3 extended
+      // headers (which exclude their 4-byte length field), so the validator
+      // rejects them rather than misparsing extended header bytes as frames.
+      final meta = await AudioMetadataExtractor.extractFromFile(
+        writeTempAudio('id3v23_ext.mp3', v23),
+      );
+      expect(meta.title, isNull);
 
-        // Single 10-byte empty/corrupt trailing frame inside tagSize=10 must be validated.
-        final trailingBadV24 =
-            (BytesBuilder()
-                  ..add(ascii.encode('ID3'))
-                  ..add(const [4, 0, 0])
-                  ..add(syncSafeBytes(10))
-                  ..add(ascii.encode('TIT2'))
-                  ..add(const [0x80, 0x00, 0x00, 0x01])
-                  ..add(const [0, 0]))
-                .toBytes();
-        final badTrailingMeta = await AudioMetadataExtractor.extractFromFile(
-          writeTempAudio('id3v24_last10.mp3', trailingBadV24),
-        );
-        expect(badTrailingMeta.title, isNull);
-      },
-    );
+      // Single 10-byte empty/corrupt trailing frame inside tagSize=10 must be validated.
+      final trailingBadV24 =
+          (BytesBuilder()
+                ..add(ascii.encode('ID3'))
+                ..add(const [4, 0, 0])
+                ..add(syncSafeBytes(10))
+                ..add(ascii.encode('TIT2'))
+                ..add(const [0x80, 0x00, 0x00, 0x01])
+                ..add(const [0, 0]))
+              .toBytes();
+      final badTrailingMeta = await AudioMetadataExtractor.extractFromFile(
+        writeTempAudio('id3v24_last10.mp3', trailingBadV24),
+      );
+      expect(badTrailingMeta.title, isNull);
+    });
   });
 }

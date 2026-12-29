@@ -2,8 +2,8 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/i18n/strings.g.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/theme.dart';
 
 /// First-Run Welcome screen when zero `.tamalock` vaults exist:
 /// `88pt` smoked-crystal circular padlock, `Tamalock`, concise subtitle,
@@ -25,11 +25,9 @@ class FirstRunWelcomeView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tr = context.t;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
-    final linkColor = isDark
-        ? const Color(0xFF409CFF)
-        : const Color(0xFF007AFF);
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
+    final linkColor = colors.accentLink;
     final pad = MediaQuery.paddingOf(context);
     final topSafe = AppTheme.topChromeSafeInset(context);
     final fold = postureOverride ?? FoldPostureGeometry.of(context);

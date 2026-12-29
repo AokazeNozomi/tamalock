@@ -4,11 +4,11 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../app/i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
+import '../../i18n/strings.g.dart';
 import '../../platform/tamalock_platform_bridge.dart';
-import '../vault/box_catalog_controller.dart';
-import '../vault/vault_providers.dart';
+import 'box_catalog_controller.dart';
+import 'vault_providers.dart';
 import 'vision_overlay_model.dart';
 
 part 'vision_overlay_controller.g.dart';

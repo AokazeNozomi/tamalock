@@ -551,6 +551,7 @@ class SettingsRoute extends _i10.PageRouteInfo<SettingsRouteArgs> {
     bool embedded = false,
     _i15.VoidCallback? onToggleSidebar,
     _i15.VoidCallback? onBack,
+    _i15.VoidCallback? onPromoteToEmbedded,
     double leadingChromeClearance = 0.0,
     _i13.FoldPostureGeometry? postureOverride,
     List<_i10.PageRouteInfo>? children,
@@ -561,6 +562,7 @@ class SettingsRoute extends _i10.PageRouteInfo<SettingsRouteArgs> {
            embedded: embedded,
            onToggleSidebar: onToggleSidebar,
            onBack: onBack,
+           onPromoteToEmbedded: onPromoteToEmbedded,
            leadingChromeClearance: leadingChromeClearance,
            postureOverride: postureOverride,
          ),
@@ -580,6 +582,7 @@ class SettingsRoute extends _i10.PageRouteInfo<SettingsRouteArgs> {
         embedded: args.embedded,
         onToggleSidebar: args.onToggleSidebar,
         onBack: args.onBack,
+        onPromoteToEmbedded: args.onPromoteToEmbedded,
         leadingChromeClearance: args.leadingChromeClearance,
         postureOverride: args.postureOverride,
       );
@@ -593,6 +596,7 @@ class SettingsRouteArgs {
     this.embedded = false,
     this.onToggleSidebar,
     this.onBack,
+    this.onPromoteToEmbedded,
     this.leadingChromeClearance = 0.0,
     this.postureOverride,
   });
@@ -605,13 +609,15 @@ class SettingsRouteArgs {
 
   final _i15.VoidCallback? onBack;
 
+  final _i15.VoidCallback? onPromoteToEmbedded;
+
   final double leadingChromeClearance;
 
   final _i13.FoldPostureGeometry? postureOverride;
 
   @override
   String toString() {
-    return 'SettingsRouteArgs{key: $key, embedded: $embedded, onToggleSidebar: $onToggleSidebar, onBack: $onBack, leadingChromeClearance: $leadingChromeClearance, postureOverride: $postureOverride}';
+    return 'SettingsRouteArgs{key: $key, embedded: $embedded, onToggleSidebar: $onToggleSidebar, onBack: $onBack, onPromoteToEmbedded: $onPromoteToEmbedded, leadingChromeClearance: $leadingChromeClearance, postureOverride: $postureOverride}';
   }
 
   @override
@@ -622,6 +628,7 @@ class SettingsRouteArgs {
         embedded == other.embedded &&
         onToggleSidebar == other.onToggleSidebar &&
         onBack == other.onBack &&
+        onPromoteToEmbedded == other.onPromoteToEmbedded &&
         leadingChromeClearance == other.leadingChromeClearance &&
         postureOverride == other.postureOverride;
   }
@@ -632,6 +639,7 @@ class SettingsRouteArgs {
       embedded.hashCode ^
       onToggleSidebar.hashCode ^
       onBack.hashCode ^
+      onPromoteToEmbedded.hashCode ^
       leadingChromeClearance.hashCode ^
       postureOverride.hashCode;
 }

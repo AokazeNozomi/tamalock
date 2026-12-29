@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../app/i18n/strings.g.dart';
+import '../../i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/storage/export_filename_sanitizer.dart';

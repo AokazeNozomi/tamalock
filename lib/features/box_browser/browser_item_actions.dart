@@ -6,11 +6,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/error_formatter.dart';
-import '../../app/i18n/strings.g.dart';
+import '../../shared/error_formatter.dart';
+import '../../i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
-import '../../app/theme.dart';
+import '../../shared/theme.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/box_modal_lockout.dart';
 import '../vault/vault_item_action_dialogs.dart';

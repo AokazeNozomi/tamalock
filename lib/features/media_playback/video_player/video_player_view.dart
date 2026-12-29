@@ -7,8 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/vault_models.dart';
-import '../../../app/i18n/strings.g.dart';
-import '../../../app/theme.dart';
+import '../../../i18n/strings.g.dart';
+import '../../../shared/theme.dart';
 import '../../vault/vault_item_action_dialogs.dart';
 import 'encrypted_video_stage.dart';
 import 'video_player_controller.dart';

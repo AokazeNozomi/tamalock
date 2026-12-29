@@ -18,8 +18,8 @@ import 'package:tamalock/features/file_viewer/file_viewer_view.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
 import 'package:tamalock/features/vault/vault_media_data_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
-import 'package:tamalock/app/i18n/strings.g.dart';
-import 'package:tamalock/app/theme.dart';
+import 'package:tamalock/i18n/strings.g.dart';
+import 'package:tamalock/shared/theme.dart';
 
 import '../fakes/test_vault_harness.dart';
 

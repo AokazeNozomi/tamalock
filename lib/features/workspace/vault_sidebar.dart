@@ -5,9 +5,40 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../app/i18n/strings.g.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/theme.dart';
 import 'vault_boxes_menu.dart';
+
+/// Cohesive callback bundle shared across sidebar, book-pose, and compact-dock
+/// workspace layouts.
+@immutable
+class WorkspaceLayoutActions {
+  const WorkspaceLayoutActions({
+    required this.onToggleSidebar,
+    required this.onOpenSettings,
+    required this.onCreateBox,
+    required this.onOpenExisting,
+    required this.onLockAll,
+    required this.onSelectBox,
+    required this.onOpenBoxSettings,
+    required this.onLockBox,
+    required this.onDropItemsToBox,
+    required this.onOpenAudioPlayer,
+    required this.onOpenItem,
+  });
+
+  final VoidCallback onToggleSidebar;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onCreateBox;
+  final VoidCallback onOpenExisting;
+  final VoidCallback onLockAll;
+  final ValueChanged<BoxSummary> onSelectBox;
+  final ValueChanged<BoxSummary> onOpenBoxSettings;
+  final ValueChanged<BoxSummary> onLockBox;
+  final void Function(VaultDragPayload, BoxSummary, bool) onDropItemsToBox;
+  final VoidCallback onOpenAudioPlayer;
+  final void Function(VaultItem item, List<VaultItem> siblings) onOpenItem;
+}
 
 /// Adaptive iPadOS 26 / macOS floating `28pt`-superellipse smoked-crystal
 /// Liquid Glass sidebar built on `liquid_glass_suite`:
@@ -24,15 +55,7 @@ class VaultSidebar extends StatelessWidget {
     required this.selectedBoxId,
     required this.settingsSelected,
     required this.unlockedCount,
-    required this.onToggleSidebar,
-    required this.onOpenSettings,
-    required this.onCreateBox,
-    required this.onOpenExisting,
-    required this.onLockAll,
-    required this.onSelectBox,
-    required this.onOpenBoxSettings,
-    required this.onLockBox,
-    this.onDropItemsToBox,
+    required this.actions,
     this.pinnedLeadingToggle = false,
   });
 
@@ -41,20 +64,7 @@ class VaultSidebar extends StatelessWidget {
   final String? selectedBoxId;
   final bool settingsSelected;
   final int unlockedCount;
-  final VoidCallback onToggleSidebar;
-  final VoidCallback onOpenSettings;
-  final VoidCallback onCreateBox;
-  final VoidCallback onOpenExisting;
-  final VoidCallback onLockAll;
-  final ValueChanged<BoxSummary> onSelectBox;
-  final ValueChanged<BoxSummary> onOpenBoxSettings;
-  final ValueChanged<BoxSummary> onLockBox;
-  final void Function(
-    VaultDragPayload payload,
-    BoxSummary targetBox,
-    bool moveInsteadOfCopy,
-  )?
-  onDropItemsToBox;
+  final WorkspaceLayoutActions actions;
 
   /// When `true`, leaves the `40×40` leading toggle slot empty so an
   /// enclosing split-view workspace can pin a single persistent `sidebarLeft`
@@ -90,15 +100,15 @@ class VaultSidebar extends StatelessWidget {
                     _SidebarLeadingPill(
                       settingsSelected: settingsSelected,
                       pinnedLeadingToggle: pinnedLeadingToggle,
-                      onToggleSidebar: onToggleSidebar,
-                      onOpenSettings: onOpenSettings,
+                      onToggleSidebar: actions.onToggleSidebar,
+                      onOpenSettings: actions.onOpenSettings,
                     ),
                     const Spacer(),
                     VaultBoxesMenuButton(
                       unlockedCount: unlockedCount,
-                      onCreateBox: onCreateBox,
-                      onOpenExisting: onOpenExisting,
-                      onLockAll: onLockAll,
+                      onCreateBox: actions.onCreateBox,
+                      onOpenExisting: actions.onOpenExisting,
+                      onLockAll: actions.onLockAll,
                     ),
                   ],
                 ),
@@ -129,13 +139,12 @@ class VaultSidebar extends StatelessWidget {
                         child: _SidebarBoxRow(
                           box: box,
                           selected: isSelected,
-                          onTap: () => onSelectBox(box),
-                          onOpenBoxSettings: () => onOpenBoxSettings(box),
-                          onLockBox: () => onLockBox(box),
-                          onDropItemsToBox: onDropItemsToBox == null
-                              ? null
-                              : (payload, move) =>
-                                    onDropItemsToBox!(payload, box, move),
+                          onTap: () => actions.onSelectBox(box),
+                          onOpenBoxSettings: () =>
+                              actions.onOpenBoxSettings(box),
+                          onLockBox: () => actions.onLockBox(box),
+                          onDropItemsToBox: (payload, move) =>
+                              actions.onDropItemsToBox(payload, box, move),
                         ),
                       );
                     },

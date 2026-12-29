@@ -8,23 +8,17 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../app/i18n/strings.g.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/theme.dart';
 import 'box_browser_controller.dart';
 import 'box_browser_model.dart';
 import 'browser_drag_targets.dart';
 import 'browser_item_cards.dart';
 
-/// Animated masonry content surface for [BoxBrowserView]: handles sliding
-/// folder transitions, loading/error/empty states, inline error banners,
-/// drag/drop tile wiring, and recursive folder count/preview helpers.
-class BrowserGridContent extends ConsumerWidget {
-  const BrowserGridContent({
-    super.key,
-    required this.boxId,
-    required this.state,
-    required this.items,
-    required this.mediaItems,
+/// Layout metrics and transition metadata for [BrowserGridContent].
+@immutable
+class BrowserGridLayoutMetrics {
+  const BrowserGridLayoutMetrics({
     required this.folderTransitionSeq,
     required this.topSafe,
     required this.topChromeH,
@@ -33,15 +27,42 @@ class BrowserGridContent extends ConsumerWidget {
     required this.effectiveColumns,
     required this.spacing,
     required this.cornerRadius,
+  });
+
+  final int folderTransitionSeq;
+  final double topSafe;
+  final double topChromeH;
+  final double bottomInset;
+  final double bottomChromeClearance;
+  final int effectiveColumns;
+  final double spacing;
+  final double cornerRadius;
+}
+
+/// Drag, drop, and manual-reorder configuration for [BrowserGridContent].
+@immutable
+class BrowserGridDragConfig {
+  const BrowserGridDragConfig({
     required this.hoveredExternalFolderId,
     required this.folderDropRegions,
     required this.activeFolderIds,
     required this.folderIds,
     required this.mediaIds,
     required this.enableManualReorder,
-    required this.supportsPhotoLibrary,
-    required this.supportsCamera,
-    required this.isApple,
+  });
+
+  final String? hoveredExternalFolderId;
+  final FolderDropRegionRegistry folderDropRegions;
+  final Set<String> activeFolderIds;
+  final Set<String> folderIds;
+  final Set<String> mediaIds;
+  final bool enableManualReorder;
+}
+
+/// Cohesive callback bundle for [BrowserGridContent].
+@immutable
+class BrowserGridCallbacks {
+  const BrowserGridCallbacks({
     required this.onColumnsChanged,
     required this.onOpenItem,
     required this.onShowContextMenu,
@@ -53,27 +74,6 @@ class BrowserGridContent extends ConsumerWidget {
     required this.onCreateFolder,
   });
 
-  final String boxId;
-  final BoxBrowserState state;
-  final List<VaultItem> items;
-  final List<VaultItem> mediaItems;
-  final int folderTransitionSeq;
-  final double topSafe;
-  final double topChromeH;
-  final double bottomInset;
-  final double bottomChromeClearance;
-  final int effectiveColumns;
-  final double spacing;
-  final double cornerRadius;
-  final String? hoveredExternalFolderId;
-  final FolderDropRegionRegistry folderDropRegions;
-  final Set<String> activeFolderIds;
-  final Set<String> folderIds;
-  final Set<String> mediaIds;
-  final bool enableManualReorder;
-  final bool supportsPhotoLibrary;
-  final bool supportsCamera;
-  final bool isApple;
   final ValueChanged<int> onColumnsChanged;
   final void Function(VaultItem item, List<VaultItem> siblingItems) onOpenItem;
   final void Function(VaultItem item, Offset globalPosition) onShowContextMenu;
@@ -85,20 +85,50 @@ class BrowserGridContent extends ConsumerWidget {
   final VoidCallback onImportFromCamera;
   final VoidCallback onImportFiles;
   final VoidCallback onCreateFolder;
+}
+
+/// Animated masonry content surface for [BoxBrowserView]: handles sliding
+/// folder transitions, loading/error/empty states, inline error banners,
+/// drag/drop tile wiring, and recursive folder count/preview helpers.
+class BrowserGridContent extends ConsumerWidget {
+  const BrowserGridContent({
+    super.key,
+    required this.boxId,
+    required this.state,
+    required this.items,
+    required this.mediaItems,
+    required this.metrics,
+    required this.dragConfig,
+    required this.callbacks,
+    required this.supportsPhotoLibrary,
+    required this.supportsCamera,
+    required this.isApple,
+  });
+
+  final String boxId;
+  final BoxBrowserState state;
+  final List<VaultItem> items;
+  final List<VaultItem> mediaItems;
+  final BrowserGridLayoutMetrics metrics;
+  final BrowserGridDragConfig dragConfig;
+  final BrowserGridCallbacks callbacks;
+  final bool supportsPhotoLibrary;
+  final bool supportsCamera;
+  final bool isApple;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final colors = GlassTheme.colorsOf(context);
     final controller = ref.read(boxBrowserControllerProvider(boxId).notifier);
     final folderKey = ValueKey<String>(
-      '$boxId:${state.currentFolderId ?? '__root__'}:$folderTransitionSeq',
+      '$boxId:${state.currentFolderId ?? '__root__'}:${metrics.folderTransitionSeq}',
     );
     final reduceMotion = GlassTheme.reduceMotionOf(context);
 
     final Widget folderContent;
     if (state.isLoading && items.isEmpty) {
       folderContent = FoldSafeCenter(
-        topClearance: topChromeH,
+        topClearance: metrics.topChromeH,
         child: CircularProgressIndicator(
           strokeWidth: 2,
           color: colors.labelSecondary,
@@ -106,7 +136,7 @@ class BrowserGridContent extends ConsumerWidget {
       );
     } else if (state.errorMessage != null && items.isEmpty) {
       folderContent = FoldSafeCenter(
-        topClearance: topChromeH,
+        topClearance: metrics.topChromeH,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 28),
           child: GlassEmptyState(
@@ -125,17 +155,17 @@ class BrowserGridContent extends ConsumerWidget {
       );
     } else if (items.isEmpty) {
       folderContent = FoldSafeCenter(
-        topClearance: topChromeH,
+        topClearance: metrics.topChromeH,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 28),
           child: EmptyBoxContent(
             isFolder: state.currentFolder != null,
             supportsPhotoLibrary: supportsPhotoLibrary,
             supportsCamera: supportsCamera,
-            onImportPhotos: onImportPhotos,
-            onImportFromCamera: onImportFromCamera,
-            onImportFiles: onImportFiles,
-            onCreateFolder: onCreateFolder,
+            onImportPhotos: callbacks.onImportPhotos,
+            onImportFromCamera: callbacks.onImportFromCamera,
+            onImportFiles: callbacks.onImportFiles,
+            onCreateFolder: callbacks.onCreateFolder,
           ),
         ),
       );
@@ -148,20 +178,20 @@ class BrowserGridContent extends ConsumerWidget {
       final grid = BackdropGroup(
         child: GlassScrollEdgeEffect(
           fadeTop: true,
-          fadeBottom: bottomChromeClearance > 0,
-          topFadeHeight: topSafe + 72,
+          fadeBottom: metrics.bottomChromeClearance > 0,
+          topFadeHeight: metrics.topSafe + 72,
           child: MinimalistMasonryGrid(
             key: PageStorageKey<String>(
               'vault-grid-$boxId-${state.currentFolderId ?? '__root__'}',
             ),
-            columns: effectiveColumns,
-            onColumnsChanged: onColumnsChanged,
-            spacing: spacing,
+            columns: metrics.effectiveColumns,
+            onColumnsChanged: callbacks.onColumnsChanged,
+            spacing: metrics.spacing,
             padding: EdgeInsets.fromLTRB(
               14,
-              topChromeH + (state.errorMessage != null ? 44.0 : 0.0),
+              metrics.topChromeH + (state.errorMessage != null ? 44.0 : 0.0),
               14,
-              bottomInset + (state.isSelectionMode ? 96 : 120),
+              metrics.bottomInset + (state.isSelectionMode ? 96 : 120),
             ),
             itemCount: items.length,
             itemAspectRatio: (index) =>
@@ -182,7 +212,9 @@ class BrowserGridContent extends ConsumerWidget {
               final payload = VaultDragPayload(
                 boxId: boxId,
                 itemIds: dragIds,
-                includesFolders: dragIds.any(activeFolderIds.contains),
+                includesFolders: dragIds.any(
+                  dragConfig.activeFolderIds.contains,
+                ),
               );
 
               final tile = BrowserMasonryTile(
@@ -190,7 +222,7 @@ class BrowserGridContent extends ConsumerWidget {
                 item: item,
                 selected: isSelected,
                 selectionMode: state.isSelectionMode,
-                cornerRadius: cornerRadius,
+                cornerRadius: metrics.cornerRadius,
                 folderItemCount: folderCount,
                 folderPreviewItemIds: previewIds,
                 searchFolderPath: pathParts.isNotEmpty
@@ -210,34 +242,36 @@ class BrowserGridContent extends ConsumerWidget {
                   } else if (item.isFolder) {
                     controller.openFolder(item);
                   } else {
-                    onOpenItem(item, mediaItems);
+                    callbacks.onOpenItem(item, mediaItems);
                   }
                 },
                 onLongPress: isDesktopPlatform
                     ? () => controller.toggleSelection(item.id)
                     : null,
                 onSecondaryTapDown: (d) =>
-                    onShowContextMenu(item, d.globalPosition),
+                    callbacks.onShowContextMenu(item, d.globalPosition),
               );
 
               return BrowserDraggableTile(
                 boxId: boxId,
                 item: item,
                 payload: payload,
-                borderRadius: cornerRadius,
-                enableManualReorder: enableManualReorder,
-                sameKindIds: item.isFolder ? folderIds : mediaIds,
-                externalHovered: hoveredExternalFolderId == item.id,
+                borderRadius: metrics.cornerRadius,
+                enableManualReorder: dragConfig.enableManualReorder,
+                sameKindIds: item.isFolder
+                    ? dragConfig.folderIds
+                    : dragConfig.mediaIds,
+                externalHovered: dragConfig.hoveredExternalFolderId == item.id,
                 folderRegionKey: item.isFolder
-                    ? folderDropRegions.keyFor(item.id)
+                    ? dragConfig.folderDropRegions.keyFor(item.id)
                     : null,
-                onMoveIntoFolder: onDropPayloadToFolder,
+                onMoveIntoFolder: callbacks.onDropPayloadToFolder,
                 onSpringLoadFolder: controller.openFolder,
                 onReorderItem: (draggedId, targetId) => controller.reorderItem(
                   draggedId: draggedId,
                   targetId: targetId,
                 ),
-                onExternalDragStarted: onExternalDragStarted,
+                onExternalDragStarted: callbacks.onExternalDragStarted,
                 onStationaryLongPress: !isDesktopPlatform
                     ? () => controller.toggleSelection(item.id)
                     : null,
@@ -254,7 +288,7 @@ class BrowserGridContent extends ConsumerWidget {
               children: [
                 grid,
                 Positioned(
-                  top: topChromeH,
+                  top: metrics.topChromeH,
                   left: 14,
                   right: 14,
                   child: _BrowserErrorBanner(

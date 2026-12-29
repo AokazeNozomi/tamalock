@@ -6,7 +6,7 @@ import 'package:flutter_widget_from_html_core/flutter_widget_from_html_core.dart
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/i18n/strings.g.dart';
+import '../../i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/offline_document_sanitizer.dart';
 

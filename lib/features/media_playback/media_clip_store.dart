@@ -3,7 +3,7 @@ import 'dart:math' as math;
 
 import 'package:liquid_glass_media/liquid_glass_media.dart';
 
-import '../../app/i18n/strings.g.dart';
+import '../../i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/subtitle_parser.dart';
 import '../vault/vault_media_data_service.dart';

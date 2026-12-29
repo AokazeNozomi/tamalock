@@ -4,12 +4,12 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../app/i18n/strings.g.dart';
-import '../../app/localized_labels.dart';
-import '../../app/theme.dart';
-import '../box_browser/browser_nested_folder_picker.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/localized_labels.dart';
+import '../../shared/theme.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/vault_item_action_dialogs.dart';
+import '../vault/vault_organization_pickers.dart';
 import 'share_target_controller.dart';
 import 'share_target_model.dart';
 

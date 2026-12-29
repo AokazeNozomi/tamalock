@@ -5,8 +5,8 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../app/error_formatter.dart';
-import '../../app/i18n/strings.g.dart';
+import '../../shared/error_formatter.dart';
+import '../../i18n/strings.g.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/storage/export_filename_sanitizer.dart';

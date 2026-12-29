@@ -12,8 +12,8 @@ import '../features/vault/vault_providers.dart';
 import '../features/workspace/workspace_item_router.dart';
 import '../platform/tamalock_platform_bridge.dart';
 import 'app_router.dart';
-import 'i18n/strings.g.dart';
-import 'theme.dart';
+import '../i18n/strings.g.dart';
+import '../shared/theme.dart';
 
 /// Root application widget initializing preferences, vault catalog, and pending
 /// share-target batches once on startup.

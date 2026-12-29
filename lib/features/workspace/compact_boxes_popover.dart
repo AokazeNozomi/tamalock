@@ -2,8 +2,8 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
+import '../../i18n/strings.g.dart';
 import 'vault_boxes_menu.dart';
 
 /// Reusable Boxes switcher content (boxes list + live search + upward-morphing
@@ -50,16 +50,11 @@ class _CompactBoxesPopoverContentState
   @override
   Widget build(BuildContext context) {
     final tr = context.t;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
-    final selectedFill = isDark
-        ? const Color(0x28FFFFFF)
-        : const Color(0x16000000);
-    final trackFill = isDark
-        ? const Color(0x12FFFFFF)
-        : const Color(0x0A000000);
+    final selectedFill = colors.selectedFill;
+    final trackFill = colors.trackFill;
 
     final filtered = _query.trim().isEmpty
         ? widget.boxes

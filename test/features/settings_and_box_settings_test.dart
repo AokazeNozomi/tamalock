@@ -11,7 +11,6 @@ import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/features/box_settings/box_settings_controller.dart';
 import 'package:tamalock/features/box_settings/box_settings_view.dart';
 import 'package:tamalock/features/settings/preferences_controller.dart';
-import 'package:tamalock/features/settings/settings_controller.dart';
 import 'package:tamalock/features/settings/settings_view.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
 import 'package:tamalock/features/workspace/workspace_view.dart';
@@ -33,21 +32,16 @@ Future<void> _waitForCondition(
 }
 
 void main() {
-  group('SettingsController & BoxSettingsController', () {
+  group('PreferencesController & BoxSettingsController', () {
     test('mutate preferences and box policies cleanly', () async {
       final env = createTestVaultEnv();
       final seeded = await seedTestVault(env);
 
-      final settingsSub = env.container.listen(
-        settingsControllerProvider,
-        (_, _) {},
+      final prefsCtrl = env.container.read(
+        preferencesControllerProvider.notifier,
       );
-      addTearDown(settingsSub.close);
-      final settingsCtrl = env.container.read(
-        settingsControllerProvider.notifier,
-      );
-      await settingsCtrl.setThemeMode(ThemeMode.light);
-      await settingsCtrl.setLockOnFold(false);
+      await prefsCtrl.setThemeMode(ThemeMode.light);
+      await prefsCtrl.setLockOnFold(false);
       final prefs = env.container.read(preferencesControllerProvider);
       expect(prefs.themeMode, AppThemeMode.light);
       expect(prefs.lockOnFold, isFalse);
@@ -400,18 +394,6 @@ void main() {
         );
         expect(find.text('Tamalock 0.5.3'), findsOneWidget);
         expect(find.text('Tamalock 2.0'), findsNothing);
-      },
-    );
-
-    test(
-      'SettingsController ignores preference notifications after dispose',
-      () async {
-        final env = createTestVaultEnv();
-        await seedTestVault(env);
-        final sub = env.container.listen(settingsControllerProvider, (_, _) {});
-        sub.close();
-        await Future<void>.delayed(Duration.zero);
-        await expectLater(env.prefs.setThemeMode(ThemeMode.light), completes);
       },
     );
 

@@ -9,8 +9,8 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../../app/error_formatter.dart';
-import '../../../app/i18n/strings.g.dart';
+import '../../../shared/error_formatter.dart';
+import '../../../i18n/strings.g.dart';
 import '../../../core/crypto/pq_crypto.dart';
 import '../../../core/media/trickplay_pack.dart';
 import '../../vault/box_catalog_controller.dart';

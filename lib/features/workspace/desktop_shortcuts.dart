@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/i18n/strings.g.dart';
+import '../../i18n/strings.g.dart';
 
 class _NewBoxIntent extends Intent {
   const _NewBoxIntent();

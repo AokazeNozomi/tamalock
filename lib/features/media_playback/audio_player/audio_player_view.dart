@@ -7,8 +7,8 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/models/vault_models.dart';
-import '../../../app/i18n/strings.g.dart';
-import '../../../app/theme.dart';
+import '../../../i18n/strings.g.dart';
+import '../../../shared/theme.dart';
 import 'audio_playback_controller.dart';
 import 'audio_player_layouts.dart';
 import 'audio_sleep_timer_controller.dart';

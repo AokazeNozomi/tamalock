@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../app/error_formatter.dart';
+import '../../shared/error_formatter.dart';
 import '../../core/models/vault_models.dart';
 import '../../platform/import_staging_cleaner.dart';
 import '../settings/preferences_controller.dart';
@@ -140,6 +140,11 @@ class BoxBrowserController extends _$BoxBrowserController {
     if (!ref.mounted) return;
     final generation = ++_loadGeneration;
     final expectedFolderId = state.currentFolderId;
+    bool isStale() =>
+        !ref.mounted ||
+        !_isUnlocked ||
+        generation != _loadGeneration ||
+        state.currentFolderId != expectedFolderId;
     if (showSpinner && (!state.isLoading || state.errorMessage != null)) {
       state = state.copyWith(isLoading: true, errorMessage: null);
     }
@@ -152,22 +157,12 @@ class BoxBrowserController extends _$BoxBrowserController {
         boxId: _boxId,
         parentFolderId: expectedFolderId,
       );
-      if (!ref.mounted ||
-          !_isUnlocked ||
-          generation != _loadGeneration ||
-          state.currentFolderId != expectedFolderId) {
-        return;
-      }
+      if (isStale()) return;
       final tree = await _itemsService.listFolderTree(
         _boxId,
         sortMode: state.sortMode,
       );
-      if (!ref.mounted ||
-          !_isUnlocked ||
-          generation != _loadGeneration ||
-          state.currentFolderId != expectedFolderId) {
-        return;
-      }
+      if (isStale()) return;
       final cols = _itemsService.collectionsForBox(_boxId);
       final validIds = items.map((i) => i.id).toSet();
       final prunedSelection = state.selectedIds.intersection(validIds);
@@ -215,17 +210,7 @@ class BoxBrowserController extends _$BoxBrowserController {
     unawaited(load(showSpinner: false));
   }
 
-  void popFolder() {
-    if (!_isUnlocked || state.folderStack.isEmpty) return;
-    state = state.copyWith(
-      folderStack: state.folderStack.sublist(0, state.folderStack.length - 1),
-      items: const [],
-      isLoading: true,
-      selectedIds: const {},
-      folderTransitionDirection: -1,
-    );
-    unawaited(load(showSpinner: false));
-  }
+  void popFolder() => popToFolderDepth(state.folderStack.length - 1);
 
   /// Navigates directly to box root (`depth == 0`) or ancestor folder at
   /// `folderStack[depth - 1]`.
@@ -268,18 +253,20 @@ class BoxBrowserController extends _$BoxBrowserController {
     }
   }
 
+  List<VaultItem> _sortedCurrentItems(String? folderId) => sortVaultItems(
+    state.items,
+    sortMode: state.sortMode,
+    manualOrder: _itemsService.manualOrderForFolder(_boxId, folderId),
+    foldersFirst: true,
+  );
+
   Future<void> reorderItem({
     required String draggedId,
     required String targetId,
   }) async {
     if (draggedId == targetId || !_isUnlocked) return;
     final folderId = state.currentFolderId;
-    final sorted = sortVaultItems(
-      state.items,
-      sortMode: state.sortMode,
-      manualOrder: _itemsService.manualOrderForFolder(_boxId, folderId),
-      foldersFirst: true,
-    );
+    final sorted = _sortedCurrentItems(folderId);
     final draggedIndex = sorted.indexWhere((i) => i.id == draggedId);
     final targetIndex = sorted.indexWhere((i) => i.id == targetId);
     if (draggedIndex < 0 || targetIndex < 0) return;
@@ -294,12 +281,7 @@ class BoxBrowserController extends _$BoxBrowserController {
   Future<void> moveItemToFront(String itemId) async {
     if (!_isUnlocked) return;
     final folderId = state.currentFolderId;
-    final sorted = sortVaultItems(
-      state.items,
-      sortMode: state.sortMode,
-      manualOrder: _itemsService.manualOrderForFolder(_boxId, folderId),
-      foldersFirst: true,
-    );
+    final sorted = _sortedCurrentItems(folderId);
     final itemIndex = sorted.indexWhere((i) => i.id == itemId);
     if (itemIndex < 0) return;
     final isFolder = sorted[itemIndex].isFolder;
@@ -518,22 +500,8 @@ class BoxBrowserController extends _$BoxBrowserController {
     await _awaitReloadAfterMutation();
   }
 
-  Future<String?> moveSelectedToFolder(String? targetFolderId) async {
-    if (state.selectedIds.isEmpty) return null;
-    try {
-      await _itemsService.moveItems(
-        boxId: _boxId,
-        itemIds: state.selectedIds.toList(),
-        targetFolderId: targetFolderId,
-      );
-      if (!ref.mounted || !_isUnlocked) return null;
-      state = state.copyWith(selectedIds: const {});
-      await _awaitReloadAfterMutation();
-      return null;
-    } catch (e) {
-      return VaultErrorFormatter.format(e);
-    }
-  }
+  Future<String?> moveSelectedToFolder(String? targetFolderId) =>
+      moveItemsToFolder(state.selectedIds.toList(), targetFolderId);
 
   Future<void> toggleCollectionForSelected(String collectionId) async {
     if (state.selectedIds.isEmpty) return;
@@ -571,8 +539,7 @@ class BoxBrowserController extends _$BoxBrowserController {
     bool deletePhotoOriginals = false,
   }) async {
     if (staged.isEmpty) return null;
-    if (!ref.mounted ||
-        !ref.read(boxCatalogControllerProvider).isUnlocked(_boxId)) {
+    if (!ref.mounted || !_isUnlocked) {
       await ImportStagingCleaner.cleanupRemainingStagedFiles(staged);
       return null;
     }
@@ -620,8 +587,7 @@ class BoxBrowserController extends _$BoxBrowserController {
     bool deletePhotoOriginals = false,
   }) async {
     if (staged.isEmpty) return null;
-    if (!ref.mounted ||
-        !ref.read(boxCatalogControllerProvider).isUnlocked(_boxId)) {
+    if (!ref.mounted || !_isUnlocked) {
       await ImportStagingCleaner.cleanupRemainingStagedFiles(staged);
       return null;
     }

@@ -4,7 +4,7 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/i18n/strings.g.dart';
+import '../../i18n/strings.g.dart';
 import 'vault_comic_page_source.dart';
 
 /// View-layer adapter wrapping a [ComicPageSource] to render decrypted RAM page

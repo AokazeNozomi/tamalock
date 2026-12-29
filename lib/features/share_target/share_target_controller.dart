@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../app/error_formatter.dart';
+import '../../shared/error_formatter.dart';
 import '../../core/models/vault_models.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/vault_items_service.dart';

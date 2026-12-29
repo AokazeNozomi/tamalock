@@ -6,14 +6,42 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/i18n/strings.g.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/theme.dart';
 import '../vault/box_catalog_controller.dart';
-import '../workspace/workspace_controller.dart';
 import 'preferences_controller.dart';
-import 'settings_controller.dart';
 import 'settings_model.dart';
 import 'settings_sections.dart';
+
+Future<void> _pickSyncedFolder(BuildContext context, WidgetRef ref) async {
+  try {
+    final picked = await ref
+        .read(boxCatalogControllerProvider.notifier)
+        .pickAndConfigureSyncedFolder();
+    if (!context.mounted) return;
+    if (picked != null && picked.isNotEmpty) {
+      await ref
+          .read(preferencesControllerProvider.notifier)
+          .setSyncedFolderPath(picked);
+    }
+  } catch (_) {
+    // Ignore cancelled or failed folder picker operations gracefully.
+  }
+}
+
+Future<void> _clearSyncedFolder(BuildContext context, WidgetRef ref) async {
+  try {
+    await ref
+        .read(boxCatalogControllerProvider.notifier)
+        .setSyncedFolderPath(null);
+    if (!context.mounted) return;
+    await ref
+        .read(preferencesControllerProvider.notifier)
+        .setSyncedFolderPath(null);
+  } catch (_) {
+    // Ignore transient errors while clearing synced folder preference.
+  }
+}
 
 /// Adaptive App Settings view (`General`, `Security`, `About`) with
 /// Light/Dark parity, HIG top-left Back (`<`), and 2-pane **Tabletop** &
@@ -25,6 +53,7 @@ class SettingsView extends ConsumerStatefulWidget {
     this.embedded = false,
     this.onToggleSidebar,
     this.onBack,
+    this.onPromoteToEmbedded,
     this.leadingChromeClearance = 0.0,
     this.postureOverride,
   });
@@ -32,6 +61,7 @@ class SettingsView extends ConsumerStatefulWidget {
   final bool embedded;
   final VoidCallback? onToggleSidebar;
   final VoidCallback? onBack;
+  final VoidCallback? onPromoteToEmbedded;
   final double leadingChromeClearance;
   final FoldPostureGeometry? postureOverride;
 
@@ -50,7 +80,12 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
   }
 
   void _maybePromoteToEmbedded(BuildContext context, FoldPostureGeometry fold) {
-    if (widget.embedded || _promotingToEmbedded) return;
+    final onPromoteToEmbedded = widget.onPromoteToEmbedded;
+    if (widget.embedded ||
+        _promotingToEmbedded ||
+        onPromoteToEmbedded == null) {
+      return;
+    }
     final router = StackRouterScope.of(context)?.controller;
     final routeName = context
         .dependOnInheritedWidgetOfExactType<RouteDataScope>()
@@ -68,7 +103,7 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
       _promotingToEmbedded = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        ref.read(workspaceControllerProvider.notifier).openEmbeddedSettings();
+        onPromoteToEmbedded();
         router.removeWhere((r) => r.name == routeName);
       });
     }
@@ -76,9 +111,6 @@ class _SettingsViewState extends ConsumerState<SettingsView> {
 
   @override
   Widget build(BuildContext context) {
-    // Keep auto-dispose SettingsController mounted across single-pane and
-    // fold-split layouts until SettingsView unmounts.
-    ref.watch(settingsControllerProvider);
     final fold = widget.postureOverride ?? FoldPostureGeometry.of(context);
     _maybePromoteToEmbedded(context, fold);
     final body = fold.isHalfOpened
@@ -205,8 +237,7 @@ class _SinglePaneSettingsBody extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final prefs = ref.watch(preferencesControllerProvider);
     final caps = ref.watch(vaultCapabilitiesProvider);
-    ref.watch(settingsControllerProvider);
-    final controller = ref.read(settingsControllerProvider.notifier);
+    final prefsController = ref.read(preferencesControllerProvider.notifier);
     final topSafe = AppTheme.topChromeSafeInset(context);
     final topChromeH = topSafe + 68.0;
 
@@ -233,20 +264,22 @@ class _SinglePaneSettingsBody extends ConsumerWidget {
                         category: cat,
                         preferences: prefs,
                         capabilities: caps,
-                        onThemeModeChanged: controller.setThemeMode,
+                        onThemeModeChanged: prefsController.setThemeMode,
                         onGlassOpticalProfileChanged:
-                            controller.setGlassOpticalProfile,
+                            prefsController.setGlassOpticalProfile,
                         onDeleteOriginalsChanged:
-                            controller.setDeleteOriginalsByDefault,
+                            prefsController.setDeleteOriginalsByDefault,
                         onAutoLockBackgroundChanged:
-                            controller.setAutoLockOnBackground,
-                        onLockOnFoldChanged: controller.setLockOnFold,
+                            prefsController.setAutoLockOnBackground,
+                        onLockOnFoldChanged: prefsController.setLockOnFold,
                         onBlockScreenCaptureChanged:
-                            controller.setBlockScreenCapture,
+                            prefsController.setBlockScreenCapture,
                         onShowMediaInfoChanged:
-                            controller.setShowMediaInfoOnLockScreen,
-                        onPickSyncedFolder: controller.pickSyncedFolder,
-                        onClearSyncedFolder: controller.clearSyncedFolder,
+                            prefsController.setShowMediaInfoOnLockScreen,
+                        onPickSyncedFolder: () =>
+                            _pickSyncedFolder(context, ref),
+                        onClearSyncedFolder: () =>
+                            _clearSyncedFolder(context, ref),
                       ),
                       const SizedBox(height: 22),
                     ],
@@ -277,7 +310,7 @@ class _SinglePaneSettingsBody extends ConsumerWidget {
 
 /// Tabletop (categories above hinge, active card below) & Book-Pose (categories
 /// left of hinge, active card right) 2-pane Settings split.
-class _FoldSplitSettingsBody extends ConsumerWidget {
+class _FoldSplitSettingsBody extends ConsumerStatefulWidget {
   const _FoldSplitSettingsBody({
     required this.fold,
     required this.embedded,
@@ -293,13 +326,19 @@ class _FoldSplitSettingsBody extends ConsumerWidget {
   final double leadingChromeClearance;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_FoldSplitSettingsBody> createState() =>
+      _FoldSplitSettingsBodyState();
+}
+
+class _FoldSplitSettingsBodyState
+    extends ConsumerState<_FoldSplitSettingsBody> {
+  SettingsCategory _selectedCategory = SettingsCategory.general;
+
+  @override
+  Widget build(BuildContext context) {
     final prefs = ref.watch(preferencesControllerProvider);
     final caps = ref.watch(vaultCapabilitiesProvider);
-    final selectedCategory = ref.watch(
-      settingsControllerProvider.select((s) => s.selectedCategory),
-    );
-    final controller = ref.read(settingsControllerProvider.notifier);
+    final prefsController = ref.read(preferencesControllerProvider.notifier);
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = GlassTheme.colorsOf(context);
@@ -318,10 +357,10 @@ class _FoldSplitSettingsBody extends ConsumerWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _SettingsHeaderBar(
-            embedded: embedded,
-            onToggleSidebar: onToggleSidebar,
-            onBack: onBack,
-            leadingChromeClearance: leadingChromeClearance,
+            embedded: widget.embedded,
+            onToggleSidebar: widget.onToggleSidebar,
+            onBack: widget.onBack,
+            leadingChromeClearance: widget.leadingChromeClearance,
           ),
           const SizedBox(height: 16),
           Expanded(
@@ -333,17 +372,20 @@ class _FoldSplitSettingsBody extends ConsumerWidget {
                     padding: const EdgeInsets.only(bottom: 4),
                     child: Semantics(
                       button: true,
-                      selected: selectedCategory == cat,
+                      selected: _selectedCategory == cat,
                       label: cat.localizedLabel(context.t),
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onTap: () => controller.selectCategory(cat),
+                        onTap: () {
+                          if (_selectedCategory == cat) return;
+                          setState(() => _selectedCategory = cat);
+                        },
                         child: AnimatedContainer(
                           duration: const Duration(milliseconds: 140),
                           height: 46,
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           decoration: BoxDecoration(
-                            color: selectedCategory == cat
+                            color: _selectedCategory == cat
                                 ? selectedFill
                                 : Colors.transparent,
                             borderRadius: BorderRadius.circular(18),
@@ -355,10 +397,10 @@ class _FoldSplitSettingsBody extends ConsumerWidget {
                                   cat.localizedLabel(context.t),
                                   style: TextStyle(
                                     fontSize: 15.5,
-                                    fontWeight: selectedCategory == cat
+                                    fontWeight: _selectedCategory == cat
                                         ? FontWeight.w600
                                         : FontWeight.w500,
-                                    color: selectedCategory == cat
+                                    color: _selectedCategory == cat
                                         ? labelPrimary
                                         : labelSecondary,
                                   ),
@@ -385,28 +427,28 @@ class _FoldSplitSettingsBody extends ConsumerWidget {
     final detailPane = SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         20,
-        fold.isBookHalfOpened ? topSafe + 16 : 16,
+        widget.fold.isBookHalfOpened ? topSafe + 16 : 16,
         20,
         pad.bottom + 20,
       ),
       child: SettingsCategoryCards(
-        category: selectedCategory,
+        category: _selectedCategory,
         preferences: prefs,
         capabilities: caps,
-        onThemeModeChanged: controller.setThemeMode,
-        onGlassOpticalProfileChanged: controller.setGlassOpticalProfile,
-        onDeleteOriginalsChanged: controller.setDeleteOriginalsByDefault,
-        onAutoLockBackgroundChanged: controller.setAutoLockOnBackground,
-        onLockOnFoldChanged: controller.setLockOnFold,
-        onBlockScreenCaptureChanged: controller.setBlockScreenCapture,
-        onShowMediaInfoChanged: controller.setShowMediaInfoOnLockScreen,
-        onPickSyncedFolder: controller.pickSyncedFolder,
-        onClearSyncedFolder: controller.clearSyncedFolder,
+        onThemeModeChanged: prefsController.setThemeMode,
+        onGlassOpticalProfileChanged: prefsController.setGlassOpticalProfile,
+        onDeleteOriginalsChanged: prefsController.setDeleteOriginalsByDefault,
+        onAutoLockBackgroundChanged: prefsController.setAutoLockOnBackground,
+        onLockOnFoldChanged: prefsController.setLockOnFold,
+        onBlockScreenCaptureChanged: prefsController.setBlockScreenCapture,
+        onShowMediaInfoChanged: prefsController.setShowMediaInfoOnLockScreen,
+        onPickSyncedFolder: () => _pickSyncedFolder(context, ref),
+        onClearSyncedFolder: () => _clearSyncedFolder(context, ref),
       ),
     );
 
     return HingeSplitDeckLayout(
-      postureOverride: fold,
+      postureOverride: widget.fold,
       primaryPane: categoriesPane,
       secondaryDeck: detailPane,
     );

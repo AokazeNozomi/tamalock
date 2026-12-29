@@ -3,8 +3,8 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
-import '../../../app/i18n/strings.g.dart';
-import '../../../app/theme.dart';
+import '../../../i18n/strings.g.dart';
+import '../../../shared/theme.dart';
 import 'video_player_model.dart';
 
 /// Interactive video viewport supporting tap-to-toggle HUD, double-tap seek

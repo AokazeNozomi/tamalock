@@ -3,9 +3,9 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../app/i18n/strings.g.dart';
-import '../../app/theme.dart';
-import 'browser_nested_folder_picker.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/theme.dart';
+import '../vault/vault_organization_pickers.dart';
 
 /// Floating bottom Liquid Glass multi-select dock built on `liquid_glass_suite`
 /// with morphing `GlassPopover` **Move to Folder** (deeply nested folder tree),

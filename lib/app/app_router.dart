@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:auto_route/auto_route.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -12,11 +13,12 @@ import '../features/manga_reader/manga_reader_view.dart';
 import '../features/media_gallery/media_gallery_view.dart';
 import '../features/media_playback/audio_player/audio_player_view.dart';
 import '../features/media_playback/video_player/video_player_view.dart';
-import '../features/photo_viewer/media_viewer_backdrop.dart';
+import '../features/vault/media_viewer_backdrop.dart';
 import '../features/photo_viewer/photo_viewer_view.dart';
 import '../features/settings/settings_view.dart';
 import '../features/vault/box_catalog_controller.dart';
 import '../features/vault/box_modal_lockout.dart';
+import '../features/workspace/workspace_controller.dart';
 import '../features/workspace/workspace_item_router.dart';
 import 'app_router.gr.dart';
 
@@ -203,7 +205,15 @@ class AutoRouteWorkspaceNavigation implements WorkspaceNavigation {
     final router = StackRouterScope.of(context)?.controller;
     if (router == null) return;
     if (router.stack.any((r) => r.name == SettingsRoute.name)) return;
-    unawaited(router.push(SettingsRoute()));
+    final workspace = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(workspaceControllerProvider.notifier);
+    unawaited(
+      router.push(
+        SettingsRoute(onPromoteToEmbedded: workspace.openEmbeddedSettings),
+      ),
+    );
   }
 
   @override

@@ -1,7 +1,7 @@
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../app/error_formatter.dart';
-import '../../app/i18n/strings.g.dart';
+import '../../shared/error_formatter.dart';
+import '../../i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
 import '../vault/box_catalog_controller.dart';
 import 'create_box_model.dart';

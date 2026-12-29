@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 
 import '../core/crypto/pq_crypto.dart';
-import 'i18n/strings.g.dart';
+import '../i18n/strings.g.dart';
 
 /// Maps cryptographic, platform, and generic exceptions into concise user copy.
 abstract final class VaultErrorFormatter {

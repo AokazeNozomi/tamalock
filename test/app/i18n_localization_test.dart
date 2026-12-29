@@ -2,9 +2,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/app/app_shell.dart';
-import 'package:tamalock/app/error_formatter.dart';
-import 'package:tamalock/app/i18n/strings.g.dart';
-import 'package:tamalock/app/localized_labels.dart';
+import 'package:tamalock/shared/error_formatter.dart';
+import 'package:tamalock/i18n/strings.g.dart';
+import 'package:tamalock/shared/localized_labels.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 

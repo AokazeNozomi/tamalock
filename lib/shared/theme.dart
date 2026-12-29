@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/models/app_preferences.dart';
 import '../core/models/vault_models.dart';
-import 'i18n/strings.g.dart';
+import '../i18n/strings.g.dart';
 
 /// UI-layer conversions between pure-Dart core preference enums and Flutter /
 /// `liquid_glass_suite` runtime types.

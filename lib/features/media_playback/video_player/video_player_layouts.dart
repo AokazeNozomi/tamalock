@@ -4,8 +4,8 @@ import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/i18n/strings.g.dart';
-import '../../../app/theme.dart';
+import '../../../i18n/strings.g.dart';
+import '../../../shared/theme.dart';
 import 'video_player_controller.dart';
 import 'video_player_model.dart';
 
@@ -233,12 +233,13 @@ class FullscreenVideoLayout extends StatelessWidget {
                               gaplessPlayback: true,
                             );
                           }
+                          final colors = GlassTheme.colorsOf(context);
                           return ColoredBox(
-                            color: const Color(0xFF16181F),
+                            color: colors.cardFill,
                             child: Center(
                               child: GlassIcon.photoLibrary(
                                 size: 20,
-                                color: Colors.white54,
+                                color: colors.labelSecondary,
                               ),
                             ),
                           );

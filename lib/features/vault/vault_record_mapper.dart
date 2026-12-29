@@ -1,4 +1,4 @@
-import '../../app/i18n/strings.g.dart';
+import '../../i18n/strings.g.dart';
 import '../../core/crypto/vault_manifest.dart';
 import '../../core/models/vault_models.dart';
 import '../../core/storage/tamalock_bundle_store.dart';

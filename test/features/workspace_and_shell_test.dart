@@ -24,7 +24,7 @@ import 'package:tamalock/features/workspace/workspace_item_router.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 import 'package:tamalock/app/app_router.dart';
 import 'package:tamalock/app/app_shell.dart';
-import 'package:tamalock/app/i18n/strings.g.dart';
+import 'package:tamalock/i18n/strings.g.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
 import '../fakes/test_media_fixtures.dart';

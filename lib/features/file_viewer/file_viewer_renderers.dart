@@ -4,7 +4,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/theme.dart';
+import '../../shared/theme.dart';
 import 'file_viewer_model.dart';
 
 /// Zoomable SVG canvas with dark, light, or transparency checkerboard backdrop.

@@ -2,7 +2,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/i18n/strings.g.dart';
+import '../../i18n/strings.g.dart';
 
 /// Shared Liquid Glass `newKey` menu button exposing `New Box`,
 /// `Open Existing…`, and conditional `Lock All (N)` across both

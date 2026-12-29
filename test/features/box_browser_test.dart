@@ -15,17 +15,17 @@ import 'package:tamalock/features/box_browser/box_browser_model.dart';
 import 'package:tamalock/features/box_browser/box_browser_view.dart';
 import 'package:tamalock/features/box_browser/browser_drag_targets.dart';
 import 'package:tamalock/features/box_browser/browser_item_cards.dart';
-import 'package:tamalock/features/box_browser/browser_nested_folder_picker.dart';
 import 'package:tamalock/features/box_browser/browser_selection_dock.dart';
 import 'package:tamalock/features/box_browser/browser_top_bar.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
 import 'package:tamalock/features/vault/vault_items_service.dart';
 import 'package:tamalock/features/vault/vault_media_data_service.dart';
+import 'package:tamalock/features/vault/vault_organization_pickers.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/features/work/work_controller.dart';
 import 'package:tamalock/features/workspace/workspace_view.dart';
-import 'package:tamalock/app/i18n/strings.g.dart';
-import 'package:tamalock/app/theme.dart';
+import 'package:tamalock/i18n/strings.g.dart';
+import 'package:tamalock/shared/theme.dart';
 
 import '../fakes/test_media_fixtures.dart';
 import '../fakes/test_vault_harness.dart';
@@ -1051,23 +1051,25 @@ void main() {
                       state: state.copyWith(searchExpanded: searchExpanded),
                       boxId: 'box-1',
                       showSidebarButton: true,
-                      onShowSidebar: () {},
-                      onPopFolder: () {},
-                      onPopToFolderDepth: (_) {},
-                      onDropItemsToFolder: (_, _) {},
-                      onDropItemsToCollection: (_, _) {},
-                      onSelectCollection: (_) {},
-                      onCreateCollection: () {},
-                      onSortChanged: (_) {},
-                      onTypeFilterChanged: (_) {},
-                      onSearchExpandedChanged: (_) {},
-                      onSearchChanged: (_) {},
-                      onOpenBoxSettings: () {},
-                      onLockBox: () {},
-                      onImportPhotos: () {},
-                      onImportFiles: () {},
-                      onCreateFolder: () {},
-                      onClearSelection: () {},
+                      actions: BrowserTopBarActions(
+                        onShowSidebar: () {},
+                        onPopFolder: () {},
+                        onPopToFolderDepth: (_) {},
+                        onDropItemsToFolder: (_, _) {},
+                        onDropItemsToCollection: (_, _) {},
+                        onSelectCollection: (_) {},
+                        onCreateCollection: () {},
+                        onSortChanged: (_) {},
+                        onTypeFilterChanged: (_) {},
+                        onSearchExpandedChanged: (_) {},
+                        onSearchChanged: (_) {},
+                        onOpenBoxSettings: () {},
+                        onLockBox: () {},
+                        onImportPhotos: () {},
+                        onImportFiles: () {},
+                        onCreateFolder: () {},
+                        onClearSelection: () {},
+                      ),
                     ),
                   ),
                 ),

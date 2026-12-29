@@ -1,12 +1,12 @@
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/error_formatter.dart';
-import '../../app/i18n/strings.g.dart';
+import '../../shared/error_formatter.dart';
+import '../../i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
-import '../box_browser/browser_nested_folder_picker.dart';
 import 'box_modal_lockout.dart';
 import 'vault_items_service.dart';
+import 'vault_organization_pickers.dart';
 
 /// Unified icon for Rename actions across browsers, menus, and viewers.
 const IconData kVaultRenameIcon = Icons.drive_file_rename_outline_rounded;

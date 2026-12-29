@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'app/app_shell.dart';
-import 'app/i18n/strings.g.dart';
+import 'i18n/strings.g.dart';
 
 export 'app/app_shell.dart' show TamalockApp;
 

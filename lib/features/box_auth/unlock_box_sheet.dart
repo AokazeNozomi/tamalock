@@ -4,12 +4,39 @@ import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../app/i18n/strings.g.dart';
-import '../../app/localized_labels.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/localized_labels.dart';
+import '../../shared/theme.dart';
 import '../vault/box_catalog_controller.dart';
-import 'box_unlock_helper.dart';
 import 'unlock_box_controller.dart';
+
+/// Attempts biometric unlock first when enabled on [box] and supported by the
+/// device, falling back to [showUnlockBoxSheet] on cancel or error.
+Future<BoxSummary?> tryUnlockBoxInteractively({
+  required BuildContext context,
+  required WidgetRef ref,
+  required BoxSummary box,
+  String? contextSubtitle,
+}) async {
+  final canAutoBiometric =
+      box.unlockPolicy.usesBiometric &&
+      ref.read(vaultCapabilitiesProvider).biometryKind.isAvailable;
+  if (canAutoBiometric) {
+    try {
+      return await ref
+          .read(boxCatalogControllerProvider.notifier)
+          .unlockBox(boxId: box.id, useBiometric: true);
+    } catch (_) {
+      // Fall through to password/biometric unlock sheet on cancel or error.
+    }
+  }
+  if (!context.mounted) return null;
+  return showUnlockBoxSheet(
+    context: context,
+    box: box,
+    contextSubtitle: contextSubtitle,
+  );
+}
 
 /// Presents the unified floating concentric `38pt` Liquid Glass Unlock Box
 /// sheet (fitted `GlassModalSheet` on flat/unfolded screens, hinge-safe

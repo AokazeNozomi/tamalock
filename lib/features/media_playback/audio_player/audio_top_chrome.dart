@@ -6,7 +6,7 @@ import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../app/i18n/strings.g.dart';
+import '../../../i18n/strings.g.dart';
 import 'audio_playback_controller.dart';
 import 'audio_playback_model.dart';
 import 'audio_sleep_timer_controller.dart';
@@ -231,17 +231,13 @@ class AudioArtworkSquare extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = GlassTheme.colorsOf(context);
-    final cardFill = isDark ? const Color(0xFF16181F) : const Color(0xFFEAECEF);
-    final cardBorder = isDark
-        ? const Color(0x1EFFFFFF)
-        : const Color(0x14000000);
     return Container(
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: cardFill,
+        color: colors.cardFill,
         borderRadius: BorderRadius.circular(size >= 120 ? 22 : 14),
-        border: Border.all(color: cardBorder, width: 0.75),
+        border: Border.all(color: colors.cardBorder, width: 0.75),
         boxShadow: [
           BoxShadow(
             color: isDark ? const Color(0x55000000) : const Color(0x18000000),

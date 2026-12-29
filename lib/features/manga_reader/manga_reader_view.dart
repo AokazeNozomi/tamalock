@@ -8,16 +8,16 @@ import 'package:manga_reader_kit/manga_reader_kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/models/vault_models.dart';
-import '../../app/i18n/strings.g.dart';
-import '../../app/theme.dart';
+import '../../i18n/strings.g.dart';
+import '../../shared/theme.dart';
 import '../../platform/tamalock_platform_bridge.dart';
-import '../photo_viewer/vision_overlay_controller.dart';
-import '../photo_viewer/vision_overlay_model.dart';
 import '../vault/vault_providers.dart';
-import 'comic_page_error_card.dart';
+import '../vault/vision_overlay_controller.dart';
+import '../vault/vision_overlay_model.dart';
 import 'manga_reader_controller.dart';
 import 'manga_reader_model.dart';
 import 'native_page_context_menu.dart';
+import 'vault_comic_page_widget_source.dart';
 
 /// Encrypted Manga Reader screen mounting [AdaptiveMangaReader] from
 /// `package:manga_reader_kit`, backed by Riverpod [MangaReaderController] and

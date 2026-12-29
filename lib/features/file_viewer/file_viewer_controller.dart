@@ -9,7 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../app/error_formatter.dart';
+import '../../shared/error_formatter.dart';
 import '../../core/crypto/pq_crypto.dart';
 import '../../core/media/offline_document_sanitizer.dart';
 import '../../core/models/vault_models.dart';

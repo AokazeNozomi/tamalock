@@ -64,6 +64,7 @@ class SecureBoxLabelStore implements BoxLabelStore {
     _writeQueue = next;
     return next;
   }
+
   final bool useLocalSecureStorage;
 
   @override

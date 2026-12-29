@@ -1,8 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
-import '../../app/error_formatter.dart';
-import '../../app/i18n/strings.g.dart';
+import '../../shared/error_formatter.dart';
+import '../../i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
 import '../vault/box_catalog_controller.dart';
 import 'box_settings_model.dart';
@@ -55,11 +55,9 @@ class BoxSettingsController extends _$BoxSettingsController {
       return false;
     }
     return _runBusy(() async {
-      final updated = await ref
+      await ref
           .read(boxCatalogControllerProvider.notifier)
           .renameBox(boxId: boxId, name: trimmed);
-      if (!ref.mounted) return;
-      state = state.copyWith(box: updated);
     });
   }
 
@@ -67,21 +65,17 @@ class BoxSettingsController extends _$BoxSettingsController {
     final current = state.box ?? ref.read(boxSummaryProvider(boxId));
     if (current == null || mode == current.storageMode) return false;
     return _runBusy(() async {
-      final updated = await ref
+      await ref
           .read(boxCatalogControllerProvider.notifier)
           .setBoxStorageMode(boxId: boxId, storageMode: mode);
-      if (!ref.mounted) return;
-      state = state.copyWith(box: updated);
     });
   }
 
   Future<bool> setBiometricEnabled(bool enabled) async {
     return _runBusy(() async {
-      final updated = await ref
+      await ref
           .read(boxCatalogControllerProvider.notifier)
           .setBiometricEnabled(boxId: boxId, enabled: enabled);
-      if (!ref.mounted) return;
-      state = state.copyWith(box: updated);
     });
   }
 

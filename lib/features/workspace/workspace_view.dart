@@ -8,15 +8,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/error_formatter.dart';
-import '../../app/i18n/strings.g.dart';
+import '../../shared/error_formatter.dart';
+import '../../i18n/strings.g.dart';
 import '../../core/models/vault_models.dart';
 import '../../platform/desktop_drop_service.dart';
 import '../../platform/import_staging_cleaner.dart';
 import '../../platform/share_target_service.dart';
 import '../../platform/tamalock_platform_bridge.dart';
-import '../box_auth/box_unlock_helper.dart';
 import '../box_auth/create_box_sheet.dart';
+import '../box_auth/unlock_box_sheet.dart';
 import '../settings/settings_view.dart';
 import '../share_target/share_target_sheet.dart';
 import '../vault/box_catalog_controller.dart';
