@@ -388,5 +388,87 @@ void main() {
         expect(meta.artworkBytes, isNull);
       },
     );
+
+    test('rejects unsupported ID3v2.2 headers before audio_metadata_reader misparses 6-byte frames as 10-byte frames', () async {
+      // Layout passes a 6-byte v2.2 validator (TT2 size 0, frame size 0, then
+      // all-zero padding at bytes 22..27), yet ID3v2Parser reads bytes 10..19
+      // as a 10-byte v2.3 frame (size 8 at bytes 14..17) and advances to byte
+      // 28 where TIT2='Leaked' sits.
+      final leakedTitleBody = Uint8List.fromList([3, ...utf8.encode('Leaked')]);
+      final leakedTitleFrame =
+          (BytesBuilder()
+                ..add(ascii.encode('TIT2'))
+                ..add(u32be(leakedTitleBody.length))
+                ..add(const [0, 0])
+                ..add(leakedTitleBody))
+              .toBytes();
+      final id3v22TagBody =
+          (BytesBuilder()
+                ..add(const [0x54, 0x54, 0x32, 0x00, 0x00, 0x00])
+                ..add(const [0x00, 0x08, 0x00, 0x00, 0x00, 0x00])
+                ..add(const [0x00, 0x00, 0x00, 0x00, 0x00, 0x00])
+                ..add(leakedTitleFrame))
+              .toBytes();
+      final id3v22Misparse =
+          (BytesBuilder()
+                ..add(ascii.encode('ID3'))
+                ..add(const [2, 0, 0])
+                ..add(syncSafeBytes(id3v22TagBody.length))
+                ..add(id3v22TagBody))
+              .toBytes();
+
+      final meta = await AudioMetadataExtractor.extractFromFile(
+        writeTempAudio('id3v22_misparse.mp3', id3v22Misparse),
+      );
+      expect(meta.title, isNull);
+      expect(meta.artworkBytes, isNull);
+
+      // Exact 32,784-byte crafted ID3v2.2 reproducer whose v2.2 frame payload
+      // would read as 0x7F000000 (~2 GiB) under 10-byte v2.3 parsing.
+      final craftedV22 = Uint8List(32784);
+      craftedV22.setRange(0, 10, const [
+        0x49,
+        0x44,
+        0x33,
+        0x02,
+        0x00,
+        0x00,
+        0x00,
+        0x02,
+        0x00,
+        0x06,
+      ]);
+      craftedV22.setRange(10, 16, const [0x54, 0x54, 0x32, 0x00, 0x7F, 0x00]);
+      final craftedMeta = await AudioMetadataExtractor.extractFromFile(
+        writeTempAudio('id3v22_oom_repro.mp3', craftedV22),
+      );
+      expect(craftedMeta.title, isNull);
+      expect(craftedMeta.artworkBytes, isNull);
+    });
+
+    test(
+      'rejects ID3v2.4 frames with high bit set in frame size bytes',
+      () async {
+        final badV24Frame =
+            (BytesBuilder()
+                  ..add(ascii.encode('TIT2'))
+                  ..add(const [0x80, 0x00, 0x00, 0x04])
+                  ..add(const [0, 0])
+                  ..add(const [3, 0x41, 0x42, 0x43]))
+                .toBytes();
+        final badV24 =
+            (BytesBuilder()
+                  ..add(ascii.encode('ID3'))
+                  ..add(const [4, 0, 0])
+                  ..add(syncSafeBytes(badV24Frame.length))
+                  ..add(badV24Frame))
+                .toBytes();
+        final meta = await AudioMetadataExtractor.extractFromFile(
+          writeTempAudio('id3v24_hibit.mp3', badV24),
+        );
+        expect(meta.title, isNull);
+        expect(meta.artworkBytes, isNull);
+      },
+    );
   });
 }

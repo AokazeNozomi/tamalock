@@ -177,7 +177,6 @@ abstract final class AudioMetadataExtractor {
         tagSize > limit - (offset + 10)) {
       return false;
     }
-    final tagEnd = offset + 10 + tagSize;
     var pos = offset + 10;
     var logicalOffset = 10;
     if ((flags & 0x40) != 0) {
@@ -221,27 +220,9 @@ abstract final class AudioMetadataExtractor {
       return true;
     }
 
-    if (majorVersion == 2) {
-      var frameCount = 0;
-      while (pos + 6 <= tagEnd) {
-        if (frameCount++ >= _maxFrames) return false;
-        raf.setPositionSync(pos);
-        final frameHeader = raf.readSync(6);
-        if (frameHeader.length < 6) return false;
-        if (frameHeader.every((b) => b == 0)) return true;
-        final frameSize =
-            (frameHeader[3] << 16) | (frameHeader[4] << 8) | frameHeader[5];
-        final remaining = tagEnd - (pos + 6);
-        if (frameSize < 0 ||
-            frameSize > _maxMetadataBlockBytes ||
-            frameSize > remaining) {
-          return false;
-        }
-        pos += 6 + frameSize;
-      }
-      return true;
-    }
-
+    // audio_metadata_reader 1.8.1 does not implement ID3v2.2 6-byte frame
+    // headers (it treats every majorVersion != 1 as 10-byte v2.3 frames), so
+    // majorVersion == 2 must be rejected across MP3, RIFF, and AIFF.
     return false;
   }
 
