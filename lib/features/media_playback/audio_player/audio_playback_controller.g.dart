@@ -51,7 +51,7 @@ final class AudioPlaybackControllerProvider
 }
 
 String _$audioPlaybackControllerHash() =>
-    r'7e7d7322bf4a7b7b3bc5c16dbfaf2679fa6c19c6';
+    r'c4c78d928797f0cadc05906e052fbefb8703f3de';
 
 /// App-scoped Riverpod audio playback controller using [MediaTransportBinding]
 /// and [MediaClipStore] with isolated high-frequency position updates and

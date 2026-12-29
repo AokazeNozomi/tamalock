@@ -86,7 +86,10 @@ class BoxCatalogController extends _$BoxCatalogController {
     );
   }
 
-  Future<void> initialize({String? initialSyncedFolderPath}) async {
+  Future<void> initialize({
+    String? initialSyncedFolderPath,
+    bool syncedFolderDisabled = false,
+  }) async {
     final storeOverride = ref.read(vaultStoreOverrideProvider);
     final capsOverride = ref.read(initialCapabilitiesOverrideProvider);
     final bridge = ref.read(platformBridgeProvider);
@@ -107,19 +110,29 @@ class BoxCatalogController extends _$BoxCatalogController {
         final env = await bridge.getEnvironment();
         if (!ref.mounted) return;
         _environment = env;
+        final isExplicitlyDisabled =
+            !env.isICloudAvailable &&
+            (syncedFolderDisabled || initialSyncedFolderPath == '');
         final configuredSynced =
-            (initialSyncedFolderPath != null &&
+            (!isExplicitlyDisabled &&
+                initialSyncedFolderPath != null &&
                 initialSyncedFolderPath.trim().isNotEmpty)
             ? initialSyncedFolderPath.trim()
             : null;
         final syncedDir = env.isICloudAvailable
             ? env.iCloudBoxesDir
-            : (configuredSynced != null
-                  ? Directory(configuredSynced)
-                  : env.effectiveSyncedRootDir);
+            : (isExplicitlyDisabled
+                  ? null
+                  : (configuredSynced != null
+                        ? Directory(configuredSynced)
+                        : env.effectiveSyncedRootDir));
         final caps =
             capsOverride ??
-            env.toCapabilities(configuredSyncedFolderPath: syncedDir?.path);
+            env.toCapabilities(
+              configuredSyncedFolderPath: isExplicitlyDisabled
+                  ? ''
+                  : syncedDir?.path,
+            );
         _store = TamalockBundleStore(
           localRootDir: env.localBoxesDir,
           syncedRootDir: syncedDir,
@@ -232,7 +245,7 @@ class BoxCatalogController extends _$BoxCatalogController {
     );
     final env = _environment;
     final nextCaps = env != null
-        ? env.toCapabilities(configuredSyncedFolderPath: normalized)
+        ? env.toCapabilities(configuredSyncedFolderPath: normalized ?? '')
         : VaultCapabilities(
             biometryKind: caps.biometryKind,
             isICloudAvailable: caps.isICloudAvailable,

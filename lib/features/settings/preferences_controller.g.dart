@@ -48,7 +48,7 @@ final class PreferencesControllerProvider
 }
 
 String _$preferencesControllerHash() =>
-    r'd34be90d4204c4a0e947760a8a526b31b4ba9943';
+    r'044b2f7077a9963fe8b40936801b3300a3a4f0ba';
 
 /// App-scoped Riverpod controller for non-sensitive [AppPreferences], keeping
 /// OS screen-capture protection in sync without duplicate native calls.

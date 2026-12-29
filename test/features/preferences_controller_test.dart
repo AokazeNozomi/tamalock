@@ -22,9 +22,11 @@ import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 import '../fakes/in_memory_preferences_service.dart';
 
 class _RecordingSystemApi extends SystemIntegrationApi {
-  _RecordingSystemApi({this.labels = const {}});
+  _RecordingSystemApi({this.labels = const {}, this.legacyLabelsJson});
 
   Map<String, String> labels;
+  String? legacyLabelsJson;
+  int legacyJsonCalls = 0;
   final List<HostSyncedPreferences> syncedPrefs = [];
   final List<({String boxId, String name})> setLabelCalls = [];
   final List<String> deleteLabelCalls = [];
@@ -50,6 +52,12 @@ class _RecordingSystemApi extends SystemIntegrationApi {
       throw PlatformException(code: 'corrupt_store', message: 'DPAPI failed');
     }
     return Map<String, String>.from(labels);
+  }
+
+  @override
+  Future<String?> readLegacyBoxLabelsJson() async {
+    legacyJsonCalls++;
+    return legacyLabelsJson;
   }
 
   @override
@@ -289,6 +297,28 @@ void main() {
         SecureBoxLabelStore.storageKey: '{corrupt',
       });
       expect((await store.load()).labels, isEmpty);
+    });
+
+    test('migrates raw legacy JSON from readLegacyBoxLabelsJson once and normalizes keys', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final api = _RecordingSystemApi(
+        legacyLabelsJson:
+            '{"BOX-WIN": "Windows Vault", "EMPTY": "", "BAD": 42}',
+      );
+      final store = SecureBoxLabelStore(
+        systemClient: SystemIntegrationClient(api: api),
+        useLocalSecureStorage: true,
+      );
+
+      final migrated = await store.load();
+      expect(migrated.labelFor('box-win'), 'Windows Vault');
+      expect(migrated.labelFor('empty'), isNull);
+      expect(migrated.labelFor('bad'), isNull);
+      expect(api.legacyJsonCalls, 1);
+
+      final reloaded = await store.load();
+      expect(reloaded.labelFor('box-win'), 'Windows Vault');
+      expect(api.legacyJsonCalls, 1);
     });
 
     test(

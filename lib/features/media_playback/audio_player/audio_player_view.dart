@@ -62,12 +62,10 @@ class _AudioPlayerViewState extends ConsumerState<AudioPlayerView> {
           widget.item.id != targetItemId) {
         return;
       }
-      final current = ref.read(audioPlaybackControllerProvider).currentEntry;
-      final alreadyLoaded =
-          current != null &&
-          current.boxId == targetBoxId &&
-          current.item.id == targetItemId;
-      if (!alreadyLoaded) {
+      final alreadyQueued = ref
+          .read(audioPlaybackControllerProvider.notifier)
+          .isActiveOrPending(targetBoxId, targetItemId);
+      if (!alreadyQueued) {
         final idx = queue.indexWhere((i) => i.id == targetItemId);
         ref
             .read(audioPlaybackControllerProvider.notifier)

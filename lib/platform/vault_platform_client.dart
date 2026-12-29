@@ -89,8 +89,10 @@ class PlatformVaultEnvironment {
     final isWindows =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.windows;
 
+    final bool explicitClear =
+        !isICloudAvailable && configuredSyncedFolderPath == '';
     final String? resolvedSyncedPath;
-    if (configuredSyncedFolderPath == '') {
+    if (explicitClear) {
       resolvedSyncedPath = null;
     } else if (configuredSyncedFolderPath != null) {
       resolvedSyncedPath = configuredSyncedFolderPath;
@@ -100,7 +102,9 @@ class PlatformVaultEnvironment {
 
     final bool canUseSyncedFolder = supportsSyncedFolderConfig ?? !isApple;
     final CloudSyncKind resolvedCloudKind;
-    if (cloudSyncKind == CloudSyncKind.none &&
+    if (explicitClear) {
+      resolvedCloudKind = CloudSyncKind.none;
+    } else if (cloudSyncKind == CloudSyncKind.none &&
         !isICloudAvailable &&
         canUseSyncedFolder &&
         resolvedSyncedPath != null &&
@@ -385,6 +389,17 @@ class SystemIntegrationClient {
     }
   }
 
+  Future<String?> readLegacyBoxLabelsJson() async {
+    try {
+      final raw = await _api.readLegacyBoxLabelsJson();
+      if (raw == null || raw.trim().isEmpty) return null;
+      return raw;
+    } on Object catch (e) {
+      if (_isChannelUnavailable(e) || e is PlatformException) return null;
+      rethrow;
+    }
+  }
+
   Future<void> setBoxLabel({
     required String boxId,
     required String name,
@@ -448,7 +463,7 @@ class SystemIntegrationClient {
           positionSeconds: positionSeconds,
           isPlaying: isPlaying,
           playbackRate: playbackRate,
-          artworkBytes: artworkBytes,
+          artworkBytes: (!kIsWeb && Platform.isLinux) ? null : artworkBytes,
         ),
       );
     } on Object catch (e) {

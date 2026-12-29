@@ -59,6 +59,7 @@ class AppPreferences with AppPreferencesMappable {
     this.showMediaInfoOnLockScreen = false,
     this.readerDefaultsJson,
     this.syncedFolderPath,
+    this.syncedFolderDisabled = false,
   });
 
   @MappableField(key: keyThemeMode)
@@ -91,6 +92,9 @@ class AppPreferences with AppPreferencesMappable {
   @MappableField(key: keySyncedFolderPath, hook: TrimNullableStringHook())
   final String? syncedFolderPath;
 
+  @MappableField(key: keySyncedFolderDisabled)
+  final bool syncedFolderDisabled;
+
   static const String keyThemeMode = 'pref.themeMode';
   static const String keyGlassOpticalProfile = 'pref.glassOpticalProfile';
   static const String keyAutoLockOnBackground = 'pref.autoLockOnBackground';
@@ -102,6 +106,7 @@ class AppPreferences with AppPreferencesMappable {
       'pref.showMediaInfoOnLockScreen';
   static const String keyReaderDefaultsJson = 'pref.readerDefaultsJson';
   static const String keySyncedFolderPath = 'pref.syncedFolderPath';
+  static const String keySyncedFolderDisabled = 'pref.syncedFolderDisabled';
 
   static AppPreferences fromMap(Map<dynamic, dynamic> map) =>
       AppPreferencesMapper.fromMap(Map<String, dynamic>.from(map));

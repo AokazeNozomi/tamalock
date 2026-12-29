@@ -260,6 +260,18 @@ const SecretSchema* GetBiometricSeedSchema() {
   }();
   return &schema;
 }
+
+const SecretSchema* GetBoxLabelsSchema() {
+  static SecretSchema schema = []() {
+    SecretSchema s{};
+    s.name = "com.aokazenozomi.tamalock.BoxLabels";
+    s.flags = SECRET_SCHEMA_NONE;
+    s.attributes[0] = {"slot", SECRET_SCHEMA_ATTRIBUTE_STRING};
+    s.attributes[1] = {nullptr, static_cast<SecretSchemaAttributeType>(0)};
+    return s;
+  }();
+  return &schema;
+}
 #endif
 
 // ---------------------------------------------------------------------------
@@ -712,6 +724,30 @@ BiometricSeedResult LinuxSecretStore::FetchBiometricSeed(
 bool LinuxSecretStore::DeleteBiometricSeed(const std::string& account) {
   if (!IsValidBiometricAccount(account)) return false;
   return ClearSeedMaterial(account);
+}
+
+std::optional<std::string> LinuxSecretStore::ReadLegacyBoxLabelsJson() const {
+  ScrubLegacyPlaintextFallbacks();
+#if defined(TAMALOCK_HAS_LIBSECRET) && TAMALOCK_HAS_LIBSECRET
+  g_autoptr(GError) err = nullptr;
+  gchar* raw = secret_password_lookup_sync(
+      GetBoxLabelsSchema(), nullptr, &err, "slot", "all",
+      static_cast<const gchar*>(nullptr));
+  if (err != nullptr || raw == nullptr) {
+    if (raw != nullptr) {
+      secret_password_free(raw);
+    }
+    return std::nullopt;
+  }
+  std::string json(raw);
+  secret_password_free(raw);
+  if (json.empty()) {
+    return std::nullopt;
+  }
+  return json;
+#else
+  return std::nullopt;
+#endif
 }
 
 }  // namespace tamalock

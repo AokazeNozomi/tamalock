@@ -30,6 +30,13 @@ class VisionOverlayController extends _$VisionOverlayController {
 
   String? _lastProbedKey;
   int _probeGeneration = 0;
+  int _overlayGeneration = 0;
+
+  bool _isTargetBoxUnlocked() {
+    final targetBoxId = args.boxId;
+    if (targetBoxId == null) return true;
+    return ref.read(boxCatalogControllerProvider).isUnlocked(targetBoxId);
+  }
 
   @override
   VisionOverlayState build(VisionOverlayArgs args) {
@@ -38,6 +45,7 @@ class VisionOverlayController extends _$VisionOverlayController {
     _cache.clear();
     _lastProbedKey = null;
     _probeGeneration = 0;
+    _overlayGeneration = 0;
 
     final lockSub = ref
         .read(boxCatalogControllerProvider.notifier)
@@ -54,6 +62,7 @@ class VisionOverlayController extends _$VisionOverlayController {
     ref.onDispose(() {
       unawaited(lockSub.cancel());
       _probeGeneration++;
+      _overlayGeneration++;
       _cache.clear();
       unawaited(bridge.dismissVisionKitOverlay().catchError((Object _) {}));
     });
@@ -133,7 +142,7 @@ class VisionOverlayController extends _$VisionOverlayController {
     required GlobalKey stageKey,
     required Future<Uint8List?> Function() loadImageBytes,
   }) async {
-    if (!ref.mounted) return null;
+    if (!ref.mounted || !_isTargetBoxUnlocked()) return null;
     if (state.activeMode == mode) {
       await dismiss();
       return null;
@@ -146,8 +155,13 @@ class VisionOverlayController extends _$VisionOverlayController {
     final origin = renderBox.localToGlobal(Offset.zero);
     final bounds = origin & renderBox.size;
 
+    final overlayGen = ++_overlayGeneration;
     final bytes = await loadImageBytes();
-    if (!ref.mounted) return null;
+    if (!ref.mounted ||
+        overlayGen != _overlayGeneration ||
+        !_isTargetBoxUnlocked()) {
+      return null;
+    }
     if (bytes == null || bytes.isEmpty) {
       return t.photoViewer.vision.noImageBytes;
     }
@@ -166,7 +180,12 @@ class VisionOverlayController extends _$VisionOverlayController {
     } finally {
       PqCrypto.zeroize(overlayCopy);
     }
-    if (!ref.mounted) return null;
+    if (!ref.mounted ||
+        overlayGen != _overlayGeneration ||
+        !_isTargetBoxUnlocked()) {
+      unawaited(_bridge.dismissVisionKitOverlay().catchError((Object _) {}));
+      return null;
+    }
 
     switch (status) {
       case 'active':
@@ -187,6 +206,7 @@ class VisionOverlayController extends _$VisionOverlayController {
   }
 
   Future<void> dismiss() async {
+    _overlayGeneration++;
     if (!ref.mounted) return;
     if (state.activeMode != null) {
       state = state.copyWith(activeMode: null);
@@ -196,6 +216,7 @@ class VisionOverlayController extends _$VisionOverlayController {
 
   void clearCache() {
     _probeGeneration++;
+    _overlayGeneration++;
     _lastProbedKey = null;
     _cache.clear();
     if (ref.mounted &&

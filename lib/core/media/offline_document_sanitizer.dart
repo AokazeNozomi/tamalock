@@ -51,19 +51,15 @@ String sanitizeOfflineHtml(String rawHtml) {
       node.remove();
       continue;
     }
+    if (node is html_dom.Text) {
+      node.text = _sanitizeCssLinear(node.text);
+      continue;
+    }
     if (node is! html_dom.Element) continue;
     final tag = node.localName?.toLowerCase() ?? '';
     if (_blockedHtmlTags.contains(tag) || !_validHtmlTagName.hasMatch(tag)) {
       node.remove();
       continue;
-    }
-
-    if (tag == 'style') {
-      for (final child in List<html_dom.Node>.from(node.nodes)) {
-        if (child is html_dom.Text) {
-          child.text = _sanitizeCssLinear(child.text);
-        }
-      }
     }
 
     final attrsToRemove = <Object>[];
@@ -83,6 +79,11 @@ String sanitizeOfflineHtml(String rawHtml) {
         if (!_isAllowedOfflineReference(entry.value)) {
           attrsToRemove.add(entry.key);
         }
+      } else {
+        final lowerVal = entry.value.toLowerCase();
+        if (lowerVal.contains('url(') || lowerVal.contains('@import')) {
+          attrsToUpdate[entry.key] = _sanitizeCssLinear(entry.value);
+        }
       }
     }
     for (final k in attrsToRemove) {
@@ -92,8 +93,7 @@ String sanitizeOfflineHtml(String rawHtml) {
     stack.addAll(node.nodes);
   }
 
-  // Final linear CSS pass covers bare text nodes containing url(...)/@import.
-  return _sanitizeCssLinear(fragment.outerHtml);
+  return fragment.outerHtml;
 }
 
 /// Sanitizes untrusted SVG strictly in RAM using `package:xml` to preserve SVG
@@ -123,17 +123,23 @@ String sanitizeOfflineSvg(String rawSvg) {
       node.remove();
       continue;
     }
+    if (node is XmlText) {
+      node.value = _sanitizeCssLinear(node.value);
+      continue;
+    }
+    if (node is XmlCDATA) {
+      node.value = _sanitizeCssLinear(node.value);
+      continue;
+    }
+    if (node is XmlComment) {
+      node.value = _sanitizeCssLinear(node.value);
+      continue;
+    }
     if (node is! XmlElement) continue;
     final tag = node.localName.toLowerCase();
     if (_blockedSvgTags.contains(tag)) {
       node.remove();
       continue;
-    }
-
-    if (tag == 'style') {
-      for (final child in node.children.whereType<XmlText>().toList()) {
-        child.value = _sanitizeCssLinear(child.value);
-      }
     }
 
     final toRemove = <XmlAttribute>[];
@@ -148,8 +154,11 @@ String sanitizeOfflineSvg(String rawSvg) {
         if (!_isAllowedOfflineReference(attr.value)) {
           toRemove.add(attr);
         }
-      } else if (attr.value.toLowerCase().contains('url(')) {
-        attr.value = _sanitizeCssLinear(attr.value);
+      } else {
+        final lowerVal = attr.value.toLowerCase();
+        if (lowerVal.contains('url(') || lowerVal.contains('@import')) {
+          attr.value = _sanitizeCssLinear(attr.value);
+        }
       }
     }
     for (final attr in toRemove) {
@@ -158,7 +167,7 @@ String sanitizeOfflineSvg(String rawSvg) {
     stack.addAll(node.children);
   }
 
-  return _sanitizeCssLinear(doc.toXmlString());
+  return doc.toXmlString();
 }
 
 String _sanitizeCssLinear(String input) =>

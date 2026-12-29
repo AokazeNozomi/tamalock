@@ -7,6 +7,8 @@ import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tamalock/features/settings/preferences_controller.dart';
+import 'package:tamalock/features/settings/settings_controller.dart';
+import 'package:tamalock/features/vault/box_catalog_controller.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/platform/desktop_drop_service.dart';
 import 'package:tamalock/platform/generated/platform_apis.g.dart';
@@ -15,6 +17,30 @@ import 'package:tamalock/platform/share_target_service.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 
 import '../fakes/in_memory_preferences_service.dart';
+
+class _FakeVaultEnvironmentApi extends VaultEnvironmentApi {
+  _FakeVaultEnvironmentApi(this.env);
+  final PlatformVaultEnvironment env;
+
+  @override
+  Future<HostVaultEnvironment> getEnvironment() async => HostVaultEnvironment(
+    biometryKind: env.biometryKind.wireValue,
+    isICloudAvailable: env.isICloudAvailable,
+    localBoxesPath: env.localBoxesDir.path,
+    icloudBoxesPath: env.iCloudBoxesDir?.path,
+    syncedBoxesPath: env.syncedBoxesDir?.path,
+    deviceId: env.deviceId,
+    cloudSyncKind: env.cloudSyncKind?.wireValue,
+    supportsSyncedFolderConfig: env.supportsSyncedFolderConfig,
+    supportsPhotoLibrary: env.supportsPhotoLibrary,
+    supportsCamera: env.supportsCamera,
+    supportsDeletePhotoOriginals: env.supportsDeletePhotoOriginals,
+    supportsFoldPostures: env.supportsFoldPostures,
+    supportsScreenCaptureBlock: env.supportsScreenCaptureBlock,
+    supportsVisionOverlay: env.supportsVisionOverlay,
+    supportsNativePageLift: env.supportsNativePageLift,
+  );
+}
 
 class _FakeBiometricApi extends BiometricKeystoreApi {
   Uint8List nextSeed = Uint8List.fromList(List<int>.generate(96, (i) => i));
@@ -75,6 +101,7 @@ class _FakeMediaImportApi extends MediaImportApi {
 class _FakeSystemIntegrationApi extends SystemIntegrationApi {
   final List<bool> screenCaptureStates = [];
   bool throwOnGetLabels = false;
+  String? legacyLabelsJson;
 
   @override
   Future<void> syncDomains(List<HostBoxDomain> boxes) async {}
@@ -100,6 +127,9 @@ class _FakeSystemIntegrationApi extends SystemIntegrationApi {
     }
     return const {};
   }
+
+  @override
+  Future<String?> readLegacyBoxLabelsJson() async => legacyLabelsJson;
 
   @override
   Future<void> setBoxLabel(String boxId, String name) async {}
@@ -161,6 +191,102 @@ void main() {
         expect(caps.hasSyncedStorage, isFalse);
       },
     );
+
+    test('explicit empty configuredSyncedFolderPath overrides cloudSyncKind syncedFolder', () {
+      final env = PlatformVaultEnvironment(
+        biometryKind: BiometryKind.none,
+        isICloudAvailable: false,
+        localBoxesDir: Directory('/tmp/local'),
+        syncedBoxesDir: Directory('/tmp/auto-detected-sync'),
+        deviceId: 'dev-1',
+        cloudSyncKind: CloudSyncKind.syncedFolder,
+        supportsSyncedFolderConfig: true,
+      );
+
+      final caps = env.toCapabilities(configuredSyncedFolderPath: '');
+      expect(caps.syncedFolderPath, isNull);
+      expect(caps.cloudSyncKind, CloudSyncKind.none);
+      expect(caps.hasSyncedStorage, isFalse);
+    });
+
+    test('SettingsController.clearSyncedFolder clears BoxCatalogState capabilities', () async {
+      final tempRoot = await Directory.systemTemp.createTemp('tamalock_sync_');
+      addTearDown(() async {
+        if (await tempRoot.exists()) await tempRoot.delete(recursive: true);
+      });
+      final localDir = Directory('${tempRoot.path}/local')..createSync();
+      final syncDir = Directory('${tempRoot.path}/OneDrive/Tamalock')
+        ..createSync(recursive: true);
+      final env = PlatformVaultEnvironment(
+        biometryKind: BiometryKind.none,
+        isICloudAvailable: false,
+        localBoxesDir: localDir,
+        syncedBoxesDir: syncDir,
+        deviceId: 'dev-win',
+        cloudSyncKind: CloudSyncKind.syncedFolder,
+        supportsSyncedFolderConfig: true,
+      );
+      final prefsStore = InMemoryPreferencesService();
+      final bridge = TamalockPlatformBridge(
+        environment: VaultEnvironmentClient(api: _FakeVaultEnvironmentApi(env)),
+        system: SystemIntegrationClient(api: _FakeSystemIntegrationApi()),
+      );
+      final container = ProviderContainer.test(
+        overrides: [
+          platformBridgeProvider.overrideWithValue(bridge),
+          preferencesStoreProvider.overrideWithValue(prefsStore),
+        ],
+      );
+
+      await container.read(preferencesControllerProvider.notifier).load();
+      await container.read(boxCatalogControllerProvider.notifier).initialize();
+      expect(
+        container
+            .read(boxCatalogControllerProvider)
+            .capabilities
+            .syncedFolderPath,
+        syncDir.path,
+      );
+
+      // Keep auto-dispose SettingsController alive as SettingsView does.
+      final settingsSub = container.listen(
+        settingsControllerProvider,
+        (_, _) {},
+      );
+      addTearDown(settingsSub.close);
+
+      await container
+          .read(settingsControllerProvider.notifier)
+          .clearSyncedFolder();
+      final clearedCaps = container
+          .read(boxCatalogControllerProvider)
+          .capabilities;
+      expect(clearedCaps.syncedFolderPath, isNull);
+      expect(clearedCaps.cloudSyncKind, CloudSyncKind.none);
+
+      // Simulate app restart with persisted preferences.
+      final restarted = ProviderContainer.test(
+        overrides: [
+          platformBridgeProvider.overrideWithValue(bridge),
+          preferencesStoreProvider.overrideWithValue(prefsStore),
+        ],
+      );
+      await restarted.read(preferencesControllerProvider.notifier).load();
+      final prefs = restarted.read(preferencesControllerProvider);
+      expect(prefs.syncedFolderPath, isNull);
+      expect(prefs.syncedFolderDisabled, isTrue);
+      await restarted
+          .read(boxCatalogControllerProvider.notifier)
+          .initialize(
+            initialSyncedFolderPath: prefs.syncedFolderPath,
+            syncedFolderDisabled: prefs.syncedFolderDisabled,
+          );
+      final restartedCaps = restarted
+          .read(boxCatalogControllerProvider)
+          .capabilities;
+      expect(restartedCaps.syncedFolderPath, isNull);
+      expect(restartedCaps.cloudSyncKind, CloudSyncKind.none);
+    });
   });
 
   group('Typed Pigeon Clients', () {

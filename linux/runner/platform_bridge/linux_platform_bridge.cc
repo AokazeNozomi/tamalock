@@ -156,6 +156,26 @@ struct SystemVoidDispatch {
   SystemVoidRespondFn respond = nullptr;
 };
 
+struct LegacyLabelsDispatch {
+  TamalockPigeonSystemIntegrationApiResponseHandle* response_handle = nullptr;
+  std::shared_ptr<std::atomic<bool>> alive;
+  std::optional<std::string> json;
+};
+
+gboolean DeliverLegacyLabelsOnMainLoop(gpointer user_data) {
+  std::unique_ptr<LegacyLabelsDispatch> d(
+      static_cast<LegacyLabelsDispatch*>(user_data));
+  if (d->alive && d->alive->load()) {
+    tamalock_pigeon_system_integration_api_respond_read_legacy_box_labels_json(
+        d->response_handle, d->json.has_value() ? d->json->c_str() : nullptr);
+  }
+  if (d->json.has_value() && !d->json->empty()) {
+    SecureZeroize(d->json->data(), d->json->size());
+  }
+  g_object_unref(d->response_handle);
+  return G_SOURCE_REMOVE;
+}
+
 gboolean DeliverSystemVoidOnMainLoop(gpointer user_data) {
   std::unique_ptr<SystemVoidDispatch> d(
       static_cast<SystemVoidDispatch*>(user_data));
@@ -437,6 +457,8 @@ LinuxPlatformBridge::LinuxPlatformBridge(FlBinaryMessenger* messenger,
             /*sync_session_lock_all=*/
             &LinuxPlatformBridge::OnSyncSessionLockAll,
             /*get_box_labels=*/&LinuxPlatformBridge::OnGetBoxLabels,
+            /*read_legacy_box_labels_json=*/
+            &LinuxPlatformBridge::OnReadLegacyBoxLabelsJson,
             /*set_box_label=*/&LinuxPlatformBridge::OnSetBoxLabel,
             /*delete_box_label=*/&LinuxPlatformBridge::OnDeleteBoxLabel,
             /*sync_host_preferences=*/
@@ -750,6 +772,32 @@ void LinuxPlatformBridge::OnGetBoxLabels(
   g_autoptr(FlValue) empty = fl_value_new_map();
   tamalock_pigeon_system_integration_api_respond_get_box_labels(response_handle,
                                                                 empty);
+}
+
+void LinuxPlatformBridge::OnReadLegacyBoxLabelsJson(
+    TamalockPigeonSystemIntegrationApiResponseHandle* response_handle,
+    gpointer user_data) {
+  static_cast<LinuxPlatformBridge*>(user_data)->HandleReadLegacyBoxLabelsJson(
+      response_handle);
+}
+
+void LinuxPlatformBridge::HandleReadLegacyBoxLabelsJson(
+    TamalockPigeonSystemIntegrationApiResponseHandle* response_handle) {
+  auto* handle_ref = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_RESPONSE_HANDLE(
+      g_object_ref(response_handle));
+  std::shared_ptr<LinuxSecretStore> store = secret_store_;
+  std::shared_ptr<std::atomic<bool>> alive = alive_;
+
+  std::thread([handle_ref, store = std::move(store),
+               alive = std::move(alive)]() {
+    auto* d = new LegacyLabelsDispatch();
+    d->response_handle = handle_ref;
+    d->alive = alive;
+    if (alive->load()) {
+      d->json = store->ReadLegacyBoxLabelsJson();
+    }
+    g_idle_add(DeliverLegacyLabelsOnMainLoop, d);
+  }).detach();
 }
 
 void LinuxPlatformBridge::OnSetBoxLabel(

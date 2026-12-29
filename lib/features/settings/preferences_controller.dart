@@ -58,7 +58,12 @@ class PreferencesController extends _$PreferencesController {
     final normalized = (path != null && path.trim().isNotEmpty)
         ? path.trim()
         : null;
-    return _update(state.copyWith(syncedFolderPath: normalized));
+    return _update(
+      state.copyWith(
+        syncedFolderPath: normalized,
+        syncedFolderDisabled: normalized == null,
+      ),
+    );
   }
 
   Future<void> setDeleteOriginalsByDefault(bool enabled) =>

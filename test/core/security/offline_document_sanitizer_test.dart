@@ -333,5 +333,28 @@ void main() {
       expect(cleaned.toLowerCase(), isNot(contains('xml-stylesheet')));
       expect(cleaned.toLowerCase(), isNot(contains('evil.example')));
     });
+
+    test('preserves double-quoted inline raster data URIs and does not truncate on unclosed url("', () {
+      const htmlDataUri =
+          '<div style=\'background:url("data:image/png;base64,iVBORw0KGgo=")\'>ok</div>';
+      final cleanHtmlData = sanitizeOfflineHtml(htmlDataUri);
+      expect(cleanHtmlData, contains('data:image/png;base64,iVBORw0KGgo='));
+
+      const htmlUnclosed =
+          '<p>example url("unclosed</p><p>kept</p>'
+          '<div style="background:url(https://evil.test/x.png)">safe</div>'
+          '<style>@import "https://evil.test/y.css";</style>';
+      final cleanHtmlUnclosed = sanitizeOfflineHtml(htmlUnclosed);
+      expect(cleanHtmlUnclosed, contains('<p>kept</p>'));
+      expect(cleanHtmlUnclosed, isNot(contains('evil.test')));
+      expect(cleanHtmlUnclosed, isNot(contains('@import')));
+
+      const svgUnclosed =
+          '<svg><!-- url("unclosed --><text>kept</text>'
+          '<rect style="fill:url(https://evil.test/z.png)"/></svg>';
+      final cleanSvgUnclosed = sanitizeOfflineSvg(svgUnclosed);
+      expect(cleanSvgUnclosed, contains('<text>kept</text>'));
+      expect(cleanSvgUnclosed, isNot(contains('evil.test')));
+    });
   });
 }

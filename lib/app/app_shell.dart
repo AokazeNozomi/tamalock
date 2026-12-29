@@ -46,12 +46,13 @@ class _TamalockAppState extends ConsumerState<TamalockApp> {
     try {
       await ref.read(preferencesControllerProvider.notifier).load();
       if (!mounted) return;
-      final syncedPath = ref
-          .read(preferencesControllerProvider)
-          .syncedFolderPath;
+      final prefs = ref.read(preferencesControllerProvider);
       await ref
           .read(boxCatalogControllerProvider.notifier)
-          .initialize(initialSyncedFolderPath: syncedPath);
+          .initialize(
+            initialSyncedFolderPath: prefs.syncedFolderPath,
+            syncedFolderDisabled: prefs.syncedFolderDisabled,
+          );
       if (!mounted) return;
       await ref.read(shareTargetServiceProvider).drainPendingOnStartup();
     } catch (_) {

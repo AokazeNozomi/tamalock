@@ -1092,6 +1092,24 @@ class SystemIntegrationApi {
         .cast<String, String>();
   }
 
+  Future<String?> readLegacyBoxLabelsJson() async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.readLegacyBoxLabelsJson$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
+    final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
+    return pigeonVar_replyValue as String?;
+  }
+
   Future<void> setBoxLabel(String boxId, String name) async {
     final pigeonVar_channelName =
         'dev.flutter.pigeon.tamalock.SystemIntegrationApi.setBoxLabel$pigeonVar_messageChannelSuffix';

@@ -157,6 +157,10 @@ class WindowsPlatformBridge : public tamalock_pigeon::VaultEnvironmentApi,
       std::function<
           void(tamalock_pigeon::ErrorOr<flutter::EncodableMap> reply)> result)
       override;
+  void ReadLegacyBoxLabelsJson(
+      std::function<
+          void(tamalock_pigeon::ErrorOr<std::optional<std::string>> reply)>
+          result) override;
   void SetBoxLabel(
       const std::string& box_id,
       const std::string& name,

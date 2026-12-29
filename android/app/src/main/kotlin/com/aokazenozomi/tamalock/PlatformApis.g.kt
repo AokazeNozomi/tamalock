@@ -948,6 +948,7 @@ interface SystemIntegrationApi {
   suspend fun syncSessionLock(boxId: String, boxName: String)
   suspend fun syncSessionLockAll(boxes: List<HostBoxDomain>)
   suspend fun getBoxLabels(): Map<String, String>
+  suspend fun readLegacyBoxLabelsJson(): String?
   suspend fun setBoxLabel(boxId: String, name: String)
   suspend fun deleteBoxLabel(boxId: String)
   suspend fun syncHostPreferences(prefs: HostSyncedPreferences)
@@ -1071,6 +1072,23 @@ interface SystemIntegrationApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 listOf(api.getBoxLabels())
+              } catch (exception: Throwable) {
+                PlatformApisPigeonUtils.wrapError(exception)
+              }
+              reply.reply(wrapped)
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.tamalock.SystemIntegrationApi.readLegacyBoxLabelsJson$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { _, reply ->
+            CoroutineScope(Dispatchers.Main).launch {
+              val wrapped: List<Any?> = try {
+                listOf(api.readLegacyBoxLabelsJson())
               } catch (exception: Throwable) {
                 PlatformApisPigeonUtils.wrapError(exception)
               }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter/foundation.dart';
@@ -2311,5 +2312,88 @@ void main() {
       expect(loadThumbnailCalls, greaterThan(0));
       expect(exporter.activeSessionCount, 0);
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+    testWidgets(
+      'cleans up deleteStagingFileAfterImport temp files when box locks or unmounts during pickers',
+      (tester) async {
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
+
+        Future<File> makeStaged(String name) async {
+          final dir = await Directory.systemTemp.createTemp('tamalock_stage_');
+          final file = File('${dir.path}/$name');
+          await file.writeAsBytes(kTestPng1x1, flush: true);
+          return file;
+        }
+
+        final photoFile = (await tester.runAsync(() => makeStaged('p.png')))!;
+        final pickedFile = (await tester.runAsync(() => makeStaged('f.png')))!;
+        final clipFile = (await tester.runAsync(() => makeStaged('c.png')))!;
+        final camFile = (await tester.runAsync(() => makeStaged('cam.png')))!;
+        addTearDown(() async {
+          for (final f in [photoFile, pickedFile, clipFile, camFile]) {
+            if (f.parent.existsSync()) f.parent.deleteSync(recursive: true);
+          }
+        });
+
+        final photoC = Completer<List<StagedImportFile>>();
+        final fileC = Completer<List<StagedImportFile>>();
+        final clipC = Completer<List<StagedImportFile>>();
+        final camC = Completer<List<StagedImportFile>>();
+        env.bridge.onPickPhotos = (_) => photoC.future;
+        env.bridge.onPickFiles = (_) => fileC.future;
+        env.bridge.onReadClipboard = () => clipC.future;
+        env.bridge.onCaptureFromCamera = () => camC.future;
+
+        await tester.pumpWidget(
+          wrapEnv(
+            env,
+            BoxBrowserView(
+              boxId: boxId,
+              onOpenItem: (_, _) {},
+              onOpenBoxSettings: () {},
+              onLockBox: () {},
+            ),
+          ),
+        );
+        await _pumpBrowserLoaded(tester, env, boxId);
+
+        final ctrl = env.container.read(
+          boxBrowserControllerProvider(boxId).notifier,
+        );
+        final results = await tester.runAsync(() async {
+          final f1 = ctrl.importPhotos();
+          final f2 = ctrl.importFiles();
+          final f3 = ctrl.pasteFromClipboard();
+          final f4 = ctrl.importFromCamera();
+          return (f1, f2, f3, f4);
+        });
+
+        // Unmount BoxBrowserView so auto-dispose BoxBrowserController disposes.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+
+        StagedImportFile wrapStaged(File f, String n) => StagedImportFile(
+          path: f.path,
+          name: n,
+          kind: VaultItemKind.photo,
+          mimeType: 'image/png',
+          deleteStagingFileAfterImport: true,
+        );
+
+        await tester.runAsync(() async {
+          photoC.complete([wrapStaged(photoFile, 'p.png')]);
+          fileC.complete([wrapStaged(pickedFile, 'f.png')]);
+          clipC.complete([wrapStaged(clipFile, 'c.png')]);
+          camC.complete([wrapStaged(camFile, 'cam.png')]);
+          await Future.wait([results!.$1, results.$2, results.$3, results.$4]);
+        });
+        expect(photoFile.existsSync(), isFalse);
+        expect(pickedFile.existsSync(), isFalse);
+        expect(clipFile.existsSync(), isFalse);
+        expect(camFile.existsSync(), isFalse);
+      },
+    );
   });
 }

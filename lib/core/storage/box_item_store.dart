@@ -148,7 +148,7 @@ final class BoxItemStore {
     String? attachedToItemId,
     Map<String, dynamic> exif = const {},
     int chunkSize = ChunkedHeaderV2.defaultChunkSize,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final session = coordinator.requireUnlocked(boxId);
     coordinator.requireActiveSession(session);
     final contentSha256 = await ChunkedCipherV2.computeBytesSha256(bytes);
@@ -213,7 +213,7 @@ final class BoxItemStore {
       exif: exif,
       contentSha256: contentSha256,
     );
-  }
+  });
 
   Future<VaultItemRecord> importFile({
     required String boxId,
@@ -266,7 +266,7 @@ final class BoxItemStore {
     String? attachedToItemId,
     Map<String, dynamic> exif = const {},
     int chunkSize = ChunkedHeaderV2.defaultChunkSize,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final session = coordinator.requireUnlocked(boxId);
     coordinator.requireActiveSession(session);
     final precheck = await ChunkedCipherV2.computeFileSha256(
@@ -366,7 +366,7 @@ final class BoxItemStore {
       exif: exif,
       contentSha256: actualSha256,
     );
-  }
+  });
 
   /// Streams and imports an item directly from [readRange] without creating
   /// plaintext temp files, deduplicating across the unlocked box (unless
@@ -388,7 +388,7 @@ final class BoxItemStore {
     String? knownContentSha256,
     int chunkSize = ChunkedHeaderV2.defaultChunkSize,
     void Function()? assertActive,
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final session = coordinator.requireUnlocked(boxId);
     void checkActive() {
       coordinator.requireActiveSession(session);
@@ -507,7 +507,7 @@ final class BoxItemStore {
       contentSha256: actualSha256,
       assertActive: assertActive,
     );
-  }
+  });
 
   Future<VaultItemRecord> renameOrMoveItem({
     required String boxId,

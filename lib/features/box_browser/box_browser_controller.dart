@@ -6,6 +6,7 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../app/error_formatter.dart';
 import '../../core/models/vault_models.dart';
+import '../../platform/import_staging_cleaner.dart';
 import '../settings/preferences_controller.dart';
 import '../vault/box_catalog_controller.dart';
 import '../vault/vault_items_service.dart';
@@ -563,6 +564,23 @@ class BoxBrowserController extends _$BoxBrowserController {
     return ok;
   }
 
+  Future<ImportResult?> _importOrCleanupStaged(
+    List<StagedImportFile> staged, {
+    bool deletePhotoOriginals = false,
+  }) async {
+    if (staged.isEmpty) return null;
+    if (!ref.mounted ||
+        !ref.read(boxCatalogControllerProvider).isUnlocked(_boxId)) {
+      await ImportStagingCleaner.cleanupRemainingStagedFiles(staged);
+      return null;
+    }
+    return importStagedFilesToFolder(
+      staged,
+      parentFolderId: state.currentFolderId,
+      deletePhotoOriginals: deletePhotoOriginals,
+    );
+  }
+
   Future<ImportResult?> importPhotos() async {
     final deleteOriginals = ref
         .read(preferencesControllerProvider)
@@ -570,35 +588,25 @@ class BoxBrowserController extends _$BoxBrowserController {
     final staged = await _itemsService.pickPhotosForImport(
       deleteOriginals: deleteOriginals,
     );
-    if (!ref.mounted || staged.isEmpty) return null;
-    final res = await ref
-        .read(workControllerProvider.notifier)
-        .importFiles(
-          boxId: _boxId,
-          files: staged,
-          parentFolderId: state.currentFolderId,
-          deletePhotoOriginals: deleteOriginals,
-        );
-    await _awaitReloadAfterMutation();
-    return res;
+    return _importOrCleanupStaged(
+      staged,
+      deletePhotoOriginals: deleteOriginals,
+    );
   }
 
   Future<ImportResult?> importFiles() async {
     final staged = await _itemsService.pickFilesForImport();
-    if (!ref.mounted) return null;
-    return importStagedFiles(staged);
+    return _importOrCleanupStaged(staged);
   }
 
   Future<ImportResult?> pasteFromClipboard() async {
     final staged = await _itemsService.readClipboardForImport();
-    if (!ref.mounted || staged.isEmpty) return null;
-    return importStagedFiles(staged);
+    return _importOrCleanupStaged(staged);
   }
 
   Future<ImportResult?> importFromCamera() async {
     final staged = await _itemsService.captureFromCameraForImport();
-    if (!ref.mounted) return null;
-    return importStagedFiles(staged);
+    return _importOrCleanupStaged(staged);
   }
 
   Future<ImportResult?> importStagedFiles(List<StagedImportFile> staged) =>
@@ -607,14 +615,21 @@ class BoxBrowserController extends _$BoxBrowserController {
   Future<ImportResult?> importStagedFilesToFolder(
     List<StagedImportFile> staged, {
     required String? parentFolderId,
+    bool deletePhotoOriginals = false,
   }) async {
     if (staged.isEmpty) return null;
+    if (!ref.mounted ||
+        !ref.read(boxCatalogControllerProvider).isUnlocked(_boxId)) {
+      await ImportStagingCleaner.cleanupRemainingStagedFiles(staged);
+      return null;
+    }
     final res = await ref
         .read(workControllerProvider.notifier)
         .importFiles(
           boxId: _boxId,
           files: staged,
           parentFolderId: parentFolderId,
+          deletePhotoOriginals: deletePhotoOriginals,
         );
     await _awaitReloadAfterMutation();
     return res;

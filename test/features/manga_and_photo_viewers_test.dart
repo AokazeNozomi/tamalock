@@ -653,6 +653,100 @@ void main() {
         isFalse,
       );
     });
+
+    testWidgets(
+      'aborts toggle() when box locks during loadImageBytes or presentVisionKitOverlay',
+      (tester) async {
+        final env = createTestVaultEnv();
+        final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
+        final boxId = seeded.primaryBox.id;
+        final api = _BlockingVisionAppleMediaApi();
+        final container = ProviderContainer(
+          overrides: [
+            platformBridgeProvider.overrideWithValue(
+              TamalockPlatformBridge(appleMedia: AppleMediaClient(api: api)),
+            ),
+            vaultStoreOverrideProvider.overrideWithValue(env.store),
+          ],
+        );
+        addTearDown(container.dispose);
+        await tester.runAsync(
+          () => container
+              .read(boxCatalogControllerProvider.notifier)
+              .initialize(),
+        );
+        final args = VisionOverlayArgs(boxId: boxId, cacheNamespace: 'lock-v');
+        final sub = container.listen(
+          visionOverlayControllerProvider(args),
+          (_, _) {},
+        );
+        addTearDown(sub.close);
+        final stageKey = GlobalKey();
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: SizedBox(key: stageKey, width: 200, height: 300),
+            ),
+          ),
+        );
+
+        final ctrl = container.read(
+          visionOverlayControllerProvider(args).notifier,
+        );
+
+        // Case A: lock during loadImageBytes -> presentVisionKitOverlay never called.
+        final loadC = Completer<Uint8List?>();
+        final toggleA = ctrl.toggle(
+          mode: VisionOverlayMode.subjectLift,
+          stageKey: stageKey,
+          loadImageBytes: () => loadC.future,
+        );
+        await tester.runAsync(
+          () => container
+              .read(boxCatalogControllerProvider.notifier)
+              .lockBox(boxId),
+        );
+        loadC.complete(Uint8List.fromList([1, 2, 3]));
+        await toggleA;
+        expect(api.presentCalls, 0);
+
+        // Case B: lock during presentVisionKitOverlay -> dismiss called again after 'active'.
+        await tester.runAsync(
+          () => container
+              .read(boxCatalogControllerProvider.notifier)
+              .unlockBox(boxId: boxId, password: 'pw'),
+        );
+        final presentEntered = Completer<void>();
+        final releasePresent = Completer<String>();
+        api.onPresent = () async {
+          if (!presentEntered.isCompleted) presentEntered.complete();
+          return releasePresent.future;
+        };
+        final dismissBeforeLock = api.dismissCalls;
+        final toggleB = ctrl.toggle(
+          mode: VisionOverlayMode.liveText,
+          stageKey: stageKey,
+          loadImageBytes: () async => Uint8List.fromList([4, 5, 6]),
+        );
+        await tester.runAsync(() => presentEntered.future);
+        await tester.runAsync(
+          () => container
+              .read(boxCatalogControllerProvider.notifier)
+              .lockBox(boxId),
+        );
+        final dismissDuringLock = api.dismissCalls;
+        releasePresent.complete('active');
+        await toggleB;
+        expect(api.dismissCalls, greaterThan(dismissDuringLock));
+        expect(dismissDuringLock, greaterThanOrEqualTo(dismissBeforeLock));
+        expect(
+          container.read(visionOverlayControllerProvider(args)).activeMode,
+          isNull,
+        );
+      },
+    );
   });
 
   group('PhotoViewerView, MediaGalleryView & MangaReaderView Widgets', () {
@@ -1506,5 +1600,24 @@ class _FakeVisionAppleMediaApi extends AppleMediaApi {
   @override
   Future<void> visionDismissOverlay() async {
     dismissCalls++;
+  }
+}
+
+class _BlockingVisionAppleMediaApi extends _FakeVisionAppleMediaApi {
+  int presentCalls = 0;
+  Future<String> Function()? onPresent;
+
+  @override
+  Future<String> visionPresentOverlay(
+    Uint8List bytes,
+    double x,
+    double y,
+    double width,
+    double height,
+    String mode,
+  ) async {
+    presentCalls++;
+    if (onPresent != null) return onPresent!();
+    return nextStatus;
   }
 }

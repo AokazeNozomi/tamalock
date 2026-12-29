@@ -220,6 +220,9 @@ abstract class SystemIntegrationApi {
   Map<String, String> getBoxLabels();
 
   @async
+  String? readLegacyBoxLabelsJson();
+
+  @async
   void setBoxLabel(String boxId, String name);
 
   @async

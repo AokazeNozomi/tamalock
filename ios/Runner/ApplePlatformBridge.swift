@@ -343,6 +343,10 @@ final class ApplePlatformBridge: NSObject,
         }
     }
 
+    func readLegacyBoxLabelsJson() async throws -> String? {
+        nil
+    }
+
     func setBoxLabel(boxId: String, name: String) async throws {
         try await runMapped {
             try self.core.setBoxLabel(boxId: boxId, name: name)

@@ -292,5 +292,101 @@ void main() {
       );
       expect(meta.artworkBytes, isNull);
     });
+
+    test(
+      'rejects crafted ID3v2 and FLAC oversized frame/mime lengths without OOM',
+      () async {
+        // Crafted small MP3 declaring a ~2 GiB TIT2 frame size.
+        final hugeId3Frame =
+            (BytesBuilder()
+                  ..add(ascii.encode('TIT2'))
+                  ..add(const [0x7F, 0x00, 0x00, 0x00])
+                  ..add(const [0, 0])
+                  ..add(const [3, 0x41]))
+                .toBytes();
+        final badId3 =
+            (BytesBuilder()
+                  ..add(ascii.encode('ID3'))
+                  ..add(const [3, 0, 0])
+                  ..add(syncSafeBytes(hugeId3Frame.length))
+                  ..add(hugeId3Frame))
+                .toBytes();
+        final badId3Meta = await AudioMetadataExtractor.extractFromFile(
+          writeTempAudio('huge_frame.mp3', badId3),
+        );
+        expect(badId3Meta.title, isNull);
+        expect(badId3Meta.artworkBytes, isNull);
+
+        // Crafted small FLAC PICTURE block declaring a ~2 GiB mime length.
+        final picPayload =
+            (BytesBuilder()
+                  ..add(const [0, 0, 0, 3])
+                  ..add(const [0x7F, 0x00, 0x00, 0x00]))
+                .toBytes();
+        final badFlac =
+            (BytesBuilder()
+                  ..add(ascii.encode('fLaC'))
+                  ..add([
+                    0x86,
+                    (picPayload.length >> 16) & 0xFF,
+                    (picPayload.length >> 8) & 0xFF,
+                    picPayload.length & 0xFF,
+                  ])
+                  ..add(picPayload))
+                .toBytes();
+        final badFlacMeta = await AudioMetadataExtractor.extractFromFile(
+          writeTempAudio('huge_mime.flac', badFlac),
+        );
+        expect(badFlacMeta.title, isNull);
+        expect(badFlacMeta.artworkBytes, isNull);
+      },
+    );
+
+    test(
+      'caps extracted APIC artwork at 8 MiB while preserving title',
+      () async {
+        final titleBody = Uint8List.fromList([3, ...utf8.encode('Cap Song')]);
+        final titleFrame =
+            (BytesBuilder()
+                  ..add(ascii.encode('TIT2'))
+                  ..add(u32be(titleBody.length))
+                  ..add(const [0, 0])
+                  ..add(titleBody))
+                .toBytes();
+        final hugeArt = Uint8List(8 * 1024 * 1024 + 64);
+        hugeArt[0] = 0xFF;
+        hugeArt[1] = 0xD8;
+        final apicBody =
+            (BytesBuilder()
+                  ..addByte(0)
+                  ..add(ascii.encode('image/jpeg'))
+                  ..addByte(0)
+                  ..addByte(3)
+                  ..addByte(0)
+                  ..add(hugeArt))
+                .toBytes();
+        final apicFrame =
+            (BytesBuilder()
+                  ..add(ascii.encode('APIC'))
+                  ..add(u32be(apicBody.length))
+                  ..add(const [0, 0])
+                  ..add(apicBody))
+                .toBytes();
+        final totalLen = titleFrame.length + apicFrame.length;
+        final mp3 =
+            (BytesBuilder()
+                  ..add(ascii.encode('ID3'))
+                  ..add(const [3, 0, 0])
+                  ..add(syncSafeBytes(totalLen))
+                  ..add(titleFrame)
+                  ..add(apicFrame))
+                .toBytes();
+        final meta = await AudioMetadataExtractor.extractFromFile(
+          writeTempAudio('big_art.mp3', mp3),
+        );
+        expect(meta.title, 'Cap Song');
+        expect(meta.artworkBytes, isNull);
+      },
+    );
   });
 }

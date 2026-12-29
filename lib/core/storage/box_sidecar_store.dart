@@ -134,7 +134,7 @@ final class BoxSidecarStore {
     required String languageCode,
     required String format,
     String source = 'imported',
-  }) async {
+  }) => coordinator.withSharedBundleDir(boxId, () async {
     final session = coordinator.requireUnlocked(boxId);
     coordinator.requireActiveSession(session);
     final capturedBundleDir = session.bundleDir;
@@ -184,7 +184,7 @@ final class BoxSidecarStore {
       }
       rethrow;
     }
-  }
+  });
 
   Future<Uint8List> readSubtitleBytes({
     required String boxId,

@@ -1157,6 +1157,7 @@ typedef struct {
   void (*sync_session_lock)(const gchar* box_id, const gchar* box_name, TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
   void (*sync_session_lock_all)(FlValue* boxes, TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
   void (*get_box_labels)(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
+  void (*read_legacy_box_labels_json)(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
   void (*set_box_label)(const gchar* box_id, const gchar* name, TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
   void (*delete_box_label)(const gchar* box_id, TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
   void (*sync_host_preferences)(TamalockPigeonHostSyncedPreferences* prefs, TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
@@ -1303,6 +1304,26 @@ void tamalock_pigeon_system_integration_api_respond_get_box_labels(TamalockPigeo
  * Responds with an error to SystemIntegrationApi.getBoxLabels. 
  */
 void tamalock_pigeon_system_integration_api_respond_error_get_box_labels(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, const gchar* code, const gchar* message, FlValue* details);
+
+/**
+ * tamalock_pigeon_system_integration_api_respond_read_legacy_box_labels_json:
+ * @response_handle: a #TamalockPigeonSystemIntegrationApiResponseHandle.
+ * @return_value: location to write the value returned by this method.
+ *
+ * Responds to SystemIntegrationApi.readLegacyBoxLabelsJson. 
+ */
+void tamalock_pigeon_system_integration_api_respond_read_legacy_box_labels_json(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, const gchar* return_value);
+
+/**
+ * tamalock_pigeon_system_integration_api_respond_error_read_legacy_box_labels_json:
+ * @response_handle: a #TamalockPigeonSystemIntegrationApiResponseHandle.
+ * @code: error code.
+ * @message: error message.
+ * @details: (allow-none): error details or %NULL.
+ *
+ * Responds with an error to SystemIntegrationApi.readLegacyBoxLabelsJson. 
+ */
+void tamalock_pigeon_system_integration_api_respond_error_read_legacy_box_labels_json(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, const gchar* code, const gchar* message, FlValue* details);
 
 /**
  * tamalock_pigeon_system_integration_api_respond_set_box_label:

@@ -830,6 +830,8 @@ static void tamalock_pigeon_host_staged_import_file_dispose(GObject* object) {
   g_clear_pointer(&self->width, g_free);
   g_clear_pointer(&self->height, g_free);
   g_clear_pointer(&self->duration_seconds, g_free);
+  g_clear_pointer(&self->thumbnail_bytes, free);
+  self->thumbnail_bytes_length = 0;
   G_OBJECT_CLASS(tamalock_pigeon_host_staged_import_file_parent_class)->dispose(object);
 }
 
@@ -873,7 +875,7 @@ TamalockPigeonHostStagedImportFile* tamalock_pigeon_host_staged_import_file_new(
   else {
     self->duration_seconds = nullptr;
   }
-  if (thumbnail_bytes != nullptr) {
+  if (thumbnail_bytes != nullptr && thumbnail_bytes_length > 0) {
     self->thumbnail_bytes = static_cast<uint8_t*>(memcpy(malloc(thumbnail_bytes_length), thumbnail_bytes, thumbnail_bytes_length));
     self->thumbnail_bytes_length = thumbnail_bytes_length;
   }
@@ -1273,6 +1275,14 @@ G_DEFINE_TYPE(TamalockPigeonHostDecryptedFile, tamalock_pigeon_host_decrypted_fi
 static void tamalock_pigeon_host_decrypted_file_dispose(GObject* object) {
   TamalockPigeonHostDecryptedFile* self = TAMALOCK_PIGEON_HOST_DECRYPTED_FILE(object);
   g_clear_pointer(&self->name, g_free);
+  if (self->bytes != nullptr && self->bytes_length > 0) {
+    volatile uint8_t* p = self->bytes;
+    for (size_t i = 0; i < self->bytes_length; ++i) {
+      p[i] = 0;
+    }
+  }
+  g_clear_pointer(&self->bytes, free);
+  self->bytes_length = 0;
   G_OBJECT_CLASS(tamalock_pigeon_host_decrypted_file_parent_class)->dispose(object);
 }
 
@@ -1286,8 +1296,14 @@ static void tamalock_pigeon_host_decrypted_file_class_init(TamalockPigeonHostDec
 TamalockPigeonHostDecryptedFile* tamalock_pigeon_host_decrypted_file_new(const gchar* name, const uint8_t* bytes, size_t bytes_length) {
   TamalockPigeonHostDecryptedFile* self = TAMALOCK_PIGEON_HOST_DECRYPTED_FILE(g_object_new(tamalock_pigeon_host_decrypted_file_get_type(), nullptr));
   self->name = g_strdup(name);
-  self->bytes = static_cast<uint8_t*>(memcpy(malloc(bytes_length), bytes, bytes_length));
-  self->bytes_length = bytes_length;
+  if (bytes != nullptr && bytes_length > 0) {
+    self->bytes = static_cast<uint8_t*>(memcpy(malloc(bytes_length), bytes, bytes_length));
+    self->bytes_length = bytes_length;
+  }
+  else {
+    self->bytes = nullptr;
+    self->bytes_length = 0;
+  }
   return self;
 }
 
@@ -1305,7 +1321,8 @@ const uint8_t* tamalock_pigeon_host_decrypted_file_get_bytes(TamalockPigeonHostD
 static FlValue* tamalock_pigeon_host_decrypted_file_to_list(TamalockPigeonHostDecryptedFile* self) {
   FlValue* values = fl_value_new_list();
   fl_value_append_take(values, fl_value_new_string(self->name));
-  fl_value_append_take(values, fl_value_new_uint8_list(self->bytes, self->bytes_length));
+  static const uint8_t kEmpty = 0;
+  fl_value_append_take(values, fl_value_new_uint8_list(self->bytes != nullptr ? self->bytes : &kEmpty, self->bytes_length));
   return values;
 }
 
@@ -1559,6 +1576,8 @@ static void tamalock_pigeon_host_now_playing_metadata_dispose(GObject* object) {
   TamalockPigeonHostNowPlayingMetadata* self = TAMALOCK_PIGEON_HOST_NOW_PLAYING_METADATA(object);
   g_clear_pointer(&self->title, g_free);
   g_clear_pointer(&self->artist, g_free);
+  g_clear_pointer(&self->artwork_bytes, free);
+  self->artwork_bytes_length = 0;
   G_OBJECT_CLASS(tamalock_pigeon_host_now_playing_metadata_parent_class)->dispose(object);
 }
 
@@ -1582,7 +1601,7 @@ TamalockPigeonHostNowPlayingMetadata* tamalock_pigeon_host_now_playing_metadata_
   self->position_seconds = position_seconds;
   self->is_playing = is_playing;
   self->playback_rate = playback_rate;
-  if (artwork_bytes != nullptr) {
+  if (artwork_bytes != nullptr && artwork_bytes_length > 0) {
     self->artwork_bytes = static_cast<uint8_t*>(memcpy(malloc(artwork_bytes_length), artwork_bytes, artwork_bytes_length));
     self->artwork_bytes_length = artwork_bytes_length;
   }
@@ -3500,6 +3519,45 @@ static TamalockPigeonSystemIntegrationApiGetBoxLabelsResponse* tamalock_pigeon_s
   return self;
 }
 
+G_DECLARE_FINAL_TYPE(TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponse, tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response, TAMALOCK_PIGEON, SYSTEM_INTEGRATION_API_READ_LEGACY_BOX_LABELS_JSON_RESPONSE, GObject)
+
+struct _TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponse {
+  GObject parent_instance;
+
+  FlValue* value;
+};
+
+G_DEFINE_TYPE(TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponse, tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response, G_TYPE_OBJECT)
+
+static void tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response_dispose(GObject* object) {
+  TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponse* self = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_READ_LEGACY_BOX_LABELS_JSON_RESPONSE(object);
+  g_clear_pointer(&self->value, fl_value_unref);
+  G_OBJECT_CLASS(tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response_parent_class)->dispose(object);
+}
+
+static void tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response_init(TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponse* self) {
+}
+
+static void tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response_class_init(TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponseClass* klass) {
+  G_OBJECT_CLASS(klass)->dispose = tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response_dispose;
+}
+
+static TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponse* tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response_new(const gchar* return_value) {
+  TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponse* self = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_READ_LEGACY_BOX_LABELS_JSON_RESPONSE(g_object_new(tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, return_value != nullptr ? fl_value_new_string(return_value) : fl_value_new_null());
+  return self;
+}
+
+static TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponse* tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response_new_error(const gchar* code, const gchar* message, FlValue* details) {
+  TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponse* self = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_READ_LEGACY_BOX_LABELS_JSON_RESPONSE(g_object_new(tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response_get_type(), nullptr));
+  self->value = fl_value_new_list();
+  fl_value_append_take(self->value, fl_value_new_string(code));
+  fl_value_append_take(self->value, fl_value_new_string(message != nullptr ? message : ""));
+  fl_value_append_take(self->value, details != nullptr ? fl_value_ref(details) : fl_value_new_null());
+  return self;
+}
+
 G_DECLARE_FINAL_TYPE(TamalockPigeonSystemIntegrationApiSetBoxLabelResponse, tamalock_pigeon_system_integration_api_set_box_label_response, TAMALOCK_PIGEON, SYSTEM_INTEGRATION_API_SET_BOX_LABEL_RESPONSE, GObject)
 
 struct _TamalockPigeonSystemIntegrationApiSetBoxLabelResponse {
@@ -3849,6 +3907,17 @@ static void tamalock_pigeon_system_integration_api_get_box_labels_cb(FlBasicMess
   self->vtable->get_box_labels(handle, self->user_data);
 }
 
+static void tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_cb(FlBasicMessageChannel* channel, FlValue* message_, FlBasicMessageChannelResponseHandle* response_handle, gpointer user_data) {
+  TamalockPigeonSystemIntegrationApi* self = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API(user_data);
+
+  if (self->vtable == nullptr || self->vtable->read_legacy_box_labels_json == nullptr) {
+    return;
+  }
+
+  g_autoptr(TamalockPigeonSystemIntegrationApiResponseHandle) handle = tamalock_pigeon_system_integration_api_response_handle_new(channel, response_handle);
+  self->vtable->read_legacy_box_labels_json(handle, self->user_data);
+}
+
 static void tamalock_pigeon_system_integration_api_set_box_label_cb(FlBasicMessageChannel* channel, FlValue* message_, FlBasicMessageChannelResponseHandle* response_handle, gpointer user_data) {
   TamalockPigeonSystemIntegrationApi* self = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API(user_data);
 
@@ -3950,6 +4019,9 @@ void tamalock_pigeon_system_integration_api_set_method_handlers(FlBinaryMessenge
   g_autofree gchar* get_box_labels_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.getBoxLabels%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) get_box_labels_channel = fl_basic_message_channel_new(messenger, get_box_labels_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(get_box_labels_channel, tamalock_pigeon_system_integration_api_get_box_labels_cb, g_object_ref(api_data), g_object_unref);
+  g_autofree gchar* read_legacy_box_labels_json_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.readLegacyBoxLabelsJson%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) read_legacy_box_labels_json_channel = fl_basic_message_channel_new(messenger, read_legacy_box_labels_json_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(read_legacy_box_labels_json_channel, tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_cb, g_object_ref(api_data), g_object_unref);
   g_autofree gchar* set_box_label_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.setBoxLabel%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) set_box_label_channel = fl_basic_message_channel_new(messenger, set_box_label_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(set_box_label_channel, tamalock_pigeon_system_integration_api_set_box_label_cb, g_object_ref(api_data), g_object_unref);
@@ -3992,6 +4064,9 @@ void tamalock_pigeon_system_integration_api_clear_method_handlers(FlBinaryMessen
   g_autofree gchar* get_box_labels_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.getBoxLabels%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) get_box_labels_channel = fl_basic_message_channel_new(messenger, get_box_labels_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(get_box_labels_channel, nullptr, nullptr, nullptr);
+  g_autofree gchar* read_legacy_box_labels_json_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.readLegacyBoxLabelsJson%s", dot_suffix);
+  g_autoptr(FlBasicMessageChannel) read_legacy_box_labels_json_channel = fl_basic_message_channel_new(messenger, read_legacy_box_labels_json_channel_name, FL_MESSAGE_CODEC(codec));
+  fl_basic_message_channel_set_message_handler(read_legacy_box_labels_json_channel, nullptr, nullptr, nullptr);
   g_autofree gchar* set_box_label_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.setBoxLabel%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) set_box_label_channel = fl_basic_message_channel_new(messenger, set_box_label_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(set_box_label_channel, nullptr, nullptr, nullptr);
@@ -4105,6 +4180,22 @@ void tamalock_pigeon_system_integration_api_respond_error_get_box_labels(Tamaloc
   g_autoptr(GError) error = nullptr;
   if (!fl_basic_message_channel_respond(response_handle->channel, response_handle->response_handle, response->value, &error)) {
     g_warning("Failed to send response to %s.%s: %s", "SystemIntegrationApi", "getBoxLabels", error->message);
+  }
+}
+
+void tamalock_pigeon_system_integration_api_respond_read_legacy_box_labels_json(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, const gchar* return_value) {
+  g_autoptr(TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponse) response = tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response_new(return_value);
+  g_autoptr(GError) error = nullptr;
+  if (!fl_basic_message_channel_respond(response_handle->channel, response_handle->response_handle, response->value, &error)) {
+    g_warning("Failed to send response to %s.%s: %s", "SystemIntegrationApi", "readLegacyBoxLabelsJson", error->message);
+  }
+}
+
+void tamalock_pigeon_system_integration_api_respond_error_read_legacy_box_labels_json(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, const gchar* code, const gchar* message, FlValue* details) {
+  g_autoptr(TamalockPigeonSystemIntegrationApiReadLegacyBoxLabelsJsonResponse) response = tamalock_pigeon_system_integration_api_read_legacy_box_labels_json_response_new_error(code, message, details);
+  g_autoptr(GError) error = nullptr;
+  if (!fl_basic_message_channel_respond(response_handle->channel, response_handle->response_handle, response->value, &error)) {
+    g_warning("Failed to send response to %s.%s: %s", "SystemIntegrationApi", "readLegacyBoxLabelsJson", error->message);
   }
 }
 

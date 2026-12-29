@@ -853,6 +853,8 @@ class _FakeLockSystemApi extends SystemIntegrationApi {
   @override
   Future<Map<String, String>> getBoxLabels() async => const {};
   @override
+  Future<String?> readLegacyBoxLabelsJson() async => null;
+  @override
   Future<void> setBoxLabel(String boxId, String name) async {}
   @override
   Future<void> deleteBoxLabel(String boxId) async {}

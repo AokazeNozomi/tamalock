@@ -140,6 +140,9 @@ class LinuxPlatformBridge {
   static void OnGetBoxLabels(
       TamalockPigeonSystemIntegrationApiResponseHandle* response_handle,
       gpointer user_data);
+  static void OnReadLegacyBoxLabelsJson(
+      TamalockPigeonSystemIntegrationApiResponseHandle* response_handle,
+      gpointer user_data);
   static void OnSetBoxLabel(
       const gchar* box_id,
       const gchar* name,
@@ -196,6 +199,8 @@ class LinuxPlatformBridge {
   void HandleSyncSessionLock(
       const std::string& box_id,
       void (*respond)(TamalockPigeonSystemIntegrationApiResponseHandle*),
+      TamalockPigeonSystemIntegrationApiResponseHandle* response_handle);
+  void HandleReadLegacyBoxLabelsJson(
       TamalockPigeonSystemIntegrationApiResponseHandle* response_handle);
   void HandleUpdateNowPlaying(
       TamalockPigeonHostNowPlayingMetadata* metadata,

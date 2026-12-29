@@ -666,6 +666,8 @@ class AndroidPlatformBridge(
         return out
     }
 
+    override suspend fun readLegacyBoxLabelsJson(): String? = null
+
     override suspend fun setBoxLabel(boxId: String, name: String) {
         val normalizedId = boxId.trim().lowercase()
         if (normalizedId.isEmpty()) {

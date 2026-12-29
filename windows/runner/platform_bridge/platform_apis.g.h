@@ -590,6 +590,7 @@ class SystemIntegrationApi {
     const ::flutter::EncodableList& boxes,
     std::function<void(std::optional<FlutterError> reply)> result) = 0;
   virtual void GetBoxLabels(std::function<void(ErrorOr<::flutter::EncodableMap> reply)> result) = 0;
+  virtual void ReadLegacyBoxLabelsJson(std::function<void(ErrorOr<std::optional<std::string>> reply)> result) = 0;
   virtual void SetBoxLabel(
     const std::string& box_id,
     const std::string& name,

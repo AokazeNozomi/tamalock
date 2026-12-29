@@ -259,5 +259,49 @@ Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\shadInfinity}Hello
       sw.stop();
       expect(sw.elapsedMilliseconds, lessThan(2000));
     });
+
+    test('normalizes 1-2 digit fractional timestamps in SRT and WebVTT', () {
+      const srt = '''
+1
+00:00:01,20 --> 00:00:01,5
+Short SRT cue
+''';
+      final srtCues = SubtitleParser.parseSrt(srt);
+      expect(srtCues, hasLength(1));
+      expect(srtCues.first.start, const Duration(milliseconds: 1200));
+      expect(srtCues.first.end, const Duration(milliseconds: 1500));
+      expect(srtCues.first.plainText, 'Short SRT cue');
+
+      const vtt = '''
+WEBVTT
+
+00:00:01.20 --> 00:00:01.5
+Short VTT cue
+''';
+      final vttCues = SubtitleParser.parseWebVtt(vtt);
+      expect(vttCues, hasLength(1));
+      expect(vttCues.first.start, const Duration(milliseconds: 1200));
+      expect(vttCues.first.end, const Duration(milliseconds: 1500));
+      expect(vttCues.first.plainText, 'Short VTT cue');
+    });
+
+    test('keeps WebVTT alignments locked after malformed or empty blocks', () {
+      const vtt = '''
+WEBVTT
+
+not-a-time --> still-bad
+Ignored malformed cue
+
+00:00.000 --> 00:01.000
+   
+
+00:02.000 --> 00:05.000 line:10% align:start
+Top left cue
+''';
+      final cues = SubtitleParser.parseWebVtt(vtt);
+      expect(cues, hasLength(1));
+      expect(cues.first.plainText, 'Top left cue');
+      expect(cues.first.alignment, 7);
+    });
   });
 }

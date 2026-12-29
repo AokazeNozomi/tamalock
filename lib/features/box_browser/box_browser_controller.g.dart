@@ -164,7 +164,7 @@ final class BoxBrowserControllerProvider
 }
 
 String _$boxBrowserControllerHash() =>
-    r'254eef22d6f81342a5bde842e44773985f57e153';
+    r'968cf4d4991c2412f2e8ead5856608389951154e';
 
 /// Riverpod controller for browsing, filtering, organizing, and batch-importing
 /// items inside an unlocked `.tamalock` v2 box.

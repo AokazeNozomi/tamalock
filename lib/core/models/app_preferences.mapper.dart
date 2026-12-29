@@ -206,6 +206,15 @@ class AppPreferencesMapper extends ClassMapperBase<AppPreferences> {
     opt: true,
     hook: TrimNullableStringHook(),
   );
+  static bool _$syncedFolderDisabled(AppPreferences v) =>
+      v.syncedFolderDisabled;
+  static const Field<AppPreferences, bool> _f$syncedFolderDisabled = Field(
+    'syncedFolderDisabled',
+    _$syncedFolderDisabled,
+    key: r'pref.syncedFolderDisabled',
+    opt: true,
+    def: false,
+  );
 
   @override
   final MappableFields<AppPreferences> fields = const {
@@ -219,6 +228,7 @@ class AppPreferencesMapper extends ClassMapperBase<AppPreferences> {
     #showMediaInfoOnLockScreen: _f$showMediaInfoOnLockScreen,
     #readerDefaultsJson: _f$readerDefaultsJson,
     #syncedFolderPath: _f$syncedFolderPath,
+    #syncedFolderDisabled: _f$syncedFolderDisabled,
   };
 
   static AppPreferences _instantiate(DecodingData data) {
@@ -233,6 +243,7 @@ class AppPreferencesMapper extends ClassMapperBase<AppPreferences> {
       showMediaInfoOnLockScreen: data.dec(_f$showMediaInfoOnLockScreen),
       readerDefaultsJson: data.dec(_f$readerDefaultsJson),
       syncedFolderPath: data.dec(_f$syncedFolderPath),
+      syncedFolderDisabled: data.dec(_f$syncedFolderDisabled),
     );
   }
 
@@ -309,6 +320,7 @@ abstract class AppPreferencesCopyWith<$R, $In extends AppPreferences, $Out>
     bool? showMediaInfoOnLockScreen,
     String? readerDefaultsJson,
     String? syncedFolderPath,
+    bool? syncedFolderDisabled,
   });
   AppPreferencesCopyWith<$R2, $In, $Out2> $chain<$R2, $Out2>(
     Then<$Out2, $R2> t,
@@ -335,6 +347,7 @@ class _AppPreferencesCopyWithImpl<$R, $Out>
     bool? showMediaInfoOnLockScreen,
     Object? readerDefaultsJson = $none,
     Object? syncedFolderPath = $none,
+    bool? syncedFolderDisabled,
   }) => $apply(
     FieldCopyWithData({
       if (themeMode != null) #themeMode: themeMode,
@@ -352,6 +365,8 @@ class _AppPreferencesCopyWithImpl<$R, $Out>
         #showMediaInfoOnLockScreen: showMediaInfoOnLockScreen,
       if (readerDefaultsJson != $none) #readerDefaultsJson: readerDefaultsJson,
       if (syncedFolderPath != $none) #syncedFolderPath: syncedFolderPath,
+      if (syncedFolderDisabled != null)
+        #syncedFolderDisabled: syncedFolderDisabled,
     }),
   );
   @override
@@ -387,6 +402,10 @@ class _AppPreferencesCopyWithImpl<$R, $Out>
       or: $value.readerDefaultsJson,
     ),
     syncedFolderPath: data.get(#syncedFolderPath, or: $value.syncedFolderPath),
+    syncedFolderDisabled: data.get(
+      #syncedFolderDisabled,
+      or: $value.syncedFolderDisabled,
+    ),
   );
 
   @override

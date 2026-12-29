@@ -234,6 +234,11 @@ final class BoxLockCoordinator {
 
   final Map<String, UnlockedBoxSession> _unlocked = {};
   final Map<String, Future<void>> _boxLocks = {};
+  final Map<String, int> _sharedBundleDirUsers = {};
+  final Map<String, int> _pendingExclusiveBundleDir = {};
+  final Map<String, Completer<void>> _exclusiveGateWaiters = {};
+  final Map<String, Completer<void>> _sharedDrainWaiters = {};
+  final Map<String, Future<void>> _exclusiveBundleDirLocks = {};
   int _globalLockEpoch = 0;
   final Map<String, int> _boxLockEpochs = {};
 
@@ -258,6 +263,88 @@ final class BoxLockCoordinator {
         completer.complete();
         if (identical(_boxLocks[safeId], current)) {
           unawaited(_boxLocks.remove(safeId));
+        }
+      }
+    }
+
+    return run();
+  }
+
+  /// Acquires shared access to [boxId]'s active `bundleDir`, allowing multiple
+  /// concurrent imports/sidecar writes while blocking new entrants whenever an
+  /// exclusive relocation or deletion is pending or executing.
+  ///
+  /// Lock ordering: always acquire Level 1 (`withSharedBundleDir` /
+  /// `withExclusiveBundleDir`) BEFORE Level 2 (`withBoxLock`).
+  Future<T> withSharedBundleDir<T>(
+    String boxId,
+    Future<T> Function() fn,
+  ) async {
+    final safeId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
+    while ((_pendingExclusiveBundleDir[safeId] ?? 0) > 0) {
+      final gate = _exclusiveGateWaiters[safeId];
+      if (gate == null) break;
+      await gate.future;
+    }
+    _sharedBundleDirUsers[safeId] = (_sharedBundleDirUsers[safeId] ?? 0) + 1;
+    try {
+      return await fn();
+    } finally {
+      final nextCount = (_sharedBundleDirUsers[safeId] ?? 1) - 1;
+      if (nextCount <= 0) {
+        _sharedBundleDirUsers.remove(safeId);
+        final drain = _sharedDrainWaiters.remove(safeId);
+        if (drain != null && !drain.isCompleted) {
+          drain.complete();
+        }
+      } else {
+        _sharedBundleDirUsers[safeId] = nextCount;
+      }
+    }
+  }
+
+  /// Acquires exclusive access to [boxId]'s `bundleDir` (FIFO among exclusive
+  /// callers), blocking new shared entrants until completion and waiting for
+  /// active shared operations to drain before running [fn].
+  ///
+  /// Lock ordering: always acquire Level 1 (`withExclusiveBundleDir`) BEFORE
+  /// Level 2 (`withBoxLock`).
+  Future<T> withExclusiveBundleDir<T>(String boxId, Future<T> Function() fn) {
+    final safeId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
+    final previous = _exclusiveBundleDirLocks[safeId] ?? Future<void>.value();
+    final queueCompleter = Completer<void>();
+    final current = queueCompleter.future;
+    _exclusiveBundleDirLocks[safeId] = current;
+
+    _pendingExclusiveBundleDir[safeId] =
+        (_pendingExclusiveBundleDir[safeId] ?? 0) + 1;
+    _exclusiveGateWaiters.putIfAbsent(safeId, Completer<void>.new);
+
+    Future<T> run() async {
+      try {
+        await previous;
+        while ((_sharedBundleDirUsers[safeId] ?? 0) > 0) {
+          final drain = _sharedDrainWaiters.putIfAbsent(
+            safeId,
+            Completer<void>.new,
+          );
+          await drain.future;
+        }
+        return await fn();
+      } finally {
+        final nextPending = (_pendingExclusiveBundleDir[safeId] ?? 1) - 1;
+        if (nextPending <= 0) {
+          _pendingExclusiveBundleDir.remove(safeId);
+          final gate = _exclusiveGateWaiters.remove(safeId);
+          if (gate != null && !gate.isCompleted) {
+            gate.complete();
+          }
+        } else {
+          _pendingExclusiveBundleDir[safeId] = nextPending;
+        }
+        queueCompleter.complete();
+        if (identical(_exclusiveBundleDirLocks[safeId], current)) {
+          unawaited(_exclusiveBundleDirLocks.remove(safeId));
         }
       }
     }

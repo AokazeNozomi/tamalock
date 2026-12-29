@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -2004,5 +2005,115 @@ void main() {
         reason: 'Tombstoned blob must not be copied to the new bundle dir',
       );
     });
+
+    test('serializes importFromReaderChecked (with thumbnail) against concurrent setBoxStorageLocation', () async {
+      final ctx = await createFastTestStore(
+        prefix: 'tml2_import_move_race_',
+        deviceId: 'dev-import-move',
+        withICloud: true,
+      );
+      final store = ctx.store;
+      final session = await store.createBox(
+        name: 'Import Move Box',
+        password: 'pw',
+      );
+      final oldDir = session.bundleDir;
+      final payload = Uint8List.fromList(List<int>.generate(256, (i) => i));
+      final thumb = Uint8List.fromList(const [0x89, 0x50, 0x4E, 0x47, 1, 2, 3]);
+      final readEntered = Completer<void>();
+      final allowReadFinish = Completer<void>();
+
+      final importFuture = store.importFromReaderChecked(
+        boxId: session.boxId,
+        plaintextSize: payload.length,
+        readRange: (offset, length) async {
+          if (!readEntered.isCompleted) readEntered.complete();
+          await allowReadFinish.future;
+          final end = (offset + length).clamp(0, payload.length);
+          // Return a copy because encryptFromReaderWithHash zeroizes slices.
+          return Uint8List.fromList(payload.sublist(offset, end));
+        },
+        name: 'streamed.bin',
+        kind: 'file',
+        mimeType: 'application/octet-stream',
+        thumbnailBytes: thumb,
+      );
+
+      await readEntered.future;
+      final moveFuture = store.setBoxStorageLocation(
+        boxId: session.boxId,
+        storageLocation: StorageMode.icloud.wireValue,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      allowReadFinish.complete();
+
+      final results = await Future.wait<Object?>([importFuture, moveFuture]);
+      final imported = results[0]! as ImportedItemResult;
+
+      expect(oldDir.existsSync(), isFalse);
+      expect(session.bundleDir.path, isNot(oldDir.path));
+      expect(await countFilesWithExtension(session.bundleDir, '.tmi'), 1);
+      expect(await countFilesWithExtension(session.bundleDir, '.tmt'), 1);
+      final decrypted = await store.readItemBytes(
+        boxId: session.boxId,
+        itemId: imported.record.id,
+      );
+      expect(decrypted, payload);
+      final readThumb = await store.readThumbnail(
+        boxId: session.boxId,
+        itemId: imported.record.id,
+      );
+      expect(readThumb, thumb);
+    });
+
+    test(
+      'serializes attachSubtitle against concurrent setBoxStorageLocation',
+      () async {
+        final ctx = await createFastTestStore(
+          prefix: 'tml2_sub_move_race_',
+          deviceId: 'dev-sub-move',
+          withICloud: true,
+        );
+        final store = ctx.store;
+        final session = await store.createBox(
+          name: 'Sub Move Box',
+          password: 'pw',
+        );
+        final item = await store.importBytes(
+          boxId: session.boxId,
+          bytes: Uint8List.fromList([1, 2, 3, 4]),
+          name: 'video.mp4',
+          kind: 'video',
+          mimeType: 'video/mp4',
+        );
+        final oldDir = session.bundleDir;
+        final subBytes = Uint8List.fromList(
+          '1\n00:00:01,000 --> 00:00:02,000\nHi\n'.codeUnits,
+        );
+
+        final results = await Future.wait<Object?>([
+          store.attachSubtitle(
+            boxId: session.boxId,
+            itemId: item.id,
+            subtitleBytes: subBytes,
+            label: 'English',
+            languageCode: 'en',
+            format: 'srt',
+          ),
+          store.setBoxStorageLocation(
+            boxId: session.boxId,
+            storageLocation: StorageMode.icloud.wireValue,
+          ),
+        ]);
+        final sub = results[0]! as SubtitleTrackRecord;
+
+        expect(oldDir.existsSync(), isFalse);
+        expect(await countFilesWithExtension(session.bundleDir, '.tms'), 1);
+        expect(
+          await store.readSubtitleBytes(boxId: session.boxId, subId: sub.subId),
+          subBytes,
+        );
+      },
+    );
   });
 }

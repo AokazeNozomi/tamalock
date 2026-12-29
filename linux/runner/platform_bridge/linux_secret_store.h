@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -61,6 +62,10 @@ class LinuxSecretStore {
   BiometricSeedResult FetchBiometricSeed(const std::string& account,
                                          const std::string& reason);
   bool DeleteBiometricSeed(const std::string& account);
+
+  // One-time migration helper returning raw legacy JSON from libsecret
+  // (parsed in Dart; zero C++ JSON parser).
+  std::optional<std::string> ReadLegacyBoxLabelsJson() const;
 
  private:
   std::string GetDataDir() const;

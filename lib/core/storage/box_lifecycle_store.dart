@@ -359,42 +359,48 @@ final class BoxLifecycleStore {
     required String storageLocation,
   }) {
     final safeId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
-    return coordinator.withBoxLock(safeId, () async {
-      final session = coordinator.requireUnlocked(safeId);
-      final destDir = _paths.bundleDir(
-        session.boxId,
-        storageLocation: storageLocation,
-      );
-      if (session.bundleDir.path != destDir.path) {
-        if (await destDir.exists() ||
-            await FileSystemEntity.isLink(destDir.path)) {
-          throw const VaultCryptoException(
-            'box_already_exists',
-            'Destination box directory already exists.',
+    return coordinator.withExclusiveBundleDir(
+      safeId,
+      () => coordinator.withBoxLock(safeId, () async {
+        final session = coordinator.requireUnlocked(safeId);
+        final destDir = _paths.bundleDir(
+          session.boxId,
+          storageLocation: storageLocation,
+        );
+        if (session.bundleDir.path != destDir.path) {
+          if (await destDir.exists() ||
+              await FileSystemEntity.isLink(destDir.path)) {
+            throw const VaultCryptoException(
+              'box_already_exists',
+              'Destination box directory already exists.',
+            );
+          }
+          await BundlePaths.copyBundleWithoutSymlinks(
+            session.bundleDir,
+            destDir,
           );
+          if (!coordinator.isSessionCurrent(session)) {
+            if (await destDir.exists()) await destDir.delete(recursive: true);
+            throw VaultCryptoException(
+              'box_locked',
+              'Box ${session.boxId} is locked.',
+            );
+          }
+          final oldDir = session.bundleDir;
+          session.bundleDir = destDir;
+          if (await oldDir.exists()) {
+            await oldDir.delete(recursive: true);
+          }
         }
-        await BundlePaths.copyBundleWithoutSymlinks(session.bundleDir, destDir);
-        if (!coordinator.isSessionCurrent(session)) {
-          if (await destDir.exists()) await destDir.delete(recursive: true);
-          throw VaultCryptoException(
-            'box_locked',
-            'Box ${session.boxId} is locked.',
-          );
-        }
-        final oldDir = session.bundleDir;
-        session.bundleDir = destDir;
-        if (await oldDir.exists()) {
-          await oldDir.delete(recursive: true);
-        }
-      }
-      coordinator.requireActiveSession(session);
-      final updated = session.header.copyWith(
-        storageLocation: storageLocation,
-        updatedAt: DateTime.now().toUtc(),
-      );
-      await _persistManifestUpdateUnlocked(session, header: updated);
-      return updated;
-    });
+        coordinator.requireActiveSession(session);
+        final updated = session.header.copyWith(
+          storageLocation: storageLocation,
+          updatedAt: DateTime.now().toUtc(),
+        );
+        await _persistManifestUpdateUnlocked(session, header: updated);
+        return updated;
+      }),
+    );
   }
 
   /// Computes total on-disk encrypted size of a `.tamalock` bundle in bytes.
@@ -442,22 +448,25 @@ final class BoxLifecycleStore {
   Future<void> deleteBox(String boxId) async {
     final safeId = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
     coordinator.lockBox(safeId);
-    await coordinator.withBoxLock(safeId, () async {
-      final dir = await _paths.locateBundleDir(safeId);
-      if (dir == null) return;
-      final mf = _paths.manifestFile(dir);
-      try {
-        final manifest = VaultManifestV2.decodeBytes(
-          await BundlePaths.readManifestBytesBounded(mf),
-        );
-        await keySlots.deleteBiometricSeeds(safeId, manifest.slots);
-      } on FormatException {
-        // Proceed with deleting corrupt directory.
-      } on VaultCryptoException {
-        // Proceed with deleting incompatible/missing/oversized directory.
-      }
-      await dir.delete(recursive: true);
-    });
+    await coordinator.withExclusiveBundleDir(
+      safeId,
+      () => coordinator.withBoxLock(safeId, () async {
+        final dir = await _paths.locateBundleDir(safeId);
+        if (dir == null) return;
+        final mf = _paths.manifestFile(dir);
+        try {
+          final manifest = VaultManifestV2.decodeBytes(
+            await BundlePaths.readManifestBytesBounded(mf),
+          );
+          await keySlots.deleteBiometricSeeds(safeId, manifest.slots);
+        } on FormatException {
+          // Proceed with deleting corrupt directory.
+        } on VaultCryptoException {
+          // Proceed with deleting incompatible/missing/oversized directory.
+        }
+        await dir.delete(recursive: true);
+      }),
+    );
   }
 
   Future<void> _persistManifestUpdateUnlocked(

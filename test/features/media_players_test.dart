@@ -594,6 +594,242 @@ void main() {
       );
       expect(thumb.every((b) => b == 0), isTrue);
     });
+
+    test('does not resurrect locked track metadata when box locks during _persistProgressNow', () async {
+      final persistEntered = Completer<void>();
+      final releasePersist = Completer<void>();
+      var persistCalls = 0;
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith(
+            (ref) => _FaultyVaultMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              onUpdateMediaProgress: () async {
+                persistCalls++;
+                if (!persistEntered.isCompleted) persistEntered.complete();
+                await releasePersist.future;
+              },
+            ),
+          ),
+        ],
+      );
+      await env.initialize();
+      final box = await env.catalog.createBox(
+        name: 'Audio Lock',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      final track1 = await env.items.importStagedFile(
+        boxId: box.id,
+        file: StagedImportFile(
+          path: env.writeTempFile('t1.mp3', List<int>.filled(32, 1)).path,
+          name: 't1.mp3',
+          kind: VaultItemKind.audio,
+          mimeType: 'audio/mpeg',
+          durationSeconds: 60,
+        ),
+      );
+      final track2 = await env.items.importStagedFile(
+        boxId: box.id,
+        file: StagedImportFile(
+          path: env.writeTempFile('t2.mp3', List<int>.filled(32, 2)).path,
+          name: 't2.mp3',
+          kind: VaultItemKind.audio,
+          mimeType: 'audio/mpeg',
+          durationSeconds: 60,
+        ),
+      );
+
+      final ctrl = env.container.read(audioPlaybackControllerProvider.notifier);
+      await ctrl.playQueue(
+        boxId: box.id,
+        items: [track1, track2],
+        initialIndex: 0,
+      );
+
+      // Case A: lock during playQueue persist.
+      final switchFuture = ctrl.playQueue(
+        boxId: box.id,
+        items: [track1, track2],
+        initialIndex: 1,
+      );
+      await persistEntered.future;
+      await env.catalog.lockBox(box.id);
+      releasePersist.complete();
+      await switchFuture;
+
+      final afterQueueLock = env.container.read(
+        audioPlaybackControllerProvider,
+      );
+      expect(persistCalls, greaterThanOrEqualTo(1));
+      expect(afterQueueLock.hasActiveTrack, isFalse);
+      expect(afterQueueLock.queue, isEmpty);
+
+      // Case B: lock during playTrackAtIndex persist.
+      await env.catalog.unlockBox(boxId: box.id, password: 'pw');
+      final persistEnteredB = Completer<void>();
+      final releasePersistB = Completer<void>();
+      final envB = createTestVaultEnv(
+        extraOverrides: [
+          vaultMediaDataServiceProvider.overrideWith(
+            (ref) => _FaultyVaultMediaDataService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              onUpdateMediaProgress: () async {
+                if (!persistEnteredB.isCompleted) persistEnteredB.complete();
+                await releasePersistB.future;
+              },
+            ),
+          ),
+        ],
+      );
+      await envB.initialize();
+      final boxB = await envB.catalog.createBox(
+        name: 'Audio Lock B',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      final b1 = await envB.items.importStagedFile(
+        boxId: boxB.id,
+        file: StagedImportFile(
+          path: envB.writeTempFile('b1.mp3', List<int>.filled(32, 3)).path,
+          name: 'b1.mp3',
+          kind: VaultItemKind.audio,
+          mimeType: 'audio/mpeg',
+          durationSeconds: 60,
+        ),
+      );
+      final b2 = await envB.items.importStagedFile(
+        boxId: boxB.id,
+        file: StagedImportFile(
+          path: envB.writeTempFile('b2.mp3', List<int>.filled(32, 4)).path,
+          name: 'b2.mp3',
+          kind: VaultItemKind.audio,
+          mimeType: 'audio/mpeg',
+          durationSeconds: 60,
+        ),
+      );
+      final ctrlB = envB.container.read(
+        audioPlaybackControllerProvider.notifier,
+      );
+      await ctrlB.playQueue(boxId: boxB.id, items: [b1, b2], initialIndex: 0);
+      final nextFuture = ctrlB.playTrackAtIndex(1);
+      await persistEnteredB.future;
+      await envB.catalog.lockBox(boxB.id);
+      releasePersistB.complete();
+      await nextFuture;
+
+      final afterIdxLock = envB.container.read(audioPlaybackControllerProvider);
+      expect(afterIdxLock.hasActiveTrack, isFalse);
+      expect(afterIdxLock.queue, isEmpty);
+      expect(afterIdxLock.currentIndex, -1);
+    });
+
+    testWidgets(
+      'AudioPlayerView._ensureQueued does not double-load while playQueue awaits persist',
+      (tester) async {
+        final persistEntered = Completer<void>();
+        final releasePersist = Completer<void>();
+        var sizeReadsForTrack2 = 0;
+        var persistCalls = 0;
+        String? track2Id;
+
+        final env = createTestVaultEnv(
+          extraOverrides: [
+            vaultMediaDataServiceProvider.overrideWith(
+              (ref) => _FaultyVaultMediaDataService(
+                catalog: ref.watch(boxCatalogControllerProvider.notifier),
+                bridge: ref.watch(platformBridgeProvider),
+                onUpdateMediaProgress: () async {
+                  persistCalls++;
+                  if (!persistEntered.isCompleted) persistEntered.complete();
+                  await releasePersist.future;
+                },
+                onReadItemPlaintextSize: (boxId, itemId) async {
+                  if (itemId == track2Id) sizeReadsForTrack2++;
+                  return 0;
+                },
+              ),
+            ),
+          ],
+        );
+        await tester.runAsync(() => env.initialize());
+        final box = (await tester.runAsync(
+          () => env.catalog.createBox(
+            name: 'Audio Switch',
+            unlockPolicy: UnlockPolicy.passwordOnly,
+            password: 'pw',
+          ),
+        ))!;
+        final track1 = (await tester.runAsync(
+          () => env.items.importStagedFile(
+            boxId: box.id,
+            file: StagedImportFile(
+              path: env.writeTempFile('s1.mp3', List<int>.filled(32, 5)).path,
+              name: 's1.mp3',
+              kind: VaultItemKind.audio,
+              mimeType: 'audio/mpeg',
+              durationSeconds: 60,
+            ),
+          ),
+        ))!;
+        final track2 = (await tester.runAsync(
+          () => env.items.importStagedFile(
+            boxId: box.id,
+            file: StagedImportFile(
+              path: env.writeTempFile('s2.mp3', List<int>.filled(32, 6)).path,
+              name: 's2.mp3',
+              kind: VaultItemKind.audio,
+              mimeType: 'audio/mpeg',
+              durationSeconds: 60,
+            ),
+          ),
+        ))!;
+        track2Id = track2.id;
+
+        final ctrl = env.container.read(
+          audioPlaybackControllerProvider.notifier,
+        );
+        await tester.runAsync(
+          () => ctrl.playQueue(
+            boxId: box.id,
+            items: [track1, track2],
+            initialIndex: 0,
+          ),
+        );
+
+        final switchFuture = ctrl.playQueue(
+          boxId: box.id,
+          items: [track1, track2],
+          initialIndex: 1,
+        );
+        await tester.runAsync(() => persistEntered.future);
+
+        await tester.pumpWidget(
+          _wrapContainerApp(
+            AudioPlayerView(
+              boxId: box.id,
+              item: track2,
+              siblingAudioItems: [track1, track2],
+            ),
+            container: env.container,
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        releasePersist.complete();
+        await tester.runAsync(() async {
+          await switchFuture;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        });
+        await tester.pump();
+
+        expect(persistCalls, 1);
+        expect(sizeReadsForTrack2, 1);
+      },
+    );
   });
 
   group('VideoPlayerController', () {
@@ -897,6 +1133,7 @@ final class _FaultyVaultMediaDataService extends VaultMediaDataService {
     this.onReadItemPlaintextSize,
     this.onSubtitleTracksForItem,
     this.onReadSubtitleBytes,
+    this.onUpdateMediaProgress,
     Map<String, Uint8List>? thumbsByItem,
   }) : thumbsByItem = thumbsByItem ?? {};
 
@@ -908,6 +1145,7 @@ final class _FaultyVaultMediaDataService extends VaultMediaDataService {
   onSubtitleTracksForItem;
   final Future<Uint8List> Function(String boxId, String subId)?
   onReadSubtitleBytes;
+  final Future<void> Function()? onUpdateMediaProgress;
   final Map<String, Uint8List> thumbsByItem;
 
   @override
@@ -952,5 +1190,34 @@ final class _FaultyVaultMediaDataService extends VaultMediaDataService {
       return onReadSubtitleBytes!(boxId, subId);
     }
     return super.readSubtitleBytes(boxId: boxId, subId: subId);
+  }
+
+  @override
+  Future<void> updateMediaProgress({
+    required String boxId,
+    required String itemId,
+    required int positionMilliseconds,
+    required int durationMilliseconds,
+    double playbackRate = 1.0,
+    String? audioTrackId,
+    String? primarySubtitleId,
+    String? secondarySubtitleId,
+    int? lastOpenedAtMilliseconds,
+  }) async {
+    if (onUpdateMediaProgress != null) {
+      await onUpdateMediaProgress!();
+      return;
+    }
+    await super.updateMediaProgress(
+      boxId: boxId,
+      itemId: itemId,
+      positionMilliseconds: positionMilliseconds,
+      durationMilliseconds: durationMilliseconds,
+      playbackRate: playbackRate,
+      audioTrackId: audioTrackId,
+      primarySubtitleId: primarySubtitleId,
+      secondarySubtitleId: secondarySubtitleId,
+      lastOpenedAtMilliseconds: lastOpenedAtMilliseconds,
+    );
   }
 }

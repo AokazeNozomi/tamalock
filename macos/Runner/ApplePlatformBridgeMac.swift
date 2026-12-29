@@ -220,7 +220,7 @@ final class ApplePlatformBridgeMac: NSObject,
         appGroupId: self.core.appGroupId,
         supportsCamera: false,
         supportsDeletePhotoOriginals: false,
-        supportsScreenCaptureBlock: true,
+        supportsScreenCaptureBlock: false,
         supportsVisionOverlay: supportsVision,
         supportsNativePageLift: false,
         allowTempFallback: true
@@ -323,6 +323,10 @@ final class ApplePlatformBridgeMac: NSObject,
     }
   }
 
+  func readLegacyBoxLabelsJson() async throws -> String? {
+    nil
+  }
+
   func setBoxLabel(boxId: String, name: String) async throws {
     try await runMapped {
       try self.core.setBoxLabel(boxId: boxId, name: name)
@@ -344,9 +348,8 @@ final class ApplePlatformBridgeMac: NSObject,
   }
 
   func setBlockScreenCapture(enabled: Bool) async throws {
-    await MainActor.run {
-      hostWindow?.sharingType = enabled ? .none : .readOnly
-    }
+    // No-op: MainFlutterWindow enforces sharingType = .none unconditionally on
+    // macOS for parity with iOS and pre-refactor security posture.
   }
 
   func updateNowPlaying(metadata: HostNowPlayingMetadata) async throws {

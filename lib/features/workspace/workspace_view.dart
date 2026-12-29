@@ -309,6 +309,9 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
             boxes.isNotEmpty) {
           workspaceController.openEmbeddedSettings();
           removeWorkspaceSettingsRouteIfPresent(context);
+        } else if (s.destination == WorkspaceDestination.settings &&
+            boxes.isNotEmpty) {
+          return;
         } else {
           openWorkspaceSettingsRoute(context);
         }

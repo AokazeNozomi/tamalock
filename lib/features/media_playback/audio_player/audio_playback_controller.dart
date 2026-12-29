@@ -34,9 +34,21 @@ class AudioPlaybackController extends _$AudioPlaybackController {
 
   late MediaTransportBinding _transport;
   int _loadGeneration = 0;
+  ({String boxId, String itemId})? _pendingTarget;
   int _lastBoxMetadataRevision = -1;
   bool _verifyingActiveTrack = false;
   bool _disposing = false;
+
+  bool isActiveOrPending(String boxId, String itemId) {
+    final pending = _pendingTarget;
+    if (pending != null && pending.boxId == boxId && pending.itemId == itemId) {
+      return true;
+    }
+    final current = ref.mounted ? state.currentEntry : null;
+    return current != null &&
+        current.boxId == boxId &&
+        current.item.id == itemId;
+  }
 
   ValueListenable<double> get positionSecondsListenable =>
       _transport.positionSecondsListenable;
@@ -97,14 +109,19 @@ class AudioPlaybackController extends _$AudioPlaybackController {
     bool autoPlay = true,
   }) async {
     if (items.isEmpty || !_isBoxUnlocked(boxId)) return;
+    final clampedIndex = initialIndex.clamp(0, items.length - 1);
+    final myGen = ++_loadGeneration;
+    _pendingTarget = (boxId: boxId, itemId: items[clampedIndex].id);
     if (state.currentEntry != null) {
       await _persistProgressNow();
     }
-    if (!ref.mounted) return;
+    if (!ref.mounted || myGen != _loadGeneration || !_isBoxUnlocked(boxId)) {
+      if (myGen == _loadGeneration) _pendingTarget = null;
+      return;
+    }
     final entries = [
       for (final item in items) AudioQueueEntry(boxId: boxId, item: item),
     ];
-    final clampedIndex = initialIndex.clamp(0, entries.length - 1);
     state = state.copyWith(
       queue: List<AudioQueueEntry>.unmodifiable(entries),
       currentIndex: clampedIndex,
@@ -112,21 +129,37 @@ class AudioPlaybackController extends _$AudioPlaybackController {
     _lastBoxMetadataRevision = ref
         .read(boxCatalogControllerProvider)
         .metadataRevision(boxId);
-    await _loadCurrentTrack(autoPlay: autoPlay);
+    await _loadCurrentTrack(autoPlay: autoPlay, generation: myGen);
   }
 
   Future<void> playTrackAtIndex(int index, {bool autoPlay = true}) async {
     if (index < 0 || index >= state.queue.length) return;
+    final target = state.queue[index];
+    if (!_isBoxUnlocked(target.boxId)) return;
+    final myGen = ++_loadGeneration;
+    _pendingTarget = (boxId: target.boxId, itemId: target.item.id);
     await _persistProgressNow();
-    if (!ref.mounted) return;
+    if (!ref.mounted ||
+        myGen != _loadGeneration ||
+        index >= state.queue.length ||
+        state.queue[index].boxId != target.boxId ||
+        state.queue[index].item.id != target.item.id ||
+        !_isBoxUnlocked(target.boxId)) {
+      if (myGen == _loadGeneration) _pendingTarget = null;
+      return;
+    }
     state = state.copyWith(currentIndex: index);
-    await _loadCurrentTrack(autoPlay: autoPlay);
+    await _loadCurrentTrack(autoPlay: autoPlay, generation: myGen);
   }
 
-  Future<void> _loadCurrentTrack({required bool autoPlay}) async {
+  Future<void> _loadCurrentTrack({
+    required bool autoPlay,
+    int? generation,
+  }) async {
+    final myGen = generation ?? ++_loadGeneration;
+    _pendingTarget = null;
     final entry = state.currentEntry;
     if (entry == null || !ref.mounted) return;
-    final myGen = ++_loadGeneration;
     final mediaService = ref.read(vaultMediaDataServiceProvider);
     final enableNative = ref.read(nativeMediaPlaybackEnabledProvider);
     _transport.teardown();
@@ -709,6 +742,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
     required bool immediateZeroize,
   }) {
     _loadGeneration++;
+    _pendingTarget = null;
     _transport.teardown();
     _transport.unbindRemoteCommands();
     _transport.clearNowPlaying();

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -69,6 +70,29 @@ class SecureBoxLabelStore implements BoxLabelStore {
       final rawJson = await _storage.read(key: storageKey);
       if (rawJson != null && rawJson.isNotEmpty) {
         return BoxLabelsMapper.fromJson(rawJson);
+      }
+      final legacyJson = await systemClient?.readLegacyBoxLabelsJson();
+      if (legacyJson != null && legacyJson.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(legacyJson);
+          if (decoded is Map) {
+            final normalized = <String, String>{};
+            for (final entry in decoded.entries) {
+              final k = entry.key;
+              final v = entry.value;
+              if (k is String && k.isNotEmpty && v is String && v.isNotEmpty) {
+                normalized[k.toLowerCase()] = v;
+              }
+            }
+            if (normalized.isNotEmpty) {
+              final migrated = BoxLabels(labels: normalized);
+              await _storage.write(key: storageKey, value: migrated.toJson());
+              return migrated;
+            }
+          }
+        } catch (_) {
+          // Ignore malformed legacy JSON payload and fall back to getBoxLabels.
+        }
       }
       final legacy = await systemClient?.getBoxLabels() ?? const {};
       if (legacy.isNotEmpty) {

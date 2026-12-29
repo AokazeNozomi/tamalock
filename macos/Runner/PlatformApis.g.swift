@@ -915,6 +915,7 @@ protocol SystemIntegrationApi {
   func syncSessionLock(boxId: String, boxName: String) async throws
   func syncSessionLockAll(boxes: [HostBoxDomain]) async throws
   func getBoxLabels() async throws -> [String: String]
+  func readLegacyBoxLabelsJson() async throws -> String?
   func setBoxLabel(boxId: String, name: String) async throws
   func deleteBoxLabel(boxId: String) async throws
   func syncHostPreferences(prefs: HostSyncedPreferences) async throws
@@ -1029,6 +1030,21 @@ class SystemIntegrationApiSetup {
       }
     } else {
       getBoxLabelsChannel.setMessageHandler(nil)
+    }
+    let readLegacyBoxLabelsJsonChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.tamalock.SystemIntegrationApi.readLegacyBoxLabelsJson\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    if let api = api {
+      readLegacyBoxLabelsJsonChannel.setMessageHandler { _, reply in
+        Task { @MainActor in
+          do {
+            let result = try await api.readLegacyBoxLabelsJson()
+            reply(wrapResult(result))
+          } catch {
+            reply(wrapError(error))
+          }
+        }
+      }
+    } else {
+      readLegacyBoxLabelsJsonChannel.setMessageHandler(nil)
     }
     let setBoxLabelChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.tamalock.SystemIntegrationApi.setBoxLabel\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {

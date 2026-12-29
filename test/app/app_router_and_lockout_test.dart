@@ -17,6 +17,7 @@ import 'package:tamalock/features/media_gallery/media_gallery_view.dart';
 import 'package:tamalock/features/photo_viewer/media_viewer_backdrop.dart';
 import 'package:tamalock/features/photo_viewer/photo_viewer_view.dart';
 import 'package:tamalock/features/settings/settings_view.dart';
+import 'package:tamalock/features/workspace/desktop_shortcuts.dart';
 import 'package:tamalock/features/workspace/vault_sidebar.dart';
 import 'package:tamalock/features/workspace/workspace_controller.dart';
 import 'package:tamalock/features/workspace/workspace_model.dart';
@@ -598,6 +599,41 @@ void main() {
           0,
         );
         expect(find.byType(VaultSidebar), findsOneWidget);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
+    );
+
+    testWidgets(
+      'narrow onOpenSettings is idempotent when WorkspaceView already shows full-screen Settings after wide resize',
+      (tester) async {
+        final env = createTestVaultEnv(
+          capabilities: const VaultCapabilities(
+            biometryKind: BiometryKind.faceID,
+            isICloudAvailable: false,
+            supportsFoldPostures: false,
+          ),
+        );
+        await tester.runAsync(() => seedTestVault(env));
+        await _pumpRouterApp(tester, env, size: const Size(1200, 800));
+        final router = env.container.read(appRouterProvider);
+
+        await _sendSettingsShortcut(tester);
+        expect(
+          env.container.read(workspaceControllerProvider).destination,
+          WorkspaceDestination.settings,
+        );
+        tester.view.physicalSize = const Size(420, 800);
+        await tester.pumpAndSettle();
+        expect(find.byType(SettingsView), findsOneWidget);
+
+        // Fire shortcut via PlatformMenuBar / top-level onOpenSettings path.
+        final shell = tester.widget<TamalockDesktopShell>(
+          find.byType(TamalockDesktopShell),
+        );
+        shell.onOpenSettings();
+        await tester.pumpAndSettle();
+
+        expect(router.stack.map((r) => r.name), [WorkspaceRoute.name]);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.macOS),
     );

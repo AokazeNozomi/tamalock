@@ -33,6 +33,8 @@
 namespace tamalock {
 namespace {
 
+constexpr const char* kLabelsDpapiEntropy =
+    "com.aokazenozomi.tamalock.labels.v1";
 constexpr size_t kMaxClipboardFiles = 512;
 constexpr size_t kMaxClipboardImageBytes = 64U * 1024U * 1024U;
 constexpr DWORD kBiAlphaBitfields = 6U;
@@ -1416,6 +1418,38 @@ void WindowsPlatformBridge::GetBoxLabels(
     std::function<void(tamalock_pigeon::ErrorOr<flutter::EncodableMap> reply)>
         result) {
   result(flutter::EncodableMap{});
+}
+
+void WindowsPlatformBridge::ReadLegacyBoxLabelsJson(
+    std::function<
+        void(tamalock_pigeon::ErrorOr<std::optional<std::string>> reply)>
+        result) {
+  if (app_data_root_.empty()) {
+    result(std::optional<std::string>(std::nullopt));
+    return;
+  }
+  const std::wstring labels_path = JoinPath(app_data_root_, L"labels.dpapi");
+  std::vector<uint8_t> sealed;
+  if (!WindowsHelloStore::ReadFileBytes(labels_path, &sealed) ||
+      sealed.empty()) {
+    result(std::optional<std::string>(std::nullopt));
+    return;
+  }
+  std::vector<uint8_t> plain;
+  if (!WindowsHelloStore::DpapiUnprotect(sealed, kLabelsDpapiEntropy, &plain) ||
+      plain.empty()) {
+    if (!plain.empty()) {
+      ::SecureZeroMemory(plain.data(), plain.size());
+    }
+    result(std::optional<std::string>(std::nullopt));
+    return;
+  }
+  std::string json(reinterpret_cast<const char*>(plain.data()), plain.size());
+  ::SecureZeroMemory(plain.data(), plain.size());
+  result(std::optional<std::string>(json));
+  if (!json.empty()) {
+    ::SecureZeroMemory(json.data(), json.size());
+  }
 }
 
 void WindowsPlatformBridge::SetBoxLabel(
