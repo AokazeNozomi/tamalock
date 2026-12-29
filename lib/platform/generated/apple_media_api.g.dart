@@ -10,9 +10,9 @@ import 'package:flutter/services.dart';
 import 'package:meta/meta.dart' show immutable, protected, visibleForTesting;
 
 Object? _extractReplyValueOrThrow(
-    List<Object?>? replyList,
-    String channelName, {
-    required bool isNullValid,
+  List<Object?>? replyList,
+  String channelName, {
+  required bool isNullValid,
 }) {
   if (replyList == null) {
     throw PlatformException(
@@ -46,8 +46,9 @@ bool _deepEquals(Object? a, Object? b) {
   }
   if (a is List && b is List) {
     return a.length == b.length &&
-        a.indexed
-            .every(((int, dynamic) item) => _deepEquals(item.$2, b[item.$1]));
+        a.indexed.every(
+          ((int, dynamic) item) => _deepEquals(item.$2, b[item.$1]),
+        );
   }
   if (a is Map && b is Map) {
     if (a.length != b.length) {
@@ -96,7 +97,6 @@ int _deepHash(Object? value) {
   return value.hashCode;
 }
 
-
 class HostComicPageEntry {
   HostComicPageEntry({
     required this.index,
@@ -114,16 +114,12 @@ class HostComicPageEntry {
   double? height;
 
   List<Object?> _toList() {
-    return <Object?>[
-      index,
-      name,
-      width,
-      height,
-    ];
+    return <Object?>[index, name, width, height];
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostComicPageEntry decode(Object result) {
     result as List<Object?>;
@@ -144,7 +140,10 @@ class HostComicPageEntry {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(index, other.index) && _deepEquals(name, other.name) && _deepEquals(width, other.width) && _deepEquals(height, other.height);
+    return _deepEquals(index, other.index) &&
+        _deepEquals(name, other.name) &&
+        _deepEquals(width, other.width) &&
+        _deepEquals(height, other.height);
   }
 
   @override
@@ -158,24 +157,19 @@ class HostComicPageEntry {
 }
 
 class HostComicChapterEntry {
-  HostComicChapterEntry({
-    required this.title,
-    required this.startPageIndex,
-  });
+  HostComicChapterEntry({required this.title, required this.startPageIndex});
 
   String title;
 
   int startPageIndex;
 
   List<Object?> _toList() {
-    return <Object?>[
-      title,
-      startPageIndex,
-    ];
+    return <Object?>[title, startPageIndex];
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostComicChapterEntry decode(Object result) {
     result as List<Object?>;
@@ -194,7 +188,8 @@ class HostComicChapterEntry {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(title, other.title) && _deepEquals(startPageIndex, other.startPageIndex);
+    return _deepEquals(title, other.title) &&
+        _deepEquals(startPageIndex, other.startPageIndex);
   }
 
   @override
@@ -230,18 +225,12 @@ class HostComicSessionManifest {
   List<HostComicChapterEntry> chapters;
 
   List<Object?> _toList() {
-    return <Object?>[
-      sessionId,
-      title,
-      format,
-      pageCount,
-      pages,
-      chapters,
-    ];
+    return <Object?>[sessionId, title, format, pageCount, pages, chapters];
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostComicSessionManifest decode(Object result) {
     result as List<Object?>;
@@ -258,13 +247,19 @@ class HostComicSessionManifest {
   @override
   // ignore: avoid_equals_and_hash_code_on_mutable_classes
   bool operator ==(Object other) {
-    if (other is! HostComicSessionManifest || other.runtimeType != runtimeType) {
+    if (other is! HostComicSessionManifest ||
+        other.runtimeType != runtimeType) {
       return false;
     }
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(sessionId, other.sessionId) && _deepEquals(title, other.title) && _deepEquals(format, other.format) && _deepEquals(pageCount, other.pageCount) && _deepEquals(pages, other.pages) && _deepEquals(chapters, other.chapters);
+    return _deepEquals(sessionId, other.sessionId) &&
+        _deepEquals(title, other.title) &&
+        _deepEquals(format, other.format) &&
+        _deepEquals(pageCount, other.pageCount) &&
+        _deepEquals(pages, other.pages) &&
+        _deepEquals(chapters, other.chapters);
   }
 
   @override
@@ -278,24 +273,19 @@ class HostComicSessionManifest {
 }
 
 class HostPdfPageInfo {
-  HostPdfPageInfo({
-    required this.width,
-    required this.height,
-  });
+  HostPdfPageInfo({required this.width, required this.height});
 
   double width;
 
   double height;
 
   List<Object?> _toList() {
-    return <Object?>[
-      width,
-      height,
-    ];
+    return <Object?>[width, height];
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostPdfPageInfo decode(Object result) {
     result as List<Object?>;
@@ -341,15 +331,12 @@ class HostPdfDocumentInfo {
   List<HostPdfPageInfo> pages;
 
   List<Object?> _toList() {
-    return <Object?>[
-      sessionId,
-      pageCount,
-      pages,
-    ];
+    return <Object?>[sessionId, pageCount, pages];
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostPdfDocumentInfo decode(Object result) {
     result as List<Object?>;
@@ -369,7 +356,9 @@ class HostPdfDocumentInfo {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(sessionId, other.sessionId) && _deepEquals(pageCount, other.pageCount) && _deepEquals(pages, other.pages);
+    return _deepEquals(sessionId, other.sessionId) &&
+        _deepEquals(pageCount, other.pageCount) &&
+        _deepEquals(pages, other.pages);
   }
 
   @override
@@ -396,15 +385,12 @@ class HostPageContextMenuAction {
   bool destructive;
 
   List<Object?> _toList() {
-    return <Object?>[
-      title,
-      sfSymbol,
-      destructive,
-    ];
+    return <Object?>[title, sfSymbol, destructive];
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostPageContextMenuAction decode(Object result) {
     result as List<Object?>;
@@ -418,13 +404,16 @@ class HostPageContextMenuAction {
   @override
   // ignore: avoid_equals_and_hash_code_on_mutable_classes
   bool operator ==(Object other) {
-    if (other is! HostPageContextMenuAction || other.runtimeType != runtimeType) {
+    if (other is! HostPageContextMenuAction ||
+        other.runtimeType != runtimeType) {
       return false;
     }
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(title, other.title) && _deepEquals(sfSymbol, other.sfSymbol) && _deepEquals(destructive, other.destructive);
+    return _deepEquals(title, other.title) &&
+        _deepEquals(sfSymbol, other.sfSymbol) &&
+        _deepEquals(destructive, other.destructive);
   }
 
   @override
@@ -460,18 +449,12 @@ class HostPageContextMenuRegion {
   List<HostPageContextMenuAction> actions;
 
   List<Object?> _toList() {
-    return <Object?>[
-      pageIndex,
-      x,
-      y,
-      width,
-      height,
-      actions,
-    ];
+    return <Object?>[pageIndex, x, y, width, height, actions];
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostPageContextMenuRegion decode(Object result) {
     result as List<Object?>;
@@ -488,13 +471,19 @@ class HostPageContextMenuRegion {
   @override
   // ignore: avoid_equals_and_hash_code_on_mutable_classes
   bool operator ==(Object other) {
-    if (other is! HostPageContextMenuRegion || other.runtimeType != runtimeType) {
+    if (other is! HostPageContextMenuRegion ||
+        other.runtimeType != runtimeType) {
       return false;
     }
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(pageIndex, other.pageIndex) && _deepEquals(x, other.x) && _deepEquals(y, other.y) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(actions, other.actions);
+    return _deepEquals(pageIndex, other.pageIndex) &&
+        _deepEquals(x, other.x) &&
+        _deepEquals(y, other.y) &&
+        _deepEquals(width, other.width) &&
+        _deepEquals(height, other.height) &&
+        _deepEquals(actions, other.actions);
   }
 
   @override
@@ -508,24 +497,19 @@ class HostPageContextMenuRegion {
 }
 
 class HostVisionCapabilities {
-  HostVisionCapabilities({
-    required this.hasSubject,
-    required this.hasText,
-  });
+  HostVisionCapabilities({required this.hasSubject, required this.hasText});
 
   bool hasSubject;
 
   bool hasText;
 
   List<Object?> _toList() {
-    return <Object?>[
-      hasSubject,
-      hasText,
-    ];
+    return <Object?>[hasSubject, hasText];
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostVisionCapabilities decode(Object result) {
     result as List<Object?>;
@@ -544,7 +528,8 @@ class HostVisionCapabilities {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(hasSubject, other.hasSubject) && _deepEquals(hasText, other.hasText);
+    return _deepEquals(hasSubject, other.hasSubject) &&
+        _deepEquals(hasText, other.hasText);
   }
 
   @override
@@ -557,7 +542,6 @@ class HostVisionCapabilities {
   }
 }
 
-
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
   @override
@@ -565,28 +549,28 @@ class _PigeonCodec extends StandardMessageCodec {
     if (value is int) {
       buffer.putUint8(4);
       buffer.putInt64(value);
-    }    else if (value is HostComicPageEntry) {
+    } else if (value is HostComicPageEntry) {
       buffer.putUint8(129);
       writeValue(buffer, value.encode());
-    }    else if (value is HostComicChapterEntry) {
+    } else if (value is HostComicChapterEntry) {
       buffer.putUint8(130);
       writeValue(buffer, value.encode());
-    }    else if (value is HostComicSessionManifest) {
+    } else if (value is HostComicSessionManifest) {
       buffer.putUint8(131);
       writeValue(buffer, value.encode());
-    }    else if (value is HostPdfPageInfo) {
+    } else if (value is HostPdfPageInfo) {
       buffer.putUint8(132);
       writeValue(buffer, value.encode());
-    }    else if (value is HostPdfDocumentInfo) {
+    } else if (value is HostPdfDocumentInfo) {
       buffer.putUint8(133);
       writeValue(buffer, value.encode());
-    }    else if (value is HostPageContextMenuAction) {
+    } else if (value is HostPageContextMenuAction) {
       buffer.putUint8(134);
       writeValue(buffer, value.encode());
-    }    else if (value is HostPageContextMenuRegion) {
+    } else if (value is HostPageContextMenuRegion) {
       buffer.putUint8(135);
       writeValue(buffer, value.encode());
-    }    else if (value is HostVisionCapabilities) {
+    } else if (value is HostVisionCapabilities) {
       buffer.putUint8(136);
       writeValue(buffer, value.encode());
     } else {
@@ -624,179 +608,216 @@ class AppleMediaApi {
   /// available for dependency injection. If it is left null, the default
   /// BinaryMessenger will be used which routes to the host platform.
   AppleMediaApi({
-      BinaryMessenger? binaryMessenger, 
-      String messageChannelSuffix = '', 
-      })
-      : pigeonVar_binaryMessenger = binaryMessenger,
-        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+    BinaryMessenger? binaryMessenger,
+    String messageChannelSuffix = '',
+  }) : pigeonVar_binaryMessenger = binaryMessenger,
+       pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty
+           ? '.$messageChannelSuffix'
+           : '';
 
   final BinaryMessenger? pigeonVar_binaryMessenger;
   static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
 
   final String pigeonVar_messageChannelSuffix;
 
-
-  Future<HostComicSessionManifest> openComicSession(String boxId, String itemId) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.AppleMediaApi.openComicSession$pigeonVar_messageChannelSuffix';
+  Future<HostComicSessionManifest> openComicSession(
+    String boxId,
+    String itemId,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.AppleMediaApi.openComicSession$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[boxId, itemId]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[boxId, itemId],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
     return pigeonVar_replyValue! as HostComicSessionManifest;
   }
 
   Future<Uint8List> readComicPage(String sessionId, int pageIndex) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.AppleMediaApi.readComicPage$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.AppleMediaApi.readComicPage$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[sessionId, pageIndex]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[sessionId, pageIndex],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
     return pigeonVar_replyValue! as Uint8List;
   }
 
   Future<void> closeComicSession(String sessionId) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.AppleMediaApi.closeComicSession$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.AppleMediaApi.closeComicSession$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[sessionId]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[sessionId],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
   Future<HostPdfDocumentInfo?> pdfOpenFromBytes(Uint8List bytes) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.AppleMediaApi.pdfOpenFromBytes$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.AppleMediaApi.pdfOpenFromBytes$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[bytes]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[bytes],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
     return pigeonVar_replyValue as HostPdfDocumentInfo?;
   }
 
-  Future<Uint8List?> pdfRenderPage(String sessionId, int pageIndex, int maxPixelDimension) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.AppleMediaApi.pdfRenderPage$pigeonVar_messageChannelSuffix';
+  Future<Uint8List?> pdfRenderPage(
+    String sessionId,
+    int pageIndex,
+    int maxPixelDimension,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.AppleMediaApi.pdfRenderPage$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[sessionId, pageIndex, maxPixelDimension]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[sessionId, pageIndex, maxPixelDimension],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
     return pigeonVar_replyValue as Uint8List?;
   }
 
   Future<void> pdfClose(String sessionId) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.AppleMediaApi.pdfClose$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.AppleMediaApi.pdfClose$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[sessionId]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[sessionId],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
-  Future<void> setPageContextMenus(List<HostPageContextMenuRegion> regions) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.AppleMediaApi.setPageContextMenus$pigeonVar_messageChannelSuffix';
+  Future<void> setPageContextMenus(
+    List<HostPageContextMenuRegion> regions,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.AppleMediaApi.setPageContextMenus$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[regions]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[regions],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
-  Future<String> visionPresentOverlay(Uint8List bytes, double x, double y, double width, double height, String mode) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.AppleMediaApi.visionPresentOverlay$pigeonVar_messageChannelSuffix';
+  Future<String> visionPresentOverlay(
+    Uint8List bytes,
+    double x,
+    double y,
+    double width,
+    double height,
+    String mode,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.AppleMediaApi.visionPresentOverlay$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[bytes, x, y, width, height, mode]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[bytes, x, y, width, height, mode],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
     return pigeonVar_replyValue! as String;
   }
 
-  Future<HostVisionCapabilities> visionDetectCapabilities(Uint8List bytes) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.AppleMediaApi.visionDetectCapabilities$pigeonVar_messageChannelSuffix';
+  Future<HostVisionCapabilities> visionDetectCapabilities(
+    Uint8List bytes,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.AppleMediaApi.visionDetectCapabilities$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[bytes]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[bytes],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
     return pigeonVar_replyValue! as HostVisionCapabilities;
   }
 
   Future<void> visionDismissOverlay() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.AppleMediaApi.visionDismissOverlay$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.AppleMediaApi.visionDismissOverlay$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -805,10 +826,9 @@ class AppleMediaApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 }

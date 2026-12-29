@@ -684,7 +684,7 @@ public final class VaultManager: @unchecked Sendable {
     }
 
     /// Decrypts an item to a non-identifying opaque temp filename (zero plaintext
-    /// filename leakage on disk) for internal decoders such as UnrarKit.
+    /// filename leakage on disk) for native archive decoders.
     public func exportItemToOpaqueTempFile(
         boxId: String,
         itemId: String,
