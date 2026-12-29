@@ -430,10 +430,10 @@ void main() {
                     right: 0,
                     child: Consumer(
                       builder: (_, ref, _) {
-                        final left = ref.watch(
+                        final deadline = ref.watch(
                           audioSleepTimerControllerProvider,
                         );
-                        return Text('sleep:$left');
+                        return Text('sleep:${deadline != null}');
                       },
                     ),
                   ),
@@ -461,7 +461,7 @@ void main() {
         audioCtrl.setSleepTimerMinutes(5);
         await tester.pump();
         expect(find.byType(AudioMiniPlayerBar), findsOneWidget);
-        expect(find.text('sleep:300'), findsOneWidget);
+        expect(find.text('sleep:true'), findsOneWidget);
 
         final progressBefore = tester
             .widget<AudioMiniPlayerBar>(find.byType(AudioMiniPlayerBar))
@@ -484,8 +484,8 @@ void main() {
         };
         addTearDown(() => debugOnRebuildDirtyWidget = prevRebuildCallback);
 
-        // Advance FakeAsync for 1s sleep timer ticks and let the real-Zone
-        // 100ms audio ticker advance position ticks.
+        // Advance FakeAsync past 3s (zero per-second sleep timer rebuilds)
+        // and let the real-Zone 100ms audio ticker advance position ticks.
         for (var i = 0; i < 3; i++) {
           await tester.pump(const Duration(seconds: 1));
         }
@@ -502,8 +502,8 @@ void main() {
             .widget<AudioMiniPlayerBar>(find.byType(AudioMiniPlayerBar))
             .progress;
 
-        expect(sleepAfter, lessThan(sleepBefore));
-        expect(find.text('sleep:$sleepAfter'), findsOneWidget);
+        expect(sleepAfter, equals(sleepBefore));
+        expect(find.text('sleep:true'), findsOneWidget);
         expect(posAfter, greaterThan(posBefore));
         expect(progressBefore, isNotNull);
         expect(progressAfter, isNotNull);

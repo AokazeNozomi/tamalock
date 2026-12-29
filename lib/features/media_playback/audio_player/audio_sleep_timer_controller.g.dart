@@ -8,18 +8,21 @@ part of 'audio_sleep_timer_controller.dart';
 
 // GENERATED CODE - DO NOT MODIFY BY HAND
 // ignore_for_file: type=lint, type=warning
-/// Isolated 1-second sleep timer countdown (`null` = off) so ticks never
-/// mutate [AudioPlaybackState] or rebuild the workspace mini-player.
+/// Wall-clock sleep timer storing the target deadline (`DateTime?`, `null` = off)
+/// backed by a single one-shot [Timer] so there are zero per-second Riverpod
+/// rebuilds and zero drift across OS sleep.
 
 @ProviderFor(AudioSleepTimerController)
 final audioSleepTimerControllerProvider = AudioSleepTimerControllerProvider._();
 
-/// Isolated 1-second sleep timer countdown (`null` = off) so ticks never
-/// mutate [AudioPlaybackState] or rebuild the workspace mini-player.
+/// Wall-clock sleep timer storing the target deadline (`DateTime?`, `null` = off)
+/// backed by a single one-shot [Timer] so there are zero per-second Riverpod
+/// rebuilds and zero drift across OS sleep.
 final class AudioSleepTimerControllerProvider
-    extends $NotifierProvider<AudioSleepTimerController, int?> {
-  /// Isolated 1-second sleep timer countdown (`null` = off) so ticks never
-  /// mutate [AudioPlaybackState] or rebuild the workspace mini-player.
+    extends $NotifierProvider<AudioSleepTimerController, DateTime?> {
+  /// Wall-clock sleep timer storing the target deadline (`DateTime?`, `null` = off)
+  /// backed by a single one-shot [Timer] so there are zero per-second Riverpod
+  /// rebuilds and zero drift across OS sleep.
   AudioSleepTimerControllerProvider._()
     : super(
         from: null,
@@ -39,31 +42,32 @@ final class AudioSleepTimerControllerProvider
   AudioSleepTimerController create() => AudioSleepTimerController();
 
   /// {@macro riverpod.override_with_value}
-  Override overrideWithValue(int? value) {
+  Override overrideWithValue(DateTime? value) {
     return $ProviderOverride(
       origin: this,
-      providerOverride: $SyncValueProvider<int?>(value),
+      providerOverride: $SyncValueProvider<DateTime?>(value),
     );
   }
 }
 
 String _$audioSleepTimerControllerHash() =>
-    r'553e742259cee1b5ac97cad6612ca836a18e7a23';
+    r'c0545abf6d136161ec05bb763e35178ae9103c44';
 
-/// Isolated 1-second sleep timer countdown (`null` = off) so ticks never
-/// mutate [AudioPlaybackState] or rebuild the workspace mini-player.
+/// Wall-clock sleep timer storing the target deadline (`DateTime?`, `null` = off)
+/// backed by a single one-shot [Timer] so there are zero per-second Riverpod
+/// rebuilds and zero drift across OS sleep.
 
-abstract class _$AudioSleepTimerController extends $Notifier<int?> {
-  int? build();
+abstract class _$AudioSleepTimerController extends $Notifier<DateTime?> {
+  DateTime? build();
   @$mustCallSuper
   @override
   WhenComplete runBuild() {
-    final ref = this.ref as $Ref<int?, int?>;
+    final ref = this.ref as $Ref<DateTime?, DateTime?>;
     final element =
         ref.element
             as $ClassProviderElement<
-              AnyNotifier<int?, int?>,
-              int?,
+              AnyNotifier<DateTime?, DateTime?>,
+              DateTime?,
               Object?,
               Object?
             >;

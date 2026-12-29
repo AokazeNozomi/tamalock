@@ -80,7 +80,9 @@ class AudioPlaybackState with AudioPlaybackStateMappable {
   bool get hasActiveTrack => currentEntry != null;
 
   bool get hasNext =>
-      repeatMode == AudioRepeatMode.all || currentIndex < queue.length - 1;
+      repeatMode == AudioRepeatMode.all ||
+      (shuffleEnabled && queue.length > 1) ||
+      currentIndex < queue.length - 1;
 
   bool get hasPrevious => repeatMode == AudioRepeatMode.all || currentIndex > 0;
 

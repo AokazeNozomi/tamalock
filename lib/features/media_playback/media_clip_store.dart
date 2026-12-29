@@ -147,8 +147,11 @@ class MediaClipStore {
       String? secText;
       if (secondaryRaw.isNotEmpty) {
         final mid = (pStart + pEnd) / 2.0;
+        // Advance only past secondary cues ending before pStart (monotonic
+        // with start-sorted primary cues) so overlapping long cues never skip
+        // matches for shorter subsequent cues.
         while (secIdx < secondaryRaw.length &&
-            (secondaryRaw[secIdx].end.inMilliseconds / 1000.0) < mid) {
+            (secondaryRaw[secIdx].end.inMilliseconds / 1000.0) < pStart) {
           secIdx++;
         }
         var probe = secIdx;

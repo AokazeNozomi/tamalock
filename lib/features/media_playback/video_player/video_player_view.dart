@@ -62,7 +62,7 @@ class _VideoPlayerViewState extends ConsumerState<VideoPlayerView> {
       item: _activeItem,
       enableNativePlayback: widget.enableNativePlayback,
     );
-    _scheduleHudAutoHide();
+    _hudAutoHideTimer?.cancel();
   }
 
   @override
@@ -77,7 +77,7 @@ class _VideoPlayerViewState extends ConsumerState<VideoPlayerView> {
         item: _activeItem,
         enableNativePlayback: widget.enableNativePlayback,
       );
-      _scheduleHudAutoHide();
+      _hudAutoHideTimer?.cancel();
     }
   }
 
@@ -166,7 +166,7 @@ class _VideoPlayerViewState extends ConsumerState<VideoPlayerView> {
         enableNativePlayback: widget.enableNativePlayback,
       );
     });
-    _scheduleHudAutoHide();
+    _hudAutoHideTimer?.cancel();
   }
 
   bool get _hasPreviousVideo {

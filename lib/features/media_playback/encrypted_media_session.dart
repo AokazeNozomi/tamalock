@@ -54,7 +54,7 @@ class EncryptedMediaSession {
         videoItem: item,
       );
       if (isCancelled()) {
-        await player.dispose();
+        await teardownPlayerHandle(stop: player.stop, dispose: player.dispose);
         await server.close();
         return null;
       }
@@ -62,11 +62,15 @@ class EncryptedMediaSession {
       _mediaServer = server;
       return (player: player, server: server);
     } catch (_) {
-      await player?.dispose();
-      await server?.close();
-      _player = null;
-      _mediaServer = null;
-      return null;
+      // Never clear _player/_mediaServer here: a newer generation may already
+      // own those fields while this older startup failed.
+      if (player != null) {
+        await teardownPlayerHandle(stop: player.stop, dispose: player.dispose);
+      }
+      if (server != null) {
+        await server.close().catchError((_) {});
+      }
+      rethrow;
     }
   }
 
@@ -109,6 +113,34 @@ class EncryptedMediaSession {
           _loopSeekInFlight = false;
         }),
       );
+    }
+  }
+
+  /// Tears down only when [player] or [server] still owns this session so an
+  /// older failed/cancelled load cannot kill a newer generation's playback.
+  void teardownIfCurrent({
+    Player? player,
+    EncryptedMediaLoopbackServer? server,
+    bool stopBeforeDispose = true,
+  }) {
+    final matchesCurrent =
+        (player != null && identical(_player, player)) ||
+        (server != null && identical(_mediaServer, server));
+    if (matchesCurrent) {
+      teardown(stopBeforeDispose: stopBeforeDispose);
+      return;
+    }
+    if (player != null) {
+      unawaited(
+        teardownPlayerHandle(
+          stop: player.stop,
+          dispose: player.dispose,
+          stopBeforeDispose: stopBeforeDispose,
+        ),
+      );
+    }
+    if (server != null) {
+      unawaited(server.close().catchError((_) {}));
     }
   }
 

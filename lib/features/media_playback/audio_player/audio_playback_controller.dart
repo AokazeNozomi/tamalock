@@ -179,12 +179,12 @@ class AudioPlaybackController extends _$AudioPlaybackController {
       isLoading: true,
       isPlaying: false,
       durationSeconds: entry.item.durationSeconds ?? 240.0,
-      playbackRate: saved?.playbackRate.clamp(0.75, 2.0) ?? state.playbackRate,
+      playbackRate: saved?.playbackRate.clamp(0.5, 2.0) ?? state.playbackRate,
       waveformBars: _extractWaveform(entry.item),
       artworkBytes: null,
       errorMessage: null,
-      primaryTrackId: null,
-      secondaryTrackId: null,
+      primaryTrackId: saved?.primarySubtitleId,
+      secondaryTrackId: saved?.secondarySubtitleId,
       cues: const [],
       clips: const [],
       selectedClipId: null,
@@ -235,7 +235,7 @@ class AudioPlaybackController extends _$AudioPlaybackController {
               play: autoPlay,
             );
             if (!ref.mounted || myGen != _loadGeneration) {
-              _transport.teardown();
+              _transport.teardownIfCurrent(player: player, server: server);
               return;
             }
             if ((state.playbackRate - 1.0).abs() > 0.01) {
@@ -249,19 +249,31 @@ class AudioPlaybackController extends _$AudioPlaybackController {
             if (state.muted) {
               await player.setVolume(0.0);
             }
-          } catch (_) {
-            _transport.teardown();
+          } catch (e) {
+            _transport.teardownIfCurrent(player: player, server: server);
+            if (!ref.mounted || myGen != _loadGeneration) return;
+            state = state.copyWith(
+              isLoading: false,
+              isPlaying: false,
+              errorMessage: VaultErrorFormatter.format(e),
+            );
+            return;
           }
+        } else if (!ref.mounted || myGen != _loadGeneration) {
+          return;
         }
       }
 
       if (!ref.mounted || myGen != _loadGeneration) return;
       _bindRemoteCommands();
+      final useSimulatedTicker = !enableNative && autoPlay;
       state = state.copyWith(
         isLoading: false,
-        isPlaying: _transport.hasNativePlayer ? state.isPlaying : autoPlay,
+        isPlaying: _transport.hasNativePlayer
+            ? state.isPlaying
+            : useSimulatedTicker,
       );
-      if (!_transport.hasNativePlayer && autoPlay) {
+      if (useSimulatedTicker) {
         _startSimulatedTicker();
       }
       _startProgressTimer();
@@ -405,11 +417,15 @@ class AudioPlaybackController extends _$AudioPlaybackController {
     _syncNowPlaying();
   }
 
-  void pauseForVideoPlayback() {
+  void pause() {
     if (!ref.mounted || !state.isPlaying) return;
     _transport.cancelSimulatedTicker();
     state = state.copyWith(isPlaying: false);
-    unawaited(_transport.pause());
+    if (_transport.hasNativePlayer) {
+      unawaited(_transport.pause());
+    } else {
+      unawaited(_persistProgressNow());
+    }
     _syncNowPlaying();
   }
 
@@ -716,8 +732,16 @@ class AudioPlaybackController extends _$AudioPlaybackController {
   }
 
   void stopForBox(String boxId) {
-    if (!ref.mounted || state.currentEntry?.boxId != boxId) return;
-    stopAll();
+    if (!ref.mounted) return;
+    if (state.currentEntry?.boxId == boxId) {
+      stopAll();
+      return;
+    }
+    if (_pendingTarget?.boxId == boxId) {
+      _loadGeneration++;
+      _captionGeneration++;
+      _pendingTarget = null;
+    }
   }
 
   void _scheduleArtworkZeroize(Uint8List? artwork, {bool immediate = false}) {
@@ -799,37 +823,65 @@ class AudioPlaybackController extends _$AudioPlaybackController {
     }
   }
 
+  bool _recheckActiveTrackAfterVerify = false;
+
   Future<void> _verifyActiveTrackExists(
     AudioQueueEntry entry,
     int myGen,
   ) async {
-    if (_verifyingActiveTrack) return;
+    if (_verifyingActiveTrack) {
+      _recheckActiveTrackAfterVerify = true;
+      return;
+    }
     _verifyingActiveTrack = true;
     try {
-      if (!ref.mounted ||
-          myGen != _loadGeneration ||
-          !_isBoxUnlocked(entry.boxId)) {
+      do {
+        _recheckActiveTrackAfterVerify = false;
+        if (!ref.mounted ||
+            myGen != _loadGeneration ||
+            !_isBoxUnlocked(entry.boxId)) {
+          return;
+        }
+        final itemsService = ref.read(vaultItemsServiceProvider);
+        final currentQueue = state.queue;
+        final surviving = <AudioQueueEntry>[
+          for (final q in currentQueue)
+            if (q.boxId != entry.boxId ||
+                itemsService.findItem(q.boxId, q.item.id) != null)
+              q,
+        ];
+        if (surviving.length == currentQueue.length) {
+          continue;
+        }
+        if (surviving.isEmpty) {
+          stopAll();
+          return;
+        }
+        final activeRemoved = !surviving.any(
+          (q) => q.boxId == entry.boxId && q.item.id == entry.item.id,
+        );
+        if (!activeRemoved) {
+          final nextIndex = surviving.indexWhere(
+            (q) => q.boxId == entry.boxId && q.item.id == entry.item.id,
+          );
+          state = state.copyWith(
+            queue: List<AudioQueueEntry>.unmodifiable(surviving),
+            currentIndex: nextIndex >= 0 ? nextIndex : 0,
+          );
+          continue;
+        }
+        final nextIdx = state.currentIndex >= surviving.length
+            ? 0
+            : state.currentIndex;
+        state = state.copyWith(
+          queue: List<AudioQueueEntry>.unmodifiable(surviving),
+          currentIndex: nextIdx,
+        );
+        await _loadCurrentTrack(autoPlay: state.isPlaying);
         return;
-      }
-      if (ref
-              .read(vaultItemsServiceProvider)
-              .findItem(entry.boxId, entry.item.id) !=
-          null) {
-        return;
-      }
-      final removedIdx = state.currentIndex;
-      if (state.queue.length <= 1) {
-        stopAll();
-        return;
-      }
-      final remaining = List<AudioQueueEntry>.from(state.queue)
-        ..removeAt(removedIdx);
-      final nextIdx = removedIdx >= remaining.length ? 0 : removedIdx;
-      state = state.copyWith(
-        queue: List<AudioQueueEntry>.unmodifiable(remaining),
-        currentIndex: nextIdx,
-      );
-      await _loadCurrentTrack(autoPlay: state.isPlaying);
+      } while (_recheckActiveTrackAfterVerify &&
+          ref.mounted &&
+          myGen == _loadGeneration);
     } catch (_) {
       // Transient list/search error should not spuriously kill active audio.
     } finally {

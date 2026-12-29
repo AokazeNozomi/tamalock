@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
@@ -6,19 +7,28 @@ import 'audio_playback_controller.dart';
 
 part 'audio_sleep_timer_controller.g.dart';
 
-/// Isolated 1-second sleep timer countdown (`null` = off) so ticks never
-/// mutate [AudioPlaybackState] or rebuild the workspace mini-player.
+/// Wall-clock sleep timer storing the target deadline (`DateTime?`, `null` = off)
+/// backed by a single one-shot [Timer] so there are zero per-second Riverpod
+/// rebuilds and zero drift across OS sleep.
 @Riverpod(keepAlive: true)
 class AudioSleepTimerController extends _$AudioSleepTimerController {
   Timer? _timer;
 
   @override
-  int? build() {
+  DateTime? build() {
     ref.onDispose(() {
       _timer?.cancel();
       _timer = null;
     });
     return null;
+  }
+
+  /// Remaining whole seconds rounded up (`null` when inactive).
+  int? get remainingSeconds {
+    final deadline = state;
+    if (deadline == null) return null;
+    final remainingMs = deadline.difference(DateTime.now()).inMilliseconds;
+    return math.max(0, (remainingMs / 1000).ceil());
   }
 
   void setMinutes(int? minutes) {
@@ -28,25 +38,16 @@ class AudioSleepTimerController extends _$AudioSleepTimerController {
       state = null;
       return;
     }
-    state = minutes * 60;
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!ref.mounted) {
-        _timer?.cancel();
-        _timer = null;
-        return;
-      }
-      final left = (state ?? 0) - 1;
-      if (left <= 0) {
-        _timer?.cancel();
-        _timer = null;
-        state = null;
-        ref
-            .read(audioPlaybackControllerProvider.notifier)
-            .pauseForVideoPlayback();
-      } else {
-        state = left;
-      }
-    });
+    final duration = Duration(minutes: minutes);
+    state = DateTime.now().add(duration);
+    _timer = Timer(duration, _onExpired);
+  }
+
+  void _onExpired() {
+    _timer = null;
+    if (!ref.mounted) return;
+    state = null;
+    ref.read(audioPlaybackControllerProvider.notifier).pause();
   }
 
   void clear() {

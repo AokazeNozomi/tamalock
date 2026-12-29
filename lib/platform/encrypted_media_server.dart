@@ -269,6 +269,8 @@ class EncryptedMediaLoopbackServer {
     } catch (_) {
       if (!headersSent) {
         try {
+          response.headers.removeAll(HttpHeaders.contentRangeHeader);
+          response.contentLength = 0;
           response.statusCode = HttpStatus.internalServerError;
         } catch (_) {}
       }

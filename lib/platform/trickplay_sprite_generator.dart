@@ -46,7 +46,8 @@ abstract final class TrickplaySpriteGenerator {
         if (isCancelled() || !isBoxUnlocked()) {
           return null;
         }
-        final fraction = targetCount == 1 ? 0.0 : i / (targetCount - 1);
+        // Sample interior timestamps so frames avoid exact EOF (1.0).
+        final fraction = (i + 0.5) / targetCount;
         final targetMs = (fraction * durationSeconds * 1000).round();
         await player.seek(Duration(milliseconds: targetMs));
         await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -67,8 +68,9 @@ abstract final class TrickplaySpriteGenerator {
         frames.add(shot);
       }
 
-      if (frames.isEmpty || isCancelled()) return null;
+      if (frames.isEmpty || isCancelled() || !isBoxUnlocked()) return null;
       encoded = TrickplayPack.encode(frames);
+      if (isCancelled() || !isBoxUnlocked()) return null;
       await saveTrickplay(encoded);
       if (isCancelled() || !isBoxUnlocked()) {
         return null;
@@ -86,10 +88,18 @@ abstract final class TrickplaySpriteGenerator {
       if (!returnedPack && encoded != null) {
         PqCrypto.zeroize(encoded);
       }
-      try {
-        await player?.stop();
-        await player?.dispose();
-      } catch (_) {}
+      final handle = player;
+      player = null;
+      if (handle != null) {
+        try {
+          await handle.stop();
+        } catch (_) {
+        } finally {
+          try {
+            await handle.dispose();
+          } catch (_) {}
+        }
+      }
     }
   }
 }

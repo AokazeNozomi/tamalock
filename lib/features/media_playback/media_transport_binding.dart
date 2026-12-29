@@ -151,6 +151,16 @@ final class MediaTransportBinding {
     platformBridge?.clearNowPlaying();
   }
 
+  void teardownIfCurrent({
+    Player? player,
+    EncryptedMediaLoopbackServer? server,
+    bool stopBeforeDispose = true,
+  }) => _session.teardownIfCurrent(
+    player: player,
+    server: server,
+    stopBeforeDispose: stopBeforeDispose,
+  );
+
   void teardown({bool stopBeforeDispose = true}) {
     _session.teardown(stopBeforeDispose: stopBeforeDispose);
   }

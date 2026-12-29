@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
 import 'package:media_kit/media_kit.dart';
@@ -43,6 +44,15 @@ class VideoPlayerController extends _$VideoPlayerController {
   int _captionGeneration = 0;
   double? _lastPersistedPositionSeconds;
   bool _boxLockedOut = false;
+  bool _deleted = false;
+  bool _hasRealDuration = false;
+  bool _trickplayStarted = false;
+  String? _appliedAudioTrackId;
+  bool _appliedInitialEmbeddedSub = false;
+  double _lastPlaybackRate = 1.0;
+  String? _lastAudioTrackId;
+  String? _lastPrimarySubtitleId;
+  String? _lastSecondarySubtitleId;
   Uint8List? _activeThumbnail;
   TrickplayPack? _activeTrickplay;
 
@@ -80,7 +90,7 @@ class VideoPlayerController extends _$VideoPlayerController {
     final itemId = args.item.id;
     ref.onDispose(() {
       unawaited(lockSub.cancel());
-      if (!_boxLockedOut && _transport.positionSeconds > 0) {
+      if (!_boxLockedOut && !_deleted && _transport.positionSeconds > 0) {
         final dur = _lastDurationSeconds;
         if (dur > 0 && mediaService.isBoxUnlocked(boxId)) {
           unawaited(
@@ -91,6 +101,10 @@ class VideoPlayerController extends _$VideoPlayerController {
                   positionMilliseconds: (_transport.positionSeconds * 1000)
                       .round(),
                   durationMilliseconds: (dur * 1000).round(),
+                  playbackRate: _lastPlaybackRate,
+                  audioTrackId: _lastAudioTrackId,
+                  primarySubtitleId: _lastPrimarySubtitleId,
+                  secondarySubtitleId: _lastSecondarySubtitleId,
                 )
                 .catchError((_) {}),
           );
@@ -101,7 +115,11 @@ class VideoPlayerController extends _$VideoPlayerController {
       _transport.dispose();
     });
 
-    _lastDurationSeconds = args.item.durationSeconds ?? 185.0;
+    _hasRealDuration =
+        args.item.durationSeconds != null && args.item.durationSeconds! > 0;
+    _lastDurationSeconds = _hasRealDuration
+        ? args.item.durationSeconds!
+        : 185.0;
     Future.microtask(_init);
     return VideoPlayerState(
       title: args.item.displayTitle,
@@ -111,10 +129,22 @@ class VideoPlayerController extends _$VideoPlayerController {
 
   double _lastDurationSeconds = 185.0;
 
+  void _syncProgressSnapshot(VideoPlayerState s) {
+    _lastPlaybackRate = s.playbackRate;
+    _lastAudioTrackId = s.selectedAudioTrackId;
+    _lastPrimarySubtitleId = s.primaryTrackId;
+    _lastSecondarySubtitleId = s.secondaryTrackId;
+  }
+
   void _zeroizeBuffers() {
     final thumb = _activeThumbnail;
     _activeThumbnail = null;
-    if (thumb != null) PqCrypto.zeroize(thumb);
+    if (thumb != null) {
+      try {
+        PaintingBinding.instance.imageCache.evict(MemoryImage(thumb));
+      } catch (_) {}
+      PqCrypto.zeroize(thumb);
+    }
     final pack = _activeTrickplay;
     _activeTrickplay = null;
     pack?.zeroize();
@@ -195,8 +225,10 @@ class VideoPlayerController extends _$VideoPlayerController {
         secondaryTrackId: savedProgress?.secondarySubtitleId,
         selectedAudioTrackId: savedProgress?.audioTrackId,
       );
+      _syncProgressSnapshot(state);
       _transport.positionSeconds = resumeSeconds;
       _refreshClipsAndTracks(autoSelectFirst: true);
+      _syncProgressSnapshot(state);
       await _reloadTranscriptCues();
       if (!ref.mounted || _boxLockedOut) return;
 
@@ -207,9 +239,7 @@ class VideoPlayerController extends _$VideoPlayerController {
       if (!ref.mounted || _boxLockedOut) return;
 
       if (enableNative && plaintextSize > 0) {
-        ref
-            .read(audioPlaybackControllerProvider.notifier)
-            .pauseForVideoPlayback();
+        ref.read(audioPlaybackControllerProvider.notifier).pause();
         final started = await _transport.startNative(
           source: _mediaService,
           boxId: boxId,
@@ -228,7 +258,7 @@ class VideoPlayerController extends _$VideoPlayerController {
           try {
             await player.open(Media(server.videoUri.toString()), play: true);
             if (!ref.mounted || _boxLockedOut) {
-              _teardownPlayback();
+              _transport.teardownIfCurrent(player: player, server: server);
               return;
             }
             if ((state.playbackRate - 1.0).abs() > 0.01) {
@@ -240,32 +270,16 @@ class VideoPlayerController extends _$VideoPlayerController {
               );
             }
             await _applyDualSubtitlesToMpv();
-            if (trickplay == null && !item.hasTrickplay) {
-              unawaited(
-                TrickplaySpriteGenerator.generateAndPersist(
-                  isBoxUnlocked: () => _mediaService.isBoxUnlocked(boxId),
-                  saveTrickplay: (bytes) => _mediaService.saveTrickplay(
-                    boxId: boxId,
-                    itemId: item.id,
-                    trickplayBytes: bytes,
-                  ),
-                  mediaServer: server,
-                  durationSeconds: state.durationSeconds,
-                  isCancelled: () => !ref.mounted || _boxLockedOut,
-                ).then((generated) {
-                  if (generated == null) return;
-                  if (ref.mounted && !_boxLockedOut) {
-                    _activeTrickplay?.zeroize();
-                    _activeTrickplay = generated;
-                    state = state.copyWith(trickplayPack: generated);
-                  } else {
-                    generated.zeroize();
-                  }
-                }),
-              );
-            }
-          } catch (_) {
-            _teardownPlayback();
+            _maybeStartTrickplayGeneration();
+          } catch (e) {
+            _transport.teardownIfCurrent(player: player, server: server);
+            if (!ref.mounted || _boxLockedOut) return;
+            state = state.copyWith(
+              isInitializing: false,
+              isPlaying: false,
+              errorMessage: VaultErrorFormatter.format(e),
+            );
+            return;
           }
         }
       }
@@ -285,15 +299,62 @@ class VideoPlayerController extends _$VideoPlayerController {
     }
   }
 
-  Future<void> _persistProgressNow({bool completed = false}) async {
-    if (!ref.mounted || _boxLockedOut || state.durationSeconds <= 0) return;
+  void _maybeStartTrickplayGeneration() {
+    if (_trickplayStarted ||
+        !_hasRealDuration ||
+        _activeTrickplay != null ||
+        args.item.hasTrickplay ||
+        _boxLockedOut) {
+      return;
+    }
+    final server = _transport.mediaServer;
+    if (server == null) return;
+    _trickplayStarted = true;
+    final boxId = args.boxId;
+    final item = args.item;
+    unawaited(
+      TrickplaySpriteGenerator.generateAndPersist(
+        isBoxUnlocked: () => _mediaService.isBoxUnlocked(boxId),
+        saveTrickplay: (bytes) => _mediaService.saveTrickplay(
+          boxId: boxId,
+          itemId: item.id,
+          trickplayBytes: bytes,
+        ),
+        mediaServer: server,
+        durationSeconds: _lastDurationSeconds,
+        isCancelled: () => !ref.mounted || _boxLockedOut || _deleted,
+      ).then((generated) {
+        if (generated == null) return;
+        if (ref.mounted && !_boxLockedOut && !_deleted) {
+          _activeTrickplay?.zeroize();
+          _activeTrickplay = generated;
+          state = state.copyWith(trickplayPack: generated);
+        } else {
+          generated.zeroize();
+        }
+      }),
+    );
+  }
+
+  Future<void> _persistProgressNow({
+    bool completed = false,
+    bool force = false,
+  }) async {
+    if (!ref.mounted ||
+        _boxLockedOut ||
+        _deleted ||
+        state.durationSeconds <= 0) {
+      return;
+    }
     final posSec = completed ? 0.0 : _transport.positionSeconds;
     if (!completed &&
+        !force &&
         _lastPersistedPositionSeconds != null &&
         (posSec - _lastPersistedPositionSeconds!).abs() < 1.0) {
       return;
     }
     _lastPersistedPositionSeconds = posSec;
+    _syncProgressSnapshot(state);
     try {
       await _mediaService.updateMediaProgress(
         boxId: args.boxId,
@@ -323,8 +384,10 @@ class VideoPlayerController extends _$VideoPlayerController {
       },
       onDuration: (secs) {
         if (!ref.mounted || secs <= 0) return;
+        _hasRealDuration = true;
         _lastDurationSeconds = secs;
         state = state.copyWith(durationSeconds: secs);
+        _maybeStartTrickplayGeneration();
       },
       onCompleted: () {
         if (!ref.mounted) return;
@@ -344,6 +407,25 @@ class VideoPlayerController extends _$VideoPlayerController {
             .where((t) => t.id != 'auto' && t.id != 'no')
             .toList();
         _refreshClipsAndTracks();
+        final desiredAudio = state.selectedAudioTrackId;
+        if (desiredAudio != null && desiredAudio != _appliedAudioTrackId) {
+          final match = _embeddedAudioTracks
+              .where((a) => a.id == desiredAudio)
+              .firstOrNull;
+          if (match != null) {
+            _appliedAudioTrackId = desiredAudio;
+            unawaited(player.setAudioTrack(match).catchError((_) {}));
+          }
+        }
+        final wantsEmbeddedSub =
+            (state.primaryTrackId?.startsWith('embedded:') ?? false) ||
+            (state.secondaryTrackId?.startsWith('embedded:') ?? false);
+        if (wantsEmbeddedSub &&
+            !_appliedInitialEmbeddedSub &&
+            _embeddedSubtitles.isNotEmpty) {
+          _appliedInitialEmbeddedSub = true;
+          unawaited(_applyDualSubtitlesToMpv());
+        }
       },
     );
   }
@@ -481,10 +563,7 @@ class VideoPlayerController extends _$VideoPlayerController {
     }
   }
 
-  Future<String?> _ensureVaultSubtitleLoadedOnMpv(
-    Player player,
-    String subId,
-  ) {
+  Future<String?> _ensureVaultSubtitleLoadedOnMpv(Player player, String subId) {
     final existing = _loadedVaultSidBySubId[subId];
     if (existing != null) return Future<String?>.value(existing);
     final inflight = _inFlightVaultSubLoads[subId];
@@ -596,10 +675,11 @@ class VideoPlayerController extends _$VideoPlayerController {
   Future<void> setPlaybackRate(double rate) async {
     final clamped = rate.clamp(0.5, 2.0);
     state = state.copyWith(playbackRate: clamped);
+    _syncProgressSnapshot(state);
     if (!state.isHoldingFastForward) {
       await _transport.setRate(clamped);
     }
-    unawaited(_persistProgressNow());
+    unawaited(_persistProgressNow(force: true));
   }
 
   Future<void> stepPlaybackRate(int delta) async {
@@ -622,9 +702,11 @@ class VideoPlayerController extends _$VideoPlayerController {
         .where((t) => t.id == trackId)
         .firstOrNull;
     if (match == null) return;
+    _appliedAudioTrackId = trackId;
     state = state.copyWith(selectedAudioTrackId: trackId);
+    _syncProgressSnapshot(state);
     await _transport.player?.setAudioTrack(match);
-    unawaited(_persistProgressNow());
+    unawaited(_persistProgressNow(force: true));
   }
 
   Future<void> setVolume(double volume) async {
@@ -639,6 +721,13 @@ class VideoPlayerController extends _$VideoPlayerController {
     if (!ref.mounted || _boxLockedOut) return;
     if (_transport.player != null) {
       await _transport.playOrPause();
+      return;
+    }
+    final bool enableNative =
+        args.enableNativePlayback ??
+        ref.read(nativeMediaPlaybackEnabledProvider);
+    if (enableNative) {
+      // Never start the headless test ticker in production when native playback failed.
       return;
     }
     final nextPlaying = !state.isPlaying;
@@ -686,12 +775,14 @@ class VideoPlayerController extends _$VideoPlayerController {
     }
   }
 
-  Future<void> seekToSeconds(double seconds) async {
+  Future<void> seekToSeconds(double seconds, {bool persist = true}) async {
     final clamped = seconds
         .clamp(0.0, math.max(0.0, state.durationSeconds))
         .toDouble();
     await _transport.seek(clamped);
-    unawaited(_persistProgressNow());
+    if (persist) {
+      unawaited(_persistProgressNow());
+    }
   }
 
   Future<void> skipBy(double deltaSeconds) =>
@@ -701,9 +792,12 @@ class VideoPlayerController extends _$VideoPlayerController {
       .read(vaultItemsServiceProvider)
       .shareItems(boxId: args.boxId, itemIds: [args.item.id]);
 
-  Future<void> deleteCurrent() => ref
-      .read(vaultItemsServiceProvider)
-      .deleteItem(boxId: args.boxId, itemId: args.item.id);
+  Future<void> deleteCurrent() async {
+    _deleted = true;
+    await ref
+        .read(vaultItemsServiceProvider)
+        .deleteItem(boxId: args.boxId, itemId: args.item.id);
+  }
 
   Future<void> selectPrimaryTrack(String? trackId) async {
     if (!ref.mounted || _boxLockedOut) return;
@@ -718,6 +812,8 @@ class VideoPlayerController extends _$VideoPlayerController {
             : state.secondaryTrackId,
       );
     }
+    _syncProgressSnapshot(state);
+    unawaited(_persistProgressNow(force: true));
     await _applyDualSubtitlesToMpv(generation: myGen);
     if (!_isCaptionGenCurrent(myGen)) return;
     await _reloadTranscriptCues(generation: myGen);
@@ -731,6 +827,8 @@ class VideoPlayerController extends _$VideoPlayerController {
     } else {
       state = state.copyWith(secondaryTrackId: trackId);
     }
+    _syncProgressSnapshot(state);
+    unawaited(_persistProgressNow(force: true));
     await _applyDualSubtitlesToMpv(generation: myGen);
     if (!_isCaptionGenCurrent(myGen)) return;
     await _reloadTranscriptCues(generation: myGen);

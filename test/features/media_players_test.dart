@@ -346,7 +346,7 @@ void main() {
         isTrue,
       );
 
-      controller.pauseForVideoPlayback();
+      controller.pause();
       expect(
         env.container.read(audioPlaybackControllerProvider).isPlaying,
         isFalse,
@@ -376,7 +376,7 @@ void main() {
     });
 
     testWidgets(
-      'sleep timer expiring while paused clears remaining seconds and notifies',
+      'wall-clock sleep timer sets deadline, avoids per-second notifications, and clears on expiry',
       (tester) async {
         final env = createTestVaultEnv();
         await tester.runAsync(() => env.initialize());
@@ -386,26 +386,33 @@ void main() {
         );
 
         var notifications = 0;
-        final sub = env.container.listen<int?>(
+        final sub = env.container.listen<DateTime?>(
           audioSleepTimerControllerProvider,
           (_, _) => notifications++,
         );
         addTearDown(sub.close);
 
         controller.setSleepTimerMinutes(1);
-        expect(env.container.read(audioSleepTimerControllerProvider), 60);
+        final deadline = env.container.read(audioSleepTimerControllerProvider);
+        expect(deadline, isNotNull);
+        expect(
+          env.container
+              .read(audioSleepTimerControllerProvider.notifier)
+              .remainingSeconds,
+          inInclusiveRange(58, 60),
+        );
         expect(
           env.container.read(audioPlaybackControllerProvider).isPlaying,
           isFalse,
         );
 
-        final beforeExpiry = notifications;
-        for (var i = 0; i < 60; i++) {
-          await tester.pump(const Duration(seconds: 1));
-        }
+        final afterSetNotifications = notifications;
+        await tester.pump(const Duration(seconds: 30));
+        expect(notifications, afterSetNotifications);
 
+        await tester.pump(const Duration(seconds: 30));
         expect(env.container.read(audioSleepTimerControllerProvider), isNull);
-        expect(notifications, greaterThan(beforeExpiry));
+        expect(notifications, afterSetNotifications + 1);
       },
     );
 
@@ -899,6 +906,83 @@ void main() {
       final updated = env.container.read(videoPlayerControllerProvider(args));
       expect(updated.selectedScrubberClip?.isLooping, isTrue);
       expect(updated.activeLoopLabel, contains('A–B'));
+    });
+
+    test('mergeDualVaultTracks keeps secondary match for short cue overlapping long sign cue', () async {
+      final env = createTestVaultEnv();
+      await env.initialize();
+      final box = await env.catalog.createBox(
+        name: 'Overlap Subs',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      final video = await env.importBytes(
+        boxId: box.id,
+        name: 'sign.mp4',
+        bytes: List<int>.filled(32, 1),
+        kind: VaultItemKind.video,
+        mimeType: 'video/mp4',
+      );
+      final primary = await env.media.attachSubtitleBytes(
+        boxId: box.id,
+        itemId: video.id,
+        subtitleBytes: Uint8List.fromList(
+          utf8.encode(
+            '1\n00:00:01,000 --> 00:00:10,000\nLong Sign\n\n'
+            '2\n00:00:02,000 --> 00:00:04,000\nShort Line\n',
+          ),
+        ),
+        label: 'EN',
+        languageCode: 'en',
+        format: 'srt',
+      );
+      final secondary = await env.media.attachSubtitleBytes(
+        boxId: box.id,
+        itemId: video.id,
+        subtitleBytes: Uint8List.fromList(
+          utf8.encode(
+            '1\n00:00:02,000 --> 00:00:04,000\nJA Short\n\n'
+            '2\n00:00:04,500 --> 00:00:06,500\nJA Sign\n',
+          ),
+        ),
+        label: 'JA',
+        languageCode: 'ja',
+        format: 'srt',
+      );
+      final store = MediaClipStore(
+        mediaService: env.media,
+        boxId: box.id,
+        itemId: video.id,
+      );
+      final merged = await store.mergeDualVaultTracks(
+        primarySubId: primary!.subId,
+        secondarySubId: secondary!.subId,
+      );
+      expect(merged, hasLength(2));
+      expect(merged[0].secondaryText, 'JA Sign');
+      expect(merged[1].secondaryText, 'JA Short');
+    });
+
+    test('AudioPlaybackState.hasNext is true on last track when shuffleEnabled and queue > 1', () {
+      final entry = AudioQueueEntry(
+        boxId: 'b',
+        item: VaultItem(
+          id: 'i1',
+          parentFolderId: null,
+          kind: VaultItemKind.audio,
+          name: 't1.mp3',
+          mimeType: 'audio/mpeg',
+          sizeBytes: 10,
+          createdAt: DateTime.utc(2026),
+          hasThumbnail: false,
+        ),
+      );
+      final state = AudioPlaybackState(
+        queue: [entry, entry],
+        currentIndex: 1,
+        shuffleEnabled: true,
+      );
+      expect(state.hasNext, isTrue);
     });
 
     test('zeroizes thumbnailBytes and trickplayPack on lock', () async {

@@ -82,7 +82,7 @@ void main() {
       );
       expect(container.read(audioPlaybackControllerProvider).isPlaying, isTrue);
       audioCtrl.setSleepTimerMinutes(15);
-      expect(container.read(audioSleepTimerControllerProvider), 900);
+      expect(container.read(audioSleepTimerControllerProvider), isNotNull);
 
       // Lock clears both playback and sleep timer synchronously.
       await catalog.lockBox(box.id);
@@ -249,7 +249,8 @@ void main() {
             .currentPositionSeconds;
 
         expect(posAfter, greaterThan(posBefore));
-        expect(sleepRebuilds - sleepBaseline, greaterThanOrEqualTo(3));
+        // Wall-clock deadline timer triggers zero per-second rebuilds.
+        expect(sleepRebuilds - sleepBaseline, 0);
         expect(coarseRebuilds - coarseBaseline, 0);
 
         capturedRef.read(audioPlaybackControllerProvider.notifier).stopAll();

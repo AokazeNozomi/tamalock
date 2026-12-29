@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
@@ -49,7 +51,7 @@ class AudioQueueControlStrip extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final sleepLeft = ref.watch(audioSleepTimerControllerProvider);
+    final sleepExpiresAt = ref.watch(audioSleepTimerControllerProvider);
     final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
@@ -58,11 +60,6 @@ class AudioQueueControlStrip extends ConsumerWidget {
       AudioRepeatMode.all => Icons.repeat_rounded,
       AudioRepeatMode.one => Icons.repeat_one_rounded,
     };
-    final sleepLabel = sleepLeft == null
-        ? null
-        : context.t.mediaPlayback.audio.sleepTimerBadge(
-            minutes: (sleepLeft / 60).ceil(),
-          );
 
     return GlassLayer(
       role: GlassSurfaceRole.chrome,
@@ -210,21 +207,13 @@ class AudioQueueControlStrip extends ConsumerWidget {
                     Icon(
                       Icons.bedtime_outlined,
                       size: 15,
-                      color: sleepLeft != null
+                      color: sleepExpiresAt != null
                           ? AppTheme.accentBlue
                           : labelSecondary,
                     ),
-                    if (sleepLabel != null) ...[
+                    if (sleepExpiresAt != null) ...[
                       const SizedBox(width: 4),
-                      Text(
-                        sleepLabel,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: AppTheme.accentBlue,
-                          fontFeatures: [FontFeature.tabularFigures()],
-                        ),
-                      ),
+                      _SleepTimerBadge(expiresAt: sleepExpiresAt),
                     ],
                   ],
                 ),
@@ -236,7 +225,7 @@ class AudioQueueControlStrip extends ConsumerWidget {
               ),
               GlassMenuItem(
                 title: context.t.app.common.off,
-                isSelected: sleepLeft == null,
+                isSelected: sleepExpiresAt == null,
                 onTap: () => controller.setSleepTimerMinutes(null),
               ),
               for (final minutes in const [15, 30, 60])
@@ -249,6 +238,75 @@ class AudioQueueControlStrip extends ConsumerWidget {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Minute-boundary-aligned countdown badge running only while mounted.
+class _SleepTimerBadge extends StatefulWidget {
+  const _SleepTimerBadge({required this.expiresAt});
+
+  final DateTime expiresAt;
+
+  @override
+  State<_SleepTimerBadge> createState() => _SleepTimerBadgeState();
+}
+
+class _SleepTimerBadgeState extends State<_SleepTimerBadge> {
+  Timer? _nextTick;
+
+  @override
+  void initState() {
+    super.initState();
+    _scheduleNextMinuteBoundary();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SleepTimerBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.expiresAt != widget.expiresAt) {
+      _scheduleNextMinuteBoundary();
+    }
+  }
+
+  @override
+  void dispose() {
+    _nextTick?.cancel();
+    super.dispose();
+  }
+
+  int _remainingMinutes() {
+    final ms = widget.expiresAt.difference(DateTime.now()).inMilliseconds;
+    return math.max(0, (ms / 60000).ceil());
+  }
+
+  void _scheduleNextMinuteBoundary() {
+    _nextTick?.cancel();
+    final remainingMs = widget.expiresAt
+        .difference(DateTime.now())
+        .inMilliseconds;
+    if (remainingMs <= 0) return;
+    final moduloMs = remainingMs % 60000;
+    final delayMs = moduloMs == 0 ? 60000 : moduloMs + 50;
+    _nextTick = Timer(Duration(milliseconds: delayMs), () {
+      if (!mounted) return;
+      setState(() {});
+      _scheduleNextMinuteBoundary();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mins = _remainingMinutes();
+    if (mins <= 0) return const SizedBox.shrink();
+    return Text(
+      context.t.mediaPlayback.audio.sleepTimerBadge(minutes: mins),
+      style: const TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: AppTheme.accentBlue,
+        fontFeatures: [FontFeature.tabularFigures()],
       ),
     );
   }
@@ -418,9 +476,14 @@ class AudioActionPlatter extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final sleepLeft = ref.watch(audioSleepTimerControllerProvider);
+    final sleepActive = ref.watch(
+      audioSleepTimerControllerProvider.select(
+        (expiresAt) => expiresAt != null,
+      ),
+    );
     return MediaActionPlatter(
       currentSeconds: controller.currentPositionSeconds,
+      currentSecondsListenable: controller.positionSecondsListenable,
       pendingMarkStartSeconds: state.pendingMarkStartSeconds,
       clips: state.clips,
       selectedClipId: state.selectedClipId,
@@ -433,11 +496,11 @@ class AudioActionPlatter extends ConsumerWidget {
       onPlaybackRateChanged: controller.setPlaybackRate,
       overflowActions: [
         MediaOverflowAction(
-          label: sleepLeft == null
-              ? context.t.mediaPlayback.audio.sleepTimer15
-              : context.t.mediaPlayback.audio.cancelSleepTimer,
+          label: sleepActive
+              ? context.t.mediaPlayback.audio.cancelSleepTimer
+              : context.t.mediaPlayback.audio.sleepTimer15,
           onSelected: () =>
-              controller.setSleepTimerMinutes(sleepLeft == null ? 15 : null),
+              controller.setSleepTimerMinutes(sleepActive ? null : 15),
         ),
       ],
       onMarkPoint: controller.markPointClip,

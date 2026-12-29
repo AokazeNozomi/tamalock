@@ -51,7 +51,7 @@ final class BoxCatalogControllerProvider
 }
 
 String _$boxCatalogControllerHash() =>
-    r'f2b0bf98c791d9cb0d60602af8a46d0c2f57c6fa';
+    r'28a785d8ea89612a4fdce0d4660c6ee89720d765';
 
 /// Root Riverpod controller owning the `.tamalock` v2 bundle store, unlocked
 /// RAM box sessions, encrypted metadata log sync, comic reader sessions, and

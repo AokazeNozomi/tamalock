@@ -363,7 +363,10 @@ class FoldSplitVideoLayout extends StatelessWidget {
                         : null,
                     onSeek: (v) {
                       controller.onScrubChanged(v);
-                      controller.seekToSeconds(v * state.durationSeconds);
+                      controller.seekToSeconds(
+                        v * state.durationSeconds,
+                        persist: false,
+                      );
                     },
                     onTogglePlay: controller.togglePlay,
                     onSkipBackward: () => controller.skipBy(-10),
@@ -506,6 +509,7 @@ class VideoTopRightCluster extends StatelessWidget {
     final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
     return MediaActionPlatter(
       currentSeconds: controller.positionSecondsListenable.value,
+      currentSecondsListenable: controller.positionSecondsListenable,
       pendingMarkStartSeconds: state.pendingMarkStartSeconds,
       clips: state.clips,
       selectedClipId: state.selectedClipId,

@@ -54,7 +54,7 @@ final class PlatformBridgeProvider
   }
 }
 
-String _$platformBridgeHash() => r'59e2c04b42d5bd595ef53be62f21dd92e055ce2a';
+String _$platformBridgeHash() => r'30a38c06eeb494984453feea200f2f15f5cb8ff7';
 
 @ProviderFor(vaultEnvironmentClient)
 final vaultEnvironmentClientProvider = VaultEnvironmentClientProvider._();
