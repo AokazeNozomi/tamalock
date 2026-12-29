@@ -35,6 +35,7 @@ class BoxBrowserState {
     this.searchResultFolderPaths = const {},
     this.isLoading = true,
     this.errorMessage,
+    this.folderTransitionDirection = 0,
   });
 
   final List<VaultItem> items;
@@ -51,6 +52,7 @@ class BoxBrowserState {
   final Map<String, List<String>> searchResultFolderPaths;
   final bool isLoading;
   final String? errorMessage;
+  final int folderTransitionDirection;
 
   String? get currentFolderId =>
       folderStack.isEmpty ? null : folderStack.last.id;
@@ -78,6 +80,7 @@ class BoxBrowserState {
     bool? isLoading,
     String? errorMessage,
     bool clearError = false,
+    int? folderTransitionDirection,
   }) {
     return BoxBrowserState(
       items: items ?? this.items,
@@ -97,6 +100,8 @@ class BoxBrowserState {
           searchResultFolderPaths ?? this.searchResultFolderPaths,
       isLoading: isLoading ?? this.isLoading,
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+      folderTransitionDirection:
+          folderTransitionDirection ?? this.folderTransitionDirection,
     );
   }
 }
@@ -286,21 +291,29 @@ class BoxBrowserViewModel extends ChangeNotifier {
         ..._state.folderStack,
         FolderCrumb(id: folder.id, name: folder.name),
       ],
+      items: const [],
+      isLoading: true,
       selectedIds: const {},
       clearActiveCollection: true,
+      folderTransitionDirection: 1,
     );
+    _invalidateVisibleCache();
     _safeNotify();
-    load();
+    unawaited(load(showSpinner: false));
   }
 
   void popFolder() {
     if (_state.folderStack.isEmpty) return;
     _state = _state.copyWith(
       folderStack: _state.folderStack.sublist(0, _state.folderStack.length - 1),
+      items: const [],
+      isLoading: true,
       selectedIds: const {},
+      folderTransitionDirection: -1,
     );
+    _invalidateVisibleCache();
     _safeNotify();
-    load();
+    unawaited(load(showSpinner: false));
   }
 
   /// Navigates directly to box root (`depth == 0`) or ancestor folder at
@@ -310,10 +323,14 @@ class BoxBrowserViewModel extends ChangeNotifier {
     if (clamped == _state.folderStack.length) return;
     _state = _state.copyWith(
       folderStack: _state.folderStack.sublist(0, clamped),
+      items: const [],
+      isLoading: true,
       selectedIds: const {},
+      folderTransitionDirection: -1,
     );
+    _invalidateVisibleCache();
     _safeNotify();
-    load();
+    unawaited(load(showSpinner: false));
   }
 
   void selectCollection(String? collectionId) {

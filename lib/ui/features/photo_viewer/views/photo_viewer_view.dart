@@ -357,9 +357,25 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
         },
         child: Focus(
           autofocus: true,
-          child: Scaffold(
-            backgroundColor: Colors.black.withValues(alpha: bgAlpha),
-            body: ListenableBuilder(
+          child: AnimatedBuilder(
+            animation:
+                ModalRoute.of(context)?.animation ??
+                const AlwaysStoppedAnimation<double>(1.0),
+            builder: (routeCtx, body) {
+              final routeAnimation = ModalRoute.of(routeCtx)?.animation;
+              final routeT = routeAnimation != null
+                  ? Curves.easeOutCubic.transform(
+                      routeAnimation.value.clamp(0.0, 1.0),
+                    )
+                  : 1.0;
+              return Scaffold(
+                backgroundColor: Colors.black.withValues(
+                  alpha: bgAlpha * routeT,
+                ),
+                body: body,
+              );
+            },
+            child: ListenableBuilder(
               listenable: Listenable.merge([_vm, _vision]),
               builder: (ctx, _) {
                 final s = _vm.state;
@@ -387,7 +403,10 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
                       key: _stageKey,
                       child: PageView.builder(
                         controller: _pageController,
-                        physics: _isCurrentPhotoZoomed || _vision.isActive
+                        physics:
+                            s.photos.length <= 1 ||
+                                _isCurrentPhotoZoomed ||
+                                _vision.isActive
                             ? const NeverScrollableScrollPhysics()
                             : const BouncingScrollPhysics(),
                         itemCount: s.photos.length,
@@ -402,6 +421,22 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
                         itemBuilder: (_, idx) {
                           final item = s.photos[idx];
                           final isActive = idx == s.currentIndex;
+                          final quarterTurns = isActive
+                              ? s.rotationQuarterTurns
+                              : 0;
+                          final hasDims =
+                              item.width != null &&
+                              item.height != null &&
+                              item.width! > 0 &&
+                              item.height! > 0;
+                          final rawAspect = hasDims
+                              ? (item.width! / item.height!)
+                              : 1.0;
+                          final effectiveAspect = quarterTurns.isOdd
+                              ? (1.0 / rawAspect)
+                              : rawAspect;
+                          final dpr = MediaQuery.devicePixelRatioOf(ctx);
+
                           return GestureDetector(
                             behavior: HitTestBehavior.opaque,
                             onTap: () {
@@ -430,19 +465,109 @@ class _PhotoViewerViewState extends State<PhotoViewerView> {
                               onDismissDragUpdate: _handleDismissDragUpdate,
                               onDismissDragEnd: _handleDismissDragEnd,
                               onDismissDragCancel: _handleDismissDragCancel,
-                              child: Center(
-                                child: Hero(
-                                  tag: 'vault-item-${widget.boxId}-${item.id}',
-                                  child: RotatedBox(
-                                    quarterTurns: isActive
-                                        ? s.rotationQuarterTurns
-                                        : 0,
-                                    child: _PhotoImageContent(
-                                      item: item,
-                                      loadBytes: _vm.loadPhotoBytes,
+                              child: LayoutBuilder(
+                                builder: (_, constraints) {
+                                  final maxW = constraints.maxWidth.isFinite &&
+                                          constraints.maxWidth > 0
+                                      ? constraints.maxWidth
+                                      : mq.size.width;
+                                  final maxH = constraints.maxHeight.isFinite &&
+                                          constraints.maxHeight > 0
+                                      ? constraints.maxHeight
+                                      : mq.size.height;
+                                  final targetSize = hasDims
+                                      ? applyBoxFit(
+                                          BoxFit.contain,
+                                          Size(effectiveAspect, 1.0),
+                                          Size(maxW, maxH),
+                                        ).destination
+                                      : Size(maxW, maxH);
+                                  final physW = math.max(
+                                    1,
+                                    ((quarterTurns.isOdd
+                                                ? targetSize.height
+                                                : targetSize.width) *
+                                            dpr)
+                                        .round(),
+                                  );
+                                  final physH = math.max(
+                                    1,
+                                    ((quarterTurns.isOdd
+                                                ? targetSize.width
+                                                : targetSize.height) *
+                                            dpr)
+                                        .round(),
+                                  );
+
+                                  return Center(
+                                    child: SizedBox(
+                                      width: targetSize.width,
+                                      height: targetSize.height,
+                                      child: Hero(
+                                        tag:
+                                            'vault-item-${widget.boxId}-${item.id}',
+                                        flightShuttleBuilder: (
+                                          flightContext,
+                                          animation,
+                                          flightDirection,
+                                          fromHeroContext,
+                                          toHeroContext,
+                                        ) {
+                                          final radiusTween =
+                                              flightDirection ==
+                                                  HeroFlightDirection.push
+                                              ? Tween<double>(
+                                                  begin: 10.0,
+                                                  end: 0.0,
+                                                )
+                                              : Tween<double>(
+                                                  begin: 0.0,
+                                                  end: 10.0,
+                                                );
+                                          final curved = CurvedAnimation(
+                                            parent: animation,
+                                            curve: Curves.easeOutCubic,
+                                            reverseCurve: Curves.easeInCubic,
+                                          );
+                                          final hero =
+                                              (flightDirection ==
+                                                          HeroFlightDirection
+                                                              .push
+                                                      ? toHeroContext.widget
+                                                      : fromHeroContext.widget)
+                                                  as Hero;
+                                          return AnimatedBuilder(
+                                            animation: curved,
+                                            builder: (_, child) =>
+                                                ClipRSuperellipse(
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                        radiusTween.evaluate(
+                                                          curved,
+                                                        ),
+                                                      ),
+                                                  child: child,
+                                                ),
+                                            child: hero.child,
+                                          );
+                                        },
+                                        child: RotatedBox(
+                                          quarterTurns: quarterTurns,
+                                          child: _PhotoImageContent(
+                                            item: item,
+                                            loadBytes: _vm.loadPhotoBytes,
+                                            loadThumbnail: _vm.loadThumbnail,
+                                            isZoomed:
+                                                isActive &&
+                                                _isCurrentPhotoZoomed,
+                                            targetPhysicalWidth: physW,
+                                            targetPhysicalHeight: physH,
+                                          ),
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ),
+                                  );
+                                },
                               ),
                             ),
                           );
@@ -508,10 +633,18 @@ class _PhotoImageContent extends StatelessWidget {
   const _PhotoImageContent({
     required this.item,
     required this.loadBytes,
+    required this.loadThumbnail,
+    required this.isZoomed,
+    required this.targetPhysicalWidth,
+    required this.targetPhysicalHeight,
   });
 
   final VaultItem item;
   final Future<Uint8List> Function(VaultItem item) loadBytes;
+  final Future<Uint8List?> Function(VaultItem item) loadThumbnail;
+  final bool isZoomed;
+  final int targetPhysicalWidth;
+  final int targetPhysicalHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -520,16 +653,61 @@ class _PhotoImageContent extends StatelessWidget {
       builder: (ctx, snap) {
         final bytes = snap.data;
         if (bytes != null && bytes.isNotEmpty) {
-          return Image.memory(
-            bytes,
+          final memoryProvider = MemoryImage(bytes);
+          final ImageProvider provider = isZoomed
+              ? memoryProvider
+              : ResizeImage(
+                  memoryProvider,
+                  width: targetPhysicalWidth,
+                  height: targetPhysicalHeight,
+                  policy: ResizeImagePolicy.fit,
+                  allowUpscaling: false,
+                );
+          return Image(
+            image: provider,
+            width: double.infinity,
+            height: double.infinity,
             fit: BoxFit.contain,
+            filterQuality: isZoomed ? FilterQuality.medium : FilterQuality.low,
+            isAntiAlias: true,
             gaplessPlayback: true,
+            errorBuilder: (_, _, _) => _PhotoPreviewPlaceholder(item: item),
           );
         }
         if (snap.connectionState == ConnectionState.waiting) {
-          return const CircularProgressIndicator(
-            strokeWidth: 2,
-            color: Colors.white54,
+          if (item.hasThumbnail) {
+            return FutureBuilder<Uint8List?>(
+              future: loadThumbnail(item),
+              builder: (_, thumbSnap) {
+                final thumbBytes = thumbSnap.data;
+                if (thumbBytes != null && thumbBytes.isNotEmpty) {
+                  return Image.memory(
+                    thumbBytes,
+                    width: double.infinity,
+                    height: double.infinity,
+                    fit: BoxFit.contain,
+                    filterQuality: FilterQuality.low,
+                    isAntiAlias: true,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => const SizedBox.expand(),
+                  );
+                }
+                return const SizedBox.expand(
+                  child: ColoredBox(color: Color(0xFF12151E)),
+                );
+              },
+            );
+          }
+          return const SizedBox.expand(
+            child: ColoredBox(
+              color: Color(0xFF12151E),
+              child: Center(
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white54,
+                ),
+              ),
+            ),
           );
         }
         return _PhotoPreviewPlaceholder(item: item);

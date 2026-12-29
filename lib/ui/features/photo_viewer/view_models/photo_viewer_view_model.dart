@@ -93,6 +93,8 @@ class PhotoViewerViewModel extends ChangeNotifier {
   static const int _maxCachedPhotos = 8;
   final LinkedHashMap<String, Future<Uint8List>> _cache = LinkedHashMap();
   final Map<String, Uint8List> _resolvedBuffers = {};
+  final LinkedHashMap<String, Future<Uint8List?>> _thumbCache = LinkedHashMap();
+  final Map<String, Uint8List> _resolvedThumbs = {};
   int _lastMetadataRevision = -1;
   bool _disposed = false;
   bool _boxLockedOut = false;
@@ -105,6 +107,54 @@ class PhotoViewerViewModel extends ChangeNotifier {
     }
     _resolvedBuffers.clear();
     _cache.clear();
+    for (final thumb in _resolvedThumbs.values) {
+      PqCrypto.zeroize(thumb);
+    }
+    _resolvedThumbs.clear();
+    _thumbCache.clear();
+  }
+
+  Future<Uint8List?> loadThumbnail(VaultItem item) {
+    if (!item.hasThumbnail || _boxLockedOut || _disposed) {
+      return Future<Uint8List?>.value(null);
+    }
+    final existing = _thumbCache.remove(item.id);
+    if (existing != null) {
+      _thumbCache[item.id] = existing;
+      return existing;
+    }
+    late final Future<Uint8List?> tracked;
+    final future = vaultRepository.loadThumbnail(boxId, item.id).then((bytes) {
+      if (bytes == null || bytes.isEmpty) return null;
+      if (_disposed ||
+          _boxLockedOut ||
+          !identical(_thumbCache[item.id], tracked)) {
+        PqCrypto.zeroize(bytes);
+        return null;
+      }
+      final prev = _resolvedThumbs[item.id];
+      if (prev != null && !identical(prev, bytes)) {
+        PqCrypto.zeroize(prev);
+      }
+      _resolvedThumbs[item.id] = bytes;
+      return bytes;
+    });
+    tracked = future.catchError((Object _, StackTrace _) {
+      if (identical(_thumbCache[item.id], tracked)) {
+        unawaited(_thumbCache.remove(item.id));
+        final stale = _resolvedThumbs.remove(item.id);
+        if (stale != null) PqCrypto.zeroize(stale);
+      }
+      return null;
+    });
+    if (_thumbCache.length >= _maxCachedPhotos) {
+      final evictedId = _thumbCache.keys.first;
+      _thumbCache.remove(evictedId);
+      final evictedBuf = _resolvedThumbs.remove(evictedId);
+      if (evictedBuf != null) PqCrypto.zeroize(evictedBuf);
+    }
+    _thumbCache[item.id] = tracked;
+    return tracked;
   }
 
   Future<Uint8List> loadPhotoBytes(VaultItem item) {
@@ -303,6 +353,9 @@ class PhotoViewerViewModel extends ChangeNotifier {
     unawaited(_cache.remove(item.id));
     final removedBuf = _resolvedBuffers.remove(item.id);
     if (removedBuf != null) PqCrypto.zeroize(removedBuf);
+    unawaited(_thumbCache.remove(item.id));
+    final removedThumb = _resolvedThumbs.remove(item.id);
+    if (removedThumb != null) PqCrypto.zeroize(removedThumb);
     final remaining = List<VaultItem>.from(_state.photos);
     final idx = remaining.indexWhere((p) => p.id == item.id);
     if (idx < 0) return remaining.isEmpty;

@@ -42,7 +42,7 @@ Future<BoxSummary?> showUnlockBoxSheet({
 
 /// Aidoku-inspired Locked Box Gate shown in the detail pane whenever the active
 /// box is locked (zero cover leakage, borderless `#409CFF` `View Contents`).
-class LockedBoxGateView extends StatelessWidget {
+class LockedBoxGateView extends StatefulWidget {
   const LockedBoxGateView({
     super.key,
     required this.vaultRepository,
@@ -58,13 +58,40 @@ class LockedBoxGateView extends StatelessWidget {
   final bool showSidebarButton;
   final VoidCallback? onShowSidebar;
 
-  Future<void> _openUnlock(BuildContext context) async {
+  @override
+  State<LockedBoxGateView> createState() => _LockedBoxGateViewState();
+}
+
+class _LockedBoxGateViewState extends State<LockedBoxGateView> {
+  bool _isAttemptingBiometric = false;
+
+  Future<void> _openUnlock() async {
+    if (_isAttemptingBiometric) return;
+    final canAutoBiometric =
+        widget.box.unlockPolicy.usesBiometric &&
+        widget.vaultRepository.capabilities.biometryKind.isAvailable;
+    if (canAutoBiometric) {
+      setState(() => _isAttemptingBiometric = true);
+      try {
+        final unlocked = await widget.vaultRepository.unlockBox(
+          boxId: widget.box.id,
+          useBiometric: true,
+        );
+        if (mounted) widget.onUnlocked(unlocked);
+        return;
+      } catch (_) {
+        // Fall through to password/biometric unlock sheet on cancel or error.
+      } finally {
+        if (mounted) setState(() => _isAttemptingBiometric = false);
+      }
+    }
+    if (!mounted) return;
     final unlocked = await showUnlockBoxSheet(
       context: context,
-      vaultRepository: vaultRepository,
-      box: box,
+      vaultRepository: widget.vaultRepository,
+      box: widget.box,
     );
-    if (unlocked != null) onUnlocked(unlocked);
+    if (unlocked != null && mounted) widget.onUnlocked(unlocked);
   }
 
   @override
@@ -82,13 +109,13 @@ class LockedBoxGateView extends StatelessWidget {
             child: GlassEmptyState(
               emblem: GlassIcon.solidLock(size: 32, color: labelPrimary),
               title: 'Box Locked',
-              subtitle: box.name,
+              subtitle: widget.box.name,
               linkActionLabel: 'View Contents',
-              onLinkAction: () => _openUnlock(context),
+              onLinkAction: _openUnlock,
             ),
           ),
         ),
-        if (showSidebarButton && onShowSidebar != null)
+        if (widget.showSidebarButton && widget.onShowSidebar != null)
           Positioned(
             top: topPad + 12,
             left: 16,
@@ -96,7 +123,7 @@ class LockedBoxGateView extends StatelessWidget {
               semanticLabel: 'Show Sidebar',
               useOwnLayer: true,
               icon: GlassIcon.sidebarLeft(size: 18, color: labelPrimary),
-              onPressed: onShowSidebar,
+              onPressed: widget.onShowSidebar,
             ),
           ),
       ],

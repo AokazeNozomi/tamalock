@@ -101,13 +101,33 @@ class _MediaGalleryViewState extends State<MediaGalleryView> {
   @override
   Widget build(BuildContext context) {
     final topSafe = AppTheme.topChromeSafeInset(context);
+    final currentItem = _items.isNotEmpty
+        ? _items[_currentIndex.clamp(0, _items.length - 1)]
+        : null;
+    final isCurrentPhoto = currentItem?.isPhoto ?? false;
 
     return VaultLockoutGuard(
       vaultRepository: widget.vaultRepository,
       boxId: widget.boxId,
-      child: Scaffold(
-        backgroundColor: Colors.black,
-        body: PageView.builder(
+      child: AnimatedBuilder(
+        animation:
+            ModalRoute.of(context)?.animation ??
+            const AlwaysStoppedAnimation<double>(1.0),
+        builder: (routeCtx, body) {
+          final routeAnimation = ModalRoute.of(routeCtx)?.animation;
+          final routeT = routeAnimation != null
+              ? Curves.easeOutCubic.transform(
+                  routeAnimation.value.clamp(0.0, 1.0),
+                )
+              : 1.0;
+          return Scaffold(
+            backgroundColor: isCurrentPhoto
+                ? Colors.transparent
+                : Colors.black.withValues(alpha: routeT),
+            body: body,
+          );
+        },
+        child: PageView.builder(
           controller: _pageController,
           physics: _isActivePhotoZoomed || _activeVideoItemId != null
               ? const NeverScrollableScrollPhysics()

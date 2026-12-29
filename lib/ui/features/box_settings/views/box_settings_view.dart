@@ -133,6 +133,7 @@ class _BoxSettingsViewState extends State<BoxSettingsView> {
                   ),
                   const SizedBox(height: 22),
                   _BoxActionsCard(
+                    isBusy: s.isBusy,
                     onExport: _vm.exportBox,
                     onDelete: _confirmDelete,
                   ),
@@ -399,8 +400,13 @@ class _BoxSecurityCard extends StatelessWidget {
 }
 
 class _BoxActionsCard extends StatelessWidget {
-  const _BoxActionsCard({required this.onExport, required this.onDelete});
+  const _BoxActionsCard({
+    required this.isBusy,
+    required this.onExport,
+    required this.onDelete,
+  });
 
+  final bool isBusy;
   final VoidCallback onExport;
   final VoidCallback onDelete;
 
@@ -413,12 +419,19 @@ class _BoxActionsCard extends StatelessWidget {
       children: [
         GlassListTile(
           title: const Text('Export Box'),
-          trailing: Icon(
-            Icons.chevron_right_rounded,
-            size: 18,
-            color: labelTertiary,
-          ),
-          onTap: onExport,
+          enabled: !isBusy,
+          trailing: isBusy
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: labelTertiary,
+                ),
+          onTap: isBusy ? null : onExport,
         ),
         GlassListTile(
           title: const Text(

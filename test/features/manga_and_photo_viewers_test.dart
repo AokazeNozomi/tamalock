@@ -636,5 +636,85 @@ void main() {
       expect(find.text('Blame! Vol. 01'), findsWidgets);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'PhotoViewerView reserves full aspect-ratio Hero rect while loading, uses ResizeImage at 1.0x and MemoryImage when zoomed, and zeroizes thumbnails',
+      (tester) async {
+        tester.view.physicalSize = const Size(1200, 1600);
+        tester.view.devicePixelRatio = 2.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        final pngBytes = base64Decode(kTestPng1x1TransparentBase64);
+        final thumbBytes = Uint8List.fromList(pngBytes);
+        final repo = MockVaultRepository(seeded: true);
+        addTearDown(repo.dispose);
+        await repo.initialize();
+
+        final gate = Completer<void>();
+        final photo = VaultItem(
+          id: 'hero-photo-1',
+          parentFolderId: null,
+          kind: VaultItemKind.photo,
+          name: 'Portrait.png',
+          mimeType: 'image/png',
+          sizeBytes: pngBytes.length,
+          createdAt: DateTime.utc(2026, 1, 1),
+          width: 1000,
+          height: 2000,
+          hasThumbnail: true,
+        );
+        repo
+          ..itemGates[photo.id] = gate
+          ..bytesByItem[photo.id] = Uint8List.fromList(pngBytes)
+          ..thumbsByItem[photo.id] = thumbBytes;
+
+        await tester.pumpWidget(
+          wrapGlass(
+            PhotoViewerView(
+              vaultRepository: repo,
+              boxId: 'box-manga',
+              photos: [photo],
+              initialIndex: 0,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        final heroSize = tester.getSize(find.byType(Hero));
+        expect(heroSize.width, closeTo(400.0, 1.0));
+        expect(heroSize.height, closeTo(800.0, 1.0));
+
+        gate.complete();
+        await tester.pumpAndSettle();
+
+        Image displayedImage() => tester.widget<Image>(find.byType(Image));
+        final unzoomedProvider = displayedImage().image;
+        expect(unzoomedProvider, isA<ResizeImage>());
+        expect(
+          (unzoomedProvider as ResizeImage).policy,
+          ResizeImagePolicy.fit,
+        );
+        expect(displayedImage().filterQuality, FilterQuality.low);
+
+        final center = tester.getCenter(find.byType(ZoomableMediaViewport));
+        await tester.tapAt(center);
+        await tester.pump(const Duration(milliseconds: 60));
+        await tester.tapAt(center);
+        await tester.pumpAndSettle();
+
+        expect(displayedImage().image, isA<MemoryImage>());
+        expect(displayedImage().filterQuality, FilterQuality.medium);
+
+        // Dispose widget tree and verify cached thumbnail buffer was zeroized.
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump();
+        expect(thumbBytes.every((b) => b == 0), isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

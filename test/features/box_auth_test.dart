@@ -263,5 +263,112 @@ void main() {
       },
       variant: TargetPlatformVariant.only(TargetPlatform.iOS),
     );
+
+    testWidgets(
+      'LockedBoxGateView auto-triggers biometric unlock when enabled and falls back cleanly on cancel',
+      (tester) async {
+        final repo = MockVaultRepository(
+          seeded: false,
+          capabilities: const VaultCapabilities(
+            biometryKind: BiometryKind.faceID,
+            isICloudAvailable: true,
+            cloudSyncKind: CloudSyncKind.icloud,
+          ),
+        );
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final box = await repo.createBox(
+          name: 'Bio Vault',
+          unlockPolicy: UnlockPolicy.biometricOrPassword,
+          password: 'pw',
+        );
+        await repo.lockBox(box.id);
+        final locked = repo.boxes.singleWhere((b) => b.id == box.id);
+
+        final bioCalls = <bool>[];
+        BoxSummary? unlockedBox;
+        repo.onUnlockBox = (boxId, password, useBiometric) async {
+          bioCalls.add(useBiometric);
+          return locked.copyWith(isUnlocked: true);
+        };
+
+        await tester.pumpWidget(
+          wrapApp(
+            LockedBoxGateView(
+              vaultRepository: repo,
+              box: locked,
+              onUnlocked: (b) => unlockedBox = b,
+            ),
+          ),
+        );
+        await tester.tap(find.text('View Contents'));
+        await tester.pumpAndSettle();
+
+        expect(bioCalls, [true]);
+        expect(unlockedBox?.id, locked.id);
+        expect(find.byType(GlassPasswordField), findsNothing);
+
+        // When biometric fails/cancels, fall back to the unlock sheet.
+        unlockedBox = null;
+        bioCalls.clear();
+        repo.onUnlockBox = (boxId, password, useBiometric) async {
+          bioCalls.add(useBiometric);
+          throw StateError('Cancelled');
+        };
+
+        await tester.tap(find.text('View Contents'));
+        await tester.pumpAndSettle();
+
+        expect(bioCalls, [true]);
+        expect(unlockedBox, isNull);
+        expect(find.byType(GlassPasswordField), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'LockedBoxGateView skips biometric prompt for passwordOnly boxes',
+      (tester) async {
+        final repo = MockVaultRepository(
+          seeded: false,
+          capabilities: const VaultCapabilities(
+            biometryKind: BiometryKind.faceID,
+            isICloudAvailable: true,
+            cloudSyncKind: CloudSyncKind.icloud,
+          ),
+        );
+        addTearDown(repo.dispose);
+        await repo.initialize();
+        final box = await repo.createBox(
+          name: 'Password Vault',
+          unlockPolicy: UnlockPolicy.passwordOnly,
+          password: 'pw',
+        );
+        await repo.lockBox(box.id);
+        final locked = repo.boxes.singleWhere((b) => b.id == box.id);
+
+        var unlockCalls = 0;
+        repo.onUnlockBox = (boxId, password, useBiometric) async {
+          unlockCalls++;
+          return locked.copyWith(isUnlocked: true);
+        };
+
+        await tester.pumpWidget(
+          wrapApp(
+            LockedBoxGateView(
+              vaultRepository: repo,
+              box: locked,
+              onUnlocked: (_) {},
+            ),
+          ),
+        );
+        await tester.tap(find.text('View Contents'));
+        await tester.pumpAndSettle();
+
+        expect(unlockCalls, 0);
+        expect(find.byType(GlassPasswordField), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

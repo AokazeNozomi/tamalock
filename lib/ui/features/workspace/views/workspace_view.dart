@@ -100,6 +100,23 @@ class _WorkspaceViewState extends State<WorkspaceView> {
     if (box.isUnlocked || _unlockSheetOpen) return;
     _unlockSheetOpen = true;
     try {
+      final canAutoBiometric =
+          box.unlockPolicy.usesBiometric &&
+          widget.dependencies.vaultRepository.capabilities.biometryKind
+              .isAvailable;
+      if (canAutoBiometric) {
+        try {
+          final unlocked = await widget.dependencies.vaultRepository.unlockBox(
+            boxId: box.id,
+            useBiometric: true,
+          );
+          if (mounted) _vm.selectBox(unlocked.id);
+          return;
+        } catch (_) {
+          // Fall through to password/biometric unlock sheet on cancel or error.
+        }
+      }
+      if (!mounted) return;
       final unlocked = await showUnlockBoxSheet(
         context: context,
         vaultRepository: widget.dependencies.vaultRepository,

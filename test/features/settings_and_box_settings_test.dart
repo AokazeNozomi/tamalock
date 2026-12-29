@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
@@ -245,5 +246,78 @@ void main() {
       expect(observedProfile, GlassOpticalProfile.regular);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'BoxSettingsView Back pops route, Export shows busy indicator and ignores duplicate taps, and Delete pops on confirm',
+      (tester) async {
+        final repo = MockVaultRepository(seeded: true);
+        await repo.initialize();
+        final box = repo.boxes.first;
+
+        var exportCalls = 0;
+        final exportGate = Completer<bool>();
+        repo.onExportBoxArchive = (boxId, boxName) {
+          exportCalls++;
+          return exportGate.future;
+        };
+
+        final deps = createMockAppDependencies(vaultRepository: repo);
+        addTearDown(deps.dispose);
+
+        await tester.pumpWidget(
+          TamalockMaterialShell(
+            dependencies: deps,
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: TextButton(
+                    onPressed: () => Navigator.of(context).push<bool>(
+                      MaterialPageRoute(
+                        builder: (_) => BoxSettingsView(
+                          vaultRepository: repo,
+                          box: box,
+                        ),
+                      ),
+                    ),
+                    child: const Text('Open Box Settings'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Back button pops cleanly.
+        await tester.tap(find.text('Open Box Settings'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.bySemanticsLabel('Back'));
+        await tester.pumpAndSettle();
+        expect(find.text('Open Box Settings'), findsOneWidget);
+
+        // Export Box shows busy spinner and prevents duplicate taps.
+        await tester.tap(find.text('Open Box Settings'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Export Box'));
+        await tester.pump();
+        expect(exportCalls, 1);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        await tester.tap(find.text('Export Box'));
+        await tester.pump();
+        expect(exportCalls, 1);
+        exportGate.complete(true);
+        await tester.pumpAndSettle();
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+
+        // Delete Box confirms and pops back.
+        await tester.tap(find.text('Delete Box'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.widgetWithText(GlassButton, 'Delete Box'));
+        await tester.pumpAndSettle();
+        expect(find.text('Open Box Settings'), findsOneWidget);
+        expect(repo.findBox(box.id), isNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

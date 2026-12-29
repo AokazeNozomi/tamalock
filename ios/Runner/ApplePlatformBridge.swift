@@ -649,6 +649,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                 self.activePhotoDelegate = delegate
                 let picker = PHPickerViewController(configuration: config)
                 picker.delegate = delegate
+                picker.presentationController?.delegate = delegate
                 presenter.present(picker, animated: true)
             }
         }
@@ -882,6 +883,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
             picker.allowsMultipleSelection = allowMultiple
             picker.delegate = delegate
+            picker.presentationController?.delegate = delegate
             presenter.present(picker, animated: true)
         }
     }
@@ -915,7 +917,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                     let meta = MediaMetadataExtractor.extract(
                         url: copyURL,
                         kind: kind,
-                        maxThumbnailPixelSize: kind == .comic ? 540 : 480
+                        maxThumbnailPixelSize: kind == .comic ? 540 : 720
                     )
                     var entry: [String: Any] = [
                         "path": copyURL.path,
@@ -979,6 +981,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder, .package, .item], asCopy: false)
             picker.allowsMultipleSelection = false
             picker.delegate = delegate
+            picker.presentationController?.delegate = delegate
             presenter.present(picker, animated: true)
         }
     }
@@ -1037,6 +1040,7 @@ final class ApplePlatformBridge: NSObject, FlutterPlugin {
                     self.activeDocDelegate = delegate
                     let picker = UIDocumentPickerViewController(forExporting: [target], asCopy: true)
                     picker.delegate = delegate
+                    picker.presentationController?.delegate = delegate
                     presenter.present(picker, animated: true)
                 }
             } catch {
@@ -1425,12 +1429,23 @@ extension ApplePlatformBridge: UIContextMenuInteractionDelegate {
     }
 }
 
-private final class PHPickerBridgeDelegate: NSObject, PHPickerViewControllerDelegate {
+private final class PHPickerBridgeDelegate: NSObject, PHPickerViewControllerDelegate, UIAdaptivePresentationControllerDelegate {
     private let completion: ([PHPickerResult]) -> Void
+    private var didFinish = false
     init(completion: @escaping ([PHPickerResult]) -> Void) { self.completion = completion }
 
+    private func finish(_ results: [PHPickerResult]) {
+        guard !didFinish else { return }
+        didFinish = true
+        completion(results)
+    }
+
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        picker.dismiss(animated: true) { self.completion(results) }
+        picker.dismiss(animated: true) { self.finish(results) }
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        finish([])
     }
 }
 
@@ -1452,16 +1467,27 @@ private final class CameraPickerBridgeDelegate: NSObject, UIImagePickerControlle
     }
 }
 
-private final class DocumentBridgeDelegate: NSObject, UIDocumentPickerDelegate {
+private final class DocumentBridgeDelegate: NSObject, UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate {
     private let completion: ([URL]?) -> Void
+    private var didFinish = false
     init(completion: @escaping ([URL]?) -> Void) { self.completion = completion }
 
-    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    private func finish(_ urls: [URL]?) {
+        guard !didFinish else { return }
+        didFinish = true
         completion(urls)
     }
 
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        finish(urls)
+    }
+
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
-        completion(nil)
+        finish(nil)
+    }
+
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        finish(nil)
     }
 }
 

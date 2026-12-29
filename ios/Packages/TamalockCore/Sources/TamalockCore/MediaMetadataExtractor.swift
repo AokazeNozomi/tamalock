@@ -24,7 +24,7 @@ public enum MediaMetadataExtractor {
     public static func extract(
         url: URL,
         kind: VaultItemKind,
-        maxThumbnailPixelSize: Int = 480
+        maxThumbnailPixelSize: Int = 720
     ) -> Metadata {
         switch kind {
         case .photo:
@@ -108,7 +108,7 @@ public enum MediaMetadataExtractor {
         }
     }
 
-    public static func encodeJpeg(_ cgImage: CGImage, quality: CGFloat = 0.78) -> Data? {
+    public static func encodeJpeg(_ cgImage: CGImage, quality: CGFloat = 0.82) -> Data? {
         let data = NSMutableData()
         guard let dest = CGImageDestinationCreateWithData(
             data,
@@ -151,7 +151,7 @@ public enum MediaMetadataExtractor {
         )
         var thumbData: Data?
         if let cgImage = try? generator.copyCGImage(at: captureTime, actualTime: nil) {
-            thumbData = encodeJpeg(cgImage, quality: 0.78)
+            thumbData = encodeJpeg(cgImage, quality: 0.82)
             width = width ?? cgImage.width
             height = height ?? cgImage.height
         }
@@ -185,7 +185,7 @@ public enum MediaMetadataExtractor {
         ]
         var thumbData: Data?
         if let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
-            thumbData = encodeJpeg(cgThumb, quality: 0.78)
+            thumbData = encodeJpeg(cgThumb, quality: 0.82)
         }
         return Metadata(thumbnail: thumbData, width: width, height: height, duration: nil)
     }

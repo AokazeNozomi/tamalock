@@ -75,6 +75,7 @@ class MockVaultRepository extends VaultRepository {
   Future<BoxSummary> Function(String boxId, String? password, bool useBiometric)?
   onUnlockBox;
   Future<BoxSummary> Function(String boxId, bool enabled)? onSetBiometricEnabled;
+  Future<bool> Function(String boxId, String boxName)? onExportBoxArchive;
   BoxSummary? Function(String boxId)? onFindBox;
   Future<int> Function(String boxId, String itemId)? onReadItemPlaintextSize;
   Future<Uint8List> Function(
@@ -587,7 +588,12 @@ class MockVaultRepository extends VaultRepository {
   Future<bool> exportBoxArchive({
     required String boxId,
     required String boxName,
-  }) async => true;
+  }) async {
+    if (onExportBoxArchive != null) {
+      return onExportBoxArchive!(boxId, boxName);
+    }
+    return true;
+  }
 
   @override
   Future<BoxSummary?> importBoxArchive() async => null;

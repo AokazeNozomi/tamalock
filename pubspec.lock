@@ -13,8 +13,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/adaptive_fold_kit"
-      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960
-      resolved-ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960
+      ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce
+      resolved-ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce
       url: "https://github.com/AokazeNozomi/liquid_glass_suite.git"
     source: git
     version: "0.1.0"
@@ -415,8 +415,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/liquid_glass_media"
-      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960
-      resolved-ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960
+      ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce
+      resolved-ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce
       url: "https://github.com/AokazeNozomi/liquid_glass_suite.git"
     source: git
     version: "0.1.0"
@@ -432,8 +432,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/liquid_glass_suite"
-      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960
-      resolved-ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960
+      ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce
+      resolved-ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce
       url: "https://github.com/AokazeNozomi/liquid_glass_suite.git"
     source: git
     version: "0.1.0"
@@ -457,8 +457,8 @@ packages:
     dependency: "direct main"
     description:
       path: "packages/manga_reader_kit"
-      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960
-      resolved-ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960
+      ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce
+      resolved-ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce
       url: "https://github.com/AokazeNozomi/liquid_glass_suite.git"
     source: git
     version: "0.1.0"

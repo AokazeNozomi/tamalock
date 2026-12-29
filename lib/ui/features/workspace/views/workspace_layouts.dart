@@ -426,6 +426,7 @@ class _CompactDockWorkspaceLayoutState
                                             fontWeight: FontWeight.w600,
                                             letterSpacing: -0.2,
                                             color: labelPrimary,
+                                            decoration: TextDecoration.none,
                                           ),
                                         ),
                                       ),

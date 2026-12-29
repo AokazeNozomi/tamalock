@@ -1316,4 +1316,93 @@ void main() {
       expect(folderCalls, isEmpty);
     });
   });
+
+  group('Folder Navigation Transitions', () {
+    test('tracks directional folderTransitionDirection on push and pop', () async {
+      final repo = MockVaultRepository(seeded: true);
+      addTearDown(repo.dispose);
+      await repo.initialize();
+      final prefs = PreferencesRepository(service: InMemoryPreferencesService());
+      addTearDown(prefs.dispose);
+      await prefs.load();
+      final batch = BatchImportUseCase(vaultRepository: repo);
+      addTearDown(batch.dispose);
+      final move = MoveAndOrganizeItemsUseCase(vaultRepository: repo);
+      final vm = BoxBrowserViewModel(
+        vaultRepository: repo,
+        preferencesRepository: prefs,
+        batchImportUseCase: batch,
+        moveAndOrganizeUseCase: move,
+        boxId: 'box-manga',
+      );
+      addTearDown(vm.dispose);
+      await vm.load();
+
+      expect(vm.state.folderTransitionDirection, 0);
+      final folder = vm.visibleItems.firstWhere((i) => i.isFolder);
+      vm.openFolder(folder);
+      expect(vm.state.folderTransitionDirection, 1);
+      await vm.load();
+
+      vm.popFolder();
+      expect(vm.state.folderTransitionDirection, -1);
+      await vm.load();
+
+      vm.openFolder(folder);
+      expect(vm.state.folderTransitionDirection, 1);
+      await vm.load();
+
+      vm.popToFolderDepth(0);
+      expect(vm.state.folderTransitionDirection, -1);
+      await vm.load();
+    });
+
+    testWidgets(
+      'BoxBrowserView slides folders cleanly with AnimatedSwitcher and handles rapid open/pop',
+      (tester) async {
+        final deps = createMockAppDependencies(seeded: true);
+        await deps.initialize();
+        addTearDown(deps.dispose);
+
+        await tester.pumpWidget(
+          wrapApp(
+            BoxBrowserView(
+              vaultRepository: deps.vaultRepository,
+              preferencesRepository: deps.preferencesRepository,
+              batchImportUseCase: deps.batchImportUseCase,
+              moveAndOrganizeUseCase: deps.moveAndOrganizeItemsUseCase,
+              boxId: 'box-manga',
+              onOpenItem: (_, _) {},
+              onOpenBoxSettings: () {},
+              onLockBox: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final folderTile = tester
+            .widgetList<BrowserMasonryTile>(find.byType(BrowserMasonryTile))
+            .firstWhere((t) => t.item.isFolder);
+        await tester.tap(find.byWidget(folderTile));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(
+          find.byWidgetPredicate(
+            (w) =>
+                w is AnimatedSwitcher &&
+                w.duration == const Duration(milliseconds: 280),
+          ),
+          findsOneWidget,
+        );
+        expect(find.byType(SlideTransition), findsWidgets);
+
+        await tester.tap(find.bySemanticsLabel('Back'));
+        await tester.pump(const Duration(milliseconds: 80));
+        await tester.pumpAndSettle();
+
+        expect(find.bySemanticsLabel('Back'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
 }

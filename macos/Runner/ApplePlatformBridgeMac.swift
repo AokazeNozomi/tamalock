@@ -915,7 +915,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
       let meta = MediaMetadataExtractor.extract(
         url: url,
         kind: kind,
-        maxThumbnailPixelSize: kind == .comic ? 540 : 480
+        maxThumbnailPixelSize: kind == .comic ? 540 : 720
       )
       var map: [String: Any] = [
         "path": url.path,

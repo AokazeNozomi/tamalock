@@ -44,6 +44,18 @@ void openWorkspaceBoxSettingsRoute(
   );
 }
 
+PageRoute<T> _buildMediaViewerRoute<T>(WidgetBuilder builder) {
+  return PageRouteBuilder<T>(
+    opaque: false,
+    barrierColor: Colors.transparent,
+    transitionDuration: const Duration(milliseconds: 300),
+    reverseTransitionDuration: const Duration(milliseconds: 260),
+    pageBuilder: (context, animation, secondaryAnimation) => builder(context),
+    transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+        child,
+  );
+}
+
 /// Dispatches [item] to the matching viewer/player route (using
 /// [MediaGalleryView] when photos and videos are mixed together in [siblings]).
 Future<void> openWorkspaceVaultItem({
@@ -67,8 +79,8 @@ Future<void> openWorkspaceVaultItem({
       if (hasPhotos && hasVideos) {
         final idx = mediaSiblings.indexWhere((i) => i.id == item.id);
         await Navigator.of(context).push<bool>(
-          MaterialPageRoute(
-            builder: (_) => MediaGalleryView(
+          _buildMediaViewerRoute<bool>(
+            (_) => MediaGalleryView(
               vaultRepository: repo,
               boxId: box.id,
               items: mediaSiblings,
@@ -82,8 +94,8 @@ Future<void> openWorkspaceVaultItem({
         final photos = siblings.where((i) => i.isPhoto).toList();
         final idx = photos.indexWhere((p) => p.id == item.id);
         await Navigator.of(context).push<bool>(
-          MaterialPageRoute(
-            builder: (_) => PhotoViewerView(
+          _buildMediaViewerRoute<bool>(
+            (_) => PhotoViewerView(
               vaultRepository: repo,
               boxId: box.id,
               photos: photos,

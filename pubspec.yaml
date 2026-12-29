@@ -1,7 +1,7 @@
 name: tamalock
 description: "Post-quantum encrypted cross-platform vault for photos, videos, audio, and comics."
 publish_to: 'none'
-version: 0.5.0+7
+version: 0.5.1+8
 
 environment:
   sdk: ^3.14.3
@@ -22,23 +22,23 @@ dependencies:
     git:
       url: https://github.com/AokazeNozomi/liquid_glass_suite.git
       path: packages/liquid_glass_suite
-      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960 # main (PR #4 + PR #5)
+      ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce # main (PR #7-#10)
   liquid_glass_renderer: ^1.0.0-dev.3
   adaptive_fold_kit:
     git:
       url: https://github.com/AokazeNozomi/liquid_glass_suite.git
       path: packages/adaptive_fold_kit
-      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960 # main (PR #4 + PR #5)
+      ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce # main (PR #7-#10)
   liquid_glass_media:
     git:
       url: https://github.com/AokazeNozomi/liquid_glass_suite.git
       path: packages/liquid_glass_media
-      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960 # main (PR #4 + PR #5)
+      ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce # main (PR #7-#10)
   manga_reader_kit:
     git:
       url: https://github.com/AokazeNozomi/liquid_glass_suite.git
       path: packages/manga_reader_kit
-      ref: edcf9183cbfa11ca2541bfe24d30d6b87a91c960 # main (PR #4 + PR #5)
+      ref: dde9368af83fb7f396f5cc20797a95a9cd0834ce # main (PR #7-#10)
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
   # Native binary runtime bundle (libmpv/FFmpeg) required by media_kit.
