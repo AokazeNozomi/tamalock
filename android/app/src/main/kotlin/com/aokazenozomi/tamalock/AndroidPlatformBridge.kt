@@ -26,6 +26,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Arrays
@@ -129,6 +130,24 @@ class AndroidPlatformBridge(
                 mainHandler.post { delegate.notImplemented() }
             }
         }
+    }
+
+    internal data class PreparedSharePayload<T>(
+        val handles: ArrayList<T>,
+        val mimeType: String,
+        val cleanupDirs: List<File>,
+    )
+
+    internal interface SafDocument {
+        val isDirectory: Boolean
+        fun openOutputStream(): OutputStream?
+        fun renameTo(displayName: String): Boolean
+        fun delete(): Boolean
+    }
+
+    internal interface SafDirectory {
+        fun findFile(displayName: String): SafDocument?
+        fun createFile(mimeType: String, displayName: String): SafDocument?
     }
 
     private data class PreparedShare(
@@ -360,6 +379,190 @@ class AndroidPlatformBridge(
             } catch (_: Exception) {
             }
         }
+
+        internal fun uniqueFileInDir(dir: File, fileName: String): File {
+            var candidate = File(dir, fileName)
+            if (!candidate.exists()) return candidate
+            val dot = fileName.lastIndexOf('.')
+            val stem = if (dot > 0) fileName.substring(0, dot) else fileName
+            val ext = if (dot > 0) fileName.substring(dot) else ""
+            var counter = 1
+            while (candidate.exists()) {
+                candidate = File(dir, "${stem}_$counter$ext")
+                counter++
+            }
+            return candidate
+        }
+
+        internal fun zeroizeDecryptedFiles(files: List<HostDecryptedFile>) {
+            for (entry in files) {
+                Arrays.fill(entry.bytes, 0.toByte())
+            }
+        }
+
+        internal fun <T> stageDecryptedShareFiles(
+            shareDir: File,
+            files: List<HostDecryptedFile>,
+            toHandle: (file: File, displayName: String) -> T,
+        ): PreparedSharePayload<T>? {
+            val handles = ArrayList<T>(files.size)
+            val mimeTypes = HashSet<String>()
+            var dirCreated = false
+            return try {
+                if (!shareDir.exists()) {
+                    if (!shareDir.mkdirs()) return null
+                    dirCreated = true
+                } else if (!shareDir.isDirectory || isSymlink(shareDir)) {
+                    return null
+                }
+                for (entry in files) {
+                    try {
+                        val safeName = MediaMetadataHelper.sanitizeFileName(entry.name.ifBlank { "file.bin" })
+                        val opaqueName = MediaMetadataHelper.opaqueStagingFileName(safeName)
+                        val outFile = uniqueFileInDir(shareDir, opaqueName)
+                        outFile.writeBytes(entry.bytes)
+                        handles.add(toHandle(outFile, safeName))
+                        mimeTypes.add(MediaMetadataHelper.inferMimeType(safeName, null))
+                    } finally {
+                        Arrays.fill(entry.bytes, 0.toByte())
+                    }
+                }
+                if (handles.isEmpty()) {
+                    deleteRecursivelyNoFollow(shareDir)
+                    null
+                } else {
+                    PreparedSharePayload(
+                        handles = handles,
+                        mimeType = if (mimeTypes.size == 1) mimeTypes.first() else "*/*",
+                        cleanupDirs = listOf(shareDir),
+                    )
+                }
+            } catch (_: Exception) {
+                if (dirCreated || shareDir.isDirectory) {
+                    deleteRecursivelyNoFollow(shareDir)
+                }
+                null
+            } finally {
+                zeroizeDecryptedFiles(files)
+            }
+        }
+
+        /**
+         * Non-destructive SAF file replacement: writes full content to a sibling
+         * temp document first, then (when replacing an existing file) renames the
+         * existing document to a backup sibling, renames the temp document into
+         * place, and only then removes the backup. Rolls back on swap failure.
+         */
+        internal fun writeSafFileNonDestructively(
+            dstParent: SafDirectory,
+            name: String,
+            mimeType: String = "application/octet-stream",
+            writeContent: (OutputStream) -> Unit,
+        ) {
+            val existing = dstParent.findFile(name)
+            if (existing != null && existing.isDirectory) {
+                throw IllegalStateException("Destination $name is a directory.")
+            }
+
+            val tmpName = ".tamalock_tmp_${UUID.randomUUID().toString().replace("-", "")}"
+            val tmpDoc = dstParent.createFile(mimeType, tmpName)
+                ?: throw IllegalStateException("Failed to create temporary exported file for $name.")
+
+            try {
+                val out = tmpDoc.openOutputStream()
+                    ?: throw IllegalStateException("Failed to open output stream for $name.")
+                out.use { output ->
+                    writeContent(output)
+                    output.flush()
+                }
+            } catch (e: Exception) {
+                runCatching { tmpDoc.delete() }
+                throw e
+            }
+
+            if (existing == null) {
+                val renamed = try {
+                    tmpDoc.renameTo(name)
+                } catch (e: Exception) {
+                    runCatching { tmpDoc.delete() }
+                    throw e
+                }
+                if (!renamed) {
+                    runCatching { tmpDoc.delete() }
+                    throw IllegalStateException("Failed to finalize exported file $name.")
+                }
+                return
+            }
+
+            val backupName = ".tamalock_bak_${UUID.randomUUID().toString().replace("-", "")}"
+            val backedUp = try {
+                existing.renameTo(backupName)
+            } catch (e: Exception) {
+                runCatching { tmpDoc.delete() }
+                throw e
+            }
+            if (!backedUp) {
+                runCatching { tmpDoc.delete() }
+                throw IllegalStateException("Failed to back up existing exported file $name.")
+            }
+
+            val swapped = try {
+                tmpDoc.renameTo(name)
+            } catch (e: Exception) {
+                runCatching { existing.renameTo(name) }
+                runCatching { tmpDoc.delete() }
+                throw e
+            }
+            if (!swapped) {
+                runCatching { existing.renameTo(name) }
+                runCatching { tmpDoc.delete() }
+                throw IllegalStateException("Failed to replace existing exported file $name.")
+            }
+            runCatching { existing.delete() }
+        }
+
+        internal fun cleanupStaleShareDirs(cacheDir: File, noBackupFilesDir: File) {
+            val cacheChildren = cacheDir.listFiles()
+            if (cacheChildren != null) {
+                for (child in cacheChildren) {
+                    val name = child.name
+                    if (name.startsWith("tamalock_share") ||
+                        name.startsWith("tamalock_bundle_") ||
+                        name.startsWith("tamalock_transfer_") ||
+                        name.startsWith("tamalock_drag_") ||
+                        name == "tamalock_camera"
+                    ) {
+                        deleteRecursivelyNoFollow(child)
+                    }
+                }
+            }
+
+            val protectedDirs = ShareReceiverActivity.protectedStagingDirPaths()
+            val importStagingRoot = File(noBackupFilesDir, "import_staging")
+            val stagingChildren = importStagingRoot.listFiles()
+            if (stagingChildren != null) {
+                for (child in stagingChildren) {
+                    val canonical = try {
+                        child.canonicalPath
+                    } catch (_: Exception) {
+                        child.absolutePath
+                    }
+                    if (canonical !in protectedDirs) {
+                        deleteRecursivelyNoFollow(child)
+                    }
+                }
+            }
+        }
+
+        internal fun cleanupGlobalStagingIfAllLocked(
+            cacheDir: File,
+            noBackupFilesDir: File,
+            unlockedBoxIds: List<String> = AndroidSessionKeyHolder.listUnlockedBoxIds(),
+        ): Boolean {
+            if (unlockedBoxIds.isNotEmpty()) return false
+            cleanupStaleShareDirs(cacheDir, noBackupFilesDir)
+            return true
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -430,7 +633,9 @@ class AndroidPlatformBridge(
         // Sweep any leftover ephemeral share/bundle/import staging folders from prior crashes.
         // Pending cold-start shares remain in ShareReceiverActivity.pendingSharedFiles until Dart
         // calls takePendingSharedFiles, so protectedStagingDirPaths() preserves them here.
-        executeIo { cleanupStaleShareDirs() }
+        val cacheDir = activity.cacheDir
+        val noBackupFilesDir = activity.noBackupFilesDir
+        executeIo { cleanupStaleShareDirs(cacheDir, noBackupFilesDir) }
 
         // Forward media remote commands to Dart via Pigeon FlutterApi.
         MediaPlaybackService.remoteCommandListener = { command, payload ->
@@ -645,14 +850,22 @@ class AndroidPlatformBridge(
             dragDropController.revokeForBox(boxId)
             TamalockDocumentsProvider.notifyRootsChanged(activity)
         }
-        executeIo { cleanupStaleShareDirs() }
+        // Only clear shared global staging when no other boxes remain unlocked
+        // (and re-check on the IO thread to avoid wiping a newly unlocked box).
+        if (AndroidSessionKeyHolder.listUnlockedBoxIds().isEmpty()) {
+            val cacheDir = activity.cacheDir
+            val noBackupFilesDir = activity.noBackupFilesDir
+            executeIo { cleanupGlobalStagingIfAllLocked(cacheDir, noBackupFilesDir) }
+        }
     }
 
     override suspend fun syncSessionLockAll(boxes: List<HostBoxDomain>) {
         AndroidSessionKeyHolder.lockAll()
         dragDropController.revokeAll()
         TamalockDocumentsProvider.notifyRootsChanged(activity)
-        executeIo { cleanupStaleShareDirs() }
+        val cacheDir = activity.cacheDir
+        val noBackupFilesDir = activity.noBackupFilesDir
+        executeIo { cleanupGlobalStagingIfAllLocked(cacheDir, noBackupFilesDir) }
     }
 
     override suspend fun getBoxLabels(): Map<String, String> {
@@ -766,7 +979,7 @@ class AndroidPlatformBridge(
             return emptyList()
         }
         val cameraDir = File(activity.cacheDir, "tamalock_camera").apply { mkdirs() }
-        val outFile = File(cameraDir, "Capture_${UUID.randomUUID()}.jpg")
+        val outFile = File(cameraDir, "${UUID.randomUUID().toString().lowercase(Locale.US)}.jpg")
         val contentUri = try {
             fileProviderUri(outFile)
         } catch (e: Exception) {
@@ -949,14 +1162,7 @@ class AndroidPlatformBridge(
             try {
                 val treeDoc = DocumentFile.fromTreeUri(activity, treeUri)
                     ?: throw IllegalStateException("Unable to read selected folder.")
-                val rawName = treeDoc.name?.removeSuffix(".tamalock")?.takeIf { it.isNotBlank() } ?: "import"
-                val safeBase = MediaMetadataHelper.sanitizeFileName(rawName, "import")
-                val safeName = if (safeBase.lowercase(Locale.US).endsWith(".tamalock")) {
-                    safeBase
-                } else {
-                    "$safeBase.tamalock"
-                }
-                val destDir = File(parentDir, safeName)
+                val destDir = File(parentDir, "${UUID.randomUUID().toString().lowercase(Locale.US)}.tamalock")
                 copyBundleFromDocumentTree(treeDoc, destDir)
                 destDir.absolutePath
             } catch (e: Exception) {
@@ -1099,33 +1305,22 @@ class AndroidPlatformBridge(
     override suspend fun shareDecryptedFiles(files: List<HostDecryptedFile>): Boolean {
         if (files.isEmpty()) return false
 
-        val prepared = suspendIo<PreparedShare?>(onRejected = { null }) {
-            val shareDir = File(File(activity.cacheDir, "tamalock_share"), UUID.randomUUID().toString())
-            shareDir.mkdirs()
-            val uris = ArrayList<Uri>()
-            val mimeTypes = HashSet<String>()
-            try {
-                for (entry in files) {
-                    val safeName = MediaMetadataHelper.sanitizeFileName(entry.name.ifBlank { "file.bin" })
-                    val outFile = uniqueFileInDir(shareDir, safeName)
-                    outFile.writeBytes(entry.bytes)
-                    uris.add(fileProviderUri(outFile))
-                    mimeTypes.add(MediaMetadataHelper.inferMimeType(safeName, null))
-                }
-                if (uris.isEmpty()) {
-                    deleteRecursivelyNoFollow(shareDir)
-                    null
-                } else {
-                    PreparedShare(
-                        uris = uris,
-                        mimeType = if (mimeTypes.size == 1) mimeTypes.first() else "*/*",
-                        cleanupDirs = listOf(shareDir),
-                    )
-                }
-            } catch (_: Exception) {
-                deleteRecursivelyNoFollow(shareDir)
+        val cacheDir = activity.cacheDir
+        val prepared = suspendIo<PreparedShare?>(
+            onRejected = {
+                zeroizeDecryptedFiles(files)
                 null
-            }
+            },
+        ) {
+            val shareDir = File(File(cacheDir, "tamalock_share"), UUID.randomUUID().toString())
+            val staged = stageDecryptedShareFiles(shareDir, files) { outFile, displayName ->
+                fileProviderUri(outFile, displayName = displayName)
+            } ?: return@suspendIo null
+            PreparedShare(
+                uris = staged.handles,
+                mimeType = staged.mimeType,
+                cleanupDirs = staged.cleanupDirs,
+            )
         } ?: return false
 
         return launchShareIntentSuspend(prepared)
@@ -1310,16 +1505,20 @@ class AndroidPlatformBridge(
                 stagingDir.mkdirs()
                 val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
                 val displayName = "Capture_$stamp.jpg"
-                val stagedFile = File(stagingDir, "${UUID.randomUUID().toString().take(8)}_$displayName")
+                val stagedFile = File(stagingDir, MediaMetadataHelper.opaqueStagingFileName(displayName))
                 FileInputStream(outFile).use { input ->
                     FileOutputStream(stagedFile).use { output ->
                         val buffer = ByteArray(COPY_BUFFER_BYTES)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            if (read > 0) output.write(buffer, 0, read)
+                        try {
+                            while (true) {
+                                val read = input.read(buffer)
+                                if (read < 0) break
+                                if (read > 0) output.write(buffer, 0, read)
+                            }
+                            output.flush()
+                        } finally {
+                            Arrays.fill(buffer, 0.toByte())
                         }
-                        output.flush()
                     }
                 }
                 val meta = MediaMetadataHelper.extractPhotoMetadata(stagedFile)
@@ -1532,69 +1731,44 @@ class AndroidPlatformBridge(
 
     private fun copyLocalFileToDocumentTree(srcFile: File, dstParent: DocumentFile, name: String) {
         if (isSymlink(srcFile)) throw SecurityException("Symlink rejected during bundle export.")
-        dstParent.findFile(name)?.delete()
-        val dstDoc = dstParent.createFile("application/octet-stream", name)
-            ?: throw IllegalStateException("Failed to create exported file $name.")
-        FileInputStream(srcFile).use { input ->
-            activity.contentResolver.openOutputStream(dstDoc.uri, "wt")?.use { output ->
+        val resolver = activity.contentResolver
+        val safParent = object : SafDirectory {
+            override fun findFile(displayName: String): SafDocument? =
+                dstParent.findFile(displayName)?.let { wrapSafDocument(it, resolver) }
+
+            override fun createFile(mimeType: String, displayName: String): SafDocument? =
+                dstParent.createFile(mimeType, displayName)?.let { wrapSafDocument(it, resolver) }
+        }
+        writeSafFileNonDestructively(safParent, name) { output ->
+            FileInputStream(srcFile).use { input ->
                 val buf = ByteArray(COPY_BUFFER_BYTES)
-                while (true) {
-                    val read = input.read(buf)
-                    if (read < 0) break
-                    if (read > 0) output.write(buf, 0, read)
-                }
-                output.flush()
-            } ?: throw IllegalStateException("Failed to open output stream for $name.")
-        }
-    }
-
-    private fun fileProviderUri(file: File): Uri =
-        FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
-
-    private fun uniqueFileInDir(dir: File, fileName: String): File {
-        var candidate = File(dir, fileName)
-        if (!candidate.exists()) return candidate
-        val dot = fileName.lastIndexOf('.')
-        val stem = if (dot > 0) fileName.substring(0, dot) else fileName
-        val ext = if (dot > 0) fileName.substring(dot) else ""
-        var counter = 1
-        while (candidate.exists()) {
-            candidate = File(dir, "${stem}_$counter$ext")
-            counter++
-        }
-        return candidate
-    }
-
-    private fun cleanupStaleShareDirs() {
-        val cacheChildren = activity.cacheDir.listFiles()
-        if (cacheChildren != null) {
-            for (child in cacheChildren) {
-                val name = child.name
-                if (name.startsWith("tamalock_share") ||
-                    name.startsWith("tamalock_bundle_") ||
-                    name.startsWith("tamalock_transfer_") ||
-                    name.startsWith("tamalock_drag_") ||
-                    name == "tamalock_camera"
-                ) {
-                    deleteRecursivelyNoFollow(child)
+                try {
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read < 0) break
+                        if (read > 0) output.write(buf, 0, read)
+                    }
+                } finally {
+                    Arrays.fill(buf, 0.toByte())
                 }
             }
         }
+    }
 
-        val protectedDirs = ShareReceiverActivity.protectedStagingDirPaths()
-        val importStagingRoot = File(activity.noBackupFilesDir, "import_staging")
-        val stagingChildren = importStagingRoot.listFiles()
-        if (stagingChildren != null) {
-            for (child in stagingChildren) {
-                val canonical = try {
-                    child.canonicalPath
-                } catch (_: Exception) {
-                    child.absolutePath
-                }
-                if (canonical !in protectedDirs) {
-                    deleteRecursivelyNoFollow(child)
-                }
-            }
+    private fun wrapSafDocument(doc: DocumentFile, resolver: ContentResolver): SafDocument =
+        object : SafDocument {
+            override val isDirectory: Boolean get() = doc.isDirectory
+            override fun openOutputStream(): OutputStream? = resolver.openOutputStream(doc.uri, "wt")
+            override fun renameTo(displayName: String): Boolean = doc.renameTo(displayName)
+            override fun delete(): Boolean = doc.delete()
+        }
+
+    private fun fileProviderUri(file: File, displayName: String? = null): Uri {
+        val authority = "${activity.packageName}.fileprovider"
+        return if (!displayName.isNullOrBlank()) {
+            FileProvider.getUriForFile(activity, authority, file, displayName)
+        } else {
+            FileProvider.getUriForFile(activity, authority, file)
         }
     }
 }

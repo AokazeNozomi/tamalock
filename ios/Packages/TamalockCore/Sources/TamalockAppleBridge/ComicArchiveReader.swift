@@ -71,7 +71,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
     public let format: String
     public let pages: [ComicPageDescriptor]
 
-    private let backing: Backing
+    private var backing: Backing
     private let lock = NSLock()
     private var closed = false
 
@@ -239,7 +239,16 @@ public final class ComicArchiveSession: @unchecked Sendable {
         defer { lock.unlock() }
         if closed { return }
         closed = true
-        if case .rar(_, _, let tempDir) = backing {
+        var previousBacking: Backing? = backing
+        backing = .memoryImages(entries: [])
+        if case .memoryImages(var entries) = previousBacking {
+            previousBacking = nil
+            for i in entries.indices {
+                CryptoPrimitives.secureZero(&entries[i].data)
+            }
+            entries.removeAll(keepingCapacity: false)
+        } else if case .rar(_, _, let tempDir) = previousBacking {
+            previousBacking = nil
             try? FileManager.default.removeItem(at: tempDir)
         }
     }

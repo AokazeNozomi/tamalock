@@ -117,6 +117,12 @@ public enum StreamingShareImporter {
         MediaMetadataExtractor.inferKindAndMime(for: url, typeIdentifier: typeIdentifier)
     }
 
+    /// Sanitizes an untrusted attachment file extension strictly to ASCII
+    /// alphanumeric characters (`[A-Za-z0-9]`), lowercased, with fallback.
+    public static func sanitizeExtension(_ raw: String, fallback: String = "bin") -> String {
+        BundlePaths.sanitizeFileExtension(raw, fallback: fallback)
+    }
+
     private static func loadFileRepresentation(
         from provider: NSItemProvider,
         fallbackName: String
@@ -159,7 +165,7 @@ public enum StreamingShareImporter {
                 try? mutableStage.setResourceValues(rv)
 
                 let rawName = tempURL.lastPathComponent.isEmpty ? fallbackName : tempURL.lastPathComponent
-                let ext = BundlePaths.sanitizeExportFilename(
+                let ext = sanitizeExtension(
                     tempURL.pathExtension.isEmpty
                         ? (chosenType.preferredFilenameExtension ?? "bin")
                         : tempURL.pathExtension,

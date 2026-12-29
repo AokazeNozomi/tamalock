@@ -118,14 +118,18 @@ public final class AppleVaultBridgeCore: @unchecked Sendable {
         sessionStateLock.lock()
         lastKnownActiveBoxIds.remove(lowerBoxId)
         sessionStateLock.unlock()
+        // PdfSessionStore is not box-scoped (Pigeon pdfOpenFromBytes carries no boxId),
+        // so clearAll() fails closed to avoid retaining a locked box's PDF in memory.
         pdfStore.clearAll()
         comicCoordinator.closeAndLock(boxId: boxId)
         FileProviderDomainSync.shared.notifyBoxLocked(boxId: boxId, boxName: boxName)
         var remaining = Set(sessionStore.activeUnlockedBoxIds().map { $0.lowercased() })
         remaining.remove(lowerBoxId)
-        AppleTempStagingGuard.purgeAllTempStaging()
-        DispatchQueue.main.async { [nowPlaying] in
-            nowPlaying.clear()
+        if remaining.isEmpty {
+            AppleTempStagingGuard.purgeAllTempStaging()
+            DispatchQueue.main.async { [nowPlaying] in
+                nowPlaying.clear()
+            }
         }
         return remaining
     }

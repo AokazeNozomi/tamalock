@@ -93,8 +93,7 @@ public enum AppleTempStagingGuard {
     }
 
     public static func sanitizeExtension(_ raw: String, fallback: String = "bin") -> String {
-        let cleaned = raw.lowercased().filter { $0.isLetter || $0.isNumber }
-        return cleaned.isEmpty ? fallback : cleaned
+        BundlePaths.sanitizeFileExtension(raw, fallback: fallback)
     }
 
     public static func makeSanitizedImportName(

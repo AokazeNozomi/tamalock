@@ -480,14 +480,38 @@ final class TamalockCoreTests: XCTestCase {
         let unlockedBio = try bioVault.unlockBox(boxId: bioBox.id, useBiometric: true)
         XCTAssertTrue(unlockedBio.isUnlocked)
 
-        // Verify Darwin notifier registers, posts, and cleans up cleanly
+        // Verify Darwin notifier registers, posts, replaces prior registration, and cleans up cleanly
         let uniqueName = "com.aokazenozomi.tamalock.test.\(UUID().uuidString)"
         let exp = expectation(description: "Darwin notification delivered")
         let notifier = VaultDarwinNotifier(notificationName: uniqueName)
-        notifier.startObserving { exp.fulfill() }
+        var staleCount = 0
+        notifier.startObserving { staleCount += 1 }
+        var deliveredCount = 0
+        notifier.startObserving {
+            deliveredCount += 1
+            exp.fulfill()
+        }
         VaultDarwinNotifier.postVaultStateChanged(name: uniqueName)
         wait(for: [exp], timeout: 2.0)
+        XCTAssertEqual(staleCount, 0)
+        XCTAssertEqual(deliveredCount, 1)
         notifier.stopObserving()
+
+        // Verify post-stop notifications do not invoke the cancelled handler
+        VaultDarwinNotifier.postVaultStateChanged(name: uniqueName)
+        let settle = expectation(description: "Wait briefly after post-stop notify")
+        DispatchQueue.global().asyncAfter(deadline: .now() + 0.15) {
+            settle.fulfill()
+        }
+        wait(for: [settle], timeout: 1.0)
+        XCTAssertEqual(deliveredCount, 1)
+
+        // Verify strict ASCII alphanumeric extension sanitization
+        XCTAssertEqual(StreamingShareImporter.sanitizeExtension("JPG"), "jpg")
+        XCTAssertEqual(StreamingShareImporter.sanitizeExtension("../tar.gz"), "targz")
+        XCTAssertEqual(StreamingShareImporter.sanitizeExtension("éß٢\u{212A}_-\n"), "bin")
+        XCTAssertEqual(StreamingShareImporter.sanitizeExtension("aé1\u{FF41}B2"), "a1b2")
+        XCTAssertEqual(StreamingShareImporter.sanitizeExtension("..."), "bin")
     }
 
     // MARK: - 5. Security Regression Suite

@@ -193,6 +193,91 @@ bool EncodeWicSourceToJpeg(IWICImagingFactory* factory,
   return true;
 }
 
+USHORT ReadWicExifOrientation(IWICBitmapFrameDecode* frame) {
+  if (frame == nullptr) {
+    return 1;
+  }
+  ComPtr<IWICMetadataQueryReader> reader;
+  if (FAILED(frame->GetMetadataQueryReader(reader.Put())) || !reader) {
+    return 1;
+  }
+  static constexpr const wchar_t* kQueries[] = {
+      L"/app1/ifd/{ushort=274}",
+      L"/ifd/{ushort=274}",
+      L"System.Photo.Orientation",
+  };
+  for (const wchar_t* query : kQueries) {
+    PROPVARIANT value{};
+    ::PropVariantInit(&value);
+    const HRESULT hr = reader->GetMetadataByName(query, &value);
+    USHORT orientation = 1;
+    bool found = false;
+    if (SUCCEEDED(hr)) {
+      switch (value.vt) {
+        case VT_UI2:
+          orientation = value.uiVal;
+          found = true;
+          break;
+        case VT_UI1:
+          orientation = value.bVal;
+          found = true;
+          break;
+        case VT_UI4:
+          if (value.ulVal >= 1 && value.ulVal <= 8) {
+            orientation = static_cast<USHORT>(value.ulVal);
+            found = true;
+          }
+          break;
+        case VT_I2:
+          if (value.iVal >= 1 && value.iVal <= 8) {
+            orientation = static_cast<USHORT>(value.iVal);
+            found = true;
+          }
+          break;
+        case VT_I4:
+          if (value.lVal >= 1 && value.lVal <= 8) {
+            orientation = static_cast<USHORT>(value.lVal);
+            found = true;
+          }
+          break;
+        default:
+          break;
+      }
+    }
+    ::PropVariantClear(&value);
+    if (found && orientation >= 1 && orientation <= 8) {
+      return orientation;
+    }
+  }
+  return 1;
+}
+
+WICBitmapTransformOptions ExifOrientationToWicTransform(USHORT orientation) {
+  // IWICBitmapFlipRotator applies flips BEFORE rotations, so:
+  //   EXIF 5 (transpose):  FlipH then Rotate270 CW
+  //   EXIF 7 (transverse): FlipH then Rotate90 CW
+  switch (orientation) {
+    case 2:
+      return WICBitmapTransformFlipHorizontal;
+    case 3:
+      return WICBitmapTransformRotate180;
+    case 4:
+      return WICBitmapTransformFlipVertical;
+    case 5:
+      return static_cast<WICBitmapTransformOptions>(
+          WICBitmapTransformRotate270 | WICBitmapTransformFlipHorizontal);
+    case 6:
+      return WICBitmapTransformRotate90;
+    case 7:
+      return static_cast<WICBitmapTransformOptions>(
+          WICBitmapTransformRotate90 | WICBitmapTransformFlipHorizontal);
+    case 8:
+      return WICBitmapTransformRotate270;
+    default:
+      return WICBitmapTransformRotate0;
+  }
+}
+
 void ExtractPhotoMetadataWic(const std::wstring& file_path,
                              StagedFileMetadata* meta) {
   ComPtr<IWICImagingFactory> factory;
@@ -217,15 +302,43 @@ void ExtractPhotoMetadataWic(const std::wstring& file_path,
   UINT width = 0;
   UINT height = 0;
   if (SUCCEEDED(frame->GetSize(&width, &height)) && width > 0 && height > 0) {
+    const USHORT orientation = ReadWicExifOrientation(frame.Get());
+    const WICBitmapTransformOptions transform =
+        ExifOrientationToWicTransform(orientation);
+    const bool swaps_axes = orientation == 5 || orientation == 6 ||
+                            orientation == 7 || orientation == 8;
+    const UINT oriented_width = swaps_axes ? height : width;
+    const UINT oriented_height = swaps_axes ? width : height;
+
     constexpr uint64_t kMaxWicDecodePixels = 40000000ULL;
-    if (width <= static_cast<UINT>(std::numeric_limits<int32_t>::max()) &&
-        height <= static_cast<UINT>(std::numeric_limits<int32_t>::max())) {
-      meta->width = static_cast<int32_t>(width);
-      meta->height = static_cast<int32_t>(height);
+    if (oriented_width <=
+            static_cast<UINT>(std::numeric_limits<int32_t>::max()) &&
+        oriented_height <=
+            static_cast<UINT>(std::numeric_limits<int32_t>::max())) {
+      meta->width = static_cast<int32_t>(oriented_width);
+      meta->height = static_cast<int32_t>(oriented_height);
     }
     if (static_cast<uint64_t>(width) <=
         kMaxWicDecodePixels / static_cast<uint64_t>(height)) {
-      EncodeWicSourceToJpeg(factory.Get(), frame.Get(), width, height,
+      ComPtr<IWICBitmapFlipRotator> rotator;
+      IWICBitmapSource* source = frame.Get();
+      UINT encode_width = width;
+      UINT encode_height = height;
+      if (transform != WICBitmapTransformRotate0 &&
+          SUCCEEDED(factory->CreateBitmapFlipRotator(rotator.Put())) &&
+          SUCCEEDED(rotator->Initialize(frame.Get(), transform))) {
+        source = rotator.Get();
+        encode_width = oriented_width;
+        encode_height = oriented_height;
+        UINT rot_w = 0;
+        UINT rot_h = 0;
+        if (SUCCEEDED(rotator->GetSize(&rot_w, &rot_h)) && rot_w > 0 &&
+            rot_h > 0) {
+          encode_width = rot_w;
+          encode_height = rot_h;
+        }
+      }
+      EncodeWicSourceToJpeg(factory.Get(), source, encode_width, encode_height,
                             &meta->thumbnail_bytes);
     }
   }
@@ -582,25 +695,19 @@ void WindowsMediaMetadata::ClassifyFileName(const std::wstring& file_name,
     *out_mime_type = "application/x-cb7";
     return;
   }
-  if (ext == L"cbt") {
-    *out_kind = "comic";
-    *out_mime_type = "application/x-cbt";
-    return;
-  }
   if (ext == L"pdf") {
     *out_kind = "comic";
     *out_mime_type = "application/pdf";
     return;
   }
-  if (ext == L"epub") {
-    *out_kind = "comic";
-    *out_mime_type = "application/epub+zip";
-    return;
-  }
 
   // Generic files
   *out_kind = "file";
-  if (ext == L"txt") {
+  if (ext == L"cbt") {
+    *out_mime_type = "application/x-cbt";
+  } else if (ext == L"epub") {
+    *out_mime_type = "application/epub+zip";
+  } else if (ext == L"txt") {
     *out_mime_type = "text/plain";
   } else if (ext == L"json") {
     *out_mime_type = "application/json";

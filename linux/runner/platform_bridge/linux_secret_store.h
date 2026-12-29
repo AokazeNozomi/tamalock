@@ -1,8 +1,10 @@
 #ifndef TAMALOCK_LINUX_SECRET_STORE_H_
 #define TAMALOCK_LINUX_SECRET_STORE_H_
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -38,10 +40,15 @@ struct BiometricSeedResult {
 class LinuxSecretStore {
  public:
   LinuxSecretStore();
-  ~LinuxSecretStore() = default;
+  ~LinuxSecretStore();
 
   LinuxSecretStore(const LinuxSecretStore&) = delete;
   LinuxSecretStore& operator=(const LinuxSecretStore&) = delete;
+
+  // Cancels any in-flight fingerprint verification (e.g., on bridge teardown)
+  // and prevents new verifications from starting. Safe to call multiple times
+  // from any thread without blocking on D-Bus.
+  void Shutdown();
 
   // Ensures $XDG_DATA_HOME/tamalock/boxes exists with 0700 permissions.
   std::string GetLocalBoxesPath();
@@ -80,12 +87,17 @@ class LinuxSecretStore {
                           std::string* base64_seed_out);
   bool ClearSeedMaterial(const std::string& account);
 
+  struct VerifyCancelState;
+
   // Protects only local config/data filesystem operations (never held across
   // blocking libsecret or D-Bus calls).
   mutable std::mutex mutex_;
   // Serializes live fprintd verification attempts (overlapping attempts fail
   // fast via std::try_to_lock).
   mutable std::mutex fprint_mutex_;
+  std::atomic<bool> shutting_down_{false};
+  mutable std::mutex cancel_mutex_;
+  mutable std::shared_ptr<VerifyCancelState> active_cancel_;
   mutable std::once_flag legacy_scrub_once_;
 };
 

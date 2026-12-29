@@ -85,6 +85,10 @@ final class TamalockAppleBridgeTests: XCTestCase {
             "_dir_cover.png"
         )
 
+        XCTAssertEqual(AppleTempStagingGuard.sanitizeExtension("MP4"), "mp4")
+        XCTAssertEqual(AppleTempStagingGuard.sanitizeExtension("../p.n.g"), "png")
+        XCTAssertEqual(AppleTempStagingGuard.sanitizeExtension("éß٢\u{212A}"), "bin")
+
         AppleTempStagingGuard.purgeAllTempStaging(in: tempRoot)
         XCTAssertFalse(fm.fileExists(atPath: shareDir.path))
         XCTAssertTrue(fm.fileExists(atPath: otherDir.path))

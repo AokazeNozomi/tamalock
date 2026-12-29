@@ -283,7 +283,18 @@ struct FprintVerifyContext {
   bool matched = false;
   bool finished = false;
   std::string failure_reason;
+
+  ~FprintVerifyContext() {
+    if (loop != nullptr) {
+      g_main_loop_unref(loop);
+      loop = nullptr;
+    }
+  }
 };
+
+void DestroyVerifyContextRef(gpointer user_data) {
+  delete static_cast<std::shared_ptr<FprintVerifyContext>*>(user_data);
+}
 
 void OnFprintVerifyStatus(GDBusConnection* /*connection*/,
                           const gchar* /*sender_name*/,
@@ -292,8 +303,11 @@ void OnFprintVerifyStatus(GDBusConnection* /*connection*/,
                           const gchar* /*signal_name*/,
                           GVariant* parameters,
                           gpointer user_data) {
-  auto* ctx = static_cast<FprintVerifyContext*>(user_data);
-  if (!ctx || !parameters) return;
+  auto* ctx_ref =
+      static_cast<std::shared_ptr<FprintVerifyContext>*>(user_data);
+  if (!ctx_ref || !(*ctx_ref) || !parameters) return;
+  FprintVerifyContext& ctx = **ctx_ref;
+  if (ctx.finished) return;
 
   const gchar* result = nullptr;
   gboolean done = FALSE;
@@ -303,36 +317,61 @@ void OnFprintVerifyStatus(GDBusConnection* /*connection*/,
   g_variant_get(parameters, "(&sb)", &result, &done);
 
   if (g_strcmp0(result, "verify-match") == 0) {
-    ctx->matched = true;
-    ctx->finished = true;
-    g_main_loop_quit(ctx->loop);
+    ctx.matched = true;
+    ctx.finished = true;
+    if (ctx.loop != nullptr) {
+      g_main_loop_quit(ctx.loop);
+    }
   } else if (done) {
-    ctx->matched = false;
-    ctx->finished = true;
-    ctx->failure_reason =
+    ctx.matched = false;
+    ctx.finished = true;
+    ctx.failure_reason =
         (result != nullptr && result[0] != '\0') ? result : "verify-failed";
-    g_main_loop_quit(ctx->loop);
+    if (ctx.loop != nullptr) {
+      g_main_loop_quit(ctx.loop);
+    }
   }
 }
 
 gboolean OnFprintVerifyTimeout(gpointer user_data) {
-  auto* ctx = static_cast<FprintVerifyContext*>(user_data);
-  if (ctx && !ctx->finished) {
-    ctx->matched = false;
-    ctx->finished = true;
-    ctx->failure_reason = "Fingerprint verification timed out.";
-    g_main_loop_quit(ctx->loop);
+  auto* ctx_ref =
+      static_cast<std::shared_ptr<FprintVerifyContext>*>(user_data);
+  if (ctx_ref && *ctx_ref && !(*ctx_ref)->finished) {
+    FprintVerifyContext& ctx = **ctx_ref;
+    ctx.matched = false;
+    ctx.finished = true;
+    ctx.failure_reason = "Fingerprint verification timed out.";
+    if (ctx.loop != nullptr) {
+      g_main_loop_quit(ctx.loop);
+    }
+  }
+  return G_SOURCE_REMOVE;
+}
+
+gboolean OnFprintVerifyCancelled(GCancellable* /*cancellable*/,
+                                 gpointer user_data) {
+  auto* ctx_ref =
+      static_cast<std::shared_ptr<FprintVerifyContext>*>(user_data);
+  if (ctx_ref && *ctx_ref && !(*ctx_ref)->finished) {
+    FprintVerifyContext& ctx = **ctx_ref;
+    ctx.matched = false;
+    ctx.finished = true;
+    ctx.failure_reason = "Fingerprint verification cancelled.";
+    if (ctx.loop != nullptr) {
+      g_main_loop_quit(ctx.loop);
+    }
   }
   return G_SOURCE_REMOVE;
 }
 
 bool GetDefaultFprintDevicePath(GDBusConnection* system_bus,
+                                GCancellable* cancellable,
                                 std::string* device_path_out) {
   g_autoptr(GError) error = nullptr;
   g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
       system_bus, "net.reactivated.Fprint", "/net/reactivated/Fprint/Manager",
       "net.reactivated.Fprint.Manager", "GetDefaultDevice", nullptr,
-      G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, &error);
+      G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 2000, cancellable, &error);
   if (!reply) {
     return false;
   }
@@ -347,7 +386,33 @@ bool GetDefaultFprintDevicePath(GDBusConnection* system_bus,
 
 }  // namespace
 
+struct LinuxSecretStore::VerifyCancelState {
+  GCancellable* cancellable = nullptr;
+
+  VerifyCancelState() : cancellable(g_cancellable_new()) {}
+  ~VerifyCancelState() { g_clear_object(&cancellable); }
+
+  VerifyCancelState(const VerifyCancelState&) = delete;
+  VerifyCancelState& operator=(const VerifyCancelState&) = delete;
+};
+
 LinuxSecretStore::LinuxSecretStore() = default;
+
+LinuxSecretStore::~LinuxSecretStore() {
+  Shutdown();
+}
+
+void LinuxSecretStore::Shutdown() {
+  shutting_down_.store(true, std::memory_order_release);
+  std::shared_ptr<VerifyCancelState> cancel_state;
+  {
+    std::lock_guard<std::mutex> lock(cancel_mutex_);
+    cancel_state = active_cancel_;
+  }
+  if (cancel_state && cancel_state->cancellable != nullptr) {
+    g_cancellable_cancel(cancel_state->cancellable);
+  }
+}
 
 std::string LinuxSecretStore::GetDataDir() const {
   const char* base_raw = g_get_user_data_dir();
@@ -430,7 +495,7 @@ bool LinuxSecretStore::HasEnrolledFingerprint() const {
   }
 
   std::string device_path;
-  if (!GetDefaultFprintDevicePath(system_bus, &device_path)) {
+  if (!GetDefaultFprintDevicePath(system_bus, nullptr, &device_path)) {
     return false;
   }
 
@@ -460,17 +525,41 @@ bool LinuxSecretStore::VerifyLiveFingerprint(std::string* error_out) const {
     return false;
   }
 
+  auto cancel_state = std::make_shared<VerifyCancelState>();
+  {
+    std::lock_guard<std::mutex> lock(cancel_mutex_);
+    if (shutting_down_.load(std::memory_order_acquire)) {
+      *error_out = "Fingerprint verification cancelled.";
+      return false;
+    }
+    active_cancel_ = cancel_state;
+  }
+  struct ScopedActiveCancelReset {
+    std::mutex* mutex;
+    std::shared_ptr<VerifyCancelState>* slot;
+    ~ScopedActiveCancelReset() {
+      std::lock_guard<std::mutex> lock(*mutex);
+      slot->reset();
+    }
+  } reset_active_cancel{&cancel_mutex_, &active_cancel_};
+
   g_autoptr(GError) bus_err = nullptr;
-  g_autoptr(GDBusConnection) system_bus =
-      g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, &bus_err);
+  g_autoptr(GDBusConnection) system_bus = g_bus_get_sync(
+      G_BUS_TYPE_SYSTEM, cancel_state->cancellable, &bus_err);
   if (!system_bus) {
-    *error_out = "System D-Bus is unavailable for fingerprint verification.";
+    *error_out = g_cancellable_is_cancelled(cancel_state->cancellable)
+                     ? "Fingerprint verification cancelled."
+                     : "System D-Bus is unavailable for fingerprint "
+                       "verification.";
     return false;
   }
 
   std::string device_path;
-  if (!GetDefaultFprintDevicePath(system_bus, &device_path)) {
-    *error_out = "No fprintd fingerprint device is available.";
+  if (!GetDefaultFprintDevicePath(system_bus, cancel_state->cancellable,
+                                  &device_path)) {
+    *error_out = g_cancellable_is_cancelled(cancel_state->cancellable)
+                     ? "Fingerprint verification cancelled."
+                     : "No fprintd fingerprint device is available.";
     return false;
   }
 
@@ -478,10 +567,13 @@ bool LinuxSecretStore::VerifyLiveFingerprint(std::string* error_out) const {
   g_autoptr(GVariant) claim_reply = g_dbus_connection_call_sync(
       system_bus, "net.reactivated.Fprint", device_path.c_str(),
       "net.reactivated.Fprint.Device", "Claim", g_variant_new("(s)", ""),
-      nullptr, G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, &claim_err);
+      nullptr, G_DBUS_CALL_FLAGS_NONE, 5000, cancel_state->cancellable,
+      &claim_err);
   if (!claim_reply) {
-    *error_out = claim_err ? claim_err->message
-                           : "Failed to claim fingerprint reader.";
+    *error_out = g_cancellable_is_cancelled(cancel_state->cancellable)
+                     ? "Fingerprint verification cancelled."
+                     : (claim_err ? claim_err->message
+                                  : "Failed to claim fingerprint reader.");
     return false;
   }
 
@@ -491,44 +583,64 @@ bool LinuxSecretStore::VerifyLiveFingerprint(std::string* error_out) const {
   g_main_context_push_thread_default(thread_ctx);
   GMainLoop* loop = g_main_loop_new(thread_ctx, FALSE);
 
-  FprintVerifyContext verify_ctx;
-  verify_ctx.loop = loop;
+  auto verify_ctx = std::make_shared<FprintVerifyContext>();
+  verify_ctx->loop = g_main_loop_ref(loop);
 
   const guint sub_id = g_dbus_connection_signal_subscribe(
       system_bus, "net.reactivated.Fprint", "net.reactivated.Fprint.Device",
       "VerifyStatus", device_path.c_str(), nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
-      OnFprintVerifyStatus, &verify_ctx, nullptr);
+      OnFprintVerifyStatus, new std::shared_ptr<FprintVerifyContext>(verify_ctx),
+      DestroyVerifyContextRef);
 
   GSource* timeout_src =
       g_timeout_source_new_seconds(kFprintVerifyTimeoutSeconds);
-  g_source_set_callback(timeout_src, OnFprintVerifyTimeout, &verify_ctx,
-                        nullptr);
+  g_source_set_callback(timeout_src, OnFprintVerifyTimeout,
+                        new std::shared_ptr<FprintVerifyContext>(verify_ctx),
+                        DestroyVerifyContextRef);
   g_source_attach(timeout_src, thread_ctx);
+
+  GSource* cancel_src = g_cancellable_source_new(cancel_state->cancellable);
+  g_source_set_callback(cancel_src, G_SOURCE_FUNC(OnFprintVerifyCancelled),
+                        new std::shared_ptr<FprintVerifyContext>(verify_ctx),
+                        DestroyVerifyContextRef);
+  g_source_attach(cancel_src, thread_ctx);
 
   g_autoptr(GError) start_err = nullptr;
   g_autoptr(GVariant) start_reply = g_dbus_connection_call_sync(
       system_bus, "net.reactivated.Fprint", device_path.c_str(),
       "net.reactivated.Fprint.Device", "VerifyStart",
       g_variant_new("(s)", "any"), nullptr, G_DBUS_CALL_FLAGS_NONE, 5000,
-      nullptr, &start_err);
+      cancel_state->cancellable, &start_err);
 
   if (!start_reply) {
-    *error_out = start_err ? start_err->message
-                           : "Failed to start fingerprint verification.";
+    *error_out = g_cancellable_is_cancelled(cancel_state->cancellable)
+                     ? "Fingerprint verification cancelled."
+                     : (start_err ? start_err->message
+                                  : "Failed to start fingerprint verification.");
+  } else if (g_cancellable_is_cancelled(cancel_state->cancellable)) {
+    verify_ctx->matched = false;
+    verify_ctx->finished = true;
+    verify_ctx->failure_reason = "Fingerprint verification cancelled.";
+    *error_out = verify_ctx->failure_reason;
   } else {
     g_main_loop_run(loop);
-    if (!verify_ctx.matched) {
-      *error_out = verify_ctx.failure_reason.empty()
+    if (!verify_ctx->matched) {
+      *error_out = verify_ctx->failure_reason.empty()
                        ? "Fingerprint verification failed."
-                       : verify_ctx.failure_reason;
+                       : verify_ctx->failure_reason;
     }
   }
 
+  g_source_destroy(cancel_src);
+  g_source_unref(cancel_src);
   g_source_destroy(timeout_src);
   g_source_unref(timeout_src);
-  g_dbus_connection_signal_unsubscribe(system_bus, sub_id);
+  if (sub_id != 0) {
+    g_dbus_connection_signal_unsubscribe(system_bus, sub_id);
+  }
 
-  // Best-effort VerifyStop and Release regardless of outcome.
+  // Best-effort VerifyStop and Release regardless of outcome (including
+  // cancellation, so the fingerprint reader is not left claimed).
   g_autoptr(GVariant) stop_reply = g_dbus_connection_call_sync(
       system_bus, "net.reactivated.Fprint", device_path.c_str(),
       "net.reactivated.Fprint.Device", "VerifyStop", nullptr, nullptr,
@@ -545,7 +657,7 @@ bool LinuxSecretStore::VerifyLiveFingerprint(std::string* error_out) const {
   g_main_context_pop_thread_default(thread_ctx);
   g_main_context_unref(thread_ctx);
 
-  return verify_ctx.matched;
+  return verify_ctx->matched;
 }
 
 bool LinuxSecretStore::StoreSeedMaterial(const std::string& account,

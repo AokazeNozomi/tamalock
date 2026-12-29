@@ -13,6 +13,8 @@ import androidx.exifinterface.media.ExifInterface
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Arrays
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -210,6 +212,24 @@ object MediaMetadataHelper {
         return true
     }
 
+    internal fun sanitizeExtension(fileName: String?): String {
+        if (fileName.isNullOrBlank()) return ""
+        val dot = fileName.lastIndexOf('.')
+        if (dot <= 0 || dot == fileName.length - 1) return ""
+        val rawExt = fileName.substring(dot + 1)
+        if (rawExt.length > 16) return ""
+        for (ch in rawExt) {
+            val isAsciiAlphaNum = (ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9')
+            if (!isAsciiAlphaNum) return ""
+        }
+        return rawExt.lowercase(Locale.US)
+    }
+
+    internal fun opaqueStagingFileName(displayName: String?): String {
+        val ext = sanitizeExtension(displayName).ifEmpty { "bin" }
+        return "${UUID.randomUUID().toString().lowercase(Locale.US)}.$ext"
+    }
+
     fun stageUri(
         context: Context,
         uri: Uri,
@@ -231,7 +251,7 @@ object MediaMetadataHelper {
         val finalMime = inferMimeType(safeName, contentMime)
         val kind = classifyKind(finalMime, safeName)
 
-        val uniqueFileName = "${UUID.randomUUID().toString().take(8)}_$safeName"
+        val uniqueFileName = opaqueStagingFileName(safeName)
         val stagedFile = File(stagingDir, uniqueFileName)
 
         try {
@@ -239,12 +259,16 @@ object MediaMetadataHelper {
             stream.use { input ->
                 FileOutputStream(stagedFile).use { output ->
                     val buffer = ByteArray(STREAM_BUFFER_BYTES)
-                    while (true) {
-                        val read = input.read(buffer)
-                        if (read < 0) break
-                        if (read > 0) output.write(buffer, 0, read)
+                    try {
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            if (read > 0) output.write(buffer, 0, read)
+                        }
+                        output.flush()
+                    } finally {
+                        Arrays.fill(buffer, 0.toByte())
                     }
-                    output.flush()
                 }
             }
         } catch (e: Exception) {
@@ -274,8 +298,16 @@ object MediaMetadataHelper {
             suggestedName?.takeIf { it.isNotBlank() } ?: "shared_note.txt",
             fallbackPrefix = "shared_note",
         ).let { if (it.contains('.')) it else "$it.txt" }
-        val stagedFile = File(stagingDir, "${UUID.randomUUID().toString().take(8)}_$safeName")
-        stagedFile.writeText(text, Charsets.UTF_8)
+        val stagedFile = File(stagingDir, opaqueStagingFileName(safeName))
+        try {
+            stagedFile.writeText(text, Charsets.UTF_8)
+        } catch (e: Exception) {
+            try {
+                if (stagedFile.exists()) stagedFile.delete()
+            } catch (_: Exception) {
+            }
+            throw e
+        }
         return buildStagedFileMap(
             stagedFile = stagedFile,
             displayName = safeName,

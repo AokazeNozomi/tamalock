@@ -1378,9 +1378,15 @@ void WindowsPlatformBridge::ListUnlockedSessionBoxIds(
 void WindowsPlatformBridge::SyncSessionUnlock(
     const std::string& /*box_id*/,
     const std::string& /*box_name*/,
-    const std::vector<uint8_t>& /*master_key_bytes*/,
+    const std::vector<uint8_t>& master_key_bytes,
     std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
         result) {
+  // Defense-in-depth: wipe the decoded master-key buffer even though Windows
+  // does not retain session keys in native code.
+  if (!master_key_bytes.empty()) {
+    ::SecureZeroMemory(const_cast<uint8_t*>(master_key_bytes.data()),
+                       master_key_bytes.size());
+  }
   result(std::nullopt);
 }
 
@@ -1392,8 +1398,12 @@ void WindowsPlatformBridge::SyncSessionLock(
   if (on_session_lock_) {
     on_session_lock_(box_id);
   }
-  WindowsFileDialogs::SweepStaleShareTempDirs(
-      /*include_drag_dirs=*/box_id.empty());
+  // Only sweep global %TEMP% staging dirs on lock-all (empty box_id);
+  // single-box lock must not delete active staging dirs for other unlocked
+  // boxes (CancelExternalDragsForBox handles this box's drag dirs).
+  if (box_id.empty()) {
+    WindowsFileDialogs::SweepStaleShareTempDirs(/*include_drag_dirs=*/true);
+  }
   if (smtc_bridge_) {
     smtc_bridge_->ClearNowPlaying();
   }

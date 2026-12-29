@@ -854,9 +854,7 @@ final class ApplePlatformBridgeMac: NSObject,
           defer { finishCleanup() }
           let ok: Bool
           do {
-            let fm = FileManager.default
-            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-            try fm.copyItem(at: src, to: dest)
+            try Self.copyAtomically(from: src, to: dest)
             ok = true
           } catch {
             ok = false
@@ -898,8 +896,7 @@ final class ApplePlatformBridgeMac: NSObject,
           )
           do {
             let dest = try BundlePaths.safeChildURL(in: folder, filename: unique)
-            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-            try fm.copyItem(at: src, to: dest)
+            try Self.copyAtomically(from: src, to: dest, using: fm)
           } catch {
             allOk = false
           }
@@ -912,6 +909,28 @@ final class ApplePlatformBridgeMac: NSObject,
     } else {
       finish(panel.runModal())
     }
+  }
+
+  private static func copyAtomically(
+    from src: URL,
+    to dest: URL,
+    using fm: FileManager = .default
+  ) throws {
+    let parent = dest.deletingLastPathComponent()
+    let tempSibling = parent.appendingPathComponent(".tamalock_tmp_\(UUID().uuidString)")
+    var replaced = false
+    defer {
+      if !replaced {
+        try? fm.removeItem(at: tempSibling)
+      }
+    }
+    try fm.copyItem(at: src, to: tempSibling)
+    if fm.fileExists(atPath: dest.path) || BundlePaths.isSymbolicLink(dest) {
+      _ = try fm.replaceItemAt(dest, withItemAt: tempSibling)
+    } else {
+      try fm.moveItem(at: tempSibling, to: dest)
+    }
+    replaced = true
   }
 
   // MARK: - Staging Helpers (also used by MainFlutterWindow desktop_drop)

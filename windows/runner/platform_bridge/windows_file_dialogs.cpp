@@ -519,10 +519,78 @@ class ScopedCleanupDir {
   std::wstring path_;
 };
 
+bool RejectExistingReparseOrDir(const std::wstring& file_path) {
+  if (file_path.empty()) {
+    return false;
+  }
+  HANDLE existing = ::CreateFileW(
+      file_path.c_str(), FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (existing == INVALID_HANDLE_VALUE) {
+    return ::GetLastError() == ERROR_FILE_NOT_FOUND;
+  }
+  BY_HANDLE_FILE_INFORMATION info{};
+  const BOOL got_info = ::GetFileInformationByHandle(existing, &info);
+  ::CloseHandle(existing);
+  if (got_info == FALSE) {
+    return false;
+  }
+  return (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0 &&
+         (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+HANDLE CreateTempSiblingNoReparse(const std::wstring& target_path,
+                                  std::wstring* out_temp_path) {
+  if (out_temp_path == nullptr || target_path.empty()) {
+    return INVALID_HANDLE_VALUE;
+  }
+  out_temp_path->clear();
+  const std::wstring parent = ParentDirPath(target_path);
+  for (int attempt = 0; attempt < 8; ++attempt) {
+    wchar_t nonce_buf[64] = {};
+    if (::swprintf_s(nonce_buf, sizeof(nonce_buf) / sizeof(nonce_buf[0]),
+                     L".tamalock_tmp_%016llx%016llx",
+                     static_cast<unsigned long long>(GenerateRandomNonce64()),
+                     static_cast<unsigned long long>(GenerateRandomNonce64())) <
+        0) {
+      return INVALID_HANDLE_VALUE;
+    }
+    const std::wstring candidate =
+        parent.empty() ? std::wstring(nonce_buf) : JoinPath(parent, nonce_buf);
+    HANDLE handle = ::CreateFileW(
+        candidate.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle != INVALID_HANDLE_VALUE) {
+      BY_HANDLE_FILE_INFORMATION info{};
+      if (::GetFileInformationByHandle(handle, &info) == FALSE ||
+          (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+          (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        ::CloseHandle(handle);
+        ::DeleteFileW(candidate.c_str());
+        return INVALID_HANDLE_VALUE;
+      }
+      *out_temp_path = candidate;
+      return handle;
+    }
+    const DWORD err = ::GetLastError();
+    if (err != ERROR_FILE_EXISTS && err != ERROR_ALREADY_EXISTS) {
+      return INVALID_HANDLE_VALUE;
+    }
+  }
+  return INVALID_HANDLE_VALUE;
+}
+
 bool WriteBytesToFile(const std::wstring& file_path,
-                      const std::vector<uint8_t>& bytes) {
-  HANDLE file = ::CreateFileW(file_path.c_str(), GENERIC_WRITE, 0, nullptr,
-                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                      const std::vector<uint8_t>& bytes,
+                      const std::atomic<bool>* alive = nullptr) {
+  if ((alive != nullptr && !alive->load(std::memory_order_acquire)) ||
+      !RejectExistingReparseOrDir(file_path)) {
+    return false;
+  }
+
+  std::wstring temp_path;
+  HANDLE file = CreateTempSiblingNoReparse(file_path, &temp_path);
   if (file == INVALID_HANDLE_VALUE) {
     return false;
   }
@@ -530,6 +598,10 @@ bool WriteBytesToFile(const std::wstring& file_path,
   bool ok = true;
   size_t offset = 0;
   while (offset < bytes.size()) {
+    if (alive != nullptr && !alive->load(std::memory_order_acquire)) {
+      ok = false;
+      break;
+    }
     const size_t remaining = bytes.size() - offset;
     const DWORD chunk = static_cast<DWORD>(
         remaining > (1024U * 1024U) ? (1024U * 1024U) : remaining);
@@ -547,18 +619,27 @@ bool WriteBytesToFile(const std::wstring& file_path,
   }
   ::CloseHandle(file);
 
-  if (!ok) {
-    ::DeleteFileW(file_path.c_str());
+  if (!ok || (alive != nullptr && !alive->load(std::memory_order_acquire)) ||
+      !RejectExistingReparseOrDir(file_path)) {
+    ::DeleteFileW(temp_path.c_str());
+    return false;
   }
-  return ok;
+
+  if (::MoveFileExW(temp_path.c_str(), file_path.c_str(),
+                    MOVEFILE_REPLACE_EXISTING) == FALSE) {
+    ::DeleteFileW(temp_path.c_str());
+    return false;
+  }
+  return true;
 }
 
-bool CopyRegularFileBoundedNoReparse(const std::wstring& src_path,
-                                     const std::wstring& dst_path,
-                                     bool has_max_bytes,
-                                     uint64_t max_bytes,
-                                     const std::atomic<bool>* alive) {
-  if (alive != nullptr && !alive->load(std::memory_order_acquire)) {
+bool CopySourceFileToHandle(const std::wstring& src_path,
+                            HANDLE out_handle,
+                            bool has_max_bytes,
+                            uint64_t max_bytes,
+                            const std::atomic<bool>* alive) {
+  if (out_handle == INVALID_HANDLE_VALUE ||
+      (alive != nullptr && !alive->load(std::memory_order_acquire))) {
     return false;
   }
   HANDLE in_handle = ::CreateFileW(
@@ -579,14 +660,6 @@ bool CopyRegularFileBoundedNoReparse(const std::wstring& src_path,
       file_size.QuadPart < 0 ||
       (has_max_bytes &&
        static_cast<uint64_t>(file_size.QuadPart) > max_bytes)) {
-    ::CloseHandle(in_handle);
-    return false;
-  }
-
-  HANDLE out_handle = ::CreateFileW(
-      dst_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
-      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-  if (out_handle == INVALID_HANDLE_VALUE) {
     ::CloseHandle(in_handle);
     return false;
   }
@@ -632,12 +705,59 @@ bool CopyRegularFileBoundedNoReparse(const std::wstring& src_path,
     ::FlushFileBuffers(out_handle);
   }
   ::SecureZeroMemory(buf.data(), buf.size());
-  ::CloseHandle(out_handle);
   ::CloseHandle(in_handle);
+  return ok;
+}
+
+bool CopyRegularFileBoundedNoReparse(const std::wstring& src_path,
+                                     const std::wstring& dst_path,
+                                     bool has_max_bytes,
+                                     uint64_t max_bytes,
+                                     const std::atomic<bool>* alive) {
+  if (alive != nullptr && !alive->load(std::memory_order_acquire)) {
+    return false;
+  }
+  HANDLE out_handle = ::CreateFileW(
+      dst_path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW,
+      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+  if (out_handle == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  const bool ok = CopySourceFileToHandle(src_path, out_handle, has_max_bytes,
+                                         max_bytes, alive);
+  ::CloseHandle(out_handle);
   if (!ok) {
     ::DeleteFileW(dst_path.c_str());
   }
   return ok;
+}
+
+bool CopyFileAtomicNoReparse(const std::wstring& src_path,
+                             const std::wstring& dst_path,
+                             const std::atomic<bool>* alive) {
+  if ((alive != nullptr && !alive->load(std::memory_order_acquire)) ||
+      !RejectExistingReparseOrDir(dst_path)) {
+    return false;
+  }
+  std::wstring temp_path;
+  HANDLE out_handle = CreateTempSiblingNoReparse(dst_path, &temp_path);
+  if (out_handle == INVALID_HANDLE_VALUE) {
+    return false;
+  }
+  const bool ok = CopySourceFileToHandle(src_path, out_handle,
+                                         /*has_max_bytes=*/false, 0ULL, alive);
+  ::CloseHandle(out_handle);
+  if (!ok || (alive != nullptr && !alive->load(std::memory_order_acquire)) ||
+      !RejectExistingReparseOrDir(dst_path)) {
+    ::DeleteFileW(temp_path.c_str());
+    return false;
+  }
+  if (::MoveFileExW(temp_path.c_str(), dst_path.c_str(),
+                    MOVEFILE_REPLACE_EXISTING) == FALSE) {
+    ::DeleteFileW(temp_path.c_str());
+    return false;
+  }
+  return true;
 }
 
 bool CopyBundleAllowlistedImpl(const std::wstring& src_dir,
@@ -1091,7 +1211,7 @@ bool WindowsFileDialogs::WriteDecryptedFilesToDestination(
     return false;
   }
   if (destination.is_single_file) {
-    return WriteBytesToFile(destination.path, files[0].bytes);
+    return WriteBytesToFile(destination.path, files[0].bytes, alive);
   }
 
   std::set<std::wstring> used_names;
@@ -1103,7 +1223,7 @@ bool WindowsFileDialogs::WriteDecryptedFilesToDestination(
     const std::wstring unique_name =
         DeduplicateExportFileName(file.name, &used_names);
     const std::wstring target = JoinPath(destination.path, unique_name);
-    if (WriteBytesToFile(target, file.bytes)) {
+    if (WriteBytesToFile(target, file.bytes, alive)) {
       any_saved = true;
     }
   }
@@ -1163,8 +1283,8 @@ bool WindowsFileDialogs::CopyStagedFilesToDestination(
     return false;
   }
   if (destination.is_single_file) {
-    return ::CopyFileW(validated_files[0].c_str(), destination.path.c_str(),
-                       FALSE) != FALSE;
+    return CopyFileAtomicNoReparse(validated_files[0], destination.path,
+                                   alive);
   }
 
   std::set<std::wstring> used_names;
@@ -1176,7 +1296,7 @@ bool WindowsFileDialogs::CopyStagedFilesToDestination(
     const std::wstring unique_name =
         DeduplicateExportFileName(BaseName(src), &used_names);
     const std::wstring target = JoinPath(destination.path, unique_name);
-    if (::CopyFileW(src.c_str(), target.c_str(), FALSE) != FALSE) {
+    if (CopyFileAtomicNoReparse(src, target, alive)) {
       any_saved = true;
     }
   }

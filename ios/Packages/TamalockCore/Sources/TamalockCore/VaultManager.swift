@@ -673,7 +673,6 @@ public final class VaultManager: @unchecked Sendable {
             filename: item.name,
             fallback: "item_\(itemId.prefix(8))"
         )
-        if fileManager.fileExists(atPath: dest.path) { try fileManager.removeItem(at: dest) }
         try ChunkedCipher.decryptFileToURL(
             from: blob,
             to: dest,
@@ -698,7 +697,7 @@ public final class VaultManager: @unchecked Sendable {
             return (try paths.itemBlobURL(boxDir: s.boxDir, itemId: itemId), s.masterKey)
         }
         try paths.ensureDirectoryExists(directory, excludeFromBackup: true)
-        let ext = BundlePaths.sanitizeExportFilename(fileExtension, fallback: "bin")
+        let ext = BundlePaths.sanitizeFileExtension(fileExtension, fallback: "bin")
         let dest = try BundlePaths.safeChildURL(
             in: directory,
             filename: "blob_\(UUID().uuidString.lowercased()).\(ext)"

@@ -486,6 +486,9 @@ LinuxPlatformBridge::~LinuxPlatformBridge() {
   if (alive_) {
     alive_->store(false);
   }
+  if (secret_store_) {
+    secret_store_->Shutdown();
+  }
   if (file_portals_) {
     file_portals_->Shutdown();
     file_portals_.reset();
@@ -737,10 +740,16 @@ void LinuxPlatformBridge::OnListUnlockedSessionBoxIds(
 void LinuxPlatformBridge::OnSyncSessionUnlock(
     const gchar* /*box_id*/,
     const gchar* /*box_name*/,
-    const uint8_t* /*master_key_bytes*/,
-    size_t /*master_key_bytes_length*/,
+    const uint8_t* master_key_bytes,
+    size_t master_key_bytes_length,
     TamalockPigeonSystemIntegrationApiResponseHandle* response_handle,
     gpointer /*user_data*/) {
+  // Defense-in-depth: wipe the decoded master-key buffer even though Linux
+  // does not retain session keys in native code.
+  if (master_key_bytes != nullptr && master_key_bytes_length > 0) {
+    SecureZeroize(const_cast<uint8_t*>(master_key_bytes),
+                  master_key_bytes_length);
+  }
   tamalock_pigeon_system_integration_api_respond_sync_session_unlock(
       response_handle);
 }
@@ -1067,14 +1076,22 @@ void LinuxPlatformBridge::HandleSyncSessionLock(
     mpris_bridge_->ClearNowPlaying();
   }
 
-  const bool include_drag_dirs = box_id.empty();
+  // Only purge global temp staging dirs on lock-all (empty box_id);
+  // single-box lock must not delete active staging dirs for other unlocked
+  // boxes (CancelExternalDragsForBox handles this box's drag dirs).
+  if (!box_id.empty()) {
+    if (respond != nullptr) {
+      respond(response_handle);
+    }
+    return;
+  }
+
   auto* handle_ref = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_RESPONSE_HANDLE(
       g_object_ref(response_handle));
   std::shared_ptr<std::atomic<bool>> alive = alive_;
 
-  std::thread([handle_ref, alive = std::move(alive), respond,
-               include_drag_dirs]() {
-    LinuxFilePortals::PurgeTempStaging(include_drag_dirs);
+  std::thread([handle_ref, alive = std::move(alive), respond]() {
+    LinuxFilePortals::PurgeTempStaging(/*include_drag_dirs=*/true);
     auto* d = new SystemVoidDispatch{handle_ref, alive, respond};
     g_idle_add(DeliverSystemVoidOnMainLoop, d);
   }).detach();

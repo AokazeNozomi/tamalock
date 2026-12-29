@@ -16,6 +16,8 @@ import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -1392,5 +1394,317 @@ class AndroidBridgeUnitTest {
         } finally {
             AndroidPlatformBridge.deleteRecursivelyNoFollow(sandbox)
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // Slice 1.6 regression tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun mediaMetadataHelper_opaqueStagingFileNameSanitizesExtensionAndDropsPlaintext() {
+        val uuidExtRegex = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.[a-z0-9]{1,16}$")
+
+        assertEquals("jpg", MediaMetadataHelper.sanitizeExtension("my_secret_vacation.JPG"))
+        assertEquals("m2ts", MediaMetadataHelper.sanitizeExtension("clip.m2ts"))
+        assertEquals("", MediaMetadataHelper.sanitizeExtension(".secret"))
+        assertEquals("", MediaMetadataHelper.sanitizeExtension("noext"))
+        assertEquals("", MediaMetadataHelper.sanitizeExtension("bad.jpg;rm"))
+        assertEquals("", MediaMetadataHelper.sanitizeExtension("bad.jp g"))
+        assertEquals("", MediaMetadataHelper.sanitizeExtension("bad.日本語"))
+        assertEquals("", MediaMetadataHelper.sanitizeExtension("bad.foo_bar"))
+        assertEquals("", MediaMetadataHelper.sanitizeExtension("bad." + "a".repeat(17)))
+
+        val opaquePhoto = MediaMetadataHelper.opaqueStagingFileName("my_secret_vacation.JPG")
+        assertTrue(uuidExtRegex.matches(opaquePhoto))
+        assertTrue(opaquePhoto.endsWith(".jpg"))
+        assertFalse(opaquePhoto.contains("secret"))
+
+        val opaqueFallback = MediaMetadataHelper.opaqueStagingFileName("classified.jpg;evil")
+        assertTrue(uuidExtRegex.matches(opaqueFallback))
+        assertTrue(opaqueFallback.endsWith(".bin"))
+        assertFalse(opaqueFallback.contains("classified"))
+
+        val stagingDir = Files.createTempDirectory("lb_opaque_text_").toFile()
+        try {
+            val map = MediaMetadataHelper.stageText(
+                text = "private note",
+                stagingDir = stagingDir,
+                suggestedName = "super_secret_note.txt",
+            )
+            val stagedFile = File(map["path"] as String)
+            assertTrue(stagedFile.isFile)
+            assertTrue(uuidExtRegex.matches(stagedFile.name))
+            assertTrue(stagedFile.name.endsWith(".txt"))
+            assertFalse(stagedFile.name.contains("super_secret"))
+            assertEquals("super_secret_note.txt", map["name"])
+            assertEquals("private note", stagedFile.readText(Charsets.UTF_8))
+        } finally {
+            AndroidPlatformBridge.deleteRecursivelyNoFollow(stagingDir)
+        }
+    }
+
+    @Test
+    fun platformBridge_cleanupGlobalStagingIfAllLockedPreservesOtherUnlockedBoxes() {
+        val sandbox = Files.createTempDirectory("lb_lock_scope_").toFile()
+        val cacheDir = File(sandbox, "cache").apply { mkdirs() }
+        val noBackupDir = File(sandbox, "no_backup").apply { mkdirs() }
+        try {
+            val shareDir = File(cacheDir, "tamalock_share/batch-b").apply { mkdirs() }
+            val shareFile = File(shareDir, "opaque.jpg").apply { writeText("b") }
+            val bundleDir = File(cacheDir, "tamalock_bundle_1").apply { mkdirs() }
+            val stagingBatch = File(noBackupDir, "import_staging/batch-b").apply { mkdirs() }
+            val stagingFile = File(stagingBatch, "item.bin").apply { writeText("i") }
+
+            val boxA = "11111111-1111-4111-8111-111111111111"
+            val boxB = "22222222-2222-4222-8222-222222222222"
+            AndroidSessionKeyHolder.unlock(boxA, "Box A", ByteArray(32) { 1 })
+            AndroidSessionKeyHolder.unlock(boxB, "Box B", ByteArray(32) { 2 })
+
+            // Locking only Box A leaves Box B unlocked -> global staging MUST survive.
+            AndroidSessionKeyHolder.lock(boxA)
+            assertFalse(AndroidPlatformBridge.cleanupGlobalStagingIfAllLocked(cacheDir, noBackupDir))
+            assertTrue(shareFile.isFile)
+            assertTrue(bundleDir.isDirectory)
+            assertTrue(stagingFile.isFile)
+
+            // Locking the last box clears global staging.
+            AndroidSessionKeyHolder.lock(boxB)
+            assertTrue(AndroidPlatformBridge.cleanupGlobalStagingIfAllLocked(cacheDir, noBackupDir))
+            assertFalse(shareFile.exists())
+            assertFalse(bundleDir.exists())
+            assertFalse(stagingFile.exists())
+        } finally {
+            AndroidPlatformBridge.deleteRecursivelyNoFollow(sandbox)
+        }
+    }
+
+    @Test
+    fun platformBridge_stageDecryptedShareFilesUsesOpaqueNamesAndZeroizesOnSuccessAndFailure() {
+        val sandbox = Files.createTempDirectory("lb_share_zeroize_").toFile()
+        val uuidPdfRegex = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.pdf$")
+        try {
+            // 1. Success path: opaque filename on disk, displayName preserved via callback, bytes zeroized
+            val shareDir1 = File(sandbox, "tamalock_share/run1")
+            val secret1 = "top-secret-pdf".toByteArray(Charsets.UTF_8)
+            val secret2 = "another-secret".toByteArray(Charsets.UTF_8)
+            val recordedDisplayNames = ArrayList<String>()
+            val prepared = AndroidPlatformBridge.stageDecryptedShareFiles(
+                shareDir = shareDir1,
+                files = listOf(
+                    HostDecryptedFile(name = "tax_return_2026.pdf", bytes = secret1),
+                    HostDecryptedFile(name = "medical_record.pdf", bytes = secret2),
+                ),
+            ) { file, displayName ->
+                recordedDisplayNames.add(displayName)
+                file
+            }
+            assertNotNull(prepared)
+            assertEquals("application/pdf", prepared!!.mimeType)
+            assertEquals(listOf("tax_return_2026.pdf", "medical_record.pdf"), recordedDisplayNames)
+            for (stagedFile in prepared.handles) {
+                assertTrue(uuidPdfRegex.matches(stagedFile.name))
+                assertFalse(stagedFile.name.contains("tax_return"))
+                assertFalse(stagedFile.name.contains("medical_record"))
+            }
+            assertTrue(secret1.all { it == 0.toByte() })
+            assertTrue(secret2.all { it == 0.toByte() })
+
+            // 2. Failure mid-batch: ALL buffers (processed, failing, unprocessed) zeroized and shareDir removed
+            val shareDir2 = File(sandbox, "tamalock_share/run2")
+            val buf0 = byteArrayOf(1, 2, 3, 4)
+            val buf1 = byteArrayOf(5, 6, 7, 8)
+            val buf2 = byteArrayOf(9, 10, 11, 12)
+            var calls = 0
+            val failed = AndroidPlatformBridge.stageDecryptedShareFiles(
+                shareDir = shareDir2,
+                files = listOf(
+                    HostDecryptedFile(name = "a.bin", bytes = buf0),
+                    HostDecryptedFile(name = "b.bin", bytes = buf1),
+                    HostDecryptedFile(name = "c.bin", bytes = buf2),
+                ),
+            ) { file, _ ->
+                calls++
+                if (calls == 2) throw IllegalStateException("uri failure")
+                file
+            }
+            assertNull(failed)
+            assertFalse(shareDir2.exists())
+            assertTrue(buf0.all { it == 0.toByte() })
+            assertTrue(buf1.all { it == 0.toByte() })
+            assertTrue(buf2.all { it == 0.toByte() })
+
+            // 3. Invalid shareDir (regular file): buffers still zeroized and existing file untouched
+            val blockingFile = File(sandbox, "not_a_dir").apply { writeText("keep") }
+            val buf3 = byteArrayOf(42, 43, 44)
+            val blocked = AndroidPlatformBridge.stageDecryptedShareFiles(
+                shareDir = blockingFile,
+                files = listOf(HostDecryptedFile(name = "d.bin", bytes = buf3)),
+            ) { file, _ -> file }
+            assertNull(blocked)
+            assertTrue(buf3.all { it == 0.toByte() })
+            assertEquals("keep", blockingFile.readText(Charsets.UTF_8))
+        } finally {
+            AndroidPlatformBridge.deleteRecursivelyNoFollow(sandbox)
+        }
+    }
+
+    private class FakeSafDirectory : AndroidPlatformBridge.SafDirectory {
+        val docs = LinkedHashMap<String, FakeSafDocument>()
+        val events = ArrayList<String>()
+        var failCreate = false
+        var failStreamWrite = false
+        var failBackupRename = false
+        var throwBackupRename = false
+        var failSwapRename = false
+        var throwSwapRename = false
+        var failBackupDelete = false
+
+        inner class FakeSafDocument(
+            var name: String,
+            var bytes: ByteArray,
+            override val isDirectory: Boolean = false,
+        ) : AndroidPlatformBridge.SafDocument {
+            override fun openOutputStream(): OutputStream = object : ByteArrayOutputStream() {
+                override fun flush() {
+                    if (failStreamWrite) throw IOException("disk full")
+                    super.flush()
+                }
+
+                override fun close() {
+                    bytes = toByteArray()
+                    super.close()
+                }
+            }
+
+            override fun renameTo(displayName: String): Boolean {
+                val isBackupAttempt = displayName.startsWith(".tamalock_bak_")
+                val isSwapAttempt = name.startsWith(".tamalock_tmp_")
+                events.add("rename:$name->$displayName")
+                if (isBackupAttempt && throwBackupRename) throw IOException("backup rename error")
+                if (isBackupAttempt && failBackupRename) return false
+                if (isSwapAttempt && throwSwapRename) throw IOException("swap rename error")
+                if (isSwapAttempt && failSwapRename) return false
+                if (docs.containsKey(displayName)) return false
+                docs.remove(name)
+                name = displayName
+                docs[displayName] = this
+                return true
+            }
+
+            override fun delete(): Boolean {
+                events.add("delete:$name")
+                if (name.startsWith(".tamalock_bak_") && failBackupDelete) {
+                    throw IOException("backup delete error")
+                }
+                return docs.remove(name) != null
+            }
+        }
+
+        override fun findFile(displayName: String): AndroidPlatformBridge.SafDocument? = docs[displayName]
+
+        override fun createFile(mimeType: String, displayName: String): AndroidPlatformBridge.SafDocument? {
+            events.add("create:$displayName")
+            if (failCreate) return null
+            val doc = FakeSafDocument(displayName, ByteArray(0))
+            docs[displayName] = doc
+            return doc
+        }
+    }
+
+    @Test
+    fun platformBridge_writeSafFileNonDestructivelyProtectsExistingTargetAcrossAllFailures() {
+        // 1. Fresh write success
+        val fresh = FakeSafDirectory()
+        AndroidPlatformBridge.writeSafFileNonDestructively(fresh, "manifest.tml") {
+            it.write("new-v1".toByteArray(Charsets.UTF_8))
+        }
+        assertEquals(setOf("manifest.tml"), fresh.docs.keys)
+        assertEquals("new-v1", String(fresh.docs["manifest.tml"]!!.bytes, Charsets.UTF_8))
+
+        // 2. Overwrite success: backup renamed only after temp written; backup deleted only after swap
+        val overwriteOk = FakeSafDirectory()
+        overwriteOk.docs["manifest.tml"] = overwriteOk.FakeSafDocument("manifest.tml", "old".toByteArray())
+        AndroidPlatformBridge.writeSafFileNonDestructively(overwriteOk, "manifest.tml") {
+            it.write("new-v2".toByteArray(Charsets.UTF_8))
+        }
+        assertEquals(setOf("manifest.tml"), overwriteOk.docs.keys)
+        assertEquals("new-v2", String(overwriteOk.docs["manifest.tml"]!!.bytes, Charsets.UTF_8))
+        val createIdx = overwriteOk.events.indexOfFirst { it.startsWith("create:.tamalock_tmp_") }
+        val backupIdx = overwriteOk.events.indexOfFirst { it.contains("->.tamalock_bak_") }
+        val swapIdx = overwriteOk.events.indexOfFirst { it.startsWith("rename:.tamalock_tmp_") && it.endsWith("->manifest.tml") }
+        val deleteBakIdx = overwriteOk.events.indexOfFirst { it.startsWith("delete:.tamalock_bak_") }
+        assertTrue(createIdx in 0 until backupIdx)
+        assertTrue(backupIdx < swapIdx)
+        assertTrue(swapIdx < deleteBakIdx)
+
+        // 3. Overwrite write failure: original untouched, never renamed/deleted, temp cleaned up
+        val writeFail = FakeSafDirectory().apply { failStreamWrite = true }
+        writeFail.docs["manifest.tml"] = writeFail.FakeSafDocument("manifest.tml", "original".toByteArray())
+        try {
+            AndroidPlatformBridge.writeSafFileNonDestructively(writeFail, "manifest.tml") {
+                it.write("partial".toByteArray(Charsets.UTF_8))
+            }
+            fail("Expected IOException")
+        } catch (_: IOException) {
+            // Expected
+        }
+        assertEquals(setOf("manifest.tml"), writeFail.docs.keys)
+        assertEquals("original", String(writeFail.docs["manifest.tml"]!!.bytes, Charsets.UTF_8))
+        assertFalse(writeFail.events.any { it.contains("manifest.tml->") })
+
+        // 4. Backup rename returns false -> original untouched, temp deleted
+        val backupFail = FakeSafDirectory().apply { failBackupRename = true }
+        backupFail.docs["manifest.tml"] = backupFail.FakeSafDocument("manifest.tml", "keep".toByteArray())
+        try {
+            AndroidPlatformBridge.writeSafFileNonDestructively(backupFail, "manifest.tml") {
+                it.write("next".toByteArray(Charsets.UTF_8))
+            }
+            fail("Expected IllegalStateException")
+        } catch (_: IllegalStateException) {
+            // Expected
+        }
+        assertEquals(setOf("manifest.tml"), backupFail.docs.keys)
+        assertEquals("keep", String(backupFail.docs["manifest.tml"]!!.bytes, Charsets.UTF_8))
+
+        // 5. Swap rename fails (false and exception) -> backup rolled back to original name, temp deleted
+        for (throwErr in listOf(false, true)) {
+            val swapFail = FakeSafDirectory().apply {
+                failSwapRename = !throwErr
+                throwSwapRename = throwErr
+            }
+            swapFail.docs["manifest.tml"] = swapFail.FakeSafDocument("manifest.tml", "safe".toByteArray())
+            try {
+                AndroidPlatformBridge.writeSafFileNonDestructively(swapFail, "manifest.tml") {
+                    it.write("replacement".toByteArray(Charsets.UTF_8))
+                }
+                fail("Expected swap failure")
+            } catch (_: Exception) {
+                // Expected
+            }
+            assertEquals(setOf("manifest.tml"), swapFail.docs.keys)
+            assertEquals("safe", String(swapFail.docs["manifest.tml"]!!.bytes, Charsets.UTF_8))
+        }
+
+        // 6. Backup delete throws after successful swap -> swap still succeeds with new content
+        val delFail = FakeSafDirectory().apply { failBackupDelete = true }
+        delFail.docs["manifest.tml"] = delFail.FakeSafDocument("manifest.tml", "old".toByteArray())
+        AndroidPlatformBridge.writeSafFileNonDestructively(delFail, "manifest.tml") {
+            it.write("fresh".toByteArray(Charsets.UTF_8))
+        }
+        assertEquals("fresh", String(delFail.docs["manifest.tml"]!!.bytes, Charsets.UTF_8))
+
+        // 7. Existing directory target rejected untouched
+        val dirTarget = FakeSafDirectory()
+        dirTarget.docs["manifest.tml"] = dirTarget.FakeSafDocument("manifest.tml", ByteArray(0), isDirectory = true)
+        try {
+            AndroidPlatformBridge.writeSafFileNonDestructively(dirTarget, "manifest.tml") {
+                it.write("data".toByteArray(Charsets.UTF_8))
+            }
+            fail("Expected IllegalStateException for directory target")
+        } catch (_: IllegalStateException) {
+            // Expected
+        }
+        assertTrue(dirTarget.docs["manifest.tml"]!!.isDirectory)
+        assertTrue(dirTarget.events.isEmpty())
     }
 }
