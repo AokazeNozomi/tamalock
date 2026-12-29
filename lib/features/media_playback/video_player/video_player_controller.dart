@@ -1,0 +1,781 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:liquid_glass_media/liquid_glass_media.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:riverpod_annotation/riverpod_annotation.dart';
+
+import '../../../app/error_formatter.dart';
+import '../../../core/crypto/pq_crypto.dart';
+import '../../../core/media/trickplay_pack.dart';
+import '../../../core/models/vault_models.dart';
+import '../../../platform/trickplay_sprite_generator.dart';
+import '../../vault/box_catalog_controller.dart';
+import '../../vault/vault_items_service.dart';
+import '../../vault/vault_media_data_service.dart';
+import '../audio_player/audio_playback_controller.dart';
+import '../media_clip_store.dart';
+import '../media_playback_providers.dart';
+import '../media_transport_binding.dart';
+import 'video_player_model.dart';
+
+part 'video_player_controller.g.dart';
+
+/// Encrypted Riverpod Video Player controller backed by [MediaTransportBinding],
+/// [MediaClipStore], and [VaultMediaDataService].
+@riverpod
+class VideoPlayerController extends _$VideoPlayerController {
+  static const List<double> speedPresets = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+
+  late MediaTransportBinding _transport;
+  late MediaClipStore _clipStore;
+  late VaultMediaDataService _mediaService;
+  VideoController? _videoController;
+  List<SubtitleTrack> _embeddedSubtitles = const [];
+  List<AudioTrack> _embeddedAudioTracks = const [];
+  final Map<String, String> _loadedVaultSidBySubId = {};
+  double? _lastPersistedPositionSeconds;
+  bool _boxLockedOut = false;
+  Uint8List? _activeThumbnail;
+  TrickplayPack? _activeTrickplay;
+
+  VideoController? get videoController => _videoController;
+  ValueListenable<double> get positionSecondsListenable =>
+      _transport.positionSecondsListenable;
+  bool get isBoxLockedOut => _boxLockedOut;
+
+  @override
+  VideoPlayerState build(VideoPlayerArgs args) {
+    final catalog = ref.read(boxCatalogControllerProvider.notifier);
+    _mediaService = ref.read(vaultMediaDataServiceProvider);
+    _clipStore = MediaClipStore(
+      mediaService: _mediaService,
+      boxId: args.boxId,
+      itemId: args.item.id,
+    );
+    _transport = MediaTransportBinding();
+
+    final lockSub = catalog.onBoxLocking.listen((lockedBoxId) {
+      if (lockedBoxId == null || lockedBoxId == args.boxId) {
+        _lockOut();
+      }
+    });
+
+    ref.listen<bool>(
+      boxCatalogControllerProvider.select((s) => s.isUnlocked(args.boxId)),
+      (_, unlocked) {
+        if (!unlocked) _lockOut();
+      },
+    );
+
+    final mediaService = _mediaService;
+    final boxId = args.boxId;
+    final itemId = args.item.id;
+    ref.onDispose(() {
+      unawaited(lockSub.cancel());
+      if (!_boxLockedOut && _transport.positionSeconds > 0) {
+        final dur = _lastDurationSeconds;
+        if (dur > 0 && mediaService.isBoxUnlocked(boxId)) {
+          unawaited(
+            mediaService
+                .updateMediaProgress(
+                  boxId: boxId,
+                  itemId: itemId,
+                  positionMilliseconds: (_transport.positionSeconds * 1000)
+                      .round(),
+                  durationMilliseconds: (dur * 1000).round(),
+                )
+                .catchError((_) {}),
+          );
+        }
+      }
+      _zeroizeBuffers();
+      _videoController = null;
+      _transport.dispose();
+    });
+
+    _lastDurationSeconds = args.item.durationSeconds ?? 185.0;
+    Future.microtask(_init);
+    return VideoPlayerState(
+      title: args.item.displayTitle,
+      durationSeconds: _lastDurationSeconds,
+    );
+  }
+
+  double _lastDurationSeconds = 185.0;
+
+  void _zeroizeBuffers() {
+    final thumb = _activeThumbnail;
+    _activeThumbnail = null;
+    if (thumb != null) PqCrypto.zeroize(thumb);
+    final pack = _activeTrickplay;
+    _activeTrickplay = null;
+    pack?.zeroize();
+  }
+
+  void _lockOut() {
+    if (_boxLockedOut) return;
+    _boxLockedOut = true;
+    _teardownPlayback();
+    _zeroizeBuffers();
+    _embeddedSubtitles = const [];
+    _embeddedAudioTracks = const [];
+    _loadedVaultSidBySubId.clear();
+    _transport.positionSeconds = 0.0;
+    if (ref.mounted) {
+      state = const VideoPlayerState(
+        title: '',
+        isInitializing: false,
+        isPlaying: false,
+      );
+    }
+  }
+
+  Future<void> _init() async {
+    if (!ref.mounted || _boxLockedOut) return;
+    final boxId = args.boxId;
+    final item = args.item;
+    final bool enableNative =
+        args.enableNativePlayback ??
+        ref.read(nativeMediaPlaybackEnabledProvider);
+    try {
+      final thumb = item.hasThumbnail
+          ? await _mediaService.loadThumbnail(boxId, item.id)
+          : null;
+      if (!ref.mounted || _boxLockedOut) {
+        if (thumb != null) PqCrypto.zeroize(thumb);
+        return;
+      }
+
+      TrickplayPack? trickplay;
+      Uint8List? rawPack;
+      try {
+        rawPack = await _mediaService.loadTrickplay(boxId, item.id);
+        if (rawPack != null && rawPack.isNotEmpty) {
+          trickplay = TrickplayPack.decode(rawPack);
+          rawPack = null;
+        }
+      } catch (_) {
+        if (rawPack != null) PqCrypto.zeroize(rawPack);
+      }
+      if (!ref.mounted || _boxLockedOut) {
+        if (thumb != null) PqCrypto.zeroize(thumb);
+        trickplay?.zeroize();
+        return;
+      }
+
+      _activeThumbnail = thumb;
+      _activeTrickplay = trickplay;
+
+      final savedProgress =
+          _mediaService.mediaProgressForItem(boxId, item.id) ??
+          item.mediaProgress;
+      final resumeSeconds =
+          (savedProgress != null &&
+              savedProgress.positionSeconds > 5.0 &&
+              savedProgress.fraction < 0.95)
+          ? savedProgress.positionSeconds
+          : 0.0;
+
+      state = state.copyWith(
+        thumbnailBytes: thumb,
+        trickplayPack: trickplay,
+        playbackRate: savedProgress?.playbackRate.clamp(0.5, 2.0) ?? 1.0,
+        primaryTrackId: savedProgress?.primarySubtitleId,
+        secondaryTrackId: savedProgress?.secondarySubtitleId,
+        selectedAudioTrackId: savedProgress?.audioTrackId,
+      );
+      _transport.positionSeconds = resumeSeconds;
+      _refreshClipsAndTracks(autoSelectFirst: true);
+      await _reloadTranscriptCues();
+      if (!ref.mounted || _boxLockedOut) return;
+
+      final plaintextSize = await _mediaService.readItemPlaintextSize(
+        boxId: boxId,
+        itemId: item.id,
+      );
+      if (!ref.mounted || _boxLockedOut) return;
+
+      if (enableNative && plaintextSize > 0) {
+        ref
+            .read(audioPlaybackControllerProvider.notifier)
+            .pauseForVideoPlayback();
+        final started = await _transport.startNative(
+          source: _mediaService,
+          boxId: boxId,
+          item: item,
+          configuration: const PlayerConfiguration(
+            libass: true,
+            title: 'Tamalock',
+          ),
+          isCancelled: () => !ref.mounted || _boxLockedOut,
+        );
+        if (started != null) {
+          final player = started.player;
+          final server = started.server;
+          _videoController = VideoController(player);
+          _bindPlayerStreams(player);
+          try {
+            await player.open(Media(server.videoUri.toString()), play: true);
+            if (!ref.mounted || _boxLockedOut) {
+              _teardownPlayback();
+              return;
+            }
+            if ((state.playbackRate - 1.0).abs() > 0.01) {
+              await player.setRate(state.playbackRate);
+            }
+            if (resumeSeconds > 0) {
+              await player.seek(
+                Duration(milliseconds: (resumeSeconds * 1000).round()),
+              );
+            }
+            await _applyDualSubtitlesToMpv();
+            if (trickplay == null && !item.hasTrickplay) {
+              unawaited(
+                TrickplaySpriteGenerator.generateAndPersist(
+                  isBoxUnlocked: () => _mediaService.isBoxUnlocked(boxId),
+                  saveTrickplay: (bytes) => _mediaService.saveTrickplay(
+                    boxId: boxId,
+                    itemId: item.id,
+                    trickplayBytes: bytes,
+                  ),
+                  mediaServer: server,
+                  durationSeconds: state.durationSeconds,
+                  isCancelled: () => !ref.mounted || _boxLockedOut,
+                ).then((generated) {
+                  if (generated == null) return;
+                  if (ref.mounted && !_boxLockedOut) {
+                    _activeTrickplay?.zeroize();
+                    _activeTrickplay = generated;
+                    state = state.copyWith(trickplayPack: generated);
+                  } else {
+                    generated.zeroize();
+                  }
+                }),
+              );
+            }
+          } catch (_) {
+            _teardownPlayback();
+          }
+        }
+      }
+
+      if (!ref.mounted || _boxLockedOut) return;
+      state = state.copyWith(isInitializing: false, errorMessage: null);
+      _transport.startProgressTimer(() {
+        if (!ref.mounted || _boxLockedOut) return;
+        if (state.isPlaying) unawaited(_persistProgressNow());
+      });
+    } catch (e) {
+      if (!ref.mounted || _boxLockedOut) return;
+      state = state.copyWith(
+        isInitializing: false,
+        errorMessage: VaultErrorFormatter.format(e),
+      );
+    }
+  }
+
+  Future<void> _persistProgressNow({bool completed = false}) async {
+    if (!ref.mounted || _boxLockedOut || state.durationSeconds <= 0) return;
+    final posSec = completed ? 0.0 : _transport.positionSeconds;
+    if (!completed &&
+        _lastPersistedPositionSeconds != null &&
+        (posSec - _lastPersistedPositionSeconds!).abs() < 1.0) {
+      return;
+    }
+    _lastPersistedPositionSeconds = posSec;
+    try {
+      await _mediaService.updateMediaProgress(
+        boxId: args.boxId,
+        itemId: args.item.id,
+        positionMilliseconds: (posSec * 1000).round(),
+        durationMilliseconds: (state.durationSeconds * 1000).round(),
+        playbackRate: state.playbackRate,
+        audioTrackId: state.selectedAudioTrackId,
+        primarySubtitleId: state.primaryTrackId,
+        secondarySubtitleId: state.secondaryTrackId,
+      );
+    } catch (_) {}
+  }
+
+  void _bindPlayerStreams(Player player) {
+    _transport.bindPlayerStreams(
+      player,
+      onPlaying: (playing) {
+        if (!ref.mounted) return;
+        state = state.copyWith(isPlaying: playing);
+        if (!playing) unawaited(_persistProgressNow());
+      },
+      onPosition: (secs) {
+        if (!ref.mounted || state.isScrubbing) return;
+        _transport.positionSeconds = secs;
+        _enforceLoopIfNeeded(secs);
+      },
+      onDuration: (secs) {
+        if (!ref.mounted || secs <= 0) return;
+        _lastDurationSeconds = secs;
+        state = state.copyWith(durationSeconds: secs);
+      },
+      onCompleted: () {
+        if (!ref.mounted) return;
+        unawaited(_persistProgressNow(completed: true));
+      },
+      onTracks: (tracks) {
+        if (!ref.mounted) return;
+        _embeddedSubtitles = tracks.subtitle
+            .where((t) => t.id != 'auto' && t.id != 'no')
+            .toList();
+        _embeddedAudioTracks = tracks.audio
+            .where((t) => t.id != 'auto' && t.id != 'no')
+            .toList();
+        _refreshClipsAndTracks();
+      },
+    );
+  }
+
+  void _refreshClipsAndTracks({bool autoSelectFirst = false}) {
+    final clips = _clipStore.loadClips();
+    final vaultTracks = _mediaService.subtitleTracksForItem(
+      args.boxId,
+      args.item.id,
+    );
+    final options = <CaptionTrackOption>[
+      for (final t in _embeddedSubtitles)
+        CaptionTrackOption(
+          id: 'embedded:${t.id}',
+          label: t.title ?? t.language ?? 'Track ${t.id}',
+          formatBadge: 'EMB',
+        ),
+      for (final v in vaultTracks)
+        CaptionTrackOption(
+          id: 'vault:${v.subId}',
+          label: v.label,
+          formatBadge: v.format.toUpperCase(),
+        ),
+    ];
+
+    final audioOptions = <VideoAudioTrackOption>[
+      for (final a in _embeddedAudioTracks)
+        VideoAudioTrackOption(
+          id: a.id,
+          label: a.title ?? a.language ?? 'Audio ${a.id}',
+        ),
+    ];
+
+    var primary = state.primaryTrackId;
+    if (autoSelectFirst && primary == null && options.isNotEmpty) {
+      primary = options.first.id;
+    }
+
+    final keepSelected =
+        state.selectedClipId != null &&
+        clips.any((c) => c.id == state.selectedClipId);
+
+    state = state.copyWith(
+      clips: clips,
+      tracks: options,
+      audioTracks: audioOptions,
+      primaryTrackId: primary,
+      selectedClipId: keepSelected ? state.selectedClipId : null,
+    );
+  }
+
+  Future<void> _reloadTranscriptCues() async {
+    final pId = state.primaryTrackId;
+    if (pId == null || !pId.startsWith('vault:')) {
+      state = state.copyWith(transcriptCues: const []);
+      return;
+    }
+    final sId = state.secondaryTrackId;
+    final merged = await _clipStore.mergeDualVaultTracks(
+      primarySubId: pId.substring(6),
+      secondarySubId: (sId != null && sId.startsWith('vault:'))
+          ? sId.substring(6)
+          : null,
+      idPrefix: 'vcue',
+      fallbackFilename: 'track.srt',
+    );
+    if (!ref.mounted || _boxLockedOut) return;
+    state = state.copyWith(transcriptCues: merged);
+  }
+
+  Future<void> _applyDualSubtitlesToMpv() async {
+    final player = _transport.player;
+    if (player == null) return;
+    final primary = state.primaryTrackId;
+    final secondary = state.secondaryTrackId;
+    if (primary == null) {
+      await player.setSubtitleTrack(SubtitleTrack.no());
+      await _setMpvProperty(player, 'secondary-sid', 'no');
+      return;
+    }
+    await _activatePrimaryOnMpv(player, primary);
+    if (secondary == null) {
+      await _setMpvProperty(player, 'secondary-sid', 'no');
+    } else if (secondary.startsWith('embedded:')) {
+      await _setMpvProperty(player, 'secondary-sid', secondary.substring(9));
+    } else if (secondary.startsWith('vault:')) {
+      final sid = await _ensureVaultSubtitleLoadedOnMpv(
+        player,
+        secondary.substring(6),
+      );
+      if (sid != null) {
+        await _setMpvProperty(player, 'secondary-sid', sid);
+      }
+    }
+  }
+
+  Future<void> _activatePrimaryOnMpv(Player player, String trackId) async {
+    if (trackId.startsWith('embedded:')) {
+      final rawId = trackId.substring(9);
+      final match = _embeddedSubtitles.where((t) => t.id == rawId).firstOrNull;
+      if (match != null) {
+        await player.setSubtitleTrack(match);
+      }
+      return;
+    }
+    if (trackId.startsWith('vault:')) {
+      final subId = trackId.substring(6);
+      final bytes = await _mediaService.readSubtitleBytes(
+        boxId: args.boxId,
+        subId: subId,
+      );
+      try {
+        if (!ref.mounted || _boxLockedOut || bytes.isEmpty) return;
+        final track = _mediaService
+            .subtitleTracksForItem(args.boxId, args.item.id)
+            .where((t) => t.subId == subId)
+            .firstOrNull;
+        await player.setSubtitleTrack(
+          SubtitleTrack.data(
+            utf8.decode(bytes, allowMalformed: true),
+            title: track?.label ?? 'Subtitles',
+            language: track?.languageCode,
+          ),
+        );
+      } finally {
+        PqCrypto.zeroize(bytes);
+      }
+    }
+  }
+
+  Future<String?> _ensureVaultSubtitleLoadedOnMpv(
+    Player player,
+    String subId,
+  ) async {
+    final existing = _loadedVaultSidBySubId[subId];
+    if (existing != null) return existing;
+    final server = _transport.mediaServer;
+    final track = _mediaService
+        .subtitleTracksForItem(args.boxId, args.item.id)
+        .where((t) => t.subId == subId)
+        .firstOrNull;
+    if (server == null || track == null) return null;
+
+    final subItem = VaultItem(
+      id: subId,
+      parentFolderId: null,
+      kind: VaultItemKind.file,
+      name: '${track.label}.${track.format}',
+      mimeType: 'text/plain',
+      sizeBytes: 0,
+      createdAt: DateTime.now(),
+      hasThumbnail: false,
+      attachedToItemId: args.item.id,
+    );
+    final uri = server.subtitleUri(subItem).toString();
+    try {
+      final platform = player.platform;
+      if (platform is NativePlayer) {
+        final beforeSubs = player.state.tracks.subtitle;
+        final beforeIds = beforeSubs.map((t) => t.id).toSet();
+        final beforeCount = beforeSubs.length;
+        final nextTracksFuture = player.stream.tracks
+            .firstWhere(
+              (tracks) =>
+                  tracks.subtitle.length > beforeCount ||
+                  tracks.subtitle.any(
+                    (t) =>
+                        t.id != 'auto' &&
+                        t.id != 'no' &&
+                        !beforeIds.contains(t.id),
+                  ),
+            )
+            .timeout(const Duration(milliseconds: 1500));
+
+        await platform.command(['sub-add', uri, 'auto', track.label]);
+
+        List<SubtitleTrack> updatedSubs;
+        try {
+          updatedSubs = (await nextTracksFuture).subtitle;
+        } on TimeoutException {
+          updatedSubs = player.state.tracks.subtitle;
+        }
+        final added =
+            updatedSubs
+                .where(
+                  (t) =>
+                      t.id != 'auto' &&
+                      t.id != 'no' &&
+                      !beforeIds.contains(t.id),
+                )
+                .lastOrNull ??
+            updatedSubs.lastOrNull;
+        if (added != null && added.id != 'auto' && added.id != 'no') {
+          _loadedVaultSidBySubId[subId] = added.id;
+          return added.id;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _setMpvProperty(Player player, String key, String value) async {
+    try {
+      final platform = player.platform;
+      if (platform is NativePlayer) {
+        await platform.setProperty(key, value);
+      }
+    } catch (_) {}
+  }
+
+  void toggleHud() {
+    state = state.copyWith(showHud: !state.showHud);
+  }
+
+  void setHudVisible(bool visible) {
+    if (state.showHud == visible) return;
+    state = state.copyWith(showHud: visible);
+  }
+
+  void toggleAspectFit() {
+    state = state.copyWith(fitCover: !state.fitCover);
+  }
+
+  Future<void> setPlaybackRate(double rate) async {
+    final clamped = rate.clamp(0.5, 2.0);
+    state = state.copyWith(playbackRate: clamped);
+    if (!state.isHoldingFastForward) {
+      await _transport.setRate(clamped);
+    }
+    unawaited(_persistProgressNow());
+  }
+
+  Future<void> stepPlaybackRate(int delta) async {
+    final currentIndex = speedPresets.indexWhere(
+      (r) => (r - state.playbackRate).abs() < 0.05,
+    );
+    final base = currentIndex < 0 ? 2 : currentIndex;
+    final nextIndex = (base + delta).clamp(0, speedPresets.length - 1);
+    await setPlaybackRate(speedPresets[nextIndex]);
+  }
+
+  Future<void> setHoldFastForward(bool holding) async {
+    if (state.isHoldingFastForward == holding) return;
+    state = state.copyWith(isHoldingFastForward: holding);
+    await _transport.setRate(holding ? 2.0 : state.playbackRate);
+  }
+
+  Future<void> selectAudioTrack(String trackId) async {
+    final match = _embeddedAudioTracks
+        .where((t) => t.id == trackId)
+        .firstOrNull;
+    if (match == null) return;
+    state = state.copyWith(selectedAudioTrackId: trackId);
+    await _transport.player?.setAudioTrack(match);
+    unawaited(_persistProgressNow());
+  }
+
+  Future<void> setVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 100.0);
+    state = state.copyWith(volume: clamped, muted: clamped <= 0.1);
+    await _transport.setVolume(clamped);
+  }
+
+  Future<void> adjustVolume(double delta) => setVolume(state.volume + delta);
+
+  Future<void> togglePlay() async {
+    if (!ref.mounted || _boxLockedOut) return;
+    if (_transport.player != null) {
+      await _transport.playOrPause();
+      return;
+    }
+    final nextPlaying = !state.isPlaying;
+    state = state.copyWith(isPlaying: nextPlaying);
+    if (nextPlaying) {
+      _transport.startSimulatedTicker(() {
+        if (!ref.mounted || !state.isPlaying) {
+          _transport.cancelSimulatedTicker();
+          return;
+        }
+        final speed = state.isHoldingFastForward ? 2.0 : state.playbackRate;
+        final next = _transport.positionSeconds + 0.1 * speed;
+        if (state.durationSeconds > 0 && next >= state.durationSeconds) {
+          _transport.positionSeconds = state.durationSeconds;
+          state = state.copyWith(isPlaying: false);
+          _transport.cancelSimulatedTicker();
+          unawaited(_persistProgressNow(completed: true));
+        } else {
+          _transport.positionSeconds = next;
+          _enforceLoopIfNeeded(next);
+        }
+      });
+    } else {
+      _transport.cancelSimulatedTicker();
+      unawaited(_persistProgressNow());
+    }
+  }
+
+  Future<void> toggleMute() async {
+    final next = !state.muted;
+    state = state.copyWith(muted: next);
+    await _transport.setVolume(next ? 0.0 : state.volume);
+  }
+
+  void onScrubChanged(double progress) {
+    final p = progress.clamp(0.0, 1.0);
+    _transport.positionSeconds = p * state.durationSeconds;
+    state = state.copyWith(scrubProgress: p);
+  }
+
+  Future<void> onScrubbingChanged(bool scrubbing) async {
+    state = state.copyWith(isScrubbing: scrubbing);
+    if (!scrubbing) {
+      await seekToSeconds(state.scrubProgress * state.durationSeconds);
+    }
+  }
+
+  Future<void> seekToSeconds(double seconds) async {
+    final clamped = seconds
+        .clamp(0.0, math.max(0.0, state.durationSeconds))
+        .toDouble();
+    await _transport.seek(clamped);
+    unawaited(_persistProgressNow());
+  }
+
+  Future<void> skipBy(double deltaSeconds) =>
+      seekToSeconds(_transport.positionSeconds + deltaSeconds);
+
+  Future<bool> exportCurrent() => ref
+      .read(vaultItemsServiceProvider)
+      .shareItems(boxId: args.boxId, itemIds: [args.item.id]);
+
+  Future<void> deleteCurrent() => ref
+      .read(vaultItemsServiceProvider)
+      .deleteItem(boxId: args.boxId, itemId: args.item.id);
+
+  Future<void> selectPrimaryTrack(String? trackId) async {
+    if (!ref.mounted || _boxLockedOut) return;
+    if (trackId == null) {
+      state = state.copyWith(primaryTrackId: null, secondaryTrackId: null);
+    } else {
+      state = state.copyWith(
+        primaryTrackId: trackId,
+        secondaryTrackId: state.secondaryTrackId == trackId
+            ? null
+            : state.secondaryTrackId,
+      );
+    }
+    await _applyDualSubtitlesToMpv();
+    if (!ref.mounted || _boxLockedOut) return;
+    await _reloadTranscriptCues();
+  }
+
+  Future<void> toggleSecondaryTrack(String? trackId) async {
+    if (!ref.mounted || _boxLockedOut) return;
+    if (trackId == null || trackId == state.primaryTrackId) {
+      state = state.copyWith(secondaryTrackId: null);
+    } else {
+      state = state.copyWith(secondaryTrackId: trackId);
+    }
+    await _applyDualSubtitlesToMpv();
+    if (!ref.mounted || _boxLockedOut) return;
+    await _reloadTranscriptCues();
+  }
+
+  Future<void> importSubtitle() async {
+    if (!ref.mounted || _boxLockedOut) return;
+    final track = await _mediaService.importSubtitleForItem(
+      boxId: args.boxId,
+      itemId: args.item.id,
+    );
+    if (track == null || !ref.mounted || _boxLockedOut) return;
+    _refreshClipsAndTracks();
+    await selectPrimaryTrack('vault:${track.subId}');
+  }
+
+  Future<void> markPointClip({String? label}) async {
+    if (!ref.mounted || _boxLockedOut) return;
+    final createdId = await _clipStore.markPointClip(
+      positionSeconds: _transport.positionSeconds,
+      label: label,
+    );
+    if (!ref.mounted || _boxLockedOut) return;
+    _refreshClipsAndTracks();
+    state = state.copyWith(
+      selectedClipId: createdId,
+      pendingMarkStartSeconds: null,
+    );
+  }
+
+  Future<void> toggleMarkRangeClip() async {
+    if (!ref.mounted || _boxLockedOut) return;
+    final pending = state.pendingMarkStartSeconds;
+    if (pending == null) {
+      state = state.copyWith(
+        pendingMarkStartSeconds: _transport.positionSeconds,
+      );
+      return;
+    }
+    final createdId = await _clipStore.createRangeClip(
+      startSeconds: pending,
+      endSeconds: _transport.positionSeconds,
+      existingClipCount: state.clips.length,
+    );
+    if (!ref.mounted || _boxLockedOut) return;
+    _refreshClipsAndTracks();
+    state = state.copyWith(
+      selectedClipId: createdId,
+      pendingMarkStartSeconds: null,
+    );
+  }
+
+  Future<void> selectClip(MediaClipBookmark clip) async {
+    if (!ref.mounted || _boxLockedOut) return;
+    state = state.copyWith(selectedClipId: clip.id);
+    await seekToSeconds(clip.startSeconds);
+  }
+
+  Future<void> toggleLoopClip(MediaClipBookmark clip) async {
+    if (!ref.mounted || _boxLockedOut || !clip.isRange) return;
+    final nextLoop = await _clipStore.toggleLoopClip(clip);
+    if (!ref.mounted || _boxLockedOut) return;
+    _refreshClipsAndTracks();
+    state = state.copyWith(selectedClipId: clip.id);
+    if (nextLoop) await seekToSeconds(clip.startSeconds);
+  }
+
+  Future<void> deleteClip(MediaClipBookmark clip) async {
+    if (!ref.mounted || _boxLockedOut) return;
+    await _clipStore.deleteClip(clip);
+    if (!ref.mounted || _boxLockedOut) return;
+    _refreshClipsAndTracks();
+  }
+
+  void _enforceLoopIfNeeded(double currentSeconds) {
+    _transport.enforceLoopIfNeeded(
+      selectedClip: state.selectedClip,
+      currentSeconds: currentSeconds,
+      seekToSeconds: seekToSeconds,
+    );
+  }
+
+  void _teardownPlayback() {
+    _videoController = null;
+    _transport.teardown();
+  }
+}

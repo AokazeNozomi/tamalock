@@ -339,7 +339,7 @@ final class NativeHostEventsClientProvider
 }
 
 String _$nativeHostEventsClientHash() =>
-    r'9566112422c0f4c1e363df472f3bf9ac55bb475f';
+    r'883ce119c89afba764d52802acec283ee3a6f4f4';
 
 @ProviderFor(preferencesStore)
 final preferencesStoreProvider = PreferencesStoreProvider._();
