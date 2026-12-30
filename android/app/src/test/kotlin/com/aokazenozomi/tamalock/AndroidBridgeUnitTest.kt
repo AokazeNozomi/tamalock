@@ -1713,4 +1713,66 @@ class AndroidBridgeUnitTest {
         assertTrue(dirTarget.docs["manifest.tml"]!!.isDirectory)
         assertTrue(dirTarget.events.isEmpty())
     }
+
+    // -------------------------------------------------------------------------
+    // TamalockDocumentsProvider.isChildDocumentForIndex tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun documentsProvider_isChildDocumentHandlesHierarchyCyclesAndLockedState() {
+        val boxA = "11111111-1111-4111-8111-111111111111"
+        val boxB = "22222222-2222-4222-8222-222222222222"
+        val rootFolder = "aaaa1111-1111-4111-8111-111111111111"
+        val childFolder = "bbbb2222-2222-4222-8222-222222222222"
+        val siblingFolder = "cccc3333-3333-4333-8333-333333333333"
+        val cycA = "dddd4444-4444-4444-8444-444444444444"
+        val cycB = "eeee5555-5555-4555-8555-555555555555"
+        val directItem = "99991111-1111-4111-8111-111111111111"
+        val nestedItem = "99992222-2222-4222-8222-222222222222"
+
+        val index = TamalockVaultCrypto.DecryptedBoxIndex(
+            folders = mapOf(
+                rootFolder to TamalockVaultCrypto.FolderEntry(rootFolder, "Root", null, 1L),
+                childFolder to TamalockVaultCrypto.FolderEntry(childFolder, "Child", rootFolder, 2L),
+                siblingFolder to TamalockVaultCrypto.FolderEntry(siblingFolder, "Sibling", null, 3L),
+                cycA to TamalockVaultCrypto.FolderEntry(cycA, "CycA", cycB, 4L),
+                cycB to TamalockVaultCrypto.FolderEntry(cycB, "CycB", cycA, 5L),
+            ),
+            items = mapOf(
+                directItem to TamalockVaultCrypto.ItemEntry(directItem, "a.png", "image/png", 10L, rootFolder, false, 1L),
+                nestedItem to TamalockVaultCrypto.ItemEntry(nestedItem, "b.png", "image/png", 20L, childFolder, false, 2L),
+            ),
+        )
+        val unlockedLoader: (String) -> TamalockVaultCrypto.DecryptedBoxIndex? = { id ->
+            if (id == boxA) index else null
+        }
+
+        // Self-equality on valid IDs vs invalid/null/blank
+        assertTrue(TamalockDocumentsProvider.isChildDocumentForIndex("box:$boxA", "box:$boxA", unlockedLoader))
+        assertTrue(TamalockDocumentsProvider.isChildDocumentForIndex("folder:$boxA:$rootFolder", "folder:$boxA:$rootFolder", unlockedLoader))
+        assertFalse(TamalockDocumentsProvider.isChildDocumentForIndex("box:../bad", "box:../bad", unlockedLoader))
+        assertFalse(TamalockDocumentsProvider.isChildDocumentForIndex(null, "box:$boxA", unlockedLoader))
+        assertFalse(TamalockDocumentsProvider.isChildDocumentForIndex("box:$boxA", "", unlockedLoader))
+
+        // Box parent checks
+        assertTrue(TamalockDocumentsProvider.isChildDocumentForIndex("box:$boxA", "folder:$boxA:$rootFolder", unlockedLoader))
+        assertTrue(TamalockDocumentsProvider.isChildDocumentForIndex("box:$boxA", "item:$boxA:$nestedItem", unlockedLoader))
+        assertFalse(TamalockDocumentsProvider.isChildDocumentForIndex("box:$boxA", "item:$boxB:$nestedItem", unlockedLoader))
+        assertFalse(TamalockDocumentsProvider.isChildDocumentForIndex("box:$boxA", "item:$boxA:../escape", unlockedLoader))
+
+        // Folder parent hierarchy checks
+        assertTrue(TamalockDocumentsProvider.isChildDocumentForIndex("folder:$boxA:$rootFolder", "item:$boxA:$directItem", unlockedLoader))
+        assertTrue(TamalockDocumentsProvider.isChildDocumentForIndex("folder:$boxA:$rootFolder", "folder:$boxA:$childFolder", unlockedLoader))
+        assertTrue(TamalockDocumentsProvider.isChildDocumentForIndex("folder:$boxA:$rootFolder", "item:$boxA:$nestedItem", unlockedLoader))
+        assertFalse(TamalockDocumentsProvider.isChildDocumentForIndex("folder:$boxA:$rootFolder", "folder:$boxA:$siblingFolder", unlockedLoader))
+        assertFalse(TamalockDocumentsProvider.isChildDocumentForIndex("folder:$boxA:$childFolder", "item:$boxA:$directItem", unlockedLoader))
+
+        // Cycle safety
+        assertFalse(TamalockDocumentsProvider.isChildDocumentForIndex("folder:$boxA:$rootFolder", "folder:$boxA:$cycA", unlockedLoader))
+        assertTrue(TamalockDocumentsProvider.isChildDocumentForIndex("folder:$boxA:$cycB", "folder:$boxA:$cycA", unlockedLoader))
+
+        // Locked box leaks zero hierarchy
+        val lockedLoader: (String) -> TamalockVaultCrypto.DecryptedBoxIndex? = { null }
+        assertFalse(TamalockDocumentsProvider.isChildDocumentForIndex("folder:$boxA:$rootFolder", "item:$boxA:$directItem", lockedLoader))
+    }
 }

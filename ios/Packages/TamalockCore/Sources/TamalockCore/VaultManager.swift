@@ -4,7 +4,7 @@ import Foundation
 /// Minimal Swift `.tamalock` v2 Post-Quantum vault manager mirroring Dart's
 /// `TamalockBundleStore` byte-for-byte for iOS/macOS extensions (`<25 MB` RAM).
 public final class VaultManager: @unchecked Sendable {
-    public static let appGroupIdentifier = "group.com.aokazenozomi.tamalock"
+    public static let appGroupIdentifier: String = AppleContainerIdentity.resolveAppGroupIdentifier()
     public static let supportedSubtitleExtensions: Set<String> = [
         "ass", "ssa", "srt", "vtt", "lrc"
     ]

@@ -13,7 +13,7 @@ class AppDelegate: FlutterAppDelegate {
   }
 
   override func applicationWillTerminate(_ notification: Notification) {
-    FileProviderDomainSync.shared.lockAndRedactAllRegisteredDomains()
+    FileProviderDomainSync.shared.lockAndRedactAllRegisteredDomains(waitForCompletion: true)
     ApplePlatformBridgeMac.purgeAllTempStaging()
     super.applicationWillTerminate(notification)
   }

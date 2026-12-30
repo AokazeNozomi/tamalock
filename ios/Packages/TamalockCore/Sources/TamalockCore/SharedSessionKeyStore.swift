@@ -10,6 +10,7 @@ import Security
 public final class SharedSessionKeyStore: @unchecked Sendable {
     public static let defaultService = "com.aokazenozomi.tamalock.session"
     public static let defaultLabelService = "com.aokazenozomi.tamalock.boxlabel"
+    public static let defaultDirtyDomainsKey = "com.aokazenozomi.tamalock.fp.dirtyDomains.v1"
     public static let sharedAccessGroupSuffix = "com.aokazenozomi.tamalock.shared"
     public static let maxSessionTTLSeconds: Int64 = 12 * 3600
 
@@ -22,24 +23,25 @@ public final class SharedSessionKeyStore: @unchecked Sendable {
     private let service: String
     private let labelService: String
     private let accessGroup: String?
+    private let dirtyDomainsDefaults: UserDefaults
+    private let dirtyLock = NSLock()
 
     public init(
         service: String = SharedSessionKeyStore.defaultService,
         labelService: String = SharedSessionKeyStore.defaultLabelService,
-        accessGroup: String? = SharedSessionKeyStore.resolveDefaultAccessGroup()
+        accessGroup: String? = SharedSessionKeyStore.resolveDefaultAccessGroup(),
+        dirtyDomainsDefaults: UserDefaults? = nil
     ) {
         self.service = service
         self.labelService = labelService
         self.accessGroup = accessGroup
+        self.dirtyDomainsDefaults = dirtyDomainsDefaults
+            ?? UserDefaults(suiteName: AppleContainerIdentity.resolveAppGroupIdentifier())
+            ?? .standard
     }
 
     public static func resolveDefaultAccessGroup() -> String? {
-        if let prefix = Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String,
-           !prefix.isEmpty,
-           !prefix.contains("$(") {
-            return "\(prefix)\(sharedAccessGroupSuffix)"
-        }
-        return nil
+        AppleContainerIdentity.resolveKeychainAccessGroup()
     }
 
     private static func currentBootSessionUUID() -> Data? {
@@ -140,6 +142,9 @@ public final class SharedSessionKeyStore: @unchecked Sendable {
     }
 
     public func storeMasterKey(_ key: SymmetricKey, forBoxId boxId: String) throws {
+        // Persist opaque dirty-domain marker BEFORE adding the session key so
+        // reboot, TTL expiry, or interrupted quit eviction always evicts the domain.
+        markDomainDirty(boxId: boxId)
         removeMasterKey(forBoxId: boxId)
         var encoded = try encodeSessionRecord(key)
         defer { CryptoPrimitives.secureZero(&encoded) }
@@ -149,6 +154,40 @@ public final class SharedSessionKeyStore: @unchecked Sendable {
         let status = SecItemAdd(query as CFDictionary, nil)
         guard status == errSecSuccess else {
             throw TamalockError.storageError("Failed to persist session key (OSStatus \(status)).")
+        }
+    }
+
+    // MARK: - Opaque Dirty-Domain Eviction Markers (UUIDs Only, Zero Plaintext)
+
+    public func markDomainDirty(boxId: String) {
+        let normalized = boxId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return }
+        dirtyLock.lock()
+        defer { dirtyLock.unlock() }
+        var set = Set(dirtyDomainsDefaults.stringArray(forKey: Self.defaultDirtyDomainsKey) ?? [])
+        if set.insert(normalized).inserted {
+            dirtyDomainsDefaults.set(set.sorted(), forKey: Self.defaultDirtyDomainsKey)
+        }
+    }
+
+    public func dirtyDomainBoxIds() -> Set<String> {
+        dirtyLock.lock()
+        defer { dirtyLock.unlock() }
+        let raw = dirtyDomainsDefaults.stringArray(forKey: Self.defaultDirtyDomainsKey) ?? []
+        return Set(raw.map { $0.lowercased() }.filter { !$0.isEmpty })
+    }
+
+    public func clearDomainDirty(boxId: String) {
+        let normalized = boxId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return }
+        dirtyLock.lock()
+        defer { dirtyLock.unlock() }
+        var set = Set((dirtyDomainsDefaults.stringArray(forKey: Self.defaultDirtyDomainsKey) ?? []).map { $0.lowercased() })
+        guard set.remove(normalized) != nil else { return }
+        if set.isEmpty {
+            dirtyDomainsDefaults.removeObject(forKey: Self.defaultDirtyDomainsKey)
+        } else {
+            dirtyDomainsDefaults.set(set.sorted(), forKey: Self.defaultDirtyDomainsKey)
         }
     }
 

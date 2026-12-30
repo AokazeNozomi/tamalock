@@ -105,6 +105,62 @@ class TamalockDocumentsProvider : DocumentsProvider() {
             return roots
         }
 
+        internal fun isChildDocumentForIndex(
+            parentDocumentId: String?,
+            documentId: String?,
+            loadIndexIfUnlocked: (String) -> TamalockVaultCrypto.DecryptedBoxIndex?,
+        ): Boolean {
+            if (parentDocumentId.isNullOrBlank() || documentId.isNullOrBlank()) return false
+            if (parentDocumentId == documentId) {
+                return when {
+                    documentId.startsWith(PREFIX_BOX) ->
+                        TamalockVaultCrypto.parseSafeId(documentId.removePrefix(PREFIX_BOX)) != null
+                    documentId.startsWith(PREFIX_FOLDER) ->
+                        TamalockVaultCrypto.parsePairId(documentId.removePrefix(PREFIX_FOLDER)) != null
+                    documentId.startsWith(PREFIX_ITEM) ->
+                        TamalockVaultCrypto.parsePairId(documentId.removePrefix(PREFIX_ITEM)) != null
+                    else -> false
+                }
+            }
+
+            val childIsFolder = documentId.startsWith(PREFIX_FOLDER)
+            val childIsItem = documentId.startsWith(PREFIX_ITEM)
+            if (!childIsFolder && !childIsItem) return false
+            val (childBoxId, childId) = if (childIsFolder) {
+                TamalockVaultCrypto.parsePairId(documentId.removePrefix(PREFIX_FOLDER))
+            } else {
+                TamalockVaultCrypto.parsePairId(documentId.removePrefix(PREFIX_ITEM))
+            } ?: return false
+
+            return when {
+                parentDocumentId.startsWith(PREFIX_BOX) -> {
+                    val parentBoxId = TamalockVaultCrypto.parseSafeId(parentDocumentId.removePrefix(PREFIX_BOX))
+                        ?: return false
+                    childBoxId.equals(parentBoxId, ignoreCase = true)
+                }
+                parentDocumentId.startsWith(PREFIX_FOLDER) -> {
+                    val (parentBoxId, parentFolderId) =
+                        TamalockVaultCrypto.parsePairId(parentDocumentId.removePrefix(PREFIX_FOLDER))
+                            ?: return false
+                    if (!childBoxId.equals(parentBoxId, ignoreCase = true)) return false
+                    val index = loadIndexIfUnlocked(parentBoxId) ?: return false
+                    var currentParentId = if (childIsFolder) {
+                        index.folders[childId]?.parentFolderId
+                    } else {
+                        index.items[childId]?.parentFolderId
+                    }
+                    val visited = HashSet<String>()
+                    while (currentParentId != null) {
+                        if (currentParentId == parentFolderId) return true
+                        if (!visited.add(currentParentId)) return false
+                        currentParentId = index.folders[currentParentId]?.parentFolderId
+                    }
+                    false
+                }
+                else -> false
+            }
+        }
+
         internal fun locateBundleDir(ctx: Context, boxId: String): File? {
             for (root in searchRoots(ctx)) {
                 val candidate = File(root, "$boxId.tamalock")
@@ -136,13 +192,18 @@ class TamalockDocumentsProvider : DocumentsProvider() {
                 add(Root.COLUMN_DOCUMENT_ID, "$PREFIX_BOX${box.id}")
                 add(Root.COLUMN_TITLE, box.name)
                 add(Root.COLUMN_SUMMARY, if (unlocked) "Unlocked" else "Locked")
-                add(Root.COLUMN_FLAGS, Root.FLAG_LOCAL_ONLY)
+                add(Root.COLUMN_FLAGS, Root.FLAG_LOCAL_ONLY or Root.FLAG_SUPPORTS_IS_CHILD)
                 add(Root.COLUMN_MIME_TYPES, "*/*")
                 add(Root.COLUMN_ICON, R.mipmap.ic_launcher)
             }
         }
         return cursor
     }
+
+    override fun isChildDocument(parentDocumentId: String?, documentId: String?): Boolean =
+        isChildDocumentForIndex(parentDocumentId, documentId) { boxId ->
+            context?.let { loadBoxIndexIfUnlocked(it, boxId) }
+        }
 
     override fun queryDocument(documentId: String, projection: Array<out String>?): Cursor {
         val cols = projection ?: DEFAULT_DOCUMENT_PROJECTION

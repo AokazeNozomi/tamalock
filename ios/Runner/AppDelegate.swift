@@ -17,7 +17,7 @@ import UIKit
   }
 
   override func applicationWillTerminate(_ application: UIApplication) {
-    FileProviderDomainSync.shared.lockAndRedactAllRegisteredDomains()
+    FileProviderDomainSync.shared.lockAndRedactAllRegisteredDomains(waitForCompletion: true)
     ApplePlatformBridge.purgeAllTempStaging()
     super.applicationWillTerminate(application)
   }

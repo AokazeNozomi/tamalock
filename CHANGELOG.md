@@ -3,6 +3,13 @@
 All notable changes to **Tamalock** are documented in this file.
 Release descriptions in GitHub Releases are generated automatically from matching sections here via `.github/scripts/generate_release_body.py`.
 
+## [0.6.1]
+
+- **iOS & macOS Files App Integration**: Fixed the File Provider UI extension point (`com.apple.fileprovider-actionsui`), aligned all 6 Apple extension bundle versions (`CFBundleShortVersionString` / `CFBundleVersion`) with the host app (`Generated.xcconfig` wired into iOS extension targets), and hardened `FileProviderDomainSync` so registered box domains persist across app restarts, surface errors via `OSLog`, and reliably clear stale cached contents on lock/reboot via opaque UUID-only dirty markers
+- **iOS & macOS Share Sheet Integration**: Replaced narrow Share Extension activation rules with a `SUBQUERY` rule supporting files, images, videos, audio, PDFs, Live Photos, plain text, and URLs; fixed `StreamingShareImporter` handling of `public.file-url` items, offline URL/text note staging, symlink/error propagation, and bounded memory fallbacks; and added `com.apple.security.files.user-selected.read-only` to macOS Share Extension entitlements
+- **Sideloaded / Re-Signed Apple Builds**: Added `AppleContainerIdentity` runtime resolution of App Group and Keychain Access Group identifiers (`ALTAppGroups`, embedded provisioning profiles, and document-group fallbacks) so extensions share vault/session containers cleanly on re-signed iOS builds
+- **Android Files App (SAF)**: Advertised `Root.FLAG_SUPPORTS_IS_CHILD` and implemented cycle-safe, locked-box-safe `isChildDocument` validation in `TamalockDocumentsProvider` with unit test coverage
+
 ## [0.6.0]
 
 - **Architecture Overhaul**: Migrated state management to Riverpod 3 (`@riverpod`), navigation to typed `auto_route` with box-lockout guards, core models to `dart_mappable`, localization to per-feature `slang`, and native bridges to typed Pigeon APIs
