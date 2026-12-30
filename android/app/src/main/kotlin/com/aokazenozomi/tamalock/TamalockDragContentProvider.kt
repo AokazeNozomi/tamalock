@@ -9,6 +9,9 @@ import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
+import com.aokazenozomi.tamalock.crypto.AndroidSessionKeyHolder
+import com.aokazenozomi.tamalock.crypto.TamalockVaultCrypto
+import com.aokazenozomi.tamalock.media.MediaMetadataHelper
 import java.io.File
 import java.io.FileNotFoundException
 import java.security.SecureRandom
@@ -84,13 +87,13 @@ object TamalockDragTokenRegistry {
     ): List<DragTokenEntry> {
         val cleanDragId = dragId.trim()
         if (cleanDragId.isEmpty()) return emptyList()
-        val canonicalBoxId = TamalockDocumentsProvider.parseSafeId(boxId) ?: return emptyList()
+        val canonicalBoxId = TamalockVaultCrypto.parseSafeId(boxId) ?: return emptyList()
         if (!AndroidSessionKeyHolder.isUnlocked(canonicalBoxId)) return emptyList()
         if (items.isEmpty() || items.size > MAX_TOKENS_PER_SESSION) return emptyList()
 
         val validated = ArrayList<DragItemSpec>(items.size)
         for (item in items) {
-            val safeItemId = TamalockDocumentsProvider.parseSafeId(item.itemId) ?: continue
+            val safeItemId = TamalockVaultCrypto.parseSafeId(item.itemId) ?: continue
             val safeName = MediaMetadataHelper.sanitizeFileName(item.displayName, fallbackPrefix = "item")
             val safeMime = sanitizeMimeType(item.mimeType)
             val safeSize = item.sizeBytes.coerceAtLeast(0L)
@@ -440,8 +443,8 @@ class TamalockDragContentProvider : ContentProvider() {
         }
         val itemsDir = File(bundleDir, "items")
         val encryptedFile = File(itemsDir, "${entry.itemId}.tmi")
-        if (TamalockDocumentsProvider.isSymlink(itemsDir) ||
-            TamalockDocumentsProvider.isSymlink(encryptedFile) ||
+        if (TamalockVaultCrypto.isSymlink(itemsDir) ||
+            TamalockVaultCrypto.isSymlink(encryptedFile) ||
             !encryptedFile.isFile
         ) {
             Arrays.fill(masterKey, 0.toByte())
@@ -465,7 +468,7 @@ class TamalockDragContentProvider : ContentProvider() {
 
         try {
             dragStreamExecutor.execute {
-                TamalockDocumentsProvider.streamDecryptTml2ToPipe(
+                TamalockVaultCrypto.streamDecryptTml2ToPipe(
                     boxId = entry.boxId,
                     encryptedFile = encryptedFile,
                     expectedItemUuid = entry.itemId,

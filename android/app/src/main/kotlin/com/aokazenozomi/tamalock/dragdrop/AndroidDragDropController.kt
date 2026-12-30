@@ -1,4 +1,4 @@
-package com.aokazenozomi.tamalock
+package com.aokazenozomi.tamalock.dragdrop
 
 import android.content.ClipData
 import android.graphics.Bitmap
@@ -15,6 +15,10 @@ import android.os.Looper
 import android.view.DragEvent
 import android.view.View
 import androidx.fragment.app.FragmentActivity
+import com.aokazenozomi.tamalock.ShareReceiverActivity
+import com.aokazenozomi.tamalock.TamalockDragTokenRegistry
+import com.aokazenozomi.tamalock.crypto.AndroidSessionKeyHolder
+import com.aokazenozomi.tamalock.media.MediaMetadataHelper
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
@@ -217,7 +221,7 @@ internal class AndroidDragDropController(
                             uri = uri,
                             stagingDir = stagingDir,
                             assetId = null,
-                        )?.let { staged.add(it) }
+                        )?.let { staged.add(it.toChannelMap()) }
                     } catch (_: Exception) {
                         // Skip unsafe/rejected/unreadable URIs cleanly.
                     }

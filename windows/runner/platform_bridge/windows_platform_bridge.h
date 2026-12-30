@@ -26,6 +26,7 @@
 #include "windows_hello_store.h"
 #include "windows_privacy_guard.h"
 #include "windows_smtc_bridge.h"
+#include "windows_ui_thread_dispatcher.h"
 
 namespace tamalock {
 
@@ -183,15 +184,14 @@ class WindowsPlatformBridge : public tamalock_pigeon::VaultEnvironmentApi,
           result) override;
 
  private:
-  struct AsyncWorkSharedState;
-
   using PendingAsyncCallback =
       std::variant<std::function<void(tamalock_pigeon::ErrorOr<bool>)>,
                    std::function<void(
                        tamalock_pigeon::ErrorOr<flutter::EncodableList>)>>;
+  using AsyncWorkPayload = std::variant<bool, flutter::EncodableList>;
 
   uint64_t RegisterPendingResult(PendingAsyncCallback callback);
-  void CompletePendingAsyncResults();
+  void CompletePendingResult(uint64_t request_id, AsyncWorkPayload payload);
 
   tamalock_pigeon::HostVaultEnvironment BuildEnvironment(
       bool hello_available) const;
@@ -206,7 +206,7 @@ class WindowsPlatformBridge : public tamalock_pigeon::VaultEnvironmentApi,
   WindowsPrivacyGuard* privacy_guard_ = nullptr;  // Non-owning.
   std::shared_ptr<std::atomic<bool>> alive_ =
       std::make_shared<std::atomic<bool>>(true);
-  std::shared_ptr<AsyncWorkSharedState> async_state_;
+  std::shared_ptr<WindowsUiThreadDispatcher> dispatcher_;
   uint64_t next_request_id_ = 1;
   std::map<uint64_t, PendingAsyncCallback> pending_results_;
 

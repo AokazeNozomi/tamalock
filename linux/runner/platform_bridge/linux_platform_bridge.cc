@@ -1,16 +1,14 @@
 #include "platform_bridge/linux_platform_bridge.h"
 
-#include <cerrno>
-#include <cstdio>
 #include <cstring>
-#include <ctime>
-#include <fcntl.h>
 #include <iterator>
 #include <thread>
-#include <unistd.h>
 #include <utility>
 
+#include "platform_bridge/linux_clipboard_importer.h"
+#include "platform_bridge/linux_main_loop_dispatch.h"
 #include "platform_bridge/linux_mpris_bridge.h"
+#include "platform_bridge/linux_path_guard.h"
 
 namespace tamalock {
 
@@ -18,9 +16,13 @@ namespace {
 
 constexpr const char* kShareTargetChannel =
     "com.aokazenozomi.tamalock/share_target";
-constexpr size_t kMaxClipboardFiles = 512;
-constexpr size_t kMaxClipboardImageBytes = 64U * 1024U * 1024U;
-constexpr uint64_t kMaxClipboardImagePixels = 40000000ULL;
+
+using EnvResponseHandlePtr =
+    UniqueGObject<TamalockPigeonVaultEnvironmentApiResponseHandle>;
+using BiometricResponseHandlePtr =
+    UniqueGObject<TamalockPigeonBiometricKeystoreApiResponseHandle>;
+using SystemResponseHandlePtr =
+    UniqueGObject<TamalockPigeonSystemIntegrationApiResponseHandle>;
 
 // Pigeon v32 Linux *_dispose unconditionally invokes user_data_free_func when
 // user_data != nullptr, so passing nullptr crashes with SIGSEGV on teardown.
@@ -55,42 +57,41 @@ void RespondMethodSuccess(FlMethodCall* call, FlValue* value) {
   }
 }
 
-struct EnvDispatch {
-  TamalockPigeonVaultEnvironmentApiResponseHandle* response_handle = nullptr;
-  std::shared_ptr<std::atomic<bool>> alive;
-  bool has_fingerprint = false;
-  std::string local_boxes_path;
-  std::string device_id;
-};
+struct ScopedZeroizeOptionalString {
+  std::optional<std::string> value;
 
-gboolean DeliverEnvironmentOnMainLoop(gpointer user_data) {
-  std::unique_ptr<EnvDispatch> d(static_cast<EnvDispatch*>(user_data));
-  if (d->alive && d->alive->load()) {
-    gboolean t = TRUE;
-    gboolean f = FALSE;
-    g_autoptr(TamalockPigeonHostVaultEnvironment) env =
-        tamalock_pigeon_host_vault_environment_new(
-            /*biometry_kind=*/d->has_fingerprint ? "fingerprint" : "none",
-            /*is_i_cloud_available=*/FALSE,
-            /*local_boxes_path=*/d->local_boxes_path.c_str(),
-            /*icloud_boxes_path=*/nullptr,
-            /*synced_boxes_path=*/nullptr,
-            /*device_id=*/d->device_id.c_str(),
-            /*cloud_sync_kind=*/"none",
-            /*supports_synced_folder_config=*/&t,
-            /*supports_photo_library=*/&f,
-            /*supports_camera=*/&f,
-            /*supports_delete_photo_originals=*/&f,
-            /*supports_fold_postures=*/&f,
-            /*supports_screen_capture_block=*/&f,
-            /*supports_vision_overlay=*/&f,
-            /*supports_native_page_lift=*/&f);
-    tamalock_pigeon_vault_environment_api_respond_get_environment(
-        d->response_handle, env);
+  ScopedZeroizeOptionalString() = default;
+  ScopedZeroizeOptionalString(const ScopedZeroizeOptionalString&) = delete;
+  ScopedZeroizeOptionalString& operator=(const ScopedZeroizeOptionalString&) =
+      delete;
+  ScopedZeroizeOptionalString(ScopedZeroizeOptionalString&& other) noexcept
+      : value(std::move(other.value)) {
+    if (other.value.has_value() && !other.value->empty()) {
+      SecureZeroize(other.value->data(), other.value->size());
+    }
+    other.value.reset();
   }
-  g_object_unref(d->response_handle);
-  return G_SOURCE_REMOVE;
-}
+  ScopedZeroizeOptionalString& operator=(
+      ScopedZeroizeOptionalString&& other) noexcept {
+    if (this != &other) {
+      if (value.has_value() && !value->empty()) {
+        SecureZeroize(value->data(), value->size());
+      }
+      value = std::move(other.value);
+      if (other.value.has_value() && !other.value->empty()) {
+        SecureZeroize(other.value->data(), other.value->size());
+      }
+      other.value.reset();
+    }
+    return *this;
+  }
+
+  ~ScopedZeroizeOptionalString() {
+    if (value.has_value() && !value->empty()) {
+      SecureZeroize(value->data(), value->size());
+    }
+  }
+};
 
 using SeedRespondOkFn = void (*)(
     TamalockPigeonBiometricKeystoreApiResponseHandle*, const uint8_t*, size_t);
@@ -100,306 +101,29 @@ using SeedRespondErrFn = void (*)(
     const gchar*,
     FlValue*);
 
-struct SeedDispatch {
-  TamalockPigeonBiometricKeystoreApiResponseHandle* response_handle = nullptr;
-  std::shared_ptr<std::atomic<bool>> alive;
-  SeedRespondOkFn respond_ok = nullptr;
-  SeedRespondErrFn respond_err = nullptr;
-  BiometricSeedResult result;
-};
-
-gboolean DeliverBiometricSeedOnMainLoop(gpointer user_data) {
-  std::unique_ptr<SeedDispatch> d(static_cast<SeedDispatch*>(user_data));
-  if (d->alive && d->alive->load()) {
-    if (d->result.ok && d->result.seed.size() == 96) {
-      d->respond_ok(d->response_handle, d->result.seed.data(),
-                    d->result.seed.size());
-      SecureZeroize(d->result.seed.data(), d->result.seed.size());
-    } else {
-      const char* code = d->result.error_code.empty()
-                             ? "biometric_auth_failed"
-                             : d->result.error_code.c_str();
-      const char* msg = d->result.error_message.empty()
-                            ? "Biometric verification failed."
-                            : d->result.error_message.c_str();
-      d->respond_err(d->response_handle, code, msg, nullptr);
-    }
-  } else if (!d->result.seed.empty()) {
-    SecureZeroize(d->result.seed.data(), d->result.seed.size());
-  }
-  g_object_unref(d->response_handle);
-  return G_SOURCE_REMOVE;
-}
-
-struct DeleteSeedDispatch {
-  TamalockPigeonBiometricKeystoreApiResponseHandle* response_handle = nullptr;
-  std::shared_ptr<std::atomic<bool>> alive;
-};
-
-gboolean DeliverDeleteSeedOnMainLoop(gpointer user_data) {
-  std::unique_ptr<DeleteSeedDispatch> d(
-      static_cast<DeleteSeedDispatch*>(user_data));
-  if (d->alive && d->alive->load()) {
-    tamalock_pigeon_biometric_keystore_api_respond_delete_seed96(
-        d->response_handle);
-  }
-  g_object_unref(d->response_handle);
-  return G_SOURCE_REMOVE;
-}
-
-using SystemVoidRespondFn =
-    void (*)(TamalockPigeonSystemIntegrationApiResponseHandle*);
-
-struct SystemVoidDispatch {
-  TamalockPigeonSystemIntegrationApiResponseHandle* response_handle = nullptr;
-  std::shared_ptr<std::atomic<bool>> alive;
-  SystemVoidRespondFn respond = nullptr;
-};
-
-struct LegacyLabelsDispatch {
-  TamalockPigeonSystemIntegrationApiResponseHandle* response_handle = nullptr;
-  std::shared_ptr<std::atomic<bool>> alive;
-  std::optional<std::string> json;
-};
-
-gboolean DeliverLegacyLabelsOnMainLoop(gpointer user_data) {
-  std::unique_ptr<LegacyLabelsDispatch> d(
-      static_cast<LegacyLabelsDispatch*>(user_data));
-  if (d->alive && d->alive->load()) {
-    tamalock_pigeon_system_integration_api_respond_read_legacy_box_labels_json(
-        d->response_handle, d->json.has_value() ? d->json->c_str() : nullptr);
-  }
-  if (d->json.has_value() && !d->json->empty()) {
-    SecureZeroize(d->json->data(), d->json->size());
-  }
-  g_object_unref(d->response_handle);
-  return G_SOURCE_REMOVE;
-}
-
-gboolean DeliverSystemVoidOnMainLoop(gpointer user_data) {
-  std::unique_ptr<SystemVoidDispatch> d(
-      static_cast<SystemVoidDispatch*>(user_data));
-  if (d->alive && d->alive->load() && d->respond != nullptr) {
-    d->respond(d->response_handle);
-  }
-  g_object_unref(d->response_handle);
-  return G_SOURCE_REMOVE;
-}
-
-std::string FormatClipboardTimestamp() {
-  struct timespec ts {};
-  clock_gettime(CLOCK_REALTIME, &ts);
-  struct tm local_tm {};
-  localtime_r(&ts.tv_sec, &local_tm);
-  char date_buf[32] = {};
-  strftime(date_buf, sizeof(date_buf), "%Y%m%d_%H%M%S", &local_tm);
-  char full_buf[48] = {};
-  snprintf(full_buf, sizeof(full_buf), "%s_%03ld", date_buf,
-           static_cast<long>(ts.tv_nsec / 1000000L));
-  return std::string(full_buf);
-}
-
-bool WriteFileStrictNewNoFollow(const std::string& path,
-                                const uint8_t* data,
-                                size_t len) {
-  if (path.empty() || data == nullptr || len == 0) {
-    return false;
-  }
-  const int fd = open(path.c_str(),
-                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-                      0600);
-  if (fd < 0) {
-    return false;
-  }
-  size_t written_total = 0;
-  bool ok = true;
-  while (written_total < len) {
-    const ssize_t n = write(fd, data + written_total, len - written_total);
-    if (n < 0) {
-      if (errno == EINTR) continue;
-      ok = false;
-      break;
-    }
-    if (n == 0) {
-      ok = false;
-      break;
-    }
-    written_total += static_cast<size_t>(n);
-  }
-  if (close(fd) != 0) {
-    ok = false;
-  }
-  if (!ok) {
-    unlink(path.c_str());
-  }
-  return ok;
-}
-
-struct ClipboardImportDispatch {
-  TamalockPigeonMediaImportApiResponseHandle* response_handle = nullptr;
-  std::shared_ptr<std::atomic<bool>> alive;
-  std::vector<StagedFileInfo> files;
-};
-
-gboolean DeliverClipboardImportOnMainLoop(gpointer user_data) {
-  std::unique_ptr<ClipboardImportDispatch> d(
-      static_cast<ClipboardImportDispatch*>(user_data));
-  if (d->alive && d->alive->load()) {
-    g_autoptr(FlValue) list = StagedFilesToPigeonFlValue(d->files);
-    tamalock_pigeon_media_import_api_respond_read_clipboard_for_import(
-        d->response_handle, list);
-  }
-  g_object_unref(d->response_handle);
-  return G_SOURCE_REMOVE;
-}
-
-struct ClipboardRequestCtx {
-  std::shared_ptr<std::atomic<bool>> alive;
-  TamalockPigeonMediaImportApiResponseHandle* response_handle = nullptr;
-};
-
-void OnClipboardImageReceived(GtkClipboard* /*clip*/,
-                              GdkPixbuf* pixbuf,
-                              gpointer user_data) {
-  std::unique_ptr<ClipboardRequestCtx> ctx(
-      static_cast<ClipboardRequestCtx*>(user_data));
-  if (!ctx->alive || !ctx->alive->load()) {
-    g_object_unref(ctx->response_handle);
-    return;
-  }
-  if (pixbuf == nullptr) {
-    g_autoptr(FlValue) empty = fl_value_new_list();
-    tamalock_pigeon_media_import_api_respond_read_clipboard_for_import(
-        ctx->response_handle, empty);
-    g_object_unref(ctx->response_handle);
-    return;
-  }
-  const int w = gdk_pixbuf_get_width(pixbuf);
-  const int h = gdk_pixbuf_get_height(pixbuf);
-  if (w <= 0 || h <= 0 ||
-      static_cast<uint64_t>(w) >
-          kMaxClipboardImagePixels / static_cast<uint64_t>(h)) {
-    g_autoptr(FlValue) empty = fl_value_new_list();
-    tamalock_pigeon_media_import_api_respond_read_clipboard_for_import(
-        ctx->response_handle, empty);
-    g_object_unref(ctx->response_handle);
-    return;
-  }
-
-  // GTK owns the callback pixbuf argument; take our own ref for the worker.
-  GdkPixbuf* owned = GDK_PIXBUF(g_object_ref(pixbuf));
-  TamalockPigeonMediaImportApiResponseHandle* handle = ctx->response_handle;
-  ctx->response_handle = nullptr;
-  std::shared_ptr<std::atomic<bool>> alive = std::move(ctx->alive);
-  std::thread([handle, alive = std::move(alive), owned]() {
-    g_autoptr(GdkPixbuf) owned_pixbuf = owned;
-    auto* d = new ClipboardImportDispatch();
-    d->response_handle = handle;
-    d->alive = alive;
-
-    if (alive->load()) {
-      gchar* png_buf = nullptr;
-      gsize png_len = 0;
-      g_autoptr(GError) err = nullptr;
-      const gboolean encoded = gdk_pixbuf_save_to_buffer(
-          owned_pixbuf, &png_buf, &png_len, "png", &err,
-          static_cast<const char*>(nullptr));
-      if (encoded && png_buf != nullptr && png_len > 0 &&
-          png_len <= kMaxClipboardImageBytes) {
-        const std::string dir =
-            LinuxFilePortals::CreatePrivateImportStagingDir();
-        if (!dir.empty()) {
-          const std::string path =
-              dir + "/Pasted_" + FormatClipboardTimestamp() + ".png";
-          const bool wrote = WriteFileStrictNewNoFollow(
-              path, reinterpret_cast<const uint8_t*>(png_buf), png_len);
-          SecureZeroize(png_buf, png_len);
-          g_free(png_buf);
-          png_buf = nullptr;
-
-          if (wrote) {
-            if (alive->load()) {
-              StagedFileInfo info = ExtractStagedFileInfo(path);
-              info.delete_after_import = true;
-              d->files.push_back(std::move(info));
-            } else {
-              unlink(path.c_str());
-              rmdir(dir.c_str());
-            }
-          } else {
-            rmdir(dir.c_str());
-          }
+void DispatchBiometricSeedResult(BiometricResponseHandlePtr handle,
+                                 std::shared_ptr<std::atomic<bool>> alive,
+                                 BiometricSeedResult result,
+                                 SeedRespondOkFn respond_ok,
+                                 SeedRespondErrFn respond_err) {
+  LinuxMainLoopDispatch::PostIfAlive(
+      std::move(alive),
+      [handle = std::move(handle), result = std::move(result), respond_ok,
+       respond_err]() mutable {
+        if (result.ok && result.seed.size() == 96) {
+          respond_ok(handle.get(), result.seed.data(), result.seed.size());
+          SecureZeroize(result.seed.data(), result.seed.size());
+        } else {
+          const char* code = result.error_code.empty()
+                                 ? "biometric_auth_failed"
+                                 : result.error_code.c_str();
+          const char* msg = result.error_message.empty()
+                                ? "Biometric verification failed."
+                                : result.error_message.c_str();
+          respond_err(handle.get(), code, msg, nullptr);
         }
-      }
-      if (png_buf != nullptr) {
-        if (png_len > 0) {
-          SecureZeroize(png_buf, png_len);
-        }
-        g_free(png_buf);
-      }
-    }
-    g_idle_add(DeliverClipboardImportOnMainLoop, d);
-  }).detach();
+      });
 }
-
-void OnClipboardUrisReceived(GtkClipboard* clip,
-                             gchar** uris,
-                             gpointer user_data) {
-  std::unique_ptr<ClipboardRequestCtx> ctx(
-      static_cast<ClipboardRequestCtx*>(user_data));
-  if (!ctx->alive || !ctx->alive->load()) {
-    g_object_unref(ctx->response_handle);
-    return;
-  }
-
-  // GTK owns `uris` in GtkClipboardURIReceivedFunc — do NOT call g_strfreev.
-  std::vector<std::string> paths;
-  if (uris != nullptr) {
-    for (size_t i = 0; uris[i] != nullptr && paths.size() < kMaxClipboardFiles;
-         ++i) {
-      gchar* filename = g_filename_from_uri(uris[i], nullptr, nullptr);
-      if (filename != nullptr) {
-        if (filename[0] != '\0') {
-          paths.emplace_back(filename);
-        }
-        g_free(filename);
-      }
-    }
-  }
-
-  if (!paths.empty()) {
-    TamalockPigeonMediaImportApiResponseHandle* handle = ctx->response_handle;
-    ctx->response_handle = nullptr;
-    std::shared_ptr<std::atomic<bool>> alive = std::move(ctx->alive);
-    std::thread([handle, alive = std::move(alive),
-                 paths = std::move(paths)]() {
-      auto* d = new ClipboardImportDispatch();
-      d->response_handle = handle;
-      d->alive = alive;
-      if (alive->load()) {
-        d->files = StagePathsForImport(paths);
-      }
-      g_idle_add(DeliverClipboardImportOnMainLoop, d);
-    }).detach();
-    return;
-  }
-
-  if (clip != nullptr) {
-    gtk_clipboard_request_image(clip, OnClipboardImageReceived, ctx.release());
-    return;
-  }
-
-  g_autoptr(FlValue) empty = fl_value_new_list();
-  tamalock_pigeon_media_import_api_respond_read_clipboard_for_import(
-      ctx->response_handle, empty);
-  g_object_unref(ctx->response_handle);
-}
-
-struct SharedFilesDispatch {
-  LinuxPlatformBridge* bridge = nullptr;
-  std::shared_ptr<std::atomic<bool>> alive;
-  std::vector<StagedFileInfo> files;
-};
 
 }  // namespace
 
@@ -544,23 +268,16 @@ void LinuxPlatformBridge::EnqueueSharedFilePaths(
   std::shared_ptr<std::atomic<bool>> alive = alive_;
   std::thread([bridge, alive = std::move(alive),
                paths = std::move(paths)]() {
-    auto* dispatch = new SharedFilesDispatch();
-    dispatch->bridge = bridge;
-    dispatch->alive = alive;
+    std::vector<StagedFileInfo> files;
     if (alive->load()) {
-      dispatch->files = StagePathsForImport(paths);
+      files = StagePathsForImport(paths);
     }
-    g_idle_add(
-        [](gpointer user_data) -> gboolean {
-          std::unique_ptr<SharedFilesDispatch> d(
-              static_cast<SharedFilesDispatch*>(user_data));
-          if (d->alive && d->alive->load() && d->bridge != nullptr &&
-              !d->files.empty()) {
-            d->bridge->DeliverStagedSharedFiles(std::move(d->files));
+    LinuxMainLoopDispatch::PostIfAlive(
+        alive, [bridge, files = std::move(files)]() mutable {
+          if (bridge != nullptr && !files.empty()) {
+            bridge->DeliverStagedSharedFiles(std::move(files));
           }
-          return G_SOURCE_REMOVE;
-        },
-        dispatch);
+        });
   }).detach();
 }
 
@@ -790,20 +507,25 @@ void LinuxPlatformBridge::OnReadLegacyBoxLabelsJson(
 
 void LinuxPlatformBridge::HandleReadLegacyBoxLabelsJson(
     TamalockPigeonSystemIntegrationApiResponseHandle* response_handle) {
-  auto* handle_ref = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_RESPONSE_HANDLE(
-      g_object_ref(response_handle));
+  SystemResponseHandlePtr handle(
+      TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_RESPONSE_HANDLE(
+          g_object_ref(response_handle)));
   std::shared_ptr<LinuxSecretStore> store = secret_store_;
   std::shared_ptr<std::atomic<bool>> alive = alive_;
 
-  std::thread([handle_ref, store = std::move(store),
-               alive = std::move(alive)]() {
-    auto* d = new LegacyLabelsDispatch();
-    d->response_handle = handle_ref;
-    d->alive = alive;
+  std::thread([handle = std::move(handle), store = std::move(store),
+               alive = std::move(alive)]() mutable {
+    ScopedZeroizeOptionalString labels;
     if (alive->load()) {
-      d->json = store->ReadLegacyBoxLabelsJson();
+      labels.value = store->ReadLegacyBoxLabelsJson();
     }
-    g_idle_add(DeliverLegacyLabelsOnMainLoop, d);
+    LinuxMainLoopDispatch::PostIfAlive(
+        alive,
+        [handle = std::move(handle), labels = std::move(labels)]() mutable {
+          tamalock_pigeon_system_integration_api_respond_read_legacy_box_labels_json(
+              handle.get(),
+              labels.value.has_value() ? labels.value->c_str() : nullptr);
+        });
   }).detach();
 }
 
@@ -856,46 +578,70 @@ void LinuxPlatformBridge::OnClearNowPlaying(
 
 void LinuxPlatformBridge::HandleGetEnvironment(
     TamalockPigeonVaultEnvironmentApiResponseHandle* response_handle) {
-  auto* handle_ref = TAMALOCK_PIGEON_VAULT_ENVIRONMENT_API_RESPONSE_HANDLE(
-      g_object_ref(response_handle));
+  EnvResponseHandlePtr handle(
+      TAMALOCK_PIGEON_VAULT_ENVIRONMENT_API_RESPONSE_HANDLE(
+          g_object_ref(response_handle)));
   std::shared_ptr<LinuxSecretStore> store = secret_store_;
   std::shared_ptr<std::atomic<bool>> alive = alive_;
 
-  std::thread([handle_ref, store = std::move(store),
-               alive = std::move(alive)]() {
-    auto* d = new EnvDispatch();
-    d->response_handle = handle_ref;
-    d->alive = alive;
+  std::thread([handle = std::move(handle), store = std::move(store),
+               alive = std::move(alive)]() mutable {
+    bool has_fingerprint = false;
+    std::string local_boxes_path;
+    std::string device_id;
     if (alive->load()) {
-      d->local_boxes_path = store->GetLocalBoxesPath();
-      d->device_id = store->GetOrCreateDeviceId();
-      d->has_fingerprint = store->HasEnrolledFingerprint();
+      local_boxes_path = store->GetLocalBoxesPath();
+      device_id = store->GetOrCreateDeviceId();
+      has_fingerprint = store->HasEnrolledFingerprint();
     }
-    g_idle_add(DeliverEnvironmentOnMainLoop, d);
+    LinuxMainLoopDispatch::PostIfAlive(
+        alive, [handle = std::move(handle), has_fingerprint,
+                local_boxes_path = std::move(local_boxes_path),
+                device_id = std::move(device_id)]() mutable {
+          gboolean t = TRUE;
+          gboolean f = FALSE;
+          g_autoptr(TamalockPigeonHostVaultEnvironment) env =
+              tamalock_pigeon_host_vault_environment_new(
+                  /*biometry_kind=*/has_fingerprint ? "fingerprint" : "none",
+                  /*is_i_cloud_available=*/FALSE,
+                  /*local_boxes_path=*/local_boxes_path.c_str(),
+                  /*icloud_boxes_path=*/nullptr,
+                  /*synced_boxes_path=*/nullptr,
+                  /*device_id=*/device_id.c_str(),
+                  /*cloud_sync_kind=*/"none",
+                  /*supports_synced_folder_config=*/&t,
+                  /*supports_photo_library=*/&f,
+                  /*supports_camera=*/&f,
+                  /*supports_delete_photo_originals=*/&f,
+                  /*supports_fold_postures=*/&f,
+                  /*supports_screen_capture_block=*/&f,
+                  /*supports_vision_overlay=*/&f,
+                  /*supports_native_page_lift=*/&f);
+          tamalock_pigeon_vault_environment_api_respond_get_environment(
+              handle.get(), env);
+        });
   }).detach();
 }
 
 void LinuxPlatformBridge::HandleBiometricSeedCreate(
     const std::string& account,
     TamalockPigeonBiometricKeystoreApiResponseHandle* response_handle) {
-  auto* handle_ref = TAMALOCK_PIGEON_BIOMETRIC_KEYSTORE_API_RESPONSE_HANDLE(
-      g_object_ref(response_handle));
+  BiometricResponseHandlePtr handle(
+      TAMALOCK_PIGEON_BIOMETRIC_KEYSTORE_API_RESPONSE_HANDLE(
+          g_object_ref(response_handle)));
   std::shared_ptr<LinuxSecretStore> store = secret_store_;
   std::shared_ptr<std::atomic<bool>> alive = alive_;
 
-  std::thread([handle_ref, store = std::move(store), alive = std::move(alive),
-               account]() {
-    auto* d = new SeedDispatch();
-    d->response_handle = handle_ref;
-    d->alive = alive;
-    d->respond_ok =
-        tamalock_pigeon_biometric_keystore_api_respond_create_seed96;
-    d->respond_err =
-        tamalock_pigeon_biometric_keystore_api_respond_error_create_seed96;
+  std::thread([handle = std::move(handle), store = std::move(store),
+               alive = std::move(alive), account]() mutable {
+    BiometricSeedResult result;
     if (alive->load()) {
-      d->result = store->CreateBiometricSeed(account);
+      result = store->CreateBiometricSeed(account);
     }
-    g_idle_add(DeliverBiometricSeedOnMainLoop, d);
+    DispatchBiometricSeedResult(
+        std::move(handle), std::move(alive), std::move(result),
+        tamalock_pigeon_biometric_keystore_api_respond_create_seed96,
+        tamalock_pigeon_biometric_keystore_api_respond_error_create_seed96);
   }).detach();
 }
 
@@ -903,23 +649,22 @@ void LinuxPlatformBridge::HandleBiometricSeedFetch(
     const std::string& account,
     const std::string& reason,
     TamalockPigeonBiometricKeystoreApiResponseHandle* response_handle) {
-  auto* handle_ref = TAMALOCK_PIGEON_BIOMETRIC_KEYSTORE_API_RESPONSE_HANDLE(
-      g_object_ref(response_handle));
+  BiometricResponseHandlePtr handle(
+      TAMALOCK_PIGEON_BIOMETRIC_KEYSTORE_API_RESPONSE_HANDLE(
+          g_object_ref(response_handle)));
   std::shared_ptr<LinuxSecretStore> store = secret_store_;
   std::shared_ptr<std::atomic<bool>> alive = alive_;
 
-  std::thread([handle_ref, store = std::move(store), alive = std::move(alive),
-               account, reason]() {
-    auto* d = new SeedDispatch();
-    d->response_handle = handle_ref;
-    d->alive = alive;
-    d->respond_ok = tamalock_pigeon_biometric_keystore_api_respond_fetch_seed96;
-    d->respond_err =
-        tamalock_pigeon_biometric_keystore_api_respond_error_fetch_seed96;
+  std::thread([handle = std::move(handle), store = std::move(store),
+               alive = std::move(alive), account, reason]() mutable {
+    BiometricSeedResult result;
     if (alive->load()) {
-      d->result = store->FetchBiometricSeed(account, reason);
+      result = store->FetchBiometricSeed(account, reason);
     }
-    g_idle_add(DeliverBiometricSeedOnMainLoop, d);
+    DispatchBiometricSeedResult(
+        std::move(handle), std::move(alive), std::move(result),
+        tamalock_pigeon_biometric_keystore_api_respond_fetch_seed96,
+        tamalock_pigeon_biometric_keystore_api_respond_error_fetch_seed96);
   }).detach();
 }
 
@@ -932,18 +677,22 @@ void LinuxPlatformBridge::HandleBiometricSeedDelete(
     return;
   }
 
-  auto* handle_ref = TAMALOCK_PIGEON_BIOMETRIC_KEYSTORE_API_RESPONSE_HANDLE(
-      g_object_ref(response_handle));
+  BiometricResponseHandlePtr handle(
+      TAMALOCK_PIGEON_BIOMETRIC_KEYSTORE_API_RESPONSE_HANDLE(
+          g_object_ref(response_handle)));
   std::shared_ptr<LinuxSecretStore> store = secret_store_;
   std::shared_ptr<std::atomic<bool>> alive = alive_;
 
-  std::thread([handle_ref, store = std::move(store), alive = std::move(alive),
-               account]() {
+  std::thread([handle = std::move(handle), store = std::move(store),
+               alive = std::move(alive), account]() mutable {
     if (alive->load()) {
       store->DeleteBiometricSeed(account);
     }
-    auto* d = new DeleteSeedDispatch{handle_ref, alive};
-    g_idle_add(DeliverDeleteSeedOnMainLoop, d);
+    LinuxMainLoopDispatch::PostIfAlive(
+        alive, [handle = std::move(handle)]() mutable {
+          tamalock_pigeon_biometric_keystore_api_respond_delete_seed96(
+              handle.get());
+        });
   }).detach();
 }
 
@@ -976,21 +725,7 @@ void LinuxPlatformBridge::HandleExportBundle(
 
 void LinuxPlatformBridge::HandleReadClipboardForImport(
     TamalockPigeonMediaImportApiResponseHandle* response_handle) {
-  GtkClipboard* clip = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
-  if (clip == nullptr) {
-    g_autoptr(FlValue) empty = fl_value_new_list();
-    tamalock_pigeon_media_import_api_respond_read_clipboard_for_import(
-        response_handle, empty);
-    return;
-  }
-
-  // Async request avoids spinning a nested GMainLoop (no UAF on window close).
-  auto* ctx = new ClipboardRequestCtx{
-      alive_,
-      TAMALOCK_PIGEON_MEDIA_IMPORT_API_RESPONSE_HANDLE(
-          g_object_ref(response_handle)),
-  };
-  gtk_clipboard_request_uris(clip, OnClipboardUrisReceived, ctx);
+  LinuxClipboardImporter::ReadForImport(alive_, response_handle);
 }
 
 void LinuxPlatformBridge::HandleShareDecryptedFiles(
@@ -1076,14 +811,20 @@ void LinuxPlatformBridge::HandleSyncSessionLock(
     return;
   }
 
-  auto* handle_ref = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_RESPONSE_HANDLE(
-      g_object_ref(response_handle));
+  SystemResponseHandlePtr handle(
+      TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_RESPONSE_HANDLE(
+          g_object_ref(response_handle)));
   std::shared_ptr<std::atomic<bool>> alive = alive_;
 
-  std::thread([handle_ref, alive = std::move(alive), respond]() {
-    LinuxFilePortals::PurgeTempStaging(/*include_drag_dirs=*/true);
-    auto* d = new SystemVoidDispatch{handle_ref, alive, respond};
-    g_idle_add(DeliverSystemVoidOnMainLoop, d);
+  std::thread([handle = std::move(handle), alive = std::move(alive),
+               respond]() mutable {
+    LinuxPathGuard::PurgeTempStaging(/*include_drag_dirs=*/true);
+    LinuxMainLoopDispatch::PostIfAlive(
+        alive, [handle = std::move(handle), respond]() mutable {
+          if (respond != nullptr) {
+            respond(handle.get());
+          }
+        });
   }).detach();
 }
 

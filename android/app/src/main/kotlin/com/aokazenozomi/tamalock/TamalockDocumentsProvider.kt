@@ -15,6 +15,8 @@ import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
+import com.aokazenozomi.tamalock.crypto.AndroidSessionKeyHolder
+import com.aokazenozomi.tamalock.crypto.TamalockVaultCrypto
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.Arrays
@@ -90,45 +92,6 @@ class TamalockDocumentsProvider : DocumentsProvider() {
             }
         }
 
-        internal fun isSymlink(file: File): Boolean = TamalockVaultCrypto.isSymlink(file)
-
-        internal fun parseSafeId(raw: String): String? = TamalockVaultCrypto.parseSafeId(raw)
-
-        internal fun parsePairId(raw: String): Pair<String, String>? =
-            TamalockVaultCrypto.parsePairId(raw)
-
-        internal fun hkdfSha512(
-            ikm: ByteArray,
-            info: ByteArray,
-            outputLength: Int,
-            salt: ByteArray = ByteArray(64),
-        ): ByteArray = TamalockVaultCrypto.hkdfSha512(ikm, info, outputLength, salt)
-
-        internal fun openSealedBlob(sealed: ByteArray, key: ByteArray, aad: ByteArray): ByteArray =
-            TamalockVaultCrypto.openSealedBlob(sealed, key, aad)
-
-        internal fun decryptTml2Stream(
-            input: java.io.InputStream,
-            fileLen: Long,
-            expectedItemUuid: String,
-            masterKey: ByteArray,
-            output: java.io.OutputStream,
-            isCanceled: () -> Boolean = { false },
-        ) = TamalockVaultCrypto.decryptTml2Stream(
-            input = input,
-            fileLen = fileLen,
-            expectedItemUuid = expectedItemUuid,
-            masterKey = masterKey,
-            output = output,
-            isCanceled = isCanceled,
-        )
-
-        internal fun replayMetaLogFiles(
-            boxId: String,
-            masterKey: ByteArray,
-            logFiles: List<File>,
-        ): DecryptedBoxIndex = TamalockVaultCrypto.replayMetaLogFiles(boxId, masterKey, logFiles)
-
         internal fun searchRoots(ctx: Context): List<File> {
             val roots = ArrayList<File>(2)
             roots.add(File(ctx.noBackupFilesDir, "boxes"))
@@ -137,7 +100,7 @@ class TamalockDocumentsProvider : DocumentsProvider() {
                     .getString(AndroidPlatformBridge.KEY_PREF_SYNCED_FOLDER_PATH, null)
             if (!synced.isNullOrBlank() && !synced.startsWith("content://")) {
                 val dir = File(synced)
-                if (!isSymlink(dir) && dir.isDirectory) roots.add(dir)
+                if (!TamalockVaultCrypto.isSymlink(dir) && dir.isDirectory) roots.add(dir)
             }
             return roots
         }
@@ -146,38 +109,17 @@ class TamalockDocumentsProvider : DocumentsProvider() {
             for (root in searchRoots(ctx)) {
                 val candidate = File(root, "$boxId.tamalock")
                 val manifest = File(candidate, "manifest.tml")
-                if (!isSymlink(candidate) && candidate.isDirectory && !isSymlink(manifest) && manifest.isFile) {
+                if (!TamalockVaultCrypto.isSymlink(candidate) &&
+                    candidate.isDirectory &&
+                    !TamalockVaultCrypto.isSymlink(manifest) &&
+                    manifest.isFile
+                ) {
                     return candidate
                 }
             }
             return null
         }
-
-        internal fun streamDecryptTml2ToPipe(
-            boxId: String,
-            encryptedFile: File,
-            expectedItemUuid: String,
-            masterKey: ByteArray,
-            writeFd: ParcelFileDescriptor,
-            signal: CancellationSignal?,
-            extraCancelCheck: () -> Boolean = { false },
-            onFinished: () -> Unit = {},
-        ) = TamalockVaultCrypto.streamDecryptTml2ToPipe(
-            boxId = boxId,
-            encryptedFile = encryptedFile,
-            expectedItemUuid = expectedItemUuid,
-            masterKey = masterKey,
-            writeFd = writeFd,
-            signal = signal,
-            extraCancelCheck = extraCancelCheck,
-            onFinished = onFinished,
-        )
     }
-
-    internal typealias HlcTs = TamalockVaultCrypto.HlcTs
-    internal typealias FolderEntry = TamalockVaultCrypto.FolderEntry
-    internal typealias ItemEntry = TamalockVaultCrypto.ItemEntry
-    internal typealias DecryptedBoxIndex = TamalockVaultCrypto.DecryptedBoxIndex
 
     override fun onCreate(): Boolean = true
 
@@ -209,13 +151,13 @@ class TamalockDocumentsProvider : DocumentsProvider() {
 
         when {
             documentId.startsWith(PREFIX_BOX) -> {
-                val boxId = parseSafeId(documentId.removePrefix(PREFIX_BOX))
+                val boxId = TamalockVaultCrypto.parseSafeId(documentId.removePrefix(PREFIX_BOX))
                     ?: throw FileNotFoundException("Invalid box document ID.")
                 val boxName = resolveBoxDisplayName(ctx, boxId)
                 addDirectoryRow(cursor, documentId, boxName, 0L)
             }
             documentId.startsWith(PREFIX_FOLDER) -> {
-                val (boxId, folderId) = parsePairId(documentId.removePrefix(PREFIX_FOLDER))
+                val (boxId, folderId) = TamalockVaultCrypto.parsePairId(documentId.removePrefix(PREFIX_FOLDER))
                     ?: throw FileNotFoundException("Invalid folder document ID.")
                 val index = loadBoxIndexIfUnlocked(ctx, boxId)
                     ?: throw AuthenticationRequiredException(
@@ -227,7 +169,7 @@ class TamalockDocumentsProvider : DocumentsProvider() {
                 addDirectoryRow(cursor, documentId, folder.name, folder.updatedAtMs)
             }
             documentId.startsWith(PREFIX_ITEM) -> {
-                val (boxId, itemId) = parsePairId(documentId.removePrefix(PREFIX_ITEM))
+                val (boxId, itemId) = TamalockVaultCrypto.parsePairId(documentId.removePrefix(PREFIX_ITEM))
                     ?: throw FileNotFoundException("Invalid item document ID.")
                 val index = loadBoxIndexIfUnlocked(ctx, boxId)
                     ?: throw AuthenticationRequiredException(
@@ -257,11 +199,11 @@ class TamalockDocumentsProvider : DocumentsProvider() {
 
         when {
             parentDocumentId.startsWith(PREFIX_BOX) -> {
-                boxId = parseSafeId(parentDocumentId.removePrefix(PREFIX_BOX)) ?: return cursor
+                boxId = TamalockVaultCrypto.parseSafeId(parentDocumentId.removePrefix(PREFIX_BOX)) ?: return cursor
                 parentFolderId = null
             }
             parentDocumentId.startsWith(PREFIX_FOLDER) -> {
-                val pair = parsePairId(parentDocumentId.removePrefix(PREFIX_FOLDER)) ?: return cursor
+                val pair = TamalockVaultCrypto.parsePairId(parentDocumentId.removePrefix(PREFIX_FOLDER)) ?: return cursor
                 boxId = pair.first
                 parentFolderId = pair.second
             }
@@ -304,7 +246,7 @@ class TamalockDocumentsProvider : DocumentsProvider() {
         if (!documentId.startsWith(PREFIX_ITEM)) {
             throw FileNotFoundException("Only encrypted items can be opened.")
         }
-        val (boxId, itemId) = parsePairId(documentId.removePrefix(PREFIX_ITEM))
+        val (boxId, itemId) = TamalockVaultCrypto.parsePairId(documentId.removePrefix(PREFIX_ITEM))
             ?: throw FileNotFoundException("Invalid item document ID.")
 
         val masterKey = AndroidSessionKeyHolder.copyMasterKey(boxId)
@@ -320,7 +262,10 @@ class TamalockDocumentsProvider : DocumentsProvider() {
         }
         val itemsDir = File(bundleDir, "items")
         val encryptedFile = File(itemsDir, "$itemId.tmi")
-        if (isSymlink(itemsDir) || isSymlink(encryptedFile) || !encryptedFile.isFile) {
+        if (TamalockVaultCrypto.isSymlink(itemsDir) ||
+            TamalockVaultCrypto.isSymlink(encryptedFile) ||
+            !encryptedFile.isFile
+        ) {
             Arrays.fill(masterKey, 0.toByte())
             throw FileNotFoundException("Encrypted item blob not found.")
         }
@@ -331,7 +276,7 @@ class TamalockDocumentsProvider : DocumentsProvider() {
 
         try {
             streamExecutor.execute {
-                streamDecryptTml2ToPipe(
+                TamalockVaultCrypto.streamDecryptTml2ToPipe(
                     boxId = boxId,
                     encryptedFile = encryptedFile,
                     expectedItemUuid = itemId,
@@ -365,7 +310,7 @@ class TamalockDocumentsProvider : DocumentsProvider() {
         if (!documentId.startsWith(PREFIX_ITEM)) {
             throw FileNotFoundException("Thumbnails are only available for items.")
         }
-        val (boxId, itemId) = parsePairId(documentId.removePrefix(PREFIX_ITEM))
+        val (boxId, itemId) = TamalockVaultCrypto.parsePairId(documentId.removePrefix(PREFIX_ITEM))
             ?: throw FileNotFoundException("Invalid item document ID.")
 
         val masterKey = AndroidSessionKeyHolder.copyMasterKey(boxId)
@@ -378,8 +323,8 @@ class TamalockDocumentsProvider : DocumentsProvider() {
         }
         val thumbsDir = File(bundleDir, "thumbs")
         val thumbFile = File(thumbsDir, "$itemId.tmt")
-        if (isSymlink(thumbsDir) ||
-            isSymlink(thumbFile) ||
+        if (TamalockVaultCrypto.isSymlink(thumbsDir) ||
+            TamalockVaultCrypto.isSymlink(thumbFile) ||
             !thumbFile.isFile ||
             thumbFile.length() > 8L * 1024L * 1024L + 64L
         ) {
@@ -403,13 +348,13 @@ class TamalockDocumentsProvider : DocumentsProvider() {
                     if (!AndroidSessionKeyHolder.isUnlocked(boxId)) {
                         throw OperationCanceledException("Box locked")
                     }
-                    thumbKey = hkdfSha512(
+                    thumbKey = TamalockVaultCrypto.hkdfSha512(
                         ikm = masterKey,
                         info = "tamalock.v2.thumb:$itemId".toByteArray(Charsets.UTF_8),
                         outputLength = 32,
                     )
                     val sealed = thumbFile.readBytes()
-                    plaintext = openSealedBlob(
+                    plaintext = TamalockVaultCrypto.openSealedBlob(
                         sealed = sealed,
                         key = thumbKey,
                         aad = "tamalock.v2.thumb:$itemId".toByteArray(Charsets.UTF_8),
@@ -514,7 +459,7 @@ class TamalockDocumentsProvider : DocumentsProvider() {
         }
     }
 
-    private fun addItemRow(cursor: MatrixCursor, boxId: String, item: ItemEntry) {
+    private fun addItemRow(cursor: MatrixCursor, boxId: String, item: TamalockVaultCrypto.ItemEntry) {
         val flags = if (item.hasThumbnail) Document.FLAG_SUPPORTS_THUMBNAIL else 0
         cursor.newRow().apply {
             add(Document.COLUMN_DOCUMENT_ID, "$PREFIX_ITEM$boxId:${item.id}")
@@ -542,10 +487,10 @@ class TamalockDocumentsProvider : DocumentsProvider() {
         for (root in searchRoots(ctx)) {
             val children = root.listFiles() ?: continue
             for (child in children) {
-                if (isSymlink(child) || !child.isDirectory || !child.name.endsWith(".tamalock")) continue
+                if (TamalockVaultCrypto.isSymlink(child) || !child.isDirectory || !child.name.endsWith(".tamalock")) continue
                 val manifest = File(child, "manifest.tml")
-                if (isSymlink(manifest) || !manifest.isFile) continue
-                val boxId = parseSafeId(child.name.removeSuffix(".tamalock")) ?: continue
+                if (TamalockVaultCrypto.isSymlink(manifest) || !manifest.isFile) continue
+                val boxId = TamalockVaultCrypto.parseSafeId(child.name.removeSuffix(".tamalock")) ?: continue
                 val label = labelsPrefs.getString(boxId, null)?.takeIf { it.isNotBlank() }
                     ?: "Encrypted Box"
                 discovered[boxId] = AndroidSessionKeyHolder.BoxMetadata(id = boxId, name = label)
@@ -563,16 +508,18 @@ class TamalockDocumentsProvider : DocumentsProvider() {
         return prefs.getString(boxId, null)?.takeIf { it.isNotBlank() } ?: "Encrypted Box"
     }
 
-    private fun loadBoxIndexIfUnlocked(ctx: Context, boxId: String): DecryptedBoxIndex? {
+    private fun loadBoxIndexIfUnlocked(ctx: Context, boxId: String): TamalockVaultCrypto.DecryptedBoxIndex? {
         val masterKey = AndroidSessionKeyHolder.copyMasterKey(boxId) ?: return null
         try {
-            val bundleDir = locateBundleDir(ctx, boxId) ?: return DecryptedBoxIndex(emptyMap(), emptyMap())
+            val bundleDir = locateBundleDir(ctx, boxId)
+                ?: return TamalockVaultCrypto.DecryptedBoxIndex(emptyMap(), emptyMap())
             val metaDir = File(bundleDir, "meta")
-            if (isSymlink(metaDir) || !metaDir.isDirectory) {
-                return DecryptedBoxIndex(emptyMap(), emptyMap())
+            if (TamalockVaultCrypto.isSymlink(metaDir) || !metaDir.isDirectory) {
+                return TamalockVaultCrypto.DecryptedBoxIndex(emptyMap(), emptyMap())
             }
-            val files = metaDir.listFiles()?.toList() ?: return DecryptedBoxIndex(emptyMap(), emptyMap())
-            return replayMetaLogFiles(boxId, masterKey, files)
+            val files = metaDir.listFiles()?.toList()
+                ?: return TamalockVaultCrypto.DecryptedBoxIndex(emptyMap(), emptyMap())
+            return TamalockVaultCrypto.replayMetaLogFiles(boxId, masterKey, files)
         } finally {
             Arrays.fill(masterKey, 0.toByte())
         }

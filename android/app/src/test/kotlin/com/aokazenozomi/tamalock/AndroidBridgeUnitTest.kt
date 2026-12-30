@@ -1,6 +1,12 @@
 package com.aokazenozomi.tamalock
 
 import android.os.OperationCanceledException
+import com.aokazenozomi.tamalock.crypto.AndroidSessionKeyHolder
+import com.aokazenozomi.tamalock.crypto.BiometricKeyBridge
+import com.aokazenozomi.tamalock.crypto.TamalockVaultCrypto
+import com.aokazenozomi.tamalock.media.MediaMetadataHelper
+import com.aokazenozomi.tamalock.transfer.AndroidClipboardAndShareHelper
+import com.aokazenozomi.tamalock.transfer.AndroidFileTransferHelper
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.After
@@ -387,7 +393,7 @@ class AndroidBridgeUnitTest {
             ShareReceiverActivity.enqueueOrDeliver(coldBatch)
             assertTrue(ShareReceiverActivity.protectedStagingDirPaths().contains(batchDir.canonicalPath))
         } finally {
-            AndroidPlatformBridge.deleteRecursivelyNoFollow(stagingRoot)
+            AndroidFileTransferHelper.deleteRecursivelyNoFollow(stagingRoot)
         }
     }
 
@@ -426,7 +432,7 @@ class AndroidBridgeUnitTest {
         assertEquals(
             hkdf.getString("itemKeyHex"),
             bytesToHex(
-                TamalockDocumentsProvider.hkdfSha512(
+                TamalockVaultCrypto.hkdfSha512(
                     masterKey,
                     "tamalock.v2.item:$itemUuid".toByteArray(Charsets.UTF_8),
                     32,
@@ -436,7 +442,7 @@ class AndroidBridgeUnitTest {
         assertEquals(
             hkdf.getString("itemNoncePrefixHex"),
             bytesToHex(
-                TamalockDocumentsProvider.hkdfSha512(
+                TamalockVaultCrypto.hkdfSha512(
                     masterKey,
                     "tamalock.v2.item-nonce:$itemUuid".toByteArray(Charsets.UTF_8),
                     4,
@@ -446,7 +452,7 @@ class AndroidBridgeUnitTest {
         assertEquals(
             hkdf.getString("thumbKeyHex"),
             bytesToHex(
-                TamalockDocumentsProvider.hkdfSha512(
+                TamalockVaultCrypto.hkdfSha512(
                     masterKey,
                     "tamalock.v2.thumb:$itemUuid".toByteArray(Charsets.UTF_8),
                     32,
@@ -456,7 +462,7 @@ class AndroidBridgeUnitTest {
         assertEquals(
             hkdf.getString("subKeyHex"),
             bytesToHex(
-                TamalockDocumentsProvider.hkdfSha512(
+                TamalockVaultCrypto.hkdfSha512(
                     masterKey,
                     "tamalock.v2.sub:$subUuid".toByteArray(Charsets.UTF_8),
                     32,
@@ -466,7 +472,7 @@ class AndroidBridgeUnitTest {
         assertEquals(
             hkdf.getString("metaKeyHex"),
             bytesToHex(
-                TamalockDocumentsProvider.hkdfSha512(
+                TamalockVaultCrypto.hkdfSha512(
                     masterKey,
                     "tamalock.v2.meta:$deviceId".toByteArray(Charsets.UTF_8),
                     32,
@@ -476,7 +482,7 @@ class AndroidBridgeUnitTest {
         assertEquals(
             hkdf.getString("headerKeyHex"),
             bytesToHex(
-                TamalockDocumentsProvider.hkdfSha512(
+                TamalockVaultCrypto.hkdfSha512(
                     masterKey,
                     "tamalock.v2.header".toByteArray(Charsets.UTF_8),
                     32,
@@ -496,7 +502,7 @@ class AndroidBridgeUnitTest {
 
         // 1. Valid TML2 stream decrypts to exact golden plaintext
         val out = ByteArrayOutputStream()
-        TamalockDocumentsProvider.decryptTml2Stream(
+        TamalockVaultCrypto.decryptTml2Stream(
             input = ByteArrayInputStream(encrypted),
             fileLen = encrypted.size.toLong(),
             expectedItemUuid = itemUuid,
@@ -509,7 +515,7 @@ class AndroidBridgeUnitTest {
         val tampered = encrypted.copyOf()
         tampered[tampered.size - 1] = (tampered[tampered.size - 1].toInt() xor 0x01).toByte()
         try {
-            TamalockDocumentsProvider.decryptTml2Stream(
+            TamalockVaultCrypto.decryptTml2Stream(
                 input = ByteArrayInputStream(tampered),
                 fileLen = tampered.size.toLong(),
                 expectedItemUuid = itemUuid,
@@ -525,7 +531,7 @@ class AndroidBridgeUnitTest {
         val badReservedLow = encrypted.copyOf()
         badReservedLow[6] = 0x01
         try {
-            TamalockDocumentsProvider.decryptTml2Stream(
+            TamalockVaultCrypto.decryptTml2Stream(
                 input = ByteArrayInputStream(badReservedLow),
                 fileLen = badReservedLow.size.toLong(),
                 expectedItemUuid = itemUuid,
@@ -541,7 +547,7 @@ class AndroidBridgeUnitTest {
         val badReservedHigh = encrypted.copyOf()
         badReservedHigh[40] = 0x7F
         try {
-            TamalockDocumentsProvider.decryptTml2Stream(
+            TamalockVaultCrypto.decryptTml2Stream(
                 input = ByteArrayInputStream(badReservedHigh),
                 fileLen = badReservedHigh.size.toLong(),
                 expectedItemUuid = itemUuid,
@@ -557,7 +563,7 @@ class AndroidBridgeUnitTest {
         val oversized = encrypted.copyOf()
         ByteBuffer.wrap(oversized).order(ByteOrder.BIG_ENDIAN).putLong(12, (1L shl 40) + 1L)
         try {
-            TamalockDocumentsProvider.decryptTml2Stream(
+            TamalockVaultCrypto.decryptTml2Stream(
                 input = ByteArrayInputStream(oversized),
                 fileLen = oversized.size.toLong(),
                 expectedItemUuid = itemUuid,
@@ -574,7 +580,7 @@ class AndroidBridgeUnitTest {
         AndroidSessionKeyHolder.unlock(boxId, "LockTest", masterKey)
         AndroidSessionKeyHolder.lock(boxId)
         try {
-            TamalockDocumentsProvider.decryptTml2Stream(
+            TamalockVaultCrypto.decryptTml2Stream(
                 input = ByteArrayInputStream(encrypted),
                 fileLen = encrypted.size.toLong(),
                 expectedItemUuid = itemUuid,
@@ -601,25 +607,25 @@ class AndroidBridgeUnitTest {
         val expectedFolderName = crdt.getString("expectedFolderName")
 
         // Verify SAFE_ID_REGEX accepts device IDs and iOS/macOS extension IDs
-        assertEquals("device-iphone-17", TamalockDocumentsProvider.parseSafeId("device-iphone-17"))
+        assertEquals("device-iphone-17", TamalockVaultCrypto.parseSafeId("device-iphone-17"))
         assertEquals(
             "11223344-5566-4777-8888-99aabbccddee-share",
-            TamalockDocumentsProvider.parseSafeId("11223344-5566-4777-8888-99aabbccddee-share"),
+            TamalockVaultCrypto.parseSafeId("11223344-5566-4777-8888-99aabbccddee-share"),
         )
         assertEquals(
             "11223344-5566-4777-8888-99aabbccddee-fp",
-            TamalockDocumentsProvider.parseSafeId("11223344-5566-4777-8888-99aabbccddee-fp"),
+            TamalockVaultCrypto.parseSafeId("11223344-5566-4777-8888-99aabbccddee-fp"),
         )
-        assertNull(TamalockDocumentsProvider.parseSafeId("../escape"))
-        assertNull(TamalockDocumentsProvider.parseSafeId("-leading-dash"))
-        assertNull(TamalockDocumentsProvider.parseSafeId("a".repeat(65)))
+        assertNull(TamalockVaultCrypto.parseSafeId("../escape"))
+        assertNull(TamalockVaultCrypto.parseSafeId("-leading-dash"))
+        assertNull(TamalockVaultCrypto.parseSafeId("a".repeat(65)))
 
         val tmpDir = Files.createTempDirectory("lb_meta_test_").toFile()
         try {
             val fileA = File(tmpDir, "$deviceA.tmm").apply { writeBytes(logABytes) }
             val fileB = File(tmpDir, "$deviceB.tmm").apply { writeBytes(logBBytes) }
 
-            val goldenIndex = TamalockDocumentsProvider.replayMetaLogFiles(
+            val goldenIndex = TamalockVaultCrypto.replayMetaLogFiles(
                 boxId = boxId,
                 masterKey = masterKey,
                 logFiles = listOf(fileB, fileA),
@@ -716,7 +722,7 @@ class AndroidBridgeUnitTest {
             val symlinkFile = File(tmpDir, "$symlinkDeviceId.tmm")
             Files.createSymbolicLink(symlinkFile.toPath(), symlinkTarget.toPath())
 
-            val merged = TamalockDocumentsProvider.replayMetaLogFiles(
+            val merged = TamalockVaultCrypto.replayMetaLogFiles(
                 boxId = boxId,
                 masterKey = masterKey,
                 logFiles = listOf(fileA, fileB, shareFile, fpFile, symlinkFile),
@@ -732,7 +738,7 @@ class AndroidBridgeUnitTest {
             // Deleted item from <uuid>-fp.tmm must NOT be resurrected
             assertNull(merged.items[itemDeletedId])
         } finally {
-            AndroidPlatformBridge.deleteRecursivelyNoFollow(tmpDir)
+            AndroidFileTransferHelper.deleteRecursivelyNoFollow(tmpDir)
         }
     }
 
@@ -753,35 +759,35 @@ class AndroidBridgeUnitTest {
             val otherCacheDir = File(cacheDir, "other_cache").apply { mkdirs() }
 
             // Valid paths
-            assertNotNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, validShareDir.absolutePath))
-            assertNotNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, validNestedDir.absolutePath))
-            assertNotNull(AndroidPlatformBridge.validateShareStagedFile(cacheDir, validFile.absolutePath))
+            assertNotNull(AndroidClipboardAndShareHelper.validateShareCleanupDir(cacheDir, validShareDir.absolutePath))
+            assertNotNull(AndroidClipboardAndShareHelper.validateShareCleanupDir(cacheDir, validNestedDir.absolutePath))
+            assertNotNull(AndroidClipboardAndShareHelper.validateShareStagedFile(cacheDir, validFile.absolutePath))
 
             // Reject cacheDir itself, non-tamalock_share dirs, traversal, and outside dirs
-            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, cacheDir.absolutePath))
-            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, otherCacheDir.absolutePath))
-            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, outsideDir.absolutePath))
-            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, "${cacheDir.absolutePath}/tamalock_share_x/../../files"))
-            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, filesDir.absolutePath))
-            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, ""))
+            assertNull(AndroidClipboardAndShareHelper.validateShareCleanupDir(cacheDir, cacheDir.absolutePath))
+            assertNull(AndroidClipboardAndShareHelper.validateShareCleanupDir(cacheDir, otherCacheDir.absolutePath))
+            assertNull(AndroidClipboardAndShareHelper.validateShareCleanupDir(cacheDir, outsideDir.absolutePath))
+            assertNull(AndroidClipboardAndShareHelper.validateShareCleanupDir(cacheDir, "${cacheDir.absolutePath}/tamalock_share_x/../../files"))
+            assertNull(AndroidClipboardAndShareHelper.validateShareCleanupDir(cacheDir, filesDir.absolutePath))
+            assertNull(AndroidClipboardAndShareHelper.validateShareCleanupDir(cacheDir, ""))
 
             // Reject symlinks pointing outside cacheDir
             val symlinkDir = File(cacheDir, "tamalock_share_symlink")
             Files.createSymbolicLink(symlinkDir.toPath(), outsideDir.toPath())
-            assertNull(AndroidPlatformBridge.validateShareCleanupDir(cacheDir, symlinkDir.absolutePath))
+            assertNull(AndroidClipboardAndShareHelper.validateShareCleanupDir(cacheDir, symlinkDir.absolutePath))
 
             val outsideFile = File(outsideDir, "secret.bin").apply { writeText("secret") }
             assertNull(
-                AndroidPlatformBridge.validateShareStagedFile(
+                AndroidClipboardAndShareHelper.validateShareStagedFile(
                     cacheDir,
                     File(symlinkDir, "secret.bin").absolutePath,
                 ),
             )
             val symlinkFile = File(validShareDir, "link.bin")
             Files.createSymbolicLink(symlinkFile.toPath(), outsideFile.toPath())
-            assertNull(AndroidPlatformBridge.validateShareStagedFile(cacheDir, symlinkFile.absolutePath))
+            assertNull(AndroidClipboardAndShareHelper.validateShareStagedFile(cacheDir, symlinkFile.absolutePath))
         } finally {
-            AndroidPlatformBridge.deleteRecursivelyNoFollow(sandbox)
+            AndroidFileTransferHelper.deleteRecursivelyNoFollow(sandbox)
         }
     }
 
@@ -790,23 +796,23 @@ class AndroidBridgeUnitTest {
         val tmpDir = Files.createTempDirectory("lb_writable_test_").toFile()
         val symlinkDir = File(tmpDir.parentFile, "lb_writable_sym_${System.nanoTime()}")
         try {
-            assertTrue(AndroidPlatformBridge.verifyWritableDirectory(tmpDir))
+            assertTrue(AndroidFileTransferHelper.verifyWritableDirectory(tmpDir))
             // Ensure no leftover .tamalock_probe_* file remains
             assertTrue(tmpDir.listFiles().orEmpty().isEmpty())
 
             // Non-existent dir rejected
-            assertFalse(AndroidPlatformBridge.verifyWritableDirectory(File(tmpDir, "missing")))
+            assertFalse(AndroidFileTransferHelper.verifyWritableDirectory(File(tmpDir, "missing")))
 
             // Regular file rejected
             val regularFile = File(tmpDir, "not_a_dir.txt").apply { writeText("hi") }
-            assertFalse(AndroidPlatformBridge.verifyWritableDirectory(regularFile))
+            assertFalse(AndroidFileTransferHelper.verifyWritableDirectory(regularFile))
 
             // Symlink dir rejected
             Files.createSymbolicLink(symlinkDir.toPath(), tmpDir.toPath())
-            assertFalse(AndroidPlatformBridge.verifyWritableDirectory(symlinkDir))
+            assertFalse(AndroidFileTransferHelper.verifyWritableDirectory(symlinkDir))
         } finally {
-            AndroidPlatformBridge.deleteRecursivelyNoFollow(symlinkDir)
-            AndroidPlatformBridge.deleteRecursivelyNoFollow(tmpDir)
+            AndroidFileTransferHelper.deleteRecursivelyNoFollow(symlinkDir)
+            AndroidFileTransferHelper.deleteRecursivelyNoFollow(tmpDir)
         }
     }
 
@@ -817,12 +823,12 @@ class AndroidBridgeUnitTest {
         val docsDir = File(primaryRoot, "Documents/Tamalock").apply { mkdirs() }
         val outsideDir = File(sandbox, "outside").apply { mkdirs() }
         try {
-            val validAuthority = AndroidPlatformBridge.EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY
+            val validAuthority = AndroidFileTransferHelper.EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY
 
             // Valid primary root and nested folder
             assertEquals(
                 primaryRoot.canonicalPath,
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "content",
                     authority = validAuthority,
                     treeDocumentId = "primary:",
@@ -831,7 +837,7 @@ class AndroidBridgeUnitTest {
             )
             assertEquals(
                 docsDir.canonicalPath,
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "content",
                     authority = validAuthority,
                     treeDocumentId = "primary:Documents/Tamalock",
@@ -841,7 +847,7 @@ class AndroidBridgeUnitTest {
 
             // Reject non-content schemes
             assertNull(
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "file",
                     authority = validAuthority,
                     treeDocumentId = "primary:Documents/Tamalock",
@@ -849,7 +855,7 @@ class AndroidBridgeUnitTest {
                 ),
             )
             assertNull(
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = null,
                     authority = validAuthority,
                     treeDocumentId = "primary:Documents/Tamalock",
@@ -859,7 +865,7 @@ class AndroidBridgeUnitTest {
 
             // Reject non-com.android.externalstorage.documents authorities
             assertNull(
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "content",
                     authority = "com.evil.documents",
                     treeDocumentId = "primary:Documents/Tamalock",
@@ -867,7 +873,7 @@ class AndroidBridgeUnitTest {
                 ),
             )
             assertNull(
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "content",
                     authority = "com.android.providers.downloads.documents",
                     treeDocumentId = "primary:Documents/Tamalock",
@@ -875,7 +881,7 @@ class AndroidBridgeUnitTest {
                 ),
             )
             assertNull(
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "content",
                     authority = "$validAuthority.spoof",
                     treeDocumentId = "primary:Documents/Tamalock",
@@ -885,7 +891,7 @@ class AndroidBridgeUnitTest {
 
             // Reject non-primary tree document IDs
             assertNull(
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "content",
                     authority = validAuthority,
                     treeDocumentId = "home:Tamalock",
@@ -895,7 +901,7 @@ class AndroidBridgeUnitTest {
 
             // Reject .. traversal escaping primary root
             assertNull(
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "content",
                     authority = validAuthority,
                     treeDocumentId = "primary:../outside",
@@ -903,7 +909,7 @@ class AndroidBridgeUnitTest {
                 ),
             )
             assertNull(
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "content",
                     authority = validAuthority,
                     treeDocumentId = "primary:Documents/../../outside",
@@ -911,7 +917,7 @@ class AndroidBridgeUnitTest {
                 ),
             )
             assertNull(
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "content",
                     authority = validAuthority,
                     treeDocumentId = "primary:Documents\\..\\..\\outside",
@@ -923,7 +929,7 @@ class AndroidBridgeUnitTest {
             val symLeaf = File(primaryRoot, "escape_link")
             Files.createSymbolicLink(symLeaf.toPath(), outsideDir.toPath())
             assertNull(
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "content",
                     authority = validAuthority,
                     treeDocumentId = "primary:escape_link",
@@ -931,7 +937,7 @@ class AndroidBridgeUnitTest {
                 ),
             )
             assertNull(
-                AndroidPlatformBridge.resolveValidatedPrimaryTreePath(
+                AndroidFileTransferHelper.resolveValidatedPrimaryTreePath(
                     scheme = "content",
                     authority = validAuthority,
                     treeDocumentId = "primary:escape_link/nested",
@@ -939,7 +945,7 @@ class AndroidBridgeUnitTest {
                 ),
             )
         } finally {
-            AndroidPlatformBridge.deleteRecursivelyNoFollow(sandbox)
+            AndroidFileTransferHelper.deleteRecursivelyNoFollow(sandbox)
         }
     }
 
@@ -986,7 +992,7 @@ class AndroidBridgeUnitTest {
         masterKey: ByteArray,
         json: JSONObject,
     ): ByteArray {
-        val metaKey = TamalockDocumentsProvider.hkdfSha512(
+        val metaKey = TamalockVaultCrypto.hkdfSha512(
             ikm = masterKey,
             info = "tamalock.v2.meta:$deviceId".toByteArray(Charsets.UTF_8),
             outputLength = 32,
@@ -1235,7 +1241,7 @@ class AndroidBridgeUnitTest {
         val out = ByteArrayOutputStream()
         var checks = 0
         try {
-            TamalockDocumentsProvider.decryptTml2Stream(
+            TamalockVaultCrypto.decryptTml2Stream(
                 input = ByteArrayInputStream(encrypted),
                 fileLen = encrypted.size.toLong(),
                 expectedItemUuid = itemUuid,
@@ -1259,12 +1265,12 @@ class AndroidBridgeUnitTest {
         chunkSize: Int,
     ): ByteArray {
         val uuidBytes = hexToBytes(itemUuid.replace("-", ""))
-        val fileKey = TamalockDocumentsProvider.hkdfSha512(
+        val fileKey = TamalockVaultCrypto.hkdfSha512(
             ikm = masterKey,
             info = "tamalock.v2.item:$itemUuid".toByteArray(Charsets.UTF_8),
             outputLength = 32,
         )
-        val noncePrefix = TamalockDocumentsProvider.hkdfSha512(
+        val noncePrefix = TamalockVaultCrypto.hkdfSha512(
             ikm = masterKey,
             info = "tamalock.v2.item-nonce:$itemUuid".toByteArray(Charsets.UTF_8),
             outputLength = 4,
@@ -1313,7 +1319,7 @@ class AndroidBridgeUnitTest {
             File(validBundle, "manifest.tml").writeText("manifest")
             assertEquals(
                 validBundle.canonicalFile,
-                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                AndroidFileTransferHelper.validateAuthorizedBundleSource(
                     listOf(rootA),
                     validBundle.absolutePath,
                 ),
@@ -1323,7 +1329,7 @@ class AndroidBridgeUnitTest {
             val outsideBundle = File(outsideRoot, "evil.tamalock").apply { mkdirs() }
             File(outsideBundle, "manifest.tml").writeText("manifest")
             assertNull(
-                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                AndroidFileTransferHelper.validateAuthorizedBundleSource(
                     listOf(rootA),
                     outsideBundle.absolutePath,
                 ),
@@ -1333,7 +1339,7 @@ class AndroidBridgeUnitTest {
             val nestedBundle = File(rootA, "nested/foo.tamalock").apply { mkdirs() }
             File(nestedBundle, "manifest.tml").writeText("manifest")
             assertNull(
-                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                AndroidFileTransferHelper.validateAuthorizedBundleSource(
                     listOf(rootA),
                     nestedBundle.absolutePath,
                 ),
@@ -1343,7 +1349,7 @@ class AndroidBridgeUnitTest {
             val symlinkBundle = File(rootA, "symdir.tamalock")
             Files.createSymbolicLink(symlinkBundle.toPath(), outsideBundle.toPath())
             assertNull(
-                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                AndroidFileTransferHelper.validateAuthorizedBundleSource(
                     listOf(rootA),
                     symlinkBundle.absolutePath,
                 ),
@@ -1355,7 +1361,7 @@ class AndroidBridgeUnitTest {
             val symManifest = File(symManifestBundle, "manifest.tml")
             Files.createSymbolicLink(symManifest.toPath(), realManifest.toPath())
             assertNull(
-                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                AndroidFileTransferHelper.validateAuthorizedBundleSource(
                     listOf(rootA),
                     symManifestBundle.absolutePath,
                 ),
@@ -1364,7 +1370,7 @@ class AndroidBridgeUnitTest {
             // 6. Rejects missing manifest.tml
             val noManifestBundle = File(rootA, "empty.tamalock").apply { mkdirs() }
             assertNull(
-                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                AndroidFileTransferHelper.validateAuthorizedBundleSource(
                     listOf(rootA),
                     noManifestBundle.absolutePath,
                 ),
@@ -1374,25 +1380,25 @@ class AndroidBridgeUnitTest {
             val wrongExtBundle = File(rootA, "notavault.dir").apply { mkdirs() }
             File(wrongExtBundle, "manifest.tml").writeText("manifest")
             assertNull(
-                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                AndroidFileTransferHelper.validateAuthorizedBundleSource(
                     listOf(rootA),
                     wrongExtBundle.absolutePath,
                 ),
             )
 
             // 8. Rejects blank/null path and symlinked root
-            assertNull(AndroidPlatformBridge.validateAuthorizedBundleSource(listOf(rootA), null))
-            assertNull(AndroidPlatformBridge.validateAuthorizedBundleSource(listOf(rootA), "   "))
+            assertNull(AndroidFileTransferHelper.validateAuthorizedBundleSource(listOf(rootA), null))
+            assertNull(AndroidFileTransferHelper.validateAuthorizedBundleSource(listOf(rootA), "   "))
             val symlinkRoot = File(sandbox, "symRoot")
             Files.createSymbolicLink(symlinkRoot.toPath(), rootA.toPath())
             assertNull(
-                AndroidPlatformBridge.validateAuthorizedBundleSource(
+                AndroidFileTransferHelper.validateAuthorizedBundleSource(
                     listOf(symlinkRoot),
                     validBundle.absolutePath,
                 ),
             )
         } finally {
-            AndroidPlatformBridge.deleteRecursivelyNoFollow(sandbox)
+            AndroidFileTransferHelper.deleteRecursivelyNoFollow(sandbox)
         }
     }
 
@@ -1426,20 +1432,20 @@ class AndroidBridgeUnitTest {
 
         val stagingDir = Files.createTempDirectory("lb_opaque_text_").toFile()
         try {
-            val map = MediaMetadataHelper.stageText(
+            val record = MediaMetadataHelper.stageText(
                 text = "private note",
                 stagingDir = stagingDir,
                 suggestedName = "super_secret_note.txt",
             )
-            val stagedFile = File(map["path"] as String)
+            val stagedFile = File(record.path)
             assertTrue(stagedFile.isFile)
             assertTrue(uuidExtRegex.matches(stagedFile.name))
             assertTrue(stagedFile.name.endsWith(".txt"))
             assertFalse(stagedFile.name.contains("super_secret"))
-            assertEquals("super_secret_note.txt", map["name"])
+            assertEquals("super_secret_note.txt", record.name)
             assertEquals("private note", stagedFile.readText(Charsets.UTF_8))
         } finally {
-            AndroidPlatformBridge.deleteRecursivelyNoFollow(stagingDir)
+            AndroidFileTransferHelper.deleteRecursivelyNoFollow(stagingDir)
         }
     }
 
@@ -1462,19 +1468,19 @@ class AndroidBridgeUnitTest {
 
             // Locking only Box A leaves Box B unlocked -> global staging MUST survive.
             AndroidSessionKeyHolder.lock(boxA)
-            assertFalse(AndroidPlatformBridge.cleanupGlobalStagingIfAllLocked(cacheDir, noBackupDir))
+            assertFalse(AndroidClipboardAndShareHelper.cleanupGlobalStagingIfAllLocked(cacheDir, noBackupDir))
             assertTrue(shareFile.isFile)
             assertTrue(bundleDir.isDirectory)
             assertTrue(stagingFile.isFile)
 
             // Locking the last box clears global staging.
             AndroidSessionKeyHolder.lock(boxB)
-            assertTrue(AndroidPlatformBridge.cleanupGlobalStagingIfAllLocked(cacheDir, noBackupDir))
+            assertTrue(AndroidClipboardAndShareHelper.cleanupGlobalStagingIfAllLocked(cacheDir, noBackupDir))
             assertFalse(shareFile.exists())
             assertFalse(bundleDir.exists())
             assertFalse(stagingFile.exists())
         } finally {
-            AndroidPlatformBridge.deleteRecursivelyNoFollow(sandbox)
+            AndroidFileTransferHelper.deleteRecursivelyNoFollow(sandbox)
         }
     }
 
@@ -1488,7 +1494,7 @@ class AndroidBridgeUnitTest {
             val secret1 = "top-secret-pdf".toByteArray(Charsets.UTF_8)
             val secret2 = "another-secret".toByteArray(Charsets.UTF_8)
             val recordedDisplayNames = ArrayList<String>()
-            val prepared = AndroidPlatformBridge.stageDecryptedShareFiles(
+            val prepared = AndroidClipboardAndShareHelper.stageDecryptedShareFiles(
                 shareDir = shareDir1,
                 files = listOf(
                     HostDecryptedFile(name = "tax_return_2026.pdf", bytes = secret1),
@@ -1515,7 +1521,7 @@ class AndroidBridgeUnitTest {
             val buf1 = byteArrayOf(5, 6, 7, 8)
             val buf2 = byteArrayOf(9, 10, 11, 12)
             var calls = 0
-            val failed = AndroidPlatformBridge.stageDecryptedShareFiles(
+            val failed = AndroidClipboardAndShareHelper.stageDecryptedShareFiles(
                 shareDir = shareDir2,
                 files = listOf(
                     HostDecryptedFile(name = "a.bin", bytes = buf0),
@@ -1536,7 +1542,7 @@ class AndroidBridgeUnitTest {
             // 3. Invalid shareDir (regular file): buffers still zeroized and existing file untouched
             val blockingFile = File(sandbox, "not_a_dir").apply { writeText("keep") }
             val buf3 = byteArrayOf(42, 43, 44)
-            val blocked = AndroidPlatformBridge.stageDecryptedShareFiles(
+            val blocked = AndroidClipboardAndShareHelper.stageDecryptedShareFiles(
                 shareDir = blockingFile,
                 files = listOf(HostDecryptedFile(name = "d.bin", bytes = buf3)),
             ) { file, _ -> file }
@@ -1544,11 +1550,11 @@ class AndroidBridgeUnitTest {
             assertTrue(buf3.all { it == 0.toByte() })
             assertEquals("keep", blockingFile.readText(Charsets.UTF_8))
         } finally {
-            AndroidPlatformBridge.deleteRecursivelyNoFollow(sandbox)
+            AndroidFileTransferHelper.deleteRecursivelyNoFollow(sandbox)
         }
     }
 
-    private class FakeSafDirectory : AndroidPlatformBridge.SafDirectory {
+    private class FakeSafDirectory : AndroidFileTransferHelper.SafDirectory {
         val docs = LinkedHashMap<String, FakeSafDocument>()
         val events = ArrayList<String>()
         var failCreate = false
@@ -1563,7 +1569,7 @@ class AndroidBridgeUnitTest {
             var name: String,
             var bytes: ByteArray,
             override val isDirectory: Boolean = false,
-        ) : AndroidPlatformBridge.SafDocument {
+        ) : AndroidFileTransferHelper.SafDocument {
             override fun openOutputStream(): OutputStream = object : ByteArrayOutputStream() {
                 override fun flush() {
                     if (failStreamWrite) throw IOException("disk full")
@@ -1600,9 +1606,9 @@ class AndroidBridgeUnitTest {
             }
         }
 
-        override fun findFile(displayName: String): AndroidPlatformBridge.SafDocument? = docs[displayName]
+        override fun findFile(displayName: String): AndroidFileTransferHelper.SafDocument? = docs[displayName]
 
-        override fun createFile(mimeType: String, displayName: String): AndroidPlatformBridge.SafDocument? {
+        override fun createFile(mimeType: String, displayName: String): AndroidFileTransferHelper.SafDocument? {
             events.add("create:$displayName")
             if (failCreate) return null
             val doc = FakeSafDocument(displayName, ByteArray(0))
@@ -1615,7 +1621,7 @@ class AndroidBridgeUnitTest {
     fun platformBridge_writeSafFileNonDestructivelyProtectsExistingTargetAcrossAllFailures() {
         // 1. Fresh write success
         val fresh = FakeSafDirectory()
-        AndroidPlatformBridge.writeSafFileNonDestructively(fresh, "manifest.tml") {
+        AndroidFileTransferHelper.writeSafFileNonDestructively(fresh, "manifest.tml") {
             it.write("new-v1".toByteArray(Charsets.UTF_8))
         }
         assertEquals(setOf("manifest.tml"), fresh.docs.keys)
@@ -1624,7 +1630,7 @@ class AndroidBridgeUnitTest {
         // 2. Overwrite success: backup renamed only after temp written; backup deleted only after swap
         val overwriteOk = FakeSafDirectory()
         overwriteOk.docs["manifest.tml"] = overwriteOk.FakeSafDocument("manifest.tml", "old".toByteArray())
-        AndroidPlatformBridge.writeSafFileNonDestructively(overwriteOk, "manifest.tml") {
+        AndroidFileTransferHelper.writeSafFileNonDestructively(overwriteOk, "manifest.tml") {
             it.write("new-v2".toByteArray(Charsets.UTF_8))
         }
         assertEquals(setOf("manifest.tml"), overwriteOk.docs.keys)
@@ -1641,7 +1647,7 @@ class AndroidBridgeUnitTest {
         val writeFail = FakeSafDirectory().apply { failStreamWrite = true }
         writeFail.docs["manifest.tml"] = writeFail.FakeSafDocument("manifest.tml", "original".toByteArray())
         try {
-            AndroidPlatformBridge.writeSafFileNonDestructively(writeFail, "manifest.tml") {
+            AndroidFileTransferHelper.writeSafFileNonDestructively(writeFail, "manifest.tml") {
                 it.write("partial".toByteArray(Charsets.UTF_8))
             }
             fail("Expected IOException")
@@ -1656,7 +1662,7 @@ class AndroidBridgeUnitTest {
         val backupFail = FakeSafDirectory().apply { failBackupRename = true }
         backupFail.docs["manifest.tml"] = backupFail.FakeSafDocument("manifest.tml", "keep".toByteArray())
         try {
-            AndroidPlatformBridge.writeSafFileNonDestructively(backupFail, "manifest.tml") {
+            AndroidFileTransferHelper.writeSafFileNonDestructively(backupFail, "manifest.tml") {
                 it.write("next".toByteArray(Charsets.UTF_8))
             }
             fail("Expected IllegalStateException")
@@ -1674,7 +1680,7 @@ class AndroidBridgeUnitTest {
             }
             swapFail.docs["manifest.tml"] = swapFail.FakeSafDocument("manifest.tml", "safe".toByteArray())
             try {
-                AndroidPlatformBridge.writeSafFileNonDestructively(swapFail, "manifest.tml") {
+                AndroidFileTransferHelper.writeSafFileNonDestructively(swapFail, "manifest.tml") {
                     it.write("replacement".toByteArray(Charsets.UTF_8))
                 }
                 fail("Expected swap failure")
@@ -1688,7 +1694,7 @@ class AndroidBridgeUnitTest {
         // 6. Backup delete throws after successful swap -> swap still succeeds with new content
         val delFail = FakeSafDirectory().apply { failBackupDelete = true }
         delFail.docs["manifest.tml"] = delFail.FakeSafDocument("manifest.tml", "old".toByteArray())
-        AndroidPlatformBridge.writeSafFileNonDestructively(delFail, "manifest.tml") {
+        AndroidFileTransferHelper.writeSafFileNonDestructively(delFail, "manifest.tml") {
             it.write("fresh".toByteArray(Charsets.UTF_8))
         }
         assertEquals("fresh", String(delFail.docs["manifest.tml"]!!.bytes, Charsets.UTF_8))
@@ -1697,7 +1703,7 @@ class AndroidBridgeUnitTest {
         val dirTarget = FakeSafDirectory()
         dirTarget.docs["manifest.tml"] = dirTarget.FakeSafDocument("manifest.tml", ByteArray(0), isDirectory = true)
         try {
-            AndroidPlatformBridge.writeSafFileNonDestructively(dirTarget, "manifest.tml") {
+            AndroidFileTransferHelper.writeSafFileNonDestructively(dirTarget, "manifest.tml") {
                 it.write("data".toByteArray(Charsets.UTF_8))
             }
             fail("Expected IllegalStateException for directory target")

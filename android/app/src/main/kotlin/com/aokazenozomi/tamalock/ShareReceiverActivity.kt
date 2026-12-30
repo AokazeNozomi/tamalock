@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.core.content.IntentCompat
+import com.aokazenozomi.tamalock.media.MediaMetadataHelper
 import java.io.File
 import java.util.Collections
 import java.util.UUID
@@ -182,14 +183,14 @@ class ShareReceiverActivity : Activity() {
                 val staged = ArrayList<Map<String, Any?>>()
                 for (uri in uris) {
                     try {
-                        MediaMetadataHelper.stageUri(appContext, uri, stagingDir)?.let { staged.add(it) }
+                        MediaMetadataHelper.stageUri(appContext, uri, stagingDir)?.let { staged.add(it.toChannelMap()) }
                     } catch (_: Exception) {
                         // Skip unreadable or rejected stream entries without aborting the batch.
                     }
                 }
                 if (staged.isEmpty() && sharedText != null) {
                     try {
-                        staged.add(MediaMetadataHelper.stageText(sharedText, stagingDir, sharedSubject))
+                        staged.add(MediaMetadataHelper.stageText(sharedText, stagingDir, sharedSubject).toChannelMap())
                     } catch (_: Exception) {
                     }
                 }

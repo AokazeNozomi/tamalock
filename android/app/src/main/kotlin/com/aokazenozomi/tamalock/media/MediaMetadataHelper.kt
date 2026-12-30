@@ -1,4 +1,4 @@
-package com.aokazenozomi.tamalock
+package com.aokazenozomi.tamalock.media
 
 import android.content.ContentResolver
 import android.content.Context
@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import androidx.exifinterface.media.ExifInterface
+import com.aokazenozomi.tamalock.transfer.StagedFileRecord
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -230,12 +231,12 @@ object MediaMetadataHelper {
         return "${UUID.randomUUID().toString().lowercase(Locale.US)}.$ext"
     }
 
-    fun stageUri(
+    internal fun stageUri(
         context: Context,
         uri: Uri,
         stagingDir: File,
         assetId: String? = null,
-    ): Map<String, Any?>? {
+    ): StagedFileRecord? {
         if (!isSafeExternalContentUri(context, uri)) {
             throw SecurityException("Rejected unsafe content URI.")
         }
@@ -279,7 +280,7 @@ object MediaMetadataHelper {
             throw e
         }
 
-        return buildStagedFileMap(
+        return buildStagedFileRecord(
             stagedFile = stagedFile,
             displayName = safeName,
             kind = kind,
@@ -288,11 +289,11 @@ object MediaMetadataHelper {
         )
     }
 
-    fun stageText(
+    internal fun stageText(
         text: String,
         stagingDir: File,
         suggestedName: String? = null,
-    ): Map<String, Any?> {
+    ): StagedFileRecord {
         stagingDir.mkdirs()
         val safeName = sanitizeFileName(
             suggestedName?.takeIf { it.isNotBlank() } ?: "shared_note.txt",
@@ -308,7 +309,7 @@ object MediaMetadataHelper {
             }
             throw e
         }
-        return buildStagedFileMap(
+        return buildStagedFileRecord(
             stagedFile = stagedFile,
             displayName = safeName,
             kind = "file",
@@ -317,13 +318,13 @@ object MediaMetadataHelper {
         )
     }
 
-    private fun buildStagedFileMap(
+    private fun buildStagedFileRecord(
         stagedFile: File,
         displayName: String,
         kind: String,
         mimeType: String,
         assetId: String?,
-    ): Map<String, Any?> {
+    ): StagedFileRecord {
         var width: Int? = null
         var height: Int? = null
         var durationSeconds: Double? = null
@@ -350,18 +351,18 @@ object MediaMetadataHelper {
             }
         }
 
-        val map = LinkedHashMap<String, Any?>()
-        map["path"] = stagedFile.absolutePath
-        map["name"] = displayName
-        map["kind"] = kind
-        map["mimeType"] = mimeType
-        if (assetId != null) map["assetId"] = assetId
-        if (width != null) map["width"] = width
-        if (height != null) map["height"] = height
-        if (durationSeconds != null) map["durationSeconds"] = durationSeconds
-        if (thumbnailBytes != null) map["thumbnailBytes"] = thumbnailBytes
-        map["deleteAfterImport"] = true
-        return map
+        return StagedFileRecord(
+            path = stagedFile.absolutePath,
+            name = displayName,
+            kind = kind,
+            mimeType = mimeType,
+            assetId = assetId,
+            width = width,
+            height = height,
+            durationSeconds = durationSeconds,
+            thumbnailBytes = thumbnailBytes,
+            deleteAfterImport = true,
+        )
     }
 
     internal data class ExtractedMediaMeta(

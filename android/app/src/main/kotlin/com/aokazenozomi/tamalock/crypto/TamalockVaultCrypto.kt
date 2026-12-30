@@ -1,4 +1,4 @@
-package com.aokazenozomi.tamalock
+package com.aokazenozomi.tamalock.crypto
 
 import android.os.CancellationSignal
 import android.os.OperationCanceledException
