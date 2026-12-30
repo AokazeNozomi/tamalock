@@ -16,6 +16,7 @@ import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/features/media_playback/audio_player/audio_playback_controller.dart';
 import 'package:tamalock/features/media_playback/audio_player/audio_playback_model.dart';
 import 'package:tamalock/features/media_playback/audio_player/audio_player_view.dart';
+import 'package:tamalock/features/media_playback/audio_player/audio_queue_control_strip.dart';
 import 'package:tamalock/features/media_playback/audio_player/audio_sleep_timer_controller.dart';
 import 'package:tamalock/features/media_playback/media_clip_store.dart';
 import 'package:tamalock/features/media_playback/media_playback_providers.dart';
@@ -310,7 +311,23 @@ void main() {
         // Verify A–B loop wraps back to startSeconds when crossing endSeconds.
         await controller.seekToSeconds(rangeClip.endSeconds! + 0.5);
         await controller.togglePlay();
-        await Future<void>.delayed(const Duration(milliseconds: 220));
+        final wrapped = Completer<void>();
+        void onLoopPos() {
+          final pos = controller.currentPositionSeconds;
+          if (pos >= rangeClip.startSeconds &&
+              pos <= rangeClip.endSeconds! &&
+              !wrapped.isCompleted) {
+            wrapped.complete();
+          }
+        }
+
+        controller.positionSecondsListenable.addListener(onLoopPos);
+        try {
+          onLoopPos();
+          await wrapped.future.timeout(const Duration(seconds: 2));
+        } finally {
+          controller.positionSecondsListenable.removeListener(onLoopPos);
+        }
         expect(
           controller.currentPositionSeconds,
           inInclusiveRange(rangeClip.startSeconds, rangeClip.endSeconds!),
@@ -887,8 +904,13 @@ void main() {
         releasePersist.complete();
         await tester.runAsync(() async {
           await switchFuture;
-          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await _waitUntilState(
+            env.container,
+            audioPlaybackControllerProvider,
+            (s) => !s.isLoading && s.currentEntry?.item.id == track2.id,
+          );
         });
+        await tester.pump();
         await tester.pump();
 
         expect(persistCalls, 1);
@@ -929,8 +951,13 @@ void main() {
           ),
         ),
       );
+      await tester.pump();
       await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 80)),
+        () => _waitUntilState(
+          env.container,
+          audioPlaybackControllerProvider,
+          (s) => s.hasActiveTrack && !s.isLoading,
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.text('Clips'), findsOneWidget);
@@ -964,8 +991,13 @@ void main() {
             AudioPlayerView(boxId: data!.boxId, item: data.audio),
           ),
         );
+        await tester.pump();
         await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+          () => _waitUntilState(
+            env.container,
+            audioPlaybackControllerProvider,
+            (s) => s.errorMessage != null,
+          ),
         );
         await tester.pumpAndSettle();
         expect(find.textContaining('Audio blob corrupted'), findsOneWidget);
@@ -1099,7 +1131,11 @@ void main() {
         (_, _) {},
       );
       addTearDown(videoSub.close);
-      await Future<void>.delayed(const Duration(milliseconds: 80));
+      await _waitUntilState(
+        container,
+        videoPlayerControllerProvider(videoArgs),
+        (s) => !s.isInitializing,
+      );
       expect(
         container.read(videoPlayerControllerProvider(videoArgs)).isInitializing,
         isFalse,
@@ -1108,6 +1144,17 @@ void main() {
         container.read(audioPlaybackControllerProvider).isPlaying,
         isFalse,
       );
+
+      // seekToSeconds/pause persist asynchronously; wait for flush before locking.
+      final flushDeadline = DateTime.now().add(const Duration(seconds: 2));
+      while (items.findItem(box.id, audioItem.id)?.mediaProgress == null) {
+        if (DateTime.now().isAfter(flushDeadline)) {
+          throw TimeoutException(
+            'Timed out waiting for audio progress flush before lock.',
+          );
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
 
       // Lock flushes audio progress, clears playback/sleep timer, and locks out video.
       await catalog.lockBox(box.id);
@@ -1251,9 +1298,26 @@ void main() {
         for (var i = 0; i < 3; i++) {
           await tester.pump(const Duration(seconds: 1));
         }
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 250)),
+        final audioCtrl = capturedRef.read(
+          audioPlaybackControllerProvider.notifier,
         );
+        await tester.runAsync(() async {
+          final advanced = Completer<void>();
+          void onPos() {
+            if (audioCtrl.currentPositionSeconds > posBefore &&
+                !advanced.isCompleted) {
+              advanced.complete();
+            }
+          }
+
+          audioCtrl.positionSecondsListenable.addListener(onPos);
+          try {
+            onPos();
+            await advanced.future.timeout(const Duration(seconds: 2));
+          } finally {
+            audioCtrl.positionSecondsListenable.removeListener(onPos);
+          }
+        });
         await tester.pump();
 
         final posAfter = capturedRef
@@ -1267,6 +1331,32 @@ void main() {
 
         capturedRef.read(audioPlaybackControllerProvider.notifier).stopAll();
         await tester.pump();
+      },
+    );
+
+    testWidgets(
+      'SleepTimerBadge counts down at minute boundaries and disappears',
+      (tester) async {
+        var clock = DateTime.utc(2026, 1, 1, 12, 0, 0);
+        final expiresAt = clock.add(const Duration(minutes: 2));
+
+        await tester.pumpWidget(
+          TranslationProvider(
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: SleepTimerBadge(expiresAt: expiresAt, now: () => clock),
+            ),
+          ),
+        );
+        expect(find.text('2m'), findsOneWidget);
+
+        clock = clock.add(const Duration(minutes: 1));
+        await tester.pump(const Duration(minutes: 1, milliseconds: 60));
+        expect(find.text('1m'), findsOneWidget);
+
+        clock = clock.add(const Duration(minutes: 1));
+        await tester.pump(const Duration(minutes: 1, milliseconds: 60));
+        expect(find.byType(Text), findsNothing);
       },
     );
   });

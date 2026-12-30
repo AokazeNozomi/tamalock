@@ -188,7 +188,10 @@ void WindowsPlatformBridge::Detach() {
   if (dispatcher_) {
     dispatcher_->Detach();
   }
-  pending_results_.clear();
+  {
+    std::lock_guard<std::mutex> lock(pending_results_->mutex);
+    pending_results_->map.clear();
+  }
   if (messenger_ != nullptr) {
     tamalock_pigeon::VaultEnvironmentApi::SetUp(messenger_, nullptr);
     tamalock_pigeon::BiometricKeystoreApi::SetUp(messenger_, nullptr);
@@ -215,19 +218,34 @@ void WindowsPlatformBridge::SetOnSessionLock(
 
 uint64_t WindowsPlatformBridge::RegisterPendingResult(
     PendingAsyncCallback callback) {
-  const uint64_t request_id = next_request_id_++;
-  pending_results_[request_id] = std::move(callback);
+  std::lock_guard<std::mutex> lock(pending_results_->mutex);
+  const uint64_t request_id = pending_results_->next_request_id++;
+  pending_results_->map[request_id] = std::move(callback);
   return request_id;
+}
+
+void WindowsPlatformBridge::ErasePendingResult(
+    const std::shared_ptr<PendingResultsState>& state,
+    uint64_t request_id) {
+  if (!state) {
+    return;
+  }
+  std::lock_guard<std::mutex> lock(state->mutex);
+  state->map.erase(request_id);
 }
 
 void WindowsPlatformBridge::CompletePendingResult(uint64_t request_id,
                                                   AsyncWorkPayload payload) {
-  const auto it = pending_results_.find(request_id);
-  if (it == pending_results_.end()) {
-    return;
+  PendingAsyncCallback callback;
+  {
+    std::lock_guard<std::mutex> lock(pending_results_->mutex);
+    const auto it = pending_results_->map.find(request_id);
+    if (it == pending_results_->map.end()) {
+      return;
+    }
+    callback = std::move(it->second);
+    pending_results_->map.erase(it);
   }
-  PendingAsyncCallback callback = std::move(it->second);
-  pending_results_.erase(it);
   if (auto* bool_cb =
           std::get_if<std::function<void(tamalock_pigeon::ErrorOr<bool>)>>(
               &callback)) {
@@ -479,7 +497,9 @@ void WindowsPlatformBridge::PickFiles(
   }
   const uint64_t request_id = RegisterPendingResult(std::move(result));
   std::shared_ptr<WindowsUiThreadDispatcher> dispatcher = dispatcher_;
-  std::thread([this, work_dispatcher = std::move(dispatcher), request_id,
+  std::shared_ptr<PendingResultsState> pending = pending_results_;
+  std::thread([this, work_dispatcher = std::move(dispatcher),
+               work_pending = std::move(pending), request_id,
                work_picked = std::move(picked)]() mutable {
     ScopedComMtaInit com;
     flutter::EncodableList encoded_files;
@@ -492,10 +512,12 @@ void WindowsPlatformBridge::PickFiles(
       encoded_files.push_back(
           flutter::CustomEncodableValue(ToHostStagedImportFile(meta)));
     }
-    work_dispatcher->Post(
-        [this, request_id, payload = std::move(encoded_files)]() mutable {
-          CompletePendingResult(request_id, std::move(payload));
-        });
+    if (!work_dispatcher->Post(
+            [this, request_id, payload = std::move(encoded_files)]() mutable {
+              CompletePendingResult(request_id, std::move(payload));
+            })) {
+      ErasePendingResult(work_pending, request_id);
+    }
   }).detach();
 }
 
@@ -516,7 +538,9 @@ void WindowsPlatformBridge::ReadClipboardForImport(
 
   const uint64_t request_id = RegisterPendingResult(std::move(result));
   std::shared_ptr<WindowsUiThreadDispatcher> dispatcher = dispatcher_;
-  std::thread([this, work_dispatcher = std::move(dispatcher), request_id,
+  std::shared_ptr<PendingResultsState> pending = pending_results_;
+  std::thread([this, work_dispatcher = std::move(dispatcher),
+               work_pending = std::move(pending), request_id,
                work_payload = std::move(payload)]() mutable {
     ScopedComMtaInit com;
     const std::vector<StagedFileMetadata> items =
@@ -550,6 +574,7 @@ void WindowsPlatformBridge::ReadClipboardForImport(
             [this, request_id, encoded = std::move(encoded_files)]() mutable {
               CompletePendingResult(request_id, std::move(encoded));
             })) {
+      ErasePendingResult(work_pending, request_id);
       cleanup_ephemeral_items();
     }
   }).detach();
@@ -627,8 +652,10 @@ void WindowsPlatformBridge::ExportBundle(
   }
   const uint64_t request_id = RegisterPendingResult(std::move(result));
   std::shared_ptr<WindowsUiThreadDispatcher> dispatcher = dispatcher_;
+  std::shared_ptr<PendingResultsState> pending = pending_results_;
   std::wstring wdest = *dest_root;
-  std::thread([this, work_dispatcher = std::move(dispatcher), request_id,
+  std::thread([this, work_dispatcher = std::move(dispatcher),
+               work_pending = std::move(pending), request_id,
                work_source = std::move(wsource), work_dest = std::move(wdest),
                work_suggested = std::move(wsuggested),
                work_roots = std::move(authorized_roots)]() mutable {
@@ -636,9 +663,11 @@ void WindowsPlatformBridge::ExportBundle(
     const bool ok = WindowsBundleTransfer::ExportBundleToDestination(
         work_source, work_dest, work_suggested, work_roots,
         work_dispatcher->alive_ptr());
-    work_dispatcher->Post([this, request_id, ok]() {
-      CompletePendingResult(request_id, ok);
-    });
+    if (!work_dispatcher->Post([this, request_id, ok]() {
+          CompletePendingResult(request_id, ok);
+        })) {
+      ErasePendingResult(work_pending, request_id);
+    }
   }).detach();
 }
 
@@ -660,7 +689,12 @@ void WindowsPlatformBridge::ShareDecryptedFiles(
     }
     MemoryFileToSave entry;
     entry.name = Utf16FromUtf8(decoded->name());
-    entry.bytes = decoded->bytes();
+    const auto& src_bytes = decoded->bytes();
+    entry.bytes = src_bytes;
+    if (!src_bytes.empty()) {
+      ::SecureZeroMemory(const_cast<uint8_t*>(src_bytes.data()),
+                         src_bytes.size());
+    }
     memory_files.push_back(std::move(entry));
   }
 
@@ -687,17 +721,21 @@ void WindowsPlatformBridge::ShareDecryptedFiles(
 
   const uint64_t request_id = RegisterPendingResult(std::move(result));
   std::shared_ptr<WindowsUiThreadDispatcher> dispatcher = dispatcher_;
+  std::shared_ptr<PendingResultsState> pending = pending_results_;
   ShareDestination dest = *destination;
-  std::thread([this, work_dispatcher = std::move(dispatcher), request_id,
+  std::thread([this, work_dispatcher = std::move(dispatcher),
+               work_pending = std::move(pending), request_id,
                work_dest = std::move(dest),
                work_files = std::move(memory_files)]() mutable {
     ScopedComMtaInit com;
     const bool ok = WindowsBundleTransfer::WriteDecryptedFilesToDestination(
         work_dest, work_files, work_dispatcher->alive_ptr());
     WindowsBundleTransfer::ZeroMemoryFiles(&work_files);
-    work_dispatcher->Post([this, request_id, ok]() {
-      CompletePendingResult(request_id, ok);
-    });
+    if (!work_dispatcher->Post([this, request_id, ok]() {
+          CompletePendingResult(request_id, ok);
+        })) {
+      ErasePendingResult(work_pending, request_id);
+    }
   }).detach();
 }
 
@@ -726,12 +764,16 @@ void WindowsPlatformBridge::ShareStagedFiles(
     }
     const uint64_t request_id = RegisterPendingResult(std::move(result));
     std::shared_ptr<WindowsUiThreadDispatcher> dispatcher = dispatcher_;
-    std::thread([this, work_dispatcher = std::move(dispatcher), request_id,
+    std::shared_ptr<PendingResultsState> pending = pending_results_;
+    std::thread([this, work_dispatcher = std::move(dispatcher),
+                 work_pending = std::move(pending), request_id,
                  work_cleanup_dir = std::move(cleanup_dir)]() mutable {
       WindowsPathGuard::CleanupShareTempDir(work_cleanup_dir);
-      work_dispatcher->Post([this, request_id]() {
-        CompletePendingResult(request_id, false);
-      });
+      if (!work_dispatcher->Post([this, request_id]() {
+            CompletePendingResult(request_id, false);
+          })) {
+        ErasePendingResult(work_pending, request_id);
+      }
     }).detach();
     return;
   }
@@ -756,29 +798,37 @@ void WindowsPlatformBridge::ShareStagedFiles(
     }
     const uint64_t request_id = RegisterPendingResult(std::move(result));
     std::shared_ptr<WindowsUiThreadDispatcher> dispatcher = dispatcher_;
-    std::thread([this, work_dispatcher = std::move(dispatcher), request_id,
+    std::shared_ptr<PendingResultsState> pending = pending_results_;
+    std::thread([this, work_dispatcher = std::move(dispatcher),
+                 work_pending = std::move(pending), request_id,
                  work_cleanup_dir = std::move(cleanup_dir)]() mutable {
       WindowsPathGuard::CleanupShareTempDir(work_cleanup_dir);
-      work_dispatcher->Post([this, request_id]() {
-        CompletePendingResult(request_id, false);
-      });
+      if (!work_dispatcher->Post([this, request_id]() {
+            CompletePendingResult(request_id, false);
+          })) {
+        ErasePendingResult(work_pending, request_id);
+      }
     }).detach();
     return;
   }
 
   const uint64_t request_id = RegisterPendingResult(std::move(result));
   std::shared_ptr<WindowsUiThreadDispatcher> dispatcher = dispatcher_;
+  std::shared_ptr<PendingResultsState> pending = pending_results_;
   ShareDestination dest = *destination;
-  std::thread([this, work_dispatcher = std::move(dispatcher), request_id,
+  std::thread([this, work_dispatcher = std::move(dispatcher),
+               work_pending = std::move(pending), request_id,
                work_dest = std::move(dest),
                work_paths = std::move(staged_paths),
                work_cleanup_dir = std::move(cleanup_dir)]() mutable {
     ScopedComMtaInit com;
     const bool ok = WindowsBundleTransfer::CopyStagedFilesToDestination(
         work_dest, work_paths, work_cleanup_dir, work_dispatcher->alive_ptr());
-    work_dispatcher->Post([this, request_id, ok]() {
-      CompletePendingResult(request_id, ok);
-    });
+    if (!work_dispatcher->Post([this, request_id, ok]() {
+          CompletePendingResult(request_id, ok);
+        })) {
+      ErasePendingResult(work_pending, request_id);
+    }
   }).detach();
 }
 

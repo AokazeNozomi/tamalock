@@ -60,10 +60,18 @@ final class _IoBoundedError extends _IoResponse {
 }
 
 final class _IoFsError extends _IoResponse {
-  const _IoFsError(this.id, this.message, this.path);
+  const _IoFsError(
+    this.id,
+    this.message,
+    this.path, {
+    this.osErrorCode,
+    this.osErrorMessage,
+  });
   final int id;
   final String message;
   final String? path;
+  final int? osErrorCode;
+  final String? osErrorMessage;
 }
 
 final class _IoGenericError extends _IoResponse {
@@ -224,6 +232,7 @@ final class IoWorker {
           responsePort.sendPort,
           debugName: 'TamalockIoWorker',
           errorsAreFatal: true,
+          onExit: responsePort.sendPort,
         );
         if (_disposeGeneration != spawnGen ||
             !identical(_responsePort, responsePort)) {
@@ -233,7 +242,6 @@ final class IoWorker {
           return null;
         }
         _isolate = isolate;
-        isolate.addOnExitListener(responsePort.sendPort, response: null);
         final port = await handshake.future.timeout(
           const Duration(seconds: 10),
           onTimeout: () => null,
@@ -250,8 +258,11 @@ final class IoWorker {
           return null;
         }
         if (port == null) {
+          isolate.kill(priority: Isolate.immediate);
           _cleanupDeadWorker(responsePort);
-          _spawnFailed = true;
+          if (_disposeGeneration == spawnGen) {
+            _spawnFailed = true;
+          }
           return null;
         }
         return port;
@@ -261,7 +272,9 @@ final class IoWorker {
         } else {
           responsePort.close();
         }
-        _spawnFailed = true;
+        if (_disposeGeneration == spawnGen) {
+          _spawnFailed = true;
+        }
         return null;
       }
     });
@@ -302,7 +315,16 @@ final class IoWorker {
       final c = _pending.remove(message.id);
       _scheduleIdleShutdownIfEmpty();
       if (c != null && !c.isCompleted) {
-        c.completeError(FileSystemException(message.message, message.path));
+        final osError =
+            (message.osErrorMessage != null || message.osErrorCode != null)
+            ? OSError(
+                message.osErrorMessage ?? '',
+                message.osErrorCode ?? OSError.noErrorCode,
+              )
+            : null;
+        c.completeError(
+          FileSystemException(message.message, message.path, osError),
+        );
       }
       return;
     }
@@ -342,11 +364,26 @@ final class IoWorker {
   void _scheduleIdleShutdownIfEmpty() {
     if (_pending.isNotEmpty || _workerSendPort == null) return;
     _idleTimer?.cancel();
-    _idleTimer = Zone.root.createTimer(idleTimeout, () {
-      if (_pending.isEmpty && _workerSendPort != null) {
-        unawaited(dispose());
-      }
-    });
+    _idleTimer = Zone.root.createTimer(idleTimeout, _shutdownIdle);
+  }
+
+  void _shutdownIdle() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    if (_pending.isNotEmpty) return;
+    final sendPort = _workerSendPort;
+    final responsePort = _responsePort;
+    _workerSendPort = null;
+    _responsePort = null;
+    _isolate = null;
+    _starting = null;
+    _handshakeCompleter = null;
+    if (sendPort != null) {
+      try {
+        sendPort.send(const _ShutdownRequest());
+      } catch (_) {}
+    }
+    responsePort?.close();
   }
 
   void _cleanupDeadWorker(ReceivePort sourcePort) {
@@ -396,7 +433,15 @@ void _ioWorkerEntryPoint(SendPort replyPort) {
       } on BoundedFileReadException catch (e) {
         replyPort.send(_IoBoundedError(message.id, e.kind, e.message));
       } on FileSystemException catch (e) {
-        replyPort.send(_IoFsError(message.id, e.message, e.path));
+        replyPort.send(
+          _IoFsError(
+            message.id,
+            e.message,
+            e.path,
+            osErrorCode: e.osError?.errorCode,
+            osErrorMessage: e.osError?.message,
+          ),
+        );
       } catch (e) {
         replyPort.send(_IoGenericError(message.id, e.toString()));
       }
@@ -412,7 +457,15 @@ void _ioWorkerEntryPoint(SendPort replyPort) {
       } on BoundedFileReadException catch (e) {
         replyPort.send(_IoBoundedError(message.id, e.kind, e.message));
       } on FileSystemException catch (e) {
-        replyPort.send(_IoFsError(message.id, e.message, e.path));
+        replyPort.send(
+          _IoFsError(
+            message.id,
+            e.message,
+            e.path,
+            osErrorCode: e.osError?.errorCode,
+            osErrorMessage: e.osError?.message,
+          ),
+        );
       } catch (e) {
         replyPort.send(_IoGenericError(message.id, e.toString()));
       }

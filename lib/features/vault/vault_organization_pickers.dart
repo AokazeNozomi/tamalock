@@ -121,7 +121,7 @@ class _BrowserNestedFolderPickerState extends State<BrowserNestedFolderPicker> {
           ),
           const SizedBox(height: 6),
           _PopoverFooterAction(
-            icon: Icon(Icons.add_rounded, size: 17, color: AppTheme.accentBlue),
+            icon: GlassIcon.folder(size: 16, color: AppTheme.accentBlue),
             label: context.t.app.common.newFolder,
             onTap: widget.onCreateFolder,
           ),
@@ -317,7 +317,7 @@ class BrowserCollectionsMultiSelectPopover extends StatelessWidget {
             ),
           const SizedBox(height: 6),
           _PopoverFooterAction(
-            icon: Icon(Icons.add_rounded, size: 17, color: AppTheme.accentBlue),
+            icon: GlassIcon.library(size: 16, color: AppTheme.accentBlue),
             label: context.t.app.common.newCollection,
             onTap: onCreateCollection,
           ),
@@ -340,7 +340,7 @@ class _PopoverFooterAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final trackFill = GlassTheme.colorsOf(context).trackFill;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
@@ -348,7 +348,7 @@ class _PopoverFooterAction extends StatelessWidget {
         height: 40,
         padding: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
-          color: isDark ? const Color(0x14FFFFFF) : const Color(0x0D000000),
+          color: trackFill,
           borderRadius: BorderRadius.circular(20),
         ),
         child: Row(

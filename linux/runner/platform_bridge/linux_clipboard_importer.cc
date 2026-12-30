@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <ctime>
+#include <memory>
 #include <string>
 #include <thread>
 #include <utility>
@@ -47,6 +48,26 @@ struct PngBufferGuard {
 struct ClipboardRequestCtx {
   std::shared_ptr<std::atomic<bool>> alive;
   MediaResponseHandlePtr response_handle;
+};
+
+struct EphemeralClipboardFileGuard {
+  std::string path;
+  std::string dir;
+  bool armed = true;
+
+  EphemeralClipboardFileGuard(std::string p, std::string d)
+      : path(std::move(p)), dir(std::move(d)) {}
+
+  ~EphemeralClipboardFileGuard() {
+    if (armed) {
+      if (!path.empty()) {
+        unlink(path.c_str());
+      }
+      if (!dir.empty()) {
+        rmdir(dir.c_str());
+      }
+    }
+  }
 };
 
 std::string FormatClipboardTimestamp() {
@@ -98,6 +119,7 @@ void OnClipboardImageReceived(GtkClipboard* /*clip*/,
   std::thread([handle = std::move(handle), alive = std::move(alive),
                owned_pixbuf = std::move(owned_pixbuf)]() mutable {
     std::vector<StagedFileInfo> files;
+    std::shared_ptr<EphemeralClipboardFileGuard> file_guard;
 
     if (alive->load()) {
       PngBufferGuard png;
@@ -117,14 +139,15 @@ void OnClipboardImageReceived(GtkClipboard* /*clip*/,
                                    reinterpret_cast<const uint8_t*>(png.buf),
                                    png.len);
           if (wrote) {
+            file_guard =
+                std::make_shared<EphemeralClipboardFileGuard>(path, dir);
             if (alive->load()) {
               StagedFileInfo info = ExtractStagedFileInfo(path);
               info.name = "Pasted_" + FormatClipboardTimestamp() + ".png";
               info.delete_after_import = true;
               files.push_back(std::move(info));
             } else {
-              unlink(path.c_str());
-              rmdir(dir.c_str());
+              file_guard.reset();
             }
           } else {
             rmdir(dir.c_str());
@@ -135,10 +158,14 @@ void OnClipboardImageReceived(GtkClipboard* /*clip*/,
 
     LinuxMainLoopDispatch::PostIfAlive(
         alive,
-        [handle = std::move(handle), files = std::move(files)]() mutable {
+        [handle = std::move(handle), files = std::move(files),
+         file_guard = std::move(file_guard)]() mutable {
           g_autoptr(FlValue) list = StagedFilesToPigeonFlValue(files);
           tamalock_pigeon_media_import_api_respond_read_clipboard_for_import(
               handle.get(), list);
+          if (file_guard) {
+            file_guard->armed = false;
+          }
         });
   }).detach();
 }

@@ -7,6 +7,7 @@
 
 #include <cwchar>
 #include <set>
+#include <utility>
 
 #include "windows_path_guard.h"
 

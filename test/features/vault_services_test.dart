@@ -875,6 +875,112 @@ void main() {
         revAfterFirst,
       );
     });
+
+    test('deleteBox flips state.isUnlocked(boxId) to false synchronously even if store.deleteBox throws', () async {
+      final root = await Directory.systemTemp.createTemp(
+        'tamalock_repo_del_err_',
+      );
+      addTearDown(() async {
+        if (await root.exists()) await root.delete(recursive: true);
+      });
+      final bridge = TestVaultPlatformBridge(
+        root,
+        deviceId: 'test-dev-del-err',
+      );
+      final store = TamalockBundleStore(
+        localRootDir: Directory('${root.path}/local'),
+        deviceId: 'test-dev-del-err',
+        biometricStore: bridge,
+        defaultArgon2Params: Argon2idParams.testing,
+      );
+      final container = ProviderContainer(
+        overrides: [
+          vaultStoreOverrideProvider.overrideWithValue(store),
+          platformBridgeProvider.overrideWithValue(bridge),
+          preferencesStoreProvider.overrideWithValue(
+            InMemoryPreferencesService(),
+          ),
+          renderCacheEvictorProvider.overrideWithValue(() {}),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final catalog = container.read(boxCatalogControllerProvider.notifier);
+      await catalog.initialize();
+      final box = await catalog.createBox(
+        name: 'Fail Delete',
+        unlockPolicy: UnlockPolicy.biometricOrPassword,
+        password: 'pw',
+      );
+      expect(
+        container.read(boxCatalogControllerProvider).isUnlocked(box.id),
+        isTrue,
+      );
+
+      var syncFlippedLocked = false;
+      bool? unlockedDuringDelete;
+      container.listen(boxCatalogControllerProvider, (_, next) {
+        if (!next.isUnlocked(box.id)) {
+          syncFlippedLocked = true;
+        }
+      });
+      bridge.onDeleteBiometricSeed96 = (_) async {
+        unlockedDuringDelete = container
+            .read(boxCatalogControllerProvider)
+            .isUnlocked(box.id);
+        throw StateError('keystore delete failed');
+      };
+
+      await expectLater(catalog.deleteBox(box.id), throwsA(isA<StateError>()));
+      expect(syncFlippedLocked, isTrue);
+      expect(unlockedDuringDelete, isFalse);
+      expect(
+        container.read(boxCatalogControllerProvider).isUnlocked(box.id),
+        isFalse,
+      );
+    });
+
+    test('createFolder with deferRefresh: true persists folder without triggering refreshBoxes', () async {
+      final env = createTestVaultEnv(prefix: 'tamalock_defer_refresh_');
+      await env.initialize();
+      final box = await env.catalog.createBox(
+        name: 'Folders',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+
+      var boxesNotifications = 0;
+      final sub = env.container.listen(
+        boxCatalogControllerProvider.select((s) => s.boxes),
+        (_, _) => boxesNotifications++,
+      );
+      addTearDown(sub.close);
+
+      await env.items.createFolder(
+        boxId: box.id,
+        name: 'Deferred',
+        deferRefresh: true,
+      );
+      final afterDeferredItems = await env.items.listItems(boxId: box.id);
+      expect(
+        afterDeferredItems.any((i) => i.isFolder && i.name == 'Deferred'),
+        isTrue,
+      );
+      expect(boxesNotifications, 0);
+      expect(env.container.read(boxSummaryProvider(box.id))?.itemCount, 0);
+
+      await env.catalog.refreshBoxes();
+      expect(boxesNotifications, 1);
+      expect(env.container.read(boxSummaryProvider(box.id))?.itemCount, 1);
+
+      await env.items.createFolder(
+        boxId: box.id,
+        name: 'Immediate',
+        deferRefresh: false,
+      );
+      expect(boxesNotifications, 2);
+      expect(env.container.read(boxSummaryProvider(box.id))?.itemCount, 2);
+    });
   });
 }
 

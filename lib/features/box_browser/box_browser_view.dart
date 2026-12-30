@@ -258,7 +258,6 @@ class _BoxBrowserViewState extends ConsumerState<BoxBrowserView> {
     final items = ref.watch(boxBrowserVisibleItemsProvider(boxId));
     final caps = ref.watch(vaultCapabilitiesProvider);
     final controller = ref.read(boxBrowserControllerProvider(boxId).notifier);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final mq = MediaQuery.of(context);
     final topSafe = AppTheme.topChromeSafeInset(context);
     final topChromeH = topSafe + 68.0;
@@ -645,7 +644,6 @@ class _BoxBrowserViewState extends ConsumerState<BoxBrowserView> {
                     _ExternalDropOverlay(
                       boxId: boxId,
                       dropService: _registeredDropService!,
-                      isDark: isDark,
                       isRouteCurrent: _isRouteCurrent,
                       hoveredExternalFolderId: _hoveredExternalFolderId,
                     ),
@@ -695,14 +693,12 @@ class _ExternalDropOverlay extends ConsumerWidget {
   const _ExternalDropOverlay({
     required this.boxId,
     required this.dropService,
-    required this.isDark,
     required this.isRouteCurrent,
     required this.hoveredExternalFolderId,
   });
 
   final String boxId;
   final DesktopDropService dropService;
-  final bool isDark;
   final bool isRouteCurrent;
   final String? hoveredExternalFolderId;
 
@@ -720,7 +716,8 @@ class _ExternalDropOverlay extends ConsumerWidget {
         return Positioned.fill(
           child: IgnorePointer(
             child: ColoredBox(
-              color: isDark ? const Color(0x80050609) : const Color(0x80EEF0F5),
+              color: Theme.of(context).scaffoldBackgroundColor
+                  .withValues(alpha: 0.65),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),

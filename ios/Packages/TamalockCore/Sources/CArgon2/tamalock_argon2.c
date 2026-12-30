@@ -9,11 +9,11 @@
  *   - ios/Packages/TamalockCore/Sources/CArgon2/tamalock_argon2.c
  */
 
-#include "tamalock_argon2.h"
-
 #ifndef __STDC_WANT_LIB_EXT1__
 #define __STDC_WANT_LIB_EXT1__ 1
 #endif
+
+#include "tamalock_argon2.h"
 
 #include <stdlib.h>
 #include <string.h>

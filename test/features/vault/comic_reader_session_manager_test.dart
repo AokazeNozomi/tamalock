@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tamalock/core/crypto/chunked_cipher_v2.dart';
+import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/features/vault/comic_reader_session_manager.dart';
 import 'package:tamalock/platform/generated/apple_media_api.g.dart';
@@ -26,6 +28,7 @@ class _RecordingAppleMediaApi extends AppleMediaApi {
   final List<String> closedComicSessionIds = [];
   String? lastComicExt;
   String? lastComicTitle;
+  Uint8List? lastComicBytesRef;
 
   @override
   Future<HostComicSessionManifest> openComicArchive(
@@ -36,6 +39,7 @@ class _RecordingAppleMediaApi extends AppleMediaApi {
     calls.add('openComicArchive');
     lastComicExt = fileExtension;
     lastComicTitle = title;
+    lastComicBytesRef = bytes;
     onComicOpen?.call();
     if (comicManifestToReturn != null) return comicManifestToReturn!;
     throw StateError('Should not be called');
@@ -341,6 +345,116 @@ void main() {
       expect(api.lastComicExt, 'cbr');
       expect(api.lastComicTitle, 'vol1');
       expect(api.closedComicSessionIds, ['comic-locked']);
+    }, skip: !Platform.isIOS && !Platform.isMacOS);
+
+    test('Apple openSession rejects archive >256 MiB before invoking openComicArchive', () async {
+      final ctx = await createFastTestStore(prefix: 'tamalock_cbr_big_');
+      final session = await ctx.store.createBox(name: 'Comics', password: 'pw');
+      final item = (await ctx.store.importBytesChecked(
+        boxId: session.boxId,
+        bytes: Uint8List.fromList([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01]),
+        name: 'huge.cbr',
+        kind: VaultItemKind.comic,
+        mimeType: 'application/vnd.comicbook-rar',
+      )).record;
+      // TamalockBundleStore is a final class, so overwrite the item's TML2
+      // header with a plaintextSize exceeding 256 MiB directly.
+      final itemFile = ctx.store.paths.itemFile(session.bundleDir, item.id);
+      await itemFile.writeAsBytes(
+        ChunkedHeaderV2(
+          itemUuid: item.id,
+          plaintextSize: 256 * 1024 * 1024 + 1,
+        ).serialize(),
+        flush: true,
+      );
+      final api = _RecordingAppleMediaApi();
+      final manager = ComicReaderSessionManager(
+        bridge: TamalockPlatformBridge(appleMedia: AppleMediaClient(api: api)),
+      );
+      addTearDown(manager.dispose);
+
+      await expectLater(
+        manager.openSession(
+          store: ctx.store,
+          boxId: session.boxId,
+          itemId: item.id,
+        ),
+        throwsA(
+          isA<VaultCryptoException>().having(
+            (e) => e.code,
+            'code',
+            'corrupted_container',
+          ),
+        ),
+      );
+      expect(api.calls, isEmpty);
+    }, skip: !Platform.isIOS && !Platform.isMacOS);
+
+    test('Apple openComicArchive zeroizes decrypted archive bytes on return and throw', () async {
+      final ctx = await createFastTestStore(prefix: 'tamalock_cbr_zero_');
+      final session = await ctx.store.createBox(name: 'Comics', password: 'pw');
+      final item = (await ctx.store.importBytesChecked(
+        boxId: session.boxId,
+        bytes: Uint8List.fromList([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01]),
+        name: 'vol1.cbr',
+        kind: VaultItemKind.comic,
+        mimeType: 'application/vnd.comicbook-rar',
+      )).record;
+
+      var sawNonZeroOnReturn = false;
+      late _RecordingAppleMediaApi returnApi;
+      returnApi = _RecordingAppleMediaApi(
+        comicManifestToReturn: HostComicSessionManifest(
+          sessionId: 'comic-ok',
+          title: 'vol1',
+          format: 'CBR',
+          pageCount: 1,
+          pages: [HostComicPageEntry(index: 0, name: '001.png')],
+        ),
+        onComicOpen: () {
+          sawNonZeroOnReturn = returnApi.lastComicBytesRef!.any((b) => b != 0);
+        },
+      );
+      final returnManager = ComicReaderSessionManager(
+        bridge: TamalockPlatformBridge(
+          appleMedia: AppleMediaClient(api: returnApi),
+        ),
+      );
+      addTearDown(returnManager.dispose);
+
+      final manifest = await returnManager.openSession(
+        store: ctx.store,
+        boxId: session.boxId,
+        itemId: item.id,
+      );
+      expect(manifest.sessionId, 'comic-ok');
+      expect(sawNonZeroOnReturn, isTrue);
+      expect(returnApi.lastComicBytesRef!.every((b) => b == 0), isTrue);
+
+      var sawNonZeroOnThrow = false;
+      late _RecordingAppleMediaApi throwApi;
+      throwApi = _RecordingAppleMediaApi(
+        onComicOpen: () {
+          sawNonZeroOnThrow = throwApi.lastComicBytesRef!.any((b) => b != 0);
+        },
+      );
+      final throwManager = ComicReaderSessionManager(
+        bridge: TamalockPlatformBridge(
+          appleMedia: AppleMediaClient(api: throwApi),
+        ),
+      );
+      addTearDown(throwManager.dispose);
+
+      await expectLater(
+        throwManager.openSession(
+          store: ctx.store,
+          boxId: session.boxId,
+          itemId: item.id,
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(sawNonZeroOnThrow, isTrue);
+      expect(throwApi.lastComicBytesRef!.every((b) => b == 0), isTrue);
     }, skip: !Platform.isIOS && !Platform.isMacOS);
   });
 }

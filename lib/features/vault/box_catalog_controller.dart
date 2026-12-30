@@ -524,6 +524,17 @@ class BoxCatalogController extends _$BoxCatalogController {
     _boxLockingController.add(boxId);
     ref.read(renderCacheEvictorProvider)();
     store.lockBox(boxId);
+    if (ref.mounted) {
+      state = state.copyWith(
+        boxes: List<BoxSummary>.unmodifiable([
+          for (final b in state.boxes)
+            if (b.id == boxId)
+              b.copyWith(isUnlocked: false, itemCount: null)
+            else
+              b,
+        ]),
+      );
+    }
     _metaSync.stop(boxId);
     await _comicSessions.closeForBox(boxId);
     await store.deleteBox(boxId);

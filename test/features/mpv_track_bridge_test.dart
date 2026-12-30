@@ -87,6 +87,10 @@ final class _FakePlayer extends Fake implements Player {
     _tracksController.add(next);
   }
 
+  void setSubtitlesSilently(List<SubtitleTrack> subtitles) {
+    _state.tracks = Tracks(subtitle: subtitles);
+  }
+
   @override
   Future<void> setSubtitleTrack(SubtitleTrack track) async {
     setSubtitleTrackCalls.add(track);
@@ -456,5 +460,91 @@ void main() {
         expect(ids, isNot(contains('embedded:10')));
       },
     );
+
+    test('falls back to player.state.tracks on timeout and ignores stream timeout error on command failure', () async {
+      final ctx = await setupTwoSubtitles();
+      final server = _FakeMediaLoopbackServer();
+
+      // (a) Silent state.tracks update without emitting on stream.tracks.
+      late _FakePlayer silentPlayer;
+      silentPlayer = _FakePlayer(
+        onCommand: (args) async {
+          if (args.first == 'sub-add') {
+            silentPlayer.setSubtitlesSilently([
+              ...silentPlayer.state.tracks.subtitle,
+              const SubtitleTrack('42', 'EN', null),
+            ]);
+          }
+        },
+        onSetProperty: (_, _) async {},
+      );
+      addTearDown(silentPlayer.close);
+
+      final silentBridge = MpvTrackBridge(
+        mediaService: ctx.env.media,
+        boxId: ctx.boxId,
+        itemId: ctx.itemId,
+        getMediaServer: () => server,
+        getPlayer: () => silentPlayer,
+        isActive: () => true,
+        isCaptionGenCurrent: (_) => true,
+        onTracksUpdated: () {},
+        vaultSubtitleLoadTimeout: const Duration(milliseconds: 25),
+      );
+      final fallbackSid = await silentBridge.ensureVaultSubtitleLoaded(
+        silentPlayer,
+        ctx.sub1,
+      );
+      expect(fallbackSid, '42');
+
+      // (b) Command failure while waiting must not leak unhandled timeout error.
+      final failingPlayer = _FakePlayer(
+        onCommand: (args) async {
+          if (args.first == 'sub-add') {
+            throw StateError('sub-add failed');
+          }
+        },
+        onSetProperty: (_, _) async {},
+      );
+      addTearDown(failingPlayer.close);
+
+      final failingBridge = MpvTrackBridge(
+        mediaService: ctx.env.media,
+        boxId: ctx.boxId,
+        itemId: ctx.itemId,
+        getMediaServer: () => server,
+        getPlayer: () => failingPlayer,
+        isActive: () => true,
+        isCaptionGenCurrent: (_) => true,
+        onTracksUpdated: () {},
+        vaultSubtitleLoadTimeout: const Duration(milliseconds: 25),
+      );
+
+      final zoneErrors = <Object>[];
+      String? failedSid;
+      final done = Completer<void>();
+      unawaited(
+        runZonedGuarded<Future<void>>(
+          () async {
+            try {
+              failedSid = await failingBridge.ensureVaultSubtitleLoaded(
+                failingPlayer,
+                ctx.sub1,
+              );
+              await Future<void>.delayed(const Duration(milliseconds: 50));
+            } finally {
+              if (!done.isCompleted) done.complete();
+            }
+          },
+          (error, _) {
+            zoneErrors.add(error);
+          },
+        ),
+      );
+      await done.future;
+
+      expect(failedSid, isNull);
+      expect(zoneErrors, isEmpty);
+    });
   });
 }

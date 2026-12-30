@@ -343,9 +343,13 @@ class _BrowserErrorBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final colors = GlassTheme.colorsOf(context);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xE62A1416) : const Color(0xF0FDECEC),
+        color: Color.alphaBlend(
+          colors.destructive.withValues(alpha: isDark ? 0.16 : 0.10),
+          colors.cardFill,
+        ),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
           color: AppTheme.destructive.withValues(alpha: 0.45),

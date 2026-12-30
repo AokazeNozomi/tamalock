@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/models/vault_models.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
@@ -9,7 +9,10 @@ import 'package:tamalock/features/vault/vault_items_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/features/work/work_controller.dart';
 import 'package:tamalock/features/work/work_model.dart';
+import 'package:tamalock/platform/desktop_drop_service.dart';
+import 'package:tamalock/platform/share_target_service.dart';
 
+import '../fakes/in_memory_preferences_service.dart';
 import '../fakes/test_vault_harness.dart';
 
 class _ControlledImportItemsService extends VaultItemsService {
@@ -17,9 +20,31 @@ class _ControlledImportItemsService extends VaultItemsService {
     required super.catalog,
     required super.bridge,
     required this.onImport,
+    this.onAfterImport,
+    this.onCreateFolder,
   });
 
   final Future<void> Function(String boxId, StagedImportFile file) onImport;
+  final void Function(String boxId, StagedImportFile file)? onAfterImport;
+  final Future<void> Function(String boxId, String name)? onCreateFolder;
+
+  @override
+  Future<VaultItem> createFolder({
+    required String boxId,
+    required String name,
+    String? parentFolderId,
+    bool deferRefresh = false,
+  }) async {
+    if (onCreateFolder != null) {
+      await onCreateFolder!(boxId, name);
+    }
+    return super.createFolder(
+      boxId: boxId,
+      name: name,
+      parentFolderId: parentFolderId,
+      deferRefresh: deferRefresh,
+    );
+  }
 
   @override
   Future<({VaultItem item, bool isDuplicate})> importStagedFileDetailed({
@@ -29,12 +54,26 @@ class _ControlledImportItemsService extends VaultItemsService {
     bool deferRefresh = false,
   }) async {
     await onImport(boxId, file);
-    return super.importStagedFileDetailed(
+    final outcome = await super.importStagedFileDetailed(
       boxId: boxId,
       file: file,
       parentFolderId: parentFolderId,
       deferRefresh: deferRefresh,
     );
+    onAfterImport?.call(boxId, file);
+    return outcome;
+  }
+}
+
+class _CountingSyncDomainsBridge extends TestVaultPlatformBridge {
+  _CountingSyncDomainsBridge(super.rootDir);
+
+  int syncDomainsCalls = 0;
+
+  @override
+  Future<void> syncDomains(List<({String id, String name})> boxes) async {
+    syncDomainsCalls++;
+    await super.syncDomains(boxes);
   }
 }
 
@@ -614,6 +653,196 @@ void main() {
         order.indexOf('end:transfer'),
         lessThan(order.indexOf('start:b_later.jpg')),
       );
+    });
+
+    test('direct store lock during runImportStagedFiles skips trailing progress, refreshBoxes, and deletePhotoAssets', () async {
+      final ctx = createSyncTestStore(prefix: 'tamalock_work_direct_lock_');
+      final countingBridge = _CountingSyncDomainsBridge(ctx.root);
+      final dropService = DesktopDropService(bindChannel: false);
+      final shareService = ShareTargetService(bindChannel: false);
+      final evictedCount = ValueNotifier<int>(0);
+      addTearDown(dropService.dispose);
+      addTearDown(shareService.dispose);
+      addTearDown(evictedCount.dispose);
+      late TestVaultEnv env;
+      env = TestVaultEnv(
+        root: ctx.root,
+        store: ctx.store,
+        bridge: countingBridge,
+        prefsStore: InMemoryPreferencesService(),
+        dropService: dropService,
+        shareService: shareService,
+        capabilities: const VaultCapabilities(
+          biometryKind: BiometryKind.faceID,
+          isICloudAvailable: false,
+          supportsPhotoLibrary: true,
+          supportsCamera: true,
+        ),
+        evictedCount: evictedCount,
+        extraOverrides: [
+          vaultItemsServiceProvider.overrideWith(
+            (ref) => _ControlledImportItemsService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              onImport: (boxId, file) async {},
+              onAfterImport: (boxId, file) {
+                if (file.name == 'lock_after_first.jpg') {
+                  // Lock the store directly without emitting onBoxLocking so
+                  // token.lockAborted remains false.
+                  env.store.lockBox(boxId);
+                }
+              },
+            ),
+          ),
+        ],
+      );
+      final seeded = await seedTestVault(env);
+      final boxId = seeded.primaryBox.id;
+      final work = env.container.read(workControllerProvider.notifier);
+
+      final secondStageDir = await Directory.systemTemp.createTemp(
+        'tamalock_stage_direct_lock_',
+      );
+      addTearDown(() {
+        if (secondStageDir.existsSync()) {
+          secondStageDir.deleteSync(recursive: true);
+        }
+      });
+      final f1 = env.writeTempFile('lock_after_first.jpg', [1, 2, 3]);
+      final f2 = File('${secondStageDir.path}/skipped.jpg')
+        ..writeAsBytesSync([4, 5, 6]);
+
+      final syncCallsBefore = countingBridge.syncDomainsCalls;
+      final updates = <WorkUpdate<ImportResult>>[];
+      final handle = work.enqueue(
+        ImportStagedFiles(
+          boxId: boxId,
+          deletePhotoOriginals: true,
+          files: [
+            StagedImportFile(
+              path: f1.path,
+              name: 'lock_after_first.jpg',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/jpeg',
+              assetId: 'asset-1',
+            ),
+            StagedImportFile(
+              path: f2.path,
+              name: 'skipped.jpg',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/jpeg',
+              assetId: 'asset-2',
+              deleteStagingFileAfterImport: true,
+            ),
+          ],
+        ),
+      );
+      final sub = handle.updates.listen(updates.add);
+      addTearDown(sub.cancel);
+
+      final result = await handle.result;
+      expect(result.importedItems, isEmpty);
+      expect(result.originalsDeleted, isFalse);
+      expect(countingBridge.deletedPhotoAssetIds, isEmpty);
+      expect(countingBridge.syncDomainsCalls, syncCallsBefore);
+      expect(
+        updates.whereType<WorkProgressUpdate<ImportResult>>().where(
+          (u) => u.completed > 0,
+        ),
+        isEmpty,
+      );
+      expect(secondStageDir.existsSync(), isFalse);
+    });
+
+    test('abortForBox holds queued work on shared destination box until unwinding transfer finishes', () async {
+      final transferEntered = Completer<void>();
+      final transferGate = Completer<void>();
+      final bImportStarted = Completer<void>();
+      late String boxBId;
+
+      final env = createTestVaultEnv(
+        prefix: 'tamalock_work_unwind_',
+        extraOverrides: [
+          vaultItemsServiceProvider.overrideWith(
+            (ref) => _ControlledImportItemsService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+              onImport: (boxId, file) async {
+                if (file.name == 'b_queued.jpg' &&
+                    !bImportStarted.isCompleted) {
+                  bImportStarted.complete();
+                }
+              },
+              onCreateFolder: (boxId, name) async {
+                if (boxId == boxBId && name == 'MovingFolder') {
+                  if (!transferEntered.isCompleted) {
+                    transferEntered.complete();
+                  }
+                  await transferGate.future;
+                }
+              },
+            ),
+          ),
+        ],
+      );
+      await env.initialize();
+      final boxA = await env.catalog.createBox(
+        name: 'Box A',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      final boxB = await env.catalog.createBox(
+        name: 'Box B',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+      boxBId = boxB.id;
+      final srcFolder = await env.items.createFolder(
+        boxId: boxA.id,
+        name: 'MovingFolder',
+      );
+      final fb = env.writeTempFile('b_queued.jpg', [7, 8, 9]);
+
+      final work = env.container.read(workControllerProvider.notifier);
+      final hTransfer = work.enqueue(
+        TransferItemsBetweenBoxes(
+          sourceBoxId: boxA.id,
+          destinationBoxId: boxB.id,
+          itemIds: [srcFolder.id],
+        ),
+      );
+      await transferEntered.future;
+
+      final hB = work.enqueue(
+        ImportStagedFiles(
+          boxId: boxB.id,
+          files: [
+            StagedImportFile(
+              path: fb.path,
+              name: 'b_queued.jpg',
+              kind: VaultItemKind.photo,
+              mimeType: 'image/jpeg',
+            ),
+          ],
+        ),
+      );
+
+      work.abortForBox(boxA.id);
+      await Future<void>.delayed(const Duration(milliseconds: 25));
+      expect(bImportStarted.isCompleted, isFalse);
+      expect(
+        env.container
+            .read(workControllerProvider)
+            .runs
+            .singleWhere((r) => r.runId == hB.runId)
+            .status,
+        WorkStatus.queued,
+      );
+
+      transferGate.complete();
+      await bImportStarted.future;
+      await Future.wait([hTransfer.result, hB.result]);
+      expect(env.container.read(hasActiveWorkProvider), isFalse);
     });
   });
 }

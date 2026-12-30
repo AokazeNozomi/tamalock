@@ -37,8 +37,8 @@ class SecureBoxLabelStore implements BoxLabelStore {
   Future<void> _writeQueue = Future<void>.value();
 
   Future<void> _enqueueWrite(Future<void> Function() op) {
-    final next = _writeQueue.then((_) => op()).catchError((_) {});
-    _writeQueue = next;
+    final next = _writeQueue.then((_) => op());
+    _writeQueue = next.catchError((_) {});
     return next;
   }
 

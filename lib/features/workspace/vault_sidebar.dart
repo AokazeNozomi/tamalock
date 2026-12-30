@@ -174,21 +174,15 @@ class _SidebarLeadingPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final labelPrimary = GlassTheme.colorsOf(context).labelPrimary;
-    final trackFill = isDark
-        ? const Color(0x16FFFFFF)
-        : const Color(0x0D000000);
+    final colors = GlassTheme.colorsOf(context);
+    final labelPrimary = colors.labelPrimary;
 
     return Container(
       height: 40,
       decoration: BoxDecoration(
-        color: trackFill,
+        color: colors.trackFill,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isDark ? const Color(0x26FFFFFF) : const Color(0x16000000),
-          width: 0.65,
-        ),
+        border: Border.all(color: colors.cardBorder, width: 0.65),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -211,11 +205,7 @@ class _SidebarLeadingPill extends StatelessWidget {
                 ),
               ),
             ),
-          Container(
-            width: 0.65,
-            height: 18,
-            color: isDark ? const Color(0x24FFFFFF) : const Color(0x18000000),
-          ),
+          Container(width: 0.65, height: 18, color: colors.separator),
           Semantics(
             button: true,
             selected: settingsSelected,
@@ -264,14 +254,11 @@ class _SidebarBoxRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tr = context.t;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
     final labelTertiary = colors.labelTertiary;
-    final selectedFill = isDark
-        ? const Color(0x1EFFFFFF)
-        : const Color(0x14000000);
+    final selectedFill = colors.selectedFill;
     final trailingColor = selected
         ? labelPrimary.withValues(alpha: 0.72)
         : labelTertiary;

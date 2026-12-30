@@ -384,6 +384,7 @@ class EncryptedMediaLoopbackServer {
 
     var cursor = start;
     var remaining = end - start + 1;
+    var wroteAnyChunk = false;
     while (remaining > 0 && !_closed && !clientDisconnected) {
       final batch = min(remaining, _streamChunkSize);
       final chunk = await _rangeReader.readRange(offset: cursor, length: batch);
@@ -391,12 +392,18 @@ class EncryptedMediaLoopbackServer {
         if (_closed || clientDisconnected || chunk.isEmpty) break;
         onHeadersSent();
         response.add(chunk);
+        wroteAnyChunk = true;
         await response.flush();
         cursor += chunk.length;
         remaining -= chunk.length;
       } finally {
         chunk.fillRange(0, chunk.length, 0);
       }
+    }
+    if (!wroteAnyChunk && _closed) {
+      response.headers.removeAll(HttpHeaders.contentRangeHeader);
+      response.contentLength = 0;
+      response.statusCode = HttpStatus.serviceUnavailable;
     }
     onHeadersSent();
     try {

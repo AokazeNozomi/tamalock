@@ -13,10 +13,18 @@ import 'package:tamalock/features/media_playback/encrypted_media_session.dart';
 import '../fakes/test_media_fixtures.dart';
 
 final class _MemoryRangeReader implements VaultItemRangeReader {
-  _MemoryRangeReader(this._data, {this.onClose});
+  _MemoryRangeReader(
+    this._data, {
+    this.onClose,
+    this.onCloseAsync,
+    this.onReadRange,
+  });
 
   final Uint8List _data;
   final void Function()? onClose;
+  final Future<void> Function()? onCloseAsync;
+  final Future<Uint8List> Function({required int offset, required int length})?
+  onReadRange;
 
   @override
   int get plaintextSize => _data.length;
@@ -26,13 +34,21 @@ final class _MemoryRangeReader implements VaultItemRangeReader {
     required int offset,
     required int length,
   }) async {
+    if (onReadRange != null) {
+      return onReadRange!(offset: offset, length: length);
+    }
     if (offset >= _data.length) return Uint8List(0);
     final end = (offset + length).clamp(offset, _data.length);
     return Uint8List.fromList(_data.sublist(offset, end));
   }
 
   @override
-  Future<void> close() async => onClose?.call();
+  Future<void> close() async {
+    onClose?.call();
+    if (onCloseAsync != null) {
+      await onCloseAsync!();
+    }
+  }
 }
 
 final class _FakeEncryptedMediaSource implements EncryptedMediaSource {
@@ -46,6 +62,8 @@ final class _FakeEncryptedMediaSource implements EncryptedMediaSource {
   bool copyBytesOnRead = false;
   Future<int> Function(String boxId, String itemId)? onReadItemPlaintextSize;
   Future<Uint8List> Function(String boxId, String subId)? onReadSubtitleBytes;
+  Future<VaultItemRangeReader> Function(String boxId, String itemId)?
+  onOpenItemRangeReader;
   int rangeReaderOpenedCount = 0;
   int rangeReaderClosedCount = 0;
 
@@ -79,6 +97,9 @@ final class _FakeEncryptedMediaSource implements EncryptedMediaSource {
     required String itemId,
   }) async {
     rangeReaderOpenedCount++;
+    if (onOpenItemRangeReader != null) {
+      return onOpenItemRangeReader!(boxId, itemId);
+    }
     return _MemoryRangeReader(
       bytesByItem[itemId] ?? Uint8List(0),
       onClose: () => rangeReaderClosedCount++,
@@ -526,6 +547,124 @@ void main() {
         },
       );
       expect(disposedAsync, 1);
+    });
+
+    test('returns 500 without Content-Range and contentLength 0 when first readRange throws', () async {
+      final payload = Uint8List.fromList(List<int>.filled(64, 0x42));
+      final source = _FakeEncryptedMediaSource()
+        ..bytesByItem['vid-err'] = payload
+        ..onOpenItemRangeReader = (boxId, itemId) async => _MemoryRangeReader(
+          payload,
+          onReadRange: ({required offset, required length}) async =>
+              throw StateError('simulated read failure'),
+        );
+      addTearDown(source.dispose);
+
+      final videoItem = VaultItem(
+        id: 'vid-err',
+        parentFolderId: null,
+        kind: VaultItemKind.video,
+        name: 'broken.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes: payload.length,
+        createdAt: DateTime.utc(2026, 1, 1),
+        hasThumbnail: false,
+      );
+      final server = await EncryptedMediaLoopbackServer.start(
+        source: source,
+        boxId: 'box-1',
+        mediaItem: videoItem,
+      );
+      addTearDown(server.close);
+
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final client = HttpClient();
+        try {
+          final req = await client.getUrl(server.mediaUri);
+          req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-15');
+          final res = await req.close();
+          final body = await res.fold<List<int>>(
+            [],
+            (acc, chunk) => acc..addAll(chunk),
+          );
+          expect(res.statusCode, HttpStatus.internalServerError);
+          expect(res.headers.value(HttpHeaders.contentRangeHeader), isNull);
+          expect(res.contentLength, 0);
+          expect(body, isEmpty);
+        } finally {
+          client.close(force: true);
+        }
+      }, RealLoopbackHttpOverrides());
+    });
+
+    test('returns 503 with empty body when server closes while first readRange is suspended', () async {
+      final payload = Uint8List.fromList(List<int>.filled(64, 0x41));
+      final readEntered = Completer<void>();
+      final readGate = Completer<Uint8List>();
+      final closeGate = Completer<void>();
+      final source = _FakeEncryptedMediaSource()
+        ..bytesByItem['vid-lock'] = payload
+        ..onOpenItemRangeReader = (boxId, itemId) async => _MemoryRangeReader(
+          payload,
+          onReadRange: ({required offset, required length}) async {
+            if (!readEntered.isCompleted) {
+              readEntered.complete();
+            }
+            return readGate.future;
+          },
+          // Mirror TamalockItemRangeReader.close() awaiting its in-flight
+          // read lock so HttpServer.close(force: true) runs after the handler
+          // writes the 503 response.
+          onCloseAsync: () => closeGate.future,
+        );
+      addTearDown(source.dispose);
+
+      final videoItem = VaultItem(
+        id: 'vid-lock',
+        parentFolderId: null,
+        kind: VaultItemKind.video,
+        name: 'locked.mp4',
+        mimeType: 'video/mp4',
+        sizeBytes: payload.length,
+        createdAt: DateTime.utc(2026, 1, 1),
+        hasThumbnail: false,
+      );
+      final server = await EncryptedMediaLoopbackServer.start(
+        source: source,
+        boxId: 'box-1',
+        mediaItem: videoItem,
+      );
+      addTearDown(() async {
+        if (!closeGate.isCompleted) closeGate.complete();
+        await server.close();
+      });
+
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final client = HttpClient();
+        try {
+          final req = await client.getUrl(server.mediaUri);
+          req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-15');
+          final resFuture = req.close();
+          await readEntered.future;
+
+          source.lockBox('box-1');
+          readGate.complete(Uint8List.fromList(List<int>.filled(16, 0x41)));
+
+          final res = await resFuture;
+          final body = await res.fold<List<int>>(
+            [],
+            (acc, chunk) => acc..addAll(chunk),
+          );
+          expect(res.statusCode, HttpStatus.serviceUnavailable);
+          expect(res.headers.value(HttpHeaders.contentRangeHeader), isNull);
+          expect(res.contentLength, 0);
+          expect(body, isEmpty);
+        } finally {
+          if (!closeGate.isCompleted) closeGate.complete();
+          client.close(force: true);
+          await server.close();
+        }
+      }, RealLoopbackHttpOverrides());
     });
   });
 }

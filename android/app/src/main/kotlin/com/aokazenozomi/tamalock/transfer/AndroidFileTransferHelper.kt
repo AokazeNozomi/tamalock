@@ -822,18 +822,22 @@ internal class AndroidFileTransferHelper(
             activity.contentResolver.openInputStream(src.uri)?.use { input ->
                 FileOutputStream(dst).use { output ->
                     val buf = ByteArray(COPY_BUFFER_BYTES)
-                    while (true) {
-                        val read = input.read(buf)
-                        if (read < 0) break
-                        if (read > 0) {
-                            totalWritten += read
-                            if (maxBytes != null && totalWritten > maxBytes) {
-                                throw IllegalStateException("${src.name ?: "File"} exceeds maximum allowed size.")
+                    try {
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            if (read > 0) {
+                                totalWritten += read
+                                if (maxBytes != null && totalWritten > maxBytes) {
+                                    throw IllegalStateException("${src.name ?: "File"} exceeds maximum allowed size.")
+                                }
+                                output.write(buf, 0, read)
                             }
-                            output.write(buf, 0, read)
                         }
+                        output.flush()
+                    } finally {
+                        Arrays.fill(buf, 0.toByte())
                     }
-                    output.flush()
                 }
             } ?: throw IllegalStateException("Failed to open stream for ${src.name}.")
         } catch (e: Exception) {

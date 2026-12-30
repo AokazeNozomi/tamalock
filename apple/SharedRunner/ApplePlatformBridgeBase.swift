@@ -465,11 +465,7 @@ class ApplePlatformBridgeBase: NSObject,
     guard !bytes.data.isEmpty else {
       return HostVisionCapabilities(hasSubject: false, hasText: false)
     }
-    let result = await MainActor.run {
-      Task { @MainActor in
-        await AppleVisionCapabilities.detect(imageData: bytes.data)
-      }
-    }.value
+    let result = await AppleVisionCapabilities.detect(imageData: bytes.data)
     return HostVisionCapabilities(hasSubject: result.hasSubject, hasText: result.hasText)
   }
 

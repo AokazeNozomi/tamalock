@@ -50,7 +50,9 @@ final class StagedImportRunner {
           parentFolderId: work.parentFolderId,
           deferRefresh: true,
         );
-        if (!isMounted() || token.lockAborted) {
+        if (!isMounted() ||
+            token.lockAborted ||
+            !itemsService.isBoxUnlocked(work.boxId)) {
           await ImportStagingCleaner.cleanupRemainingStagedFiles(
             work.files.sublist(i + 1),
           );
@@ -68,12 +70,17 @@ final class StagedImportRunner {
         skipped++;
         await ImportStagingCleaner.cleanupRemainingStagedFiles([staged]);
       }
-      if (isMounted() && !token.lockAborted) {
+      if (isMounted() &&
+          !token.lockAborted &&
+          itemsService.isBoxUnlocked(work.boxId)) {
         onProgress(i + 1, work.files.length);
       }
     }
 
-    if (imported.isNotEmpty && isMounted() && !token.lockAborted) {
+    if (imported.isNotEmpty &&
+        isMounted() &&
+        !token.lockAborted &&
+        itemsService.isBoxUnlocked(work.boxId)) {
       await catalog.refreshBoxes();
     }
 
@@ -81,7 +88,8 @@ final class StagedImportRunner {
     if (work.deletePhotoOriginals &&
         verifiedPhotoAssetIds.isNotEmpty &&
         isMounted() &&
-        !token.lockAborted) {
+        !token.lockAborted &&
+        itemsService.isBoxUnlocked(work.boxId)) {
       deletedOriginals = await itemsService.deletePhotoAssets(
         verifiedPhotoAssetIds,
       );

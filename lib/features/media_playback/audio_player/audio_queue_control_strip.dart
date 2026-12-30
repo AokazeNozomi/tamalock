@@ -187,7 +187,7 @@ class AudioQueueControlStrip extends ConsumerWidget {
                     ),
                     if (sleepExpiresAt != null) ...[
                       const SizedBox(width: 4),
-                      _SleepTimerBadge(expiresAt: sleepExpiresAt),
+                      SleepTimerBadge(expiresAt: sleepExpiresAt),
                     ],
                   ],
                 ),
@@ -218,16 +218,22 @@ class AudioQueueControlStrip extends ConsumerWidget {
 }
 
 /// Minute-boundary-aligned countdown badge running only while mounted.
-class _SleepTimerBadge extends StatefulWidget {
-  const _SleepTimerBadge({required this.expiresAt});
+@visibleForTesting
+class SleepTimerBadge extends StatefulWidget {
+  const SleepTimerBadge({
+    super.key,
+    required this.expiresAt,
+    this.now = DateTime.now,
+  });
 
   final DateTime expiresAt;
+  final DateTime Function() now;
 
   @override
-  State<_SleepTimerBadge> createState() => _SleepTimerBadgeState();
+  State<SleepTimerBadge> createState() => _SleepTimerBadgeState();
 }
 
-class _SleepTimerBadgeState extends State<_SleepTimerBadge> {
+class _SleepTimerBadgeState extends State<SleepTimerBadge> {
   Timer? _nextTick;
 
   @override
@@ -237,7 +243,7 @@ class _SleepTimerBadgeState extends State<_SleepTimerBadge> {
   }
 
   @override
-  void didUpdateWidget(covariant _SleepTimerBadge oldWidget) {
+  void didUpdateWidget(covariant SleepTimerBadge oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.expiresAt != widget.expiresAt) {
       _scheduleNextMinuteBoundary();
@@ -251,14 +257,14 @@ class _SleepTimerBadgeState extends State<_SleepTimerBadge> {
   }
 
   int _remainingMinutes() {
-    final ms = widget.expiresAt.difference(DateTime.now()).inMilliseconds;
+    final ms = widget.expiresAt.difference(widget.now()).inMilliseconds;
     return math.max(0, (ms / 60000).ceil());
   }
 
   void _scheduleNextMinuteBoundary() {
     _nextTick?.cancel();
     final remainingMs = widget.expiresAt
-        .difference(DateTime.now())
+        .difference(widget.now())
         .inMilliseconds;
     if (remainingMs <= 0) return;
     final moduloMs = remainingMs % 60000;

@@ -314,5 +314,44 @@ Top left cue
       expect(cues[1].plainText, 'Left bottom');
       expect(cues[1].alignment, 1);
     });
+
+    test('parses WebVTT cue IDs starting with keyword prefixes while skipping keyword blocks', () {
+      const vtt = '''
+WEBVTT - Title Header
+
+NOTE comment with arrow 00:00.000 --> 00:01.000
+ignored note line
+
+STYLE
+::cue { color: white; }
+
+REGION
+id:top
+width:50%
+
+NOTE_1
+00:01.000 --> 00:02.000
+Cue with NOTE_1 id
+
+STYLE_2
+00:03.000 --> 00:04.000
+Cue with STYLE_2 id
+
+REGION_3
+00:05.000 --> 00:06.000
+Cue with REGION_3 id
+
+WEBVTT_4
+00:07.000 --> 00:08.000
+Cue with WEBVTT_4 id
+''';
+      final cues = SubtitleParser.parseWebVtt(vtt);
+      expect(cues.map((c) => c.plainText).toList(), [
+        'Cue with NOTE_1 id',
+        'Cue with STYLE_2 id',
+        'Cue with REGION_3 id',
+        'Cue with WEBVTT_4 id',
+      ]);
+    });
   });
 }

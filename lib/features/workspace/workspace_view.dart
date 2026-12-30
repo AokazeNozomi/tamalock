@@ -326,147 +326,150 @@ class _WorkspaceViewState extends ConsumerState<WorkspaceView> {
       onFocusSearch: canLockActive
           ? () => _searchTrigger.value = _searchTrigger.value + 1
           : null,
-      child: Scaffold(
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            const StudioAdaptiveBackdrop(),
-            if (isLoading && boxes.isEmpty)
-              Center(
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: labelSecondary,
-                ),
-              )
-            else if (errorMessage != null && boxes.isEmpty)
-              Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(28),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 380),
-                    child: GlassEmptyState(
-                      emblem: GlassIcon.solidLock(
-                        size: 34,
-                        color: labelSecondary,
-                      ),
-                      title: context.t.workspace.loadVaultError,
-                      subtitle: errorMessage,
-                      action: GlassButton(
-                        label: context.t.app.common.retry,
-                        style: GlassButtonStyle.prominent,
-                        height: 44,
-                        shape: const LiquidRoundedSuperellipse(
-                          borderRadius: 22,
+      child: Semantics(
+        explicitChildNodes: true,
+        child: Scaffold(
+          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              const StudioAdaptiveBackdrop(),
+              if (isLoading && boxes.isEmpty)
+                Center(
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: labelSecondary,
+                  ),
+                )
+              else if (errorMessage != null && boxes.isEmpty)
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(28),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 380),
+                      child: GlassEmptyState(
+                        emblem: GlassIcon.solidLock(
+                          size: 34,
+                          color: labelSecondary,
                         ),
-                        onTap: () => unawaited(
-                          ref
-                              .read(boxCatalogControllerProvider.notifier)
-                              .initialize(),
+                        title: context.t.workspace.loadVaultError,
+                        subtitle: errorMessage,
+                        action: GlassButton(
+                          label: context.t.app.common.retry,
+                          style: GlassButtonStyle.prominent,
+                          height: 44,
+                          shape: const LiquidRoundedSuperellipse(
+                            borderRadius: 22,
+                          ),
+                          onTap: () => unawaited(
+                            ref
+                                .read(boxCatalogControllerProvider.notifier)
+                                .initialize(),
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              )
-            else if (boxes.isEmpty)
-              FirstRunWelcomeView(
-                onCreateBox: _openCreateBox,
-                onOpenExisting: _openExistingBox,
-                onOpenSettings: () => openWorkspaceSettingsRoute(context),
-                postureOverride: widget.postureOverride,
-              )
-            else
-              LayoutBuilder(
-                builder: (ctx, constraints) {
-                  final spec = AdaptiveLayoutSpec.fromSize(
-                    Size(constraints.maxWidth, constraints.maxHeight),
-                    fold: fold,
-                  );
-                  final box = activeBox!;
-                  final useEmbeddedSettings =
-                      fold.isBookHalfOpened || spec.usesSidebar;
-                  final actions = WorkspaceLayoutActions(
-                    onToggleSidebar: workspaceController.toggleSidebar,
-                    onOpenSettings: useEmbeddedSettings
-                        ? workspaceController.openEmbeddedSettings
-                        : () => openWorkspaceSettingsRoute(context),
-                    onCreateBox: _openCreateBox,
-                    onOpenExisting: _openExistingBox,
-                    onLockAll: () =>
-                        unawaited(workspaceController.lockAllBoxes()),
-                    onSelectBox: (b) => workspaceController.selectBox(b.id),
-                    onOpenBoxSettings: (b) =>
-                        openWorkspaceBoxSettingsRoute(context, b),
-                    onLockBox: (b) =>
-                        unawaited(workspaceController.lockBox(b.id)),
-                    onDropItemsToBox: _handleDropItemsToBox,
-                    onOpenAudioPlayer: () =>
-                        reopenWorkspaceAudioPlayer(context, ref),
-                    onOpenItem: (item, siblings) => openWorkspaceVaultItem(
-                      context: context,
-                      ref: ref,
-                      box: box,
-                      item: item,
-                      siblings: siblings,
-                    ),
-                  );
-
-                  if (fold.isBookHalfOpened) {
-                    return BookPoseWorkspaceLayout(
+                )
+              else if (boxes.isEmpty)
+                FirstRunWelcomeView(
+                  onCreateBox: _openCreateBox,
+                  onOpenExisting: _openExistingBox,
+                  onOpenSettings: () => openWorkspaceSettingsRoute(context),
+                  postureOverride: widget.postureOverride,
+                )
+              else
+                LayoutBuilder(
+                  builder: (ctx, constraints) {
+                    final spec = AdaptiveLayoutSpec.fromSize(
+                      Size(constraints.maxWidth, constraints.maxHeight),
                       fold: fold,
-                      boxes: boxes,
-                      unlockedCount: unlockedCount,
-                      state: s,
-                      activeBox: box,
-                      searchTrigger: _searchTrigger,
-                      actions: actions,
                     );
-                  }
-
-                  if (spec.usesSidebar) {
-                    return SidebarWorkspaceLayout(
-                      sidebarWidth: spec.sidebarWidth,
-                      boxes: boxes,
-                      unlockedCount: unlockedCount,
-                      state: s,
-                      activeBox: box,
-                      searchTrigger: _searchTrigger,
-                      actions: actions,
-                    );
-                  }
-
-                  if (!fold.isBookHalfOpened &&
-                      !spec.usesSidebar &&
-                      s.destination == WorkspaceDestination.settings) {
-                    return PopScope(
-                      canPop: false,
-                      onPopInvokedWithResult: (didPop, _) {
-                        if (!didPop) {
-                          workspaceController.closeEmbeddedSettings();
-                        }
-                      },
-                      child: SettingsView(
-                        embedded: false,
-                        onBack: workspaceController.closeEmbeddedSettings,
-                        postureOverride: widget.postureOverride,
+                    final box = activeBox!;
+                    final useEmbeddedSettings =
+                        fold.isBookHalfOpened || spec.usesSidebar;
+                    final actions = WorkspaceLayoutActions(
+                      onToggleSidebar: workspaceController.toggleSidebar,
+                      onOpenSettings: useEmbeddedSettings
+                          ? workspaceController.openEmbeddedSettings
+                          : () => openWorkspaceSettingsRoute(context),
+                      onCreateBox: _openCreateBox,
+                      onOpenExisting: _openExistingBox,
+                      onLockAll: () =>
+                          unawaited(workspaceController.lockAllBoxes()),
+                      onSelectBox: (b) => workspaceController.selectBox(b.id),
+                      onOpenBoxSettings: (b) =>
+                          openWorkspaceBoxSettingsRoute(context, b),
+                      onLockBox: (b) =>
+                          unawaited(workspaceController.lockBox(b.id)),
+                      onDropItemsToBox: _handleDropItemsToBox,
+                      onOpenAudioPlayer: () =>
+                          reopenWorkspaceAudioPlayer(context, ref),
+                      onOpenItem: (item, siblings) => openWorkspaceVaultItem(
+                        context: context,
+                        ref: ref,
+                        box: box,
+                        item: item,
+                        siblings: siblings,
                       ),
                     );
-                  }
 
-                  return CompactDockWorkspaceLayout(
-                    spec: spec,
-                    bottomPadding: mq.padding.bottom,
-                    boxes: boxes,
-                    unlockedCount: unlockedCount,
-                    state: s,
-                    activeBox: box,
-                    searchTrigger: _searchTrigger,
-                    actions: actions,
-                  );
-                },
-              ),
-          ],
+                    if (fold.isBookHalfOpened) {
+                      return BookPoseWorkspaceLayout(
+                        fold: fold,
+                        boxes: boxes,
+                        unlockedCount: unlockedCount,
+                        state: s,
+                        activeBox: box,
+                        searchTrigger: _searchTrigger,
+                        actions: actions,
+                      );
+                    }
+
+                    if (spec.usesSidebar) {
+                      return SidebarWorkspaceLayout(
+                        sidebarWidth: spec.sidebarWidth,
+                        boxes: boxes,
+                        unlockedCount: unlockedCount,
+                        state: s,
+                        activeBox: box,
+                        searchTrigger: _searchTrigger,
+                        actions: actions,
+                      );
+                    }
+
+                    if (!fold.isBookHalfOpened &&
+                        !spec.usesSidebar &&
+                        s.destination == WorkspaceDestination.settings) {
+                      return PopScope(
+                        canPop: false,
+                        onPopInvokedWithResult: (didPop, _) {
+                          if (!didPop) {
+                            workspaceController.closeEmbeddedSettings();
+                          }
+                        },
+                        child: SettingsView(
+                          embedded: false,
+                          onBack: workspaceController.closeEmbeddedSettings,
+                          postureOverride: widget.postureOverride,
+                        ),
+                      );
+                    }
+
+                    return CompactDockWorkspaceLayout(
+                      spec: spec,
+                      bottomPadding: mq.padding.bottom,
+                      boxes: boxes,
+                      unlockedCount: unlockedCount,
+                      state: s,
+                      activeBox: box,
+                      searchTrigger: _searchTrigger,
+                      actions: actions,
+                    );
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );

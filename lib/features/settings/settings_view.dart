@@ -340,14 +340,11 @@ class _FoldSplitSettingsBodyState
     final caps = ref.watch(vaultCapabilitiesProvider);
     final prefsController = ref.read(preferencesControllerProvider.notifier);
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final colors = GlassTheme.colorsOf(context);
     final labelPrimary = colors.labelPrimary;
     final labelSecondary = colors.labelSecondary;
     final labelTertiary = colors.labelTertiary;
-    final selectedFill = isDark
-        ? const Color(0x28FFFFFF)
-        : const Color(0x16000000);
+    final selectedFill = colors.selectedFill;
     final pad = MediaQuery.paddingOf(context);
     final topSafe = AppTheme.topChromeSafeInset(context);
 

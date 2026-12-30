@@ -236,8 +236,10 @@ std::string LinuxPathGuard::SanitizeExtension(const std::string& raw_ext) {
   for (size_t i = start; i < raw_ext.size() && clean.size() < kMaxSanitizedExtLen;
        ++i) {
     const unsigned char c = static_cast<unsigned char>(raw_ext[i]);
-    if (std::isalnum(c) != 0) {
-      clean.push_back(static_cast<char>(std::tolower(c)));
+    if (c >= 'A' && c <= 'Z') {
+      clean.push_back(static_cast<char>(c - 'A' + 'a'));
+    } else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+      clean.push_back(static_cast<char>(c));
     } else {
       return "";
     }

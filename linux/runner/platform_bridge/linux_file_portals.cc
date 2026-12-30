@@ -675,22 +675,25 @@ void LinuxFilePortals::ShareStagedFiles(
   }
 
   std::vector<std::string> safe_paths;
+  bool all_valid = true;
   for (const std::string& raw : paths) {
     if (raw.empty()) continue;
     struct stat st {};
     if (lstat(raw.c_str(), &st) != 0 || S_ISLNK(st.st_mode) ||
         !S_ISREG(st.st_mode)) {
-      continue;
+      all_valid = false;
+      break;
     }
     const std::string canon = LinuxPathGuard::CanonicalPath(raw);
-    if (canon.empty()) continue;
-    if (LinuxPathGuard::ParentDirOf(canon) != validated_cleanup) {
-      continue;
+    if (canon.empty() ||
+        LinuxPathGuard::ParentDirOf(canon) != validated_cleanup) {
+      all_valid = false;
+      break;
     }
     safe_paths.push_back(canon);
   }
 
-  if (safe_paths.empty()) {
+  if (!all_valid || safe_paths.empty()) {
     LinuxPathGuard::RecursiveDeleteNoFollow(validated_cleanup);
     tamalock_pigeon_media_import_api_respond_share_staged_files(response_handle,
                                                                 FALSE);

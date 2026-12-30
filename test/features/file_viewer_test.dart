@@ -91,15 +91,17 @@ Future<void> _pumpUntilLoaded(
   FileViewerArgs args,
 ) async {
   final deadline = DateTime.now().add(const Duration(seconds: 5));
-  await tester.runAsync(() async {
-    while (DateTime.now().isBefore(deadline)) {
-      if (!env.container.read(fileViewerControllerProvider(args)).isLoading) {
-        return;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+  while (DateTime.now().isBefore(deadline)) {
+    await tester.pump();
+    if (!env.container.read(fileViewerControllerProvider(args)).isLoading) {
+      await tester.pumpAndSettle();
+      return;
     }
-  });
-  await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+  }
+  throw TimeoutException('Timed out waiting for FileViewerController to load.');
 }
 
 void main() {

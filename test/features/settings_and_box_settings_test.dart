@@ -29,6 +29,9 @@ Future<void> _waitForCondition(
     );
     await tester.pump();
   }
+  if (!predicate()) {
+    throw TimeoutException('Timed out waiting for condition.');
+  }
 }
 
 void main() {

@@ -412,6 +412,7 @@ final class BoxLifecycleStore {
               resealedHeader: updated,
               assertActive: () => coordinator.requireActiveSession(session),
             );
+            coordinator.requireActiveSession(session);
           } catch (_) {
             if (await destDir.exists()) {
               try {
@@ -420,7 +421,6 @@ final class BoxLifecycleStore {
             }
             rethrow;
           }
-          coordinator.requireActiveSession(session);
           session.revokeRangeReaders();
           final oldDir = session.bundleDir;
           session.bundleDir = destDir;

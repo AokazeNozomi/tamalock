@@ -7,6 +7,7 @@ import 'package:adaptive_fold_kit/adaptive_fold_kit.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/core/media/trickplay_pack.dart';
 import 'package:tamalock/core/models/vault_models.dart';
@@ -40,6 +41,25 @@ Future<T> _waitUntilState<T>(
   } finally {
     sub.close();
   }
+}
+
+Future<void> _pumpUntilVideoLoaded(
+  WidgetTester tester,
+  ProviderContainer container,
+  VideoPlayerArgs args,
+) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
+  while (DateTime.now().isBefore(deadline)) {
+    await tester.pump();
+    if (!container.read(videoPlayerControllerProvider(args)).isInitializing) {
+      await tester.pumpAndSettle();
+      return;
+    }
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 10)),
+    );
+  }
+  throw TimeoutException('Timed out waiting for VideoPlayerController init.');
 }
 
 void main() {
@@ -268,8 +288,12 @@ void main() {
         if (saved != null) break;
         await Future<void>.delayed(const Duration(milliseconds: 20));
       }
-      expect(saved, isNotNull);
-      expect(saved!.positionSeconds, closeTo(42.0, 0.5));
+      if (saved == null) {
+        throw TimeoutException(
+          'Timed out waiting for disposed video progress to persist.',
+        );
+      }
+      expect(saved.positionSeconds, closeTo(42.0, 0.5));
     });
   });
 
@@ -295,20 +319,18 @@ void main() {
         tester.view.resetDevicePixelRatio();
       });
 
+      final args = VideoPlayerArgs(boxId: data!.boxId, item: data.video);
       await tester.pumpWidget(
         wrapContainerGlass(
           env.container,
           VideoPlayerView(
-            boxId: data!.boxId,
+            boxId: data.boxId,
             item: data.video,
             postureOverride: tabletop,
           ),
         ),
       );
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 80)),
-      );
-      await tester.pumpAndSettle();
+      await _pumpUntilVideoLoaded(tester, env.container, args);
       expect(find.text('Clips'), findsOneWidget);
       expect(find.bySemanticsLabel('Close'), findsOneWidget);
       await tester.tapAt(const Offset(313, 220));
@@ -321,6 +343,67 @@ void main() {
       expect(find.bySemanticsLabel('Close'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'VideoPlayerView shows SnackBar and skips onItemDeleted when delete fails',
+      (tester) async {
+        final env = createTestVaultEnv(
+          extraOverrides: [
+            vaultItemsServiceProvider.overrideWith(
+              (ref) => _FailingDeleteVaultItemsService(
+                catalog: ref.watch(boxCatalogControllerProvider.notifier),
+                bridge: ref.watch(platformBridgeProvider),
+              ),
+            ),
+          ],
+        );
+        final data = await tester.runAsync(() async {
+          final seeded = await seedTestVault(env);
+          return (boxId: seeded.primaryBox.id, video: seeded.video);
+        });
+        var deletedCallbackCalled = false;
+        final args = VideoPlayerArgs(boxId: data!.boxId, item: data.video);
+
+        tester.view.physicalSize = const Size(1024, 768);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+        });
+
+        await tester.pumpWidget(
+          wrapContainerGlass(
+            env.container,
+            VideoPlayerView(
+              boxId: data.boxId,
+              item: data.video,
+              onItemDeleted: () => deletedCallbackCalled = true,
+            ),
+          ),
+        );
+        await _pumpUntilVideoLoaded(tester, env.container, args);
+
+        await tester.tap(find.bySemanticsLabel('More Options'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Delete'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.descendant(
+            of: find.byType(GlassDialog),
+            matching: find.widgetWithText(GlassButton, 'Delete'),
+          ),
+        );
+        await pumpUntil(
+          tester,
+          () => find.byType(SnackBar).evaluate().isNotEmpty,
+          reason: 'Timed out waiting for delete-failure SnackBar.',
+        );
+
+        expect(find.textContaining('delete failed'), findsOneWidget);
+        expect(deletedCallbackCalled, isFalse);
+      },
+    );
   });
 }
 

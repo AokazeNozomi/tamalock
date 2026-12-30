@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <variant>
@@ -190,7 +191,16 @@ class WindowsPlatformBridge : public tamalock_pigeon::VaultEnvironmentApi,
                        tamalock_pigeon::ErrorOr<flutter::EncodableList>)>>;
   using AsyncWorkPayload = std::variant<bool, flutter::EncodableList>;
 
+  struct PendingResultsState {
+    std::mutex mutex;
+    uint64_t next_request_id = 1;
+    std::map<uint64_t, PendingAsyncCallback> map;
+  };
+
   uint64_t RegisterPendingResult(PendingAsyncCallback callback);
+  static void ErasePendingResult(
+      const std::shared_ptr<PendingResultsState>& state,
+      uint64_t request_id);
   void CompletePendingResult(uint64_t request_id, AsyncWorkPayload payload);
 
   tamalock_pigeon::HostVaultEnvironment BuildEnvironment(
@@ -207,8 +217,8 @@ class WindowsPlatformBridge : public tamalock_pigeon::VaultEnvironmentApi,
   std::shared_ptr<std::atomic<bool>> alive_ =
       std::make_shared<std::atomic<bool>>(true);
   std::shared_ptr<WindowsUiThreadDispatcher> dispatcher_;
-  uint64_t next_request_id_ = 1;
-  std::map<uint64_t, PendingAsyncCallback> pending_results_;
+  std::shared_ptr<PendingResultsState> pending_results_ =
+      std::make_shared<PendingResultsState>();
 
   std::wstring app_data_root_;
   std::wstring local_boxes_dir_;

@@ -250,10 +250,14 @@ public final class ComicArchiveSession: @unchecked Sendable {
             var remaining = fileSize
             while remaining > 0 {
                 let toWrite = Int(min(remaining, UInt64(zeroChunkSize)))
-                if toWrite == zeroChunkSize {
-                    handle.write(zeros)
-                } else {
-                    handle.write(zeros.prefix(toWrite))
+                do {
+                    if toWrite == zeroChunkSize {
+                        try handle.write(contentsOf: zeros)
+                    } else {
+                        try handle.write(contentsOf: zeros.prefix(toWrite))
+                    }
+                } catch {
+                    break
                 }
                 remaining -= UInt64(toWrite)
             }

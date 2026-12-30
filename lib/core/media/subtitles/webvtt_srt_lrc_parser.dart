@@ -115,15 +115,19 @@ List<SubtitleCue> _parseCueBlocks(
     if (cues.length >= _maxSubtitleCues) break;
     final trimmed = block.trim();
     if (trimmed.isEmpty) continue;
+    final lines = trimmed.split('\n');
+    final firstLine = lines.first;
+    if (isVtt && _hasVttBlockKeyword(firstLine, 'NOTE')) {
+      continue;
+    }
     if (isVtt &&
-        (trimmed.startsWith('WEBVTT') ||
-            trimmed.startsWith('NOTE') ||
-            trimmed.startsWith('STYLE') ||
-            trimmed.startsWith('REGION'))) {
+        (_hasVttBlockKeyword(firstLine, 'WEBVTT') ||
+            _hasVttBlockKeyword(firstLine, 'STYLE') ||
+            _hasVttBlockKeyword(firstLine, 'REGION')) &&
+        !lines.any(_vttSrtTimingRegex.hasMatch)) {
       continue;
     }
 
-    final lines = trimmed.split('\n');
     final timingIdx = lines.indexWhere((l) => l.contains('-->'));
     if (timingIdx < 0 || timingIdx + 1 >= lines.length) continue;
     final timingLine = lines[timingIdx];
@@ -160,6 +164,11 @@ List<SubtitleCue> _parseCueBlocks(
   cues.sort((a, b) => a.start.compareTo(b.start));
   return cues;
 }
+
+bool _hasVttBlockKeyword(String line, String keyword) =>
+    line == keyword ||
+    line.startsWith('$keyword ') ||
+    line.startsWith('$keyword\t');
 
 Duration _durationFromMatch(RegExpMatch match, int groupOffset) {
   final hours = int.tryParse(match.group(groupOffset) ?? '') ?? 0;

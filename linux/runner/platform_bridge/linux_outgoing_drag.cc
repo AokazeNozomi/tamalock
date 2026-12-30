@@ -132,9 +132,12 @@ GdkPixbuf* DecodeBoundedPreviewPixbuf(FlValue* preview_val) {
       wrote = gdk_pixbuf_loader_write(loader, raw + offset, chunk, &err);
       offset += chunk;
     }
-    const gboolean closed = (wrote && !size_state.rejected)
-                                ? gdk_pixbuf_loader_close(loader, &err)
-                                : FALSE;
+    gboolean closed = FALSE;
+    if (wrote && !size_state.rejected) {
+      closed = gdk_pixbuf_loader_close(loader, &err);
+    } else {
+      gdk_pixbuf_loader_close(loader, nullptr);
+    }
     if (sig_id != 0 && g_signal_handler_is_connected(loader, sig_id)) {
       g_signal_handler_disconnect(loader, sig_id);
     }

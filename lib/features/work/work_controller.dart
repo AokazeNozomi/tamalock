@@ -149,6 +149,7 @@ final class _QueuedWorkEntry<T> {
 class WorkController extends _$WorkController {
   final LinkedHashMap<String, _QueuedWorkEntry<dynamic>> _entries =
       LinkedHashMap<String, _QueuedWorkEntry<dynamic>>();
+  final Map<String, Set<String>> _unwindingBoxIds = {};
   late VaultWorkExecutor _executor;
   late int _concurrencyLimit;
 
@@ -323,7 +324,9 @@ class WorkController extends _$WorkController {
       entry.token.lockAborted = true;
       entry.removedByAbort = true;
       toRemove.add(entry.runId);
-      if (!entry.isRunning) {
+      if (entry.isRunning) {
+        _unwindingBoxIds[entry.runId] = entry.work.boxIds;
+      } else {
         dequeued.add(entry);
       }
     }
@@ -342,8 +345,11 @@ class WorkController extends _$WorkController {
   void _reconcile() {
     if (!ref.mounted) return;
     final limit = _concurrencyLimit < 1 ? 1 : _concurrencyLimit;
-    var runningCount = 0;
+    var runningCount = _unwindingBoxIds.length;
     final busyBoxIds = <String>{};
+    for (final ids in _unwindingBoxIds.values) {
+      busyBoxIds.addAll(ids);
+    }
     for (final entry in _entries.values) {
       if (entry.isRunning) {
         runningCount++;
@@ -395,6 +401,7 @@ class WorkController extends _$WorkController {
       }
       entry.completeError(error, stackTrace);
     } finally {
+      _unwindingBoxIds.remove(entry.runId);
       if (ref.mounted) {
         _reconcile();
       }
