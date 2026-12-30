@@ -7,18 +7,11 @@ import UniformTypeIdentifiers
 import VisionKit
 #endif
 
-/// Native macOS Pigeon host bridge wired to `VaultEnvironmentApi`,
-/// `BiometricKeystoreApi`, `MediaImportApi`, `SystemIntegrationApi`, and
-/// `AppleMediaApi`, plus outgoing `NativeHostEventsApi`.
+/// Native macOS Pigeon host bridge subclassing `ApplePlatformBridgeBase` and
+/// implementing `MediaImportApi` and macOS VisionKit overlays.
 /// Also retains the static staging helpers used by `MainFlutterWindow`'s
 /// `com.aokazenozomi.tamalock/desktop_drop` handler.
-final class ApplePlatformBridgeMac: NSObject,
-  VaultEnvironmentApi,
-  BiometricKeystoreApi,
-  MediaImportApi,
-  SystemIntegrationApi,
-  AppleMediaApi
-{
+final class ApplePlatformBridgeMac: ApplePlatformBridgeBase, MediaImportApi {
   private static let instanceLock = NSLock()
   private static var activeInstance: ApplePlatformBridgeMac?
 
@@ -26,8 +19,6 @@ final class ApplePlatformBridgeMac: NSObject,
   static let maxPasteboardImageBytes = 64 * 1024 * 1024
 
   private weak var hostWindow: NSWindow?
-  private let core = AppleVaultBridgeCore(queueLabel: "com.aokazenozomi.tamalock.platform.mac")
-  private var hostEvents: NativeHostEventsApi?
   #if canImport(VisionKit)
   private var visionContainerImageView: NSImageView?
   private var visionOverlayView: ImageAnalysisOverlayView?
@@ -36,7 +27,7 @@ final class ApplePlatformBridgeMac: NSObject,
 
   init(window: NSWindow?) {
     self.hostWindow = window
-    super.init()
+    super.init(queueLabel: "com.aokazenozomi.tamalock.platform.mac")
   }
 
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -46,43 +37,11 @@ final class ApplePlatformBridgeMac: NSObject,
   static func register(with registrar: FlutterPluginRegistrar, window: NSWindow?) {
     let messenger = registrar.messenger
     let instance = ApplePlatformBridgeMac(window: window)
-    instance.hostEvents = NativeHostEventsApi(binaryMessenger: messenger)
-    instance.core.nowPlaying.setCommandHandler { [weak instance] command, positionSeconds in
-      instance?.emitRemoteCommand(command, positionSeconds: positionSeconds)
-    }
-
-    VaultEnvironmentApiSetup.setUp(binaryMessenger: messenger, api: instance)
-    BiometricKeystoreApiSetup.setUp(binaryMessenger: messenger, api: instance)
-    MediaImportApiSetup.setUp(binaryMessenger: messenger, api: instance)
-    SystemIntegrationApiSetup.setUp(binaryMessenger: messenger, api: instance)
-    AppleMediaApiSetup.setUp(binaryMessenger: messenger, api: instance)
+    instance.registerSharedApis(messenger: messenger, mediaImportApi: instance)
 
     instanceLock.lock()
     activeInstance = instance
     instanceLock.unlock()
-
-    instance.core.darwinNotifier.startObserving { [weak instance] in
-      instance?.core.workQueue.async {
-        guard let instance else { return }
-        let status = instance.core.reconcileRevokedNativeSessions()
-        if !status.revoked.isEmpty {
-          DispatchQueue.main.async { [weak instance] in
-            (instance?.hostWindow as? MainFlutterWindow)?.cancelExternalDrags(
-              keepingActiveBoxIds: status.active
-            )
-          }
-        }
-        if status.active.isEmpty {
-          DispatchQueue.main.async { [weak instance] in
-            (instance?.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
-          }
-          Task { @MainActor [weak instance] in
-            instance?.dismissVisionOverlay()
-          }
-        }
-        instance.emitVaultStateChanged()
-      }
-    }
   }
 
   /// Thread-safe hook invoked when macOS sleeps, switches sessions, or locks
@@ -99,76 +58,41 @@ final class ApplePlatformBridgeMac: NSObject,
     }
   }
 
-  static func purgeAllTempStaging() {
-    AppleTempStagingGuard.purgeAllTempStaging()
-  }
-
-  private func handleOsSessionLocked() {
-    core.handleOsSessionLocked()
+  override func handleSessionDidLock(remainingActiveBoxIds: Set<String>) {
     DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
-      Task { @MainActor [weak self] in
-        self?.dismissVisionOverlay()
-      }
-      self.emitOsSessionLocked()
-    }
-  }
-
-  // MARK: - Outgoing NativeHostEventsApi Helpers
-
-  private func emitRemoteCommand(_ command: String, positionSeconds: Double?) {
-    Task { @MainActor [weak self] in
-      try? await self?.hostEvents?.onRemoteCommand(
-        command: command,
-        positionSeconds: positionSeconds
+      (self?.hostWindow as? MainFlutterWindow)?.cancelExternalDrags(
+        keepingActiveBoxIds: remainingActiveBoxIds
       )
     }
+    super.handleSessionDidLock(remainingActiveBoxIds: remainingActiveBoxIds)
   }
 
-  private func emitVaultStateChanged() {
-    Task { @MainActor [weak self] in
-      try? await self?.hostEvents?.onVaultStateChanged()
+  override func handleAllSessionsDidLock() {
+    DispatchQueue.main.async { [weak self] in
+      (self?.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
     }
+    super.handleAllSessionsDidLock()
   }
 
-  private func emitOsSessionLocked() {
-    Task { @MainActor [weak self] in
-      try? await self?.hostEvents?.onOsSessionLocked()
+  override func handleSessionsReconciled(revoked: Set<String>, active: Set<String>) {
+    if !revoked.isEmpty {
+      DispatchQueue.main.async { [weak self] in
+        (self?.hostWindow as? MainFlutterWindow)?.cancelExternalDrags(
+          keepingActiveBoxIds: active
+        )
+      }
     }
-  }
-
-  // MARK: - Error & DTO Mapping
-
-  private static func pigeonError(_ error: Error) -> TamalockPigeonError {
-    if let already = error as? TamalockPigeonError {
-      return already
+    if active.isEmpty {
+      DispatchQueue.main.async { [weak self] in
+        (self?.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
+      }
     }
-    let code = (error as? TamalockError)?.bridgeErrorCode ?? "tamalock_error"
-    return TamalockPigeonError(code: code, message: error.localizedDescription, details: nil)
+    super.handleSessionsReconciled(revoked: revoked, active: active)
   }
 
-  private func runMapped<T>(_ work: @escaping () throws -> T) async throws -> T {
-    do {
-      return try await core.run(work)
-    } catch {
-      throw Self.pigeonError(error)
-    }
-  }
-
-  private static func toHostStagedFile(_ desc: AppleStagedImportDescriptor) -> HostStagedImportFile {
-    HostStagedImportFile(
-      path: desc.path,
-      name: desc.name,
-      kind: desc.kind,
-      mimeType: desc.mimeType,
-      assetId: desc.assetId,
-      width: desc.width.map(Int64.init),
-      height: desc.height.map(Int64.init),
-      durationSeconds: desc.durationSeconds,
-      thumbnailBytes: desc.thumbnailBytes.map { FlutterStandardTypedData(bytes: $0) },
-      deleteAfterImport: desc.deleteAfterImport
-    )
+  override func handleOsSessionLockedOnMain() {
+    (hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
+    super.handleOsSessionLockedOnMain()
   }
 
   private static func toDropDictionary(_ desc: AppleStagedImportDescriptor) -> [String: Any] {
@@ -185,191 +109,6 @@ final class ApplePlatformBridgeMac: NSObject,
     if let d = desc.durationSeconds { map["durationSeconds"] = d }
     if let t = desc.thumbnailBytes { map["thumbnailBytes"] = FlutterStandardTypedData(bytes: t) }
     return map
-  }
-
-  private static func toHostComicManifest(_ manifest: ComicSessionManifest) -> HostComicSessionManifest {
-    HostComicSessionManifest(
-      sessionId: manifest.sessionId,
-      title: manifest.title,
-      format: manifest.format,
-      pageCount: Int64(manifest.pageCount),
-      pages: manifest.pages.map {
-        HostComicPageEntry(
-          index: Int64($0.index),
-          name: $0.name,
-          width: $0.width,
-          height: $0.height
-        )
-      },
-      chapters: manifest.chapters.map {
-        HostComicChapterEntry(
-          title: $0.title,
-          startPageIndex: Int64($0.startPageIndex)
-        )
-      }
-    )
-  }
-
-  // MARK: - VaultEnvironmentApi
-
-  func getEnvironment() async throws -> HostVaultEnvironment {
-    let supportsVision = AppleVisionCapabilities.isSupported
-    let env = try await runMapped {
-      try AppleVaultEnvironmentResolver.resolveEnvironment(
-        biometricStore: self.core.biometricStore,
-        appGroupId: self.core.appGroupId,
-        supportsCamera: false,
-        supportsDeletePhotoOriginals: false,
-        supportsScreenCaptureBlock: false,
-        supportsVisionOverlay: supportsVision,
-        supportsNativePageLift: false,
-        allowTempFallback: true
-      )
-    }
-    return HostVaultEnvironment(
-      biometryKind: env.biometryKind,
-      isICloudAvailable: env.isICloudAvailable,
-      localBoxesPath: env.localBoxesPath,
-      icloudBoxesPath: env.icloudBoxesPath,
-      syncedBoxesPath: nil,
-      deviceId: env.deviceId,
-      cloudSyncKind: env.cloudSyncKind,
-      supportsSyncedFolderConfig: env.supportsSyncedFolderConfig,
-      supportsPhotoLibrary: env.supportsPhotoLibrary,
-      supportsCamera: env.supportsCamera,
-      supportsDeletePhotoOriginals: env.supportsDeletePhotoOriginals,
-      supportsFoldPostures: env.supportsFoldPostures,
-      supportsScreenCaptureBlock: env.supportsScreenCaptureBlock,
-      supportsVisionOverlay: env.supportsVisionOverlay,
-      supportsNativePageLift: env.supportsNativePageLift
-    )
-  }
-
-  // MARK: - BiometricKeystoreApi
-
-  func createSeed96(account: String) async throws -> FlutterStandardTypedData {
-    // Do NOT zeroize the Data wrapped in FlutterStandardTypedData before Pigeon encodes the reply.
-    try await runMapped {
-      FlutterStandardTypedData(bytes: try self.core.createSeed96(account: account))
-    }
-  }
-
-  func fetchSeed96(account: String, reason: String) async throws -> FlutterStandardTypedData {
-    // Do NOT zeroize the Data wrapped in FlutterStandardTypedData before Pigeon encodes the reply.
-    try await runMapped {
-      FlutterStandardTypedData(bytes: try self.core.fetchSeed96(account: account, reason: reason))
-    }
-  }
-
-  func deleteSeed96(account: String) async throws {
-    try await runMapped {
-      try self.core.deleteSeed96(account: account)
-    }
-  }
-
-  // MARK: - SystemIntegrationApi
-
-  func syncDomains(boxes: [HostBoxDomain]) async throws {
-    core.syncDomains(boxes.map { (id: $0.id, name: $0.name) })
-  }
-
-  func listUnlockedSessionBoxIds() async throws -> [String]? {
-    try await runMapped {
-      self.core.listUnlockedSessionBoxIds()
-    }
-  }
-
-  func syncSessionUnlock(
-    boxId: String,
-    boxName: String,
-    masterKeyBytes: FlutterStandardTypedData
-  ) async throws {
-    let keyData = masterKeyBytes.data
-    try await runMapped {
-      self.core.syncSessionUnlock(boxId: boxId, boxName: boxName, masterKeyData: keyData)
-    }
-  }
-
-  func syncSessionLock(boxId: String, boxName: String) async throws {
-    try await runMapped {
-      let activeIds = self.core.syncSessionLock(boxId: boxId, boxName: boxName)
-      DispatchQueue.main.async { [weak self] in
-        (self?.hostWindow as? MainFlutterWindow)?.cancelExternalDrags(
-          keepingActiveBoxIds: activeIds
-        )
-      }
-      Task { @MainActor [weak self] in
-        self?.dismissVisionOverlay()
-      }
-    }
-  }
-
-  func syncSessionLockAll(boxes: [HostBoxDomain]) async throws {
-    let descriptors = boxes.map { (id: $0.id, name: $0.name) }
-    try await runMapped {
-      self.core.syncSessionLockAll(descriptors: descriptors)
-      DispatchQueue.main.async { [weak self] in
-        (self?.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
-      }
-      Task { @MainActor [weak self] in
-        self?.dismissVisionOverlay()
-      }
-    }
-  }
-
-  func getBoxLabels() async throws -> [String: String] {
-    try await runMapped {
-      self.core.getBoxLabels()
-    }
-  }
-
-  func readLegacyBoxLabelsJson() async throws -> String? {
-    nil
-  }
-
-  func setBoxLabel(boxId: String, name: String) async throws {
-    try await runMapped {
-      try self.core.setBoxLabel(boxId: boxId, name: name)
-    }
-  }
-
-  func deleteBoxLabel(boxId: String) async throws {
-    try await runMapped {
-      try self.core.deleteBoxLabel(boxId: boxId)
-    }
-  }
-
-  func syncHostPreferences(prefs: HostSyncedPreferences) async throws {
-    core.syncHostPreferences(
-      themeMode: prefs.themeMode,
-      blockScreenCapture: prefs.blockScreenCapture,
-      syncedFolderPath: prefs.syncedFolderPath
-    )
-  }
-
-  func setBlockScreenCapture(enabled: Bool) async throws {
-    // No-op: MainFlutterWindow enforces sharingType = .none unconditionally on
-    // macOS for parity with iOS and pre-refactor security posture.
-  }
-
-  func updateNowPlaying(metadata: HostNowPlayingMetadata) async throws {
-    await MainActor.run {
-      core.nowPlaying.update(
-        title: metadata.title,
-        artist: metadata.artist,
-        durationSeconds: metadata.durationSeconds,
-        positionSeconds: metadata.positionSeconds,
-        isPlaying: metadata.isPlaying,
-        playbackRate: metadata.playbackRate,
-        artworkBytes: metadata.artworkBytes?.data
-      )
-    }
-  }
-
-  func clearNowPlaying() async throws {
-    await MainActor.run {
-      core.nowPlaying.clear()
-    }
   }
 
   // MARK: - MediaImportApi
@@ -485,114 +224,6 @@ final class ApplePlatformBridgeMac: NSObject,
       DispatchQueue.main.async {
         self.presentSaveStagedFiles(paths: paths, cleanupDirPath: cleanupDirPath) { ok in
           continuation.resume(returning: ok)
-        }
-      }
-    }
-  }
-
-  // MARK: - AppleMediaApi
-
-  func openComicSession(boxId: String, itemId: String) async throws -> HostComicSessionManifest {
-    let manifest = try await runMapped {
-      try self.core.comicCoordinator.openSession(boxId: boxId, itemId: itemId)
-    }
-    return Self.toHostComicManifest(manifest)
-  }
-
-  func readComicPage(sessionId: String, pageIndex: Int64) async throws -> FlutterStandardTypedData {
-    try await runMapped {
-      FlutterStandardTypedData(
-        bytes: try self.core.comicCoordinator.readPage(
-          sessionId: sessionId,
-          pageIndex: Int(pageIndex)
-        )
-      )
-    }
-  }
-
-  func closeComicSession(sessionId: String) async throws {
-    core.comicCoordinator.closeSession(sessionId)
-  }
-
-  func pdfOpenFromBytes(bytes: FlutterStandardTypedData) async throws -> HostPdfDocumentInfo? {
-    let data = bytes.data
-    let doc = try await runMapped {
-      try self.core.pdfStore.open(data: data)
-    }
-    return HostPdfDocumentInfo(
-      sessionId: doc.sessionId,
-      pageCount: Int64(doc.pageCount),
-      pages: doc.pages.map { HostPdfPageInfo(width: $0.width, height: $0.height) }
-    )
-  }
-
-  func pdfRenderPage(
-    sessionId: String,
-    pageIndex: Int64,
-    maxPixelDimension: Int64
-  ) async throws -> FlutterStandardTypedData? {
-    let maxDim = Int(maxPixelDimension > 0 ? maxPixelDimension : 2048)
-    return try await runMapped {
-      let data = try self.core.pdfStore.renderPage(
-        sessionId: sessionId,
-        pageIndex: Int(pageIndex),
-        maxDim: maxDim
-      )
-      return FlutterStandardTypedData(bytes: data)
-    }
-  }
-
-  func pdfClose(sessionId: String) async throws {
-    core.pdfStore.close(sessionId: sessionId)
-  }
-
-  func setPageContextMenus(regions _: [HostPageContextMenuRegion]) throws {
-    // Native page-lift context menus are iOS/iPadOS only (`supportsNativePageLift: false`).
-  }
-
-  func visionDetectCapabilities(bytes: FlutterStandardTypedData) async throws -> HostVisionCapabilities {
-    guard !bytes.data.isEmpty else {
-      return HostVisionCapabilities(hasSubject: false, hasText: false)
-    }
-    let result = await MainActor.run {
-      Task { @MainActor in
-        await AppleVisionCapabilities.detect(imageData: bytes.data)
-      }
-    }.value
-    return HostVisionCapabilities(hasSubject: result.hasSubject, hasText: result.hasText)
-  }
-
-  func visionPresentOverlay(
-    bytes: FlutterStandardTypedData,
-    x: Double,
-    y: Double,
-    width: Double,
-    height: Double,
-    mode: String
-  ) async throws -> String {
-    let rect = CGRect(x: x, y: y, width: width, height: height)
-    return await withCheckedContinuation { continuation in
-      Task { @MainActor [weak self] in
-        guard let self else {
-          continuation.resume(returning: "error")
-          return
-        }
-        self.presentVisionOverlay(imageData: bytes.data, rect: rect, mode: mode) { status in
-          continuation.resume(returning: status)
-        }
-      }
-    }
-  }
-
-  func visionDismissOverlay() throws {
-    if Thread.isMainThread {
-      MainActor.assumeIsolated {
-        self.dismissVisionOverlay()
-      }
-    } else {
-      DispatchQueue.main.sync {
-        MainActor.assumeIsolated {
-          self.dismissVisionOverlay()
         }
       }
     }
@@ -1087,7 +718,7 @@ final class ApplePlatformBridgeMac: NSObject,
   // MARK: - Native macOS VisionKit Overlay
 
   @MainActor
-  private func dismissVisionOverlay() {
+  override func dismissVisionOverlay() {
     #if canImport(VisionKit)
     visionAnalysisTask?.cancel()
     visionAnalysisTask = nil
@@ -1101,7 +732,7 @@ final class ApplePlatformBridgeMac: NSObject,
   }
 
   @MainActor
-  private func presentVisionOverlay(
+  override func presentVisionOverlay(
     imageData: Data,
     rect: CGRect,
     mode: String,

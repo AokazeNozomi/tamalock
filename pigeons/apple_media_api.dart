@@ -3,10 +3,7 @@ import 'package:pigeon/pigeon.dart';
 @ConfigurePigeon(
   PigeonOptions(
     dartOut: 'lib/platform/generated/apple_media_api.g.dart',
-    swiftOut: [
-      'ios/Runner/AppleMediaApi.g.swift',
-      'macos/Runner/AppleMediaApi.g.swift',
-    ],
+    swiftOut: 'apple/SharedRunner/AppleMediaApi.g.swift',
     swiftOptions: SwiftOptions(
       errorClassName: 'TamalockPigeonError',
       includeErrorClass: false,
@@ -28,16 +25,6 @@ class HostComicPageEntry {
   final double? height;
 }
 
-class HostComicChapterEntry {
-  const HostComicChapterEntry({
-    required this.title,
-    required this.startPageIndex,
-  });
-
-  final String title;
-  final int startPageIndex;
-}
-
 class HostComicSessionManifest {
   const HostComicSessionManifest({
     required this.sessionId,
@@ -45,7 +32,6 @@ class HostComicSessionManifest {
     required this.format,
     required this.pageCount,
     required this.pages,
-    required this.chapters,
   });
 
   final String sessionId;
@@ -53,7 +39,6 @@ class HostComicSessionManifest {
   final String format;
   final int pageCount;
   final List<HostComicPageEntry> pages;
-  final List<HostComicChapterEntry> chapters;
 }
 
 class HostPdfPageInfo {
@@ -118,7 +103,11 @@ class HostVisionCapabilities {
 @HostApi()
 abstract class AppleMediaApi {
   @async
-  HostComicSessionManifest openComicSession(String boxId, String itemId);
+  HostComicSessionManifest openComicArchive(
+    Uint8List bytes,
+    String fileExtension,
+    String title,
+  );
 
   @async
   Uint8List readComicPage(String sessionId, int pageIndex);

@@ -9,25 +9,16 @@ import UniformTypeIdentifiers
 import VisionKit
 #endif
 
-/// Native iOS/iPadOS Pigeon host bridge wired to `VaultEnvironmentApi`,
-/// `BiometricKeystoreApi`, `MediaImportApi`, `SystemIntegrationApi`, and
-/// `AppleMediaApi`, plus outgoing `NativeHostEventsApi`.
-/// Also owns the iOS incoming `UIDropInteraction` channel
+/// Native iOS/iPadOS Pigeon host bridge subclassing `ApplePlatformBridgeBase`
+/// and implementing `MediaImportApi`, single-page lift context menus, VisionKit
+/// overlays, and the incoming `UIDropInteraction` channel
 /// (`com.aokazenozomi.tamalock/desktop_drop`).
-final class ApplePlatformBridge: NSObject,
-    VaultEnvironmentApi,
-    BiometricKeystoreApi,
-    MediaImportApi,
-    SystemIntegrationApi,
-    AppleMediaApi
-{
+final class ApplePlatformBridge: ApplePlatformBridgeBase, MediaImportApi {
     private static let instanceLock = NSLock()
     private static var activeInstance: ApplePlatformBridge?
     private static let maxImportBatchCount = 512
     private static let maxClipboardImageBytes = 64 * 1024 * 1024
 
-    private let core = AppleVaultBridgeCore(queueLabel: "com.aokazenozomi.tamalock.platform")
-    private var hostEvents: NativeHostEventsApi?
     private var dropChannel: FlutterMethodChannel?
     private var iosDropInteraction: UIDropInteraction?
     private weak var iosDropHostView: UIView?
@@ -47,6 +38,10 @@ final class ApplePlatformBridge: NSObject,
     private var visionInteraction: ImageAnalysisInteraction?
     private var visionAnalysisTask: Task<Void, Never>?
     #endif
+
+    init() {
+        super.init(queueLabel: "com.aokazenozomi.tamalock.platform")
+    }
 
     deinit {
         if let observer = didBecomeActiveObserver {
@@ -68,16 +63,7 @@ final class ApplePlatformBridge: NSObject,
     static func register(with registrar: FlutterPluginRegistrar) {
         let messenger = registrar.messenger()
         let instance = ApplePlatformBridge()
-        instance.hostEvents = NativeHostEventsApi(binaryMessenger: messenger)
-        instance.core.nowPlaying.setCommandHandler { [weak instance] command, positionSeconds in
-            instance?.emitRemoteCommand(command, positionSeconds: positionSeconds)
-        }
-
-        VaultEnvironmentApiSetup.setUp(binaryMessenger: messenger, api: instance)
-        BiometricKeystoreApiSetup.setUp(binaryMessenger: messenger, api: instance)
-        MediaImportApiSetup.setUp(binaryMessenger: messenger, api: instance)
-        SystemIntegrationApiSetup.setUp(binaryMessenger: messenger, api: instance)
-        AppleMediaApiSetup.setUp(binaryMessenger: messenger, api: instance)
+        instance.registerSharedApis(messenger: messenger, mediaImportApi: instance)
 
         let dropChannel = FlutterMethodChannel(
             name: "com.aokazenozomi.tamalock/desktop_drop",
@@ -100,19 +86,6 @@ final class ApplePlatformBridge: NSObject,
         activeInstance = instance
         instanceLock.unlock()
 
-        instance.core.darwinNotifier.startObserving { [weak instance] in
-            instance?.core.workQueue.async {
-                guard let instance else { return }
-                let status = instance.core.reconcileRevokedNativeSessions()
-                if status.active.isEmpty {
-                    Task { @MainActor [weak instance] in
-                        instance?.dismissVisionOverlay()
-                    }
-                }
-                instance.emitVaultStateChanged()
-            }
-        }
-
         DispatchQueue.main.async { [weak instance] in
             instance?.ensureDropInteractionInstalled()
         }
@@ -132,263 +105,9 @@ final class ApplePlatformBridge: NSObject,
         }
     }
 
-    static func purgeAllTempStaging() {
-        AppleTempStagingGuard.purgeAllTempStaging()
-    }
-
-    private func handleOsSessionLocked() {
-        core.handleOsSessionLocked()
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.applyPageContextMenus([])
-            Task { @MainActor [weak self] in
-                self?.dismissVisionOverlay()
-            }
-            self.emitOsSessionLocked()
-        }
-    }
-
-    // MARK: - Outgoing NativeHostEventsApi Helpers
-
-    private func emitRemoteCommand(_ command: String, positionSeconds: Double?) {
-        Task { @MainActor [weak self] in
-            try? await self?.hostEvents?.onRemoteCommand(
-                command: command,
-                positionSeconds: positionSeconds
-            )
-        }
-    }
-
-    private func emitPageContextMenuAction(pageIndex: Int, actionIndex: Int) {
-        Task { @MainActor [weak self] in
-            try? await self?.hostEvents?.onPageContextMenuAction(
-                pageIndex: Int64(pageIndex),
-                actionIndex: Int64(actionIndex)
-            )
-        }
-    }
-
-    private func emitVaultStateChanged() {
-        Task { @MainActor [weak self] in
-            try? await self?.hostEvents?.onVaultStateChanged()
-        }
-    }
-
-    private func emitOsSessionLocked() {
-        Task { @MainActor [weak self] in
-            try? await self?.hostEvents?.onOsSessionLocked()
-        }
-    }
-
-    // MARK: - Error & DTO Mapping
-
-    private static func pigeonError(_ error: Error) -> TamalockPigeonError {
-        if let already = error as? TamalockPigeonError {
-            return already
-        }
-        let code = (error as? TamalockError)?.bridgeErrorCode ?? "tamalock_error"
-        return TamalockPigeonError(code: code, message: error.localizedDescription, details: nil)
-    }
-
-    private func runMapped<T>(_ work: @escaping () throws -> T) async throws -> T {
-        do {
-            return try await core.run(work)
-        } catch {
-            throw Self.pigeonError(error)
-        }
-    }
-
-    private static func toHostStagedFile(_ desc: AppleStagedImportDescriptor) -> HostStagedImportFile {
-        HostStagedImportFile(
-            path: desc.path,
-            name: desc.name,
-            kind: desc.kind,
-            mimeType: desc.mimeType,
-            assetId: desc.assetId,
-            width: desc.width.map(Int64.init),
-            height: desc.height.map(Int64.init),
-            durationSeconds: desc.durationSeconds,
-            thumbnailBytes: desc.thumbnailBytes.map { FlutterStandardTypedData(bytes: $0) },
-            deleteAfterImport: desc.deleteAfterImport
-        )
-    }
-
-    private static func toHostComicManifest(_ manifest: ComicSessionManifest) -> HostComicSessionManifest {
-        HostComicSessionManifest(
-            sessionId: manifest.sessionId,
-            title: manifest.title,
-            format: manifest.format,
-            pageCount: Int64(manifest.pageCount),
-            pages: manifest.pages.map {
-                HostComicPageEntry(
-                    index: Int64($0.index),
-                    name: $0.name,
-                    width: $0.width,
-                    height: $0.height
-                )
-            },
-            chapters: manifest.chapters.map {
-                HostComicChapterEntry(
-                    title: $0.title,
-                    startPageIndex: Int64($0.startPageIndex)
-                )
-            }
-        )
-    }
-
-    // MARK: - VaultEnvironmentApi
-
-    func getEnvironment() async throws -> HostVaultEnvironment {
-        let supportsCamera = await MainActor.run {
-            UIImagePickerController.isSourceTypeAvailable(.camera)
-        }
-        let supportsVision = AppleVisionCapabilities.isSupported
-        let env = try await runMapped {
-            try AppleVaultEnvironmentResolver.resolveEnvironment(
-                biometricStore: self.core.biometricStore,
-                appGroupId: self.core.appGroupId,
-                supportsCamera: supportsCamera,
-                supportsDeletePhotoOriginals: true,
-                supportsScreenCaptureBlock: false,
-                supportsVisionOverlay: supportsVision,
-                supportsNativePageLift: true
-            )
-        }
-        return HostVaultEnvironment(
-            biometryKind: env.biometryKind,
-            isICloudAvailable: env.isICloudAvailable,
-            localBoxesPath: env.localBoxesPath,
-            icloudBoxesPath: env.icloudBoxesPath,
-            syncedBoxesPath: nil,
-            deviceId: env.deviceId,
-            cloudSyncKind: env.cloudSyncKind,
-            supportsSyncedFolderConfig: env.supportsSyncedFolderConfig,
-            supportsPhotoLibrary: env.supportsPhotoLibrary,
-            supportsCamera: env.supportsCamera,
-            supportsDeletePhotoOriginals: env.supportsDeletePhotoOriginals,
-            supportsFoldPostures: env.supportsFoldPostures,
-            supportsScreenCaptureBlock: env.supportsScreenCaptureBlock,
-            supportsVisionOverlay: env.supportsVisionOverlay,
-            supportsNativePageLift: env.supportsNativePageLift
-        )
-    }
-
-    // MARK: - BiometricKeystoreApi
-
-    func createSeed96(account: String) async throws -> FlutterStandardTypedData {
-        // Do NOT zeroize the Data wrapped in FlutterStandardTypedData before Pigeon encodes the reply.
-        try await runMapped {
-            FlutterStandardTypedData(bytes: try self.core.createSeed96(account: account))
-        }
-    }
-
-    func fetchSeed96(account: String, reason: String) async throws -> FlutterStandardTypedData {
-        // Do NOT zeroize the Data wrapped in FlutterStandardTypedData before Pigeon encodes the reply.
-        try await runMapped {
-            FlutterStandardTypedData(bytes: try self.core.fetchSeed96(account: account, reason: reason))
-        }
-    }
-
-    func deleteSeed96(account: String) async throws {
-        try await runMapped {
-            try self.core.deleteSeed96(account: account)
-        }
-    }
-
-    // MARK: - SystemIntegrationApi
-
-    func syncDomains(boxes: [HostBoxDomain]) async throws {
-        core.syncDomains(boxes.map { (id: $0.id, name: $0.name) })
-    }
-
-    func listUnlockedSessionBoxIds() async throws -> [String]? {
-        try await runMapped {
-            self.core.listUnlockedSessionBoxIds()
-        }
-    }
-
-    func syncSessionUnlock(
-        boxId: String,
-        boxName: String,
-        masterKeyBytes: FlutterStandardTypedData
-    ) async throws {
-        let keyData = masterKeyBytes.data
-        try await runMapped {
-            self.core.syncSessionUnlock(boxId: boxId, boxName: boxName, masterKeyData: keyData)
-        }
-    }
-
-    func syncSessionLock(boxId: String, boxName: String) async throws {
-        try await runMapped {
-            self.core.syncSessionLock(boxId: boxId, boxName: boxName)
-            Task { @MainActor [weak self] in
-                self?.dismissVisionOverlay()
-            }
-        }
-    }
-
-    func syncSessionLockAll(boxes: [HostBoxDomain]) async throws {
-        let descriptors = boxes.map { (id: $0.id, name: $0.name) }
-        try await runMapped {
-            self.core.syncSessionLockAll(descriptors: descriptors)
-            Task { @MainActor [weak self] in
-                self?.dismissVisionOverlay()
-            }
-        }
-    }
-
-    func getBoxLabels() async throws -> [String: String] {
-        try await runMapped {
-            self.core.getBoxLabels()
-        }
-    }
-
-    func readLegacyBoxLabelsJson() async throws -> String? {
-        nil
-    }
-
-    func setBoxLabel(boxId: String, name: String) async throws {
-        try await runMapped {
-            try self.core.setBoxLabel(boxId: boxId, name: name)
-        }
-    }
-
-    func deleteBoxLabel(boxId: String) async throws {
-        try await runMapped {
-            try self.core.deleteBoxLabel(boxId: boxId)
-        }
-    }
-
-    func syncHostPreferences(prefs: HostSyncedPreferences) async throws {
-        core.syncHostPreferences(
-            themeMode: prefs.themeMode,
-            blockScreenCapture: prefs.blockScreenCapture,
-            syncedFolderPath: prefs.syncedFolderPath
-        )
-    }
-
-    func setBlockScreenCapture(enabled _: Bool) async throws {
-        // iOS privacy curtain is enforced unconditionally by PrivacyOverlay.
-    }
-
-    func updateNowPlaying(metadata: HostNowPlayingMetadata) async throws {
-        await MainActor.run {
-            core.nowPlaying.update(
-                title: metadata.title,
-                artist: metadata.artist,
-                durationSeconds: metadata.durationSeconds,
-                positionSeconds: metadata.positionSeconds,
-                isPlaying: metadata.isPlaying,
-                playbackRate: metadata.playbackRate,
-                artworkBytes: metadata.artworkBytes?.data
-            )
-        }
-    }
-
-    func clearNowPlaying() async throws {
-        await MainActor.run {
-            core.nowPlaying.clear()
-        }
+    override func handleOsSessionLockedOnMain() {
+        applyPageContextMenus([])
+        super.handleOsSessionLockedOnMain()
     }
 
     // MARK: - MediaImportApi
@@ -850,137 +569,6 @@ final class ApplePlatformBridge: NSObject,
         }
     }
 
-    // MARK: - AppleMediaApi
-
-    func openComicSession(boxId: String, itemId: String) async throws -> HostComicSessionManifest {
-        let manifest = try await runMapped {
-            try self.core.comicCoordinator.openSession(boxId: boxId, itemId: itemId)
-        }
-        return Self.toHostComicManifest(manifest)
-    }
-
-    func readComicPage(sessionId: String, pageIndex: Int64) async throws -> FlutterStandardTypedData {
-        try await runMapped {
-            FlutterStandardTypedData(
-                bytes: try self.core.comicCoordinator.readPage(
-                    sessionId: sessionId,
-                    pageIndex: Int(pageIndex)
-                )
-            )
-        }
-    }
-
-    func closeComicSession(sessionId: String) async throws {
-        core.comicCoordinator.closeSession(sessionId)
-    }
-
-    func pdfOpenFromBytes(bytes: FlutterStandardTypedData) async throws -> HostPdfDocumentInfo? {
-        let data = bytes.data
-        let doc = try await runMapped {
-            try self.core.pdfStore.open(data: data)
-        }
-        return HostPdfDocumentInfo(
-            sessionId: doc.sessionId,
-            pageCount: Int64(doc.pageCount),
-            pages: doc.pages.map { HostPdfPageInfo(width: $0.width, height: $0.height) }
-        )
-    }
-
-    func pdfRenderPage(
-        sessionId: String,
-        pageIndex: Int64,
-        maxPixelDimension: Int64
-    ) async throws -> FlutterStandardTypedData? {
-        let maxDim = Int(maxPixelDimension > 0 ? maxPixelDimension : 2048)
-        return try await runMapped {
-            let jpeg = try self.core.pdfStore.renderPage(
-                sessionId: sessionId,
-                pageIndex: Int(pageIndex),
-                maxDim: maxDim
-            )
-            return FlutterStandardTypedData(bytes: jpeg)
-        }
-    }
-
-    func pdfClose(sessionId: String) async throws {
-        core.pdfStore.close(sessionId: sessionId)
-    }
-
-    func setPageContextMenus(regions: [HostPageContextMenuRegion]) throws {
-        let parsed: [PageContextMenuRegion] = regions.compactMap { region in
-            guard region.width > 1, region.height > 1 else { return nil }
-            let actions = region.actions.enumerated().map { idx, spec in
-                PageContextMenuActionSpec(
-                    index: idx,
-                    title: spec.title,
-                    sfSymbol: spec.sfSymbol.isEmpty ? "ellipsis.circle" : spec.sfSymbol,
-                    destructive: spec.destructive
-                )
-            }
-            guard !actions.isEmpty else { return nil }
-            return PageContextMenuRegion(
-                pageIndex: Int(region.pageIndex),
-                rect: CGRect(x: region.x, y: region.y, width: region.width, height: region.height),
-                actions: actions
-            )
-        }
-        if Thread.isMainThread {
-            applyPageContextMenus(parsed)
-        } else {
-            DispatchQueue.main.async { [weak self] in
-                self?.applyPageContextMenus(parsed)
-            }
-        }
-    }
-
-    func visionDetectCapabilities(bytes: FlutterStandardTypedData) async throws -> HostVisionCapabilities {
-        guard !bytes.data.isEmpty else {
-            return HostVisionCapabilities(hasSubject: false, hasText: false)
-        }
-        let result = await MainActor.run {
-            Task { @MainActor in
-                await AppleVisionCapabilities.detect(imageData: bytes.data)
-            }
-        }.value
-        return HostVisionCapabilities(hasSubject: result.hasSubject, hasText: result.hasText)
-    }
-
-    func visionPresentOverlay(
-        bytes: FlutterStandardTypedData,
-        x: Double,
-        y: Double,
-        width: Double,
-        height: Double,
-        mode: String
-    ) async throws -> String {
-        let rect = CGRect(x: x, y: y, width: width, height: height)
-        return await withCheckedContinuation { continuation in
-            Task { @MainActor [weak self] in
-                guard let self else {
-                    continuation.resume(returning: "error")
-                    return
-                }
-                self.presentVisionOverlay(imageData: bytes.data, rect: rect, mode: mode) { status in
-                    continuation.resume(returning: status)
-                }
-            }
-        }
-    }
-
-    func visionDismissOverlay() throws {
-        if Thread.isMainThread {
-            MainActor.assumeIsolated {
-                self.dismissVisionOverlay()
-            }
-        } else {
-            DispatchQueue.main.sync {
-                MainActor.assumeIsolated {
-                    self.dismissVisionOverlay()
-                }
-            }
-        }
-    }
-
     // MARK: - Staging Helpers
 
     private func stageCapturedCameraMedia(
@@ -1143,20 +731,7 @@ final class ApplePlatformBridge: NSObject,
 
     // MARK: - Native UIContextMenuInteraction Single-Page Lift (Manga Reader)
 
-    private struct PageContextMenuActionSpec {
-        let index: Int
-        let title: String
-        let sfSymbol: String
-        let destructive: Bool
-    }
-
-    private struct PageContextMenuRegion {
-        let pageIndex: Int
-        let rect: CGRect
-        let actions: [PageContextMenuActionSpec]
-    }
-
-    private func applyPageContextMenus(_ regions: [PageContextMenuRegion]) {
+    override func applyPageContextMenus(_ regions: [PageContextMenuRegion]) {
         pageContextMenus = regions
         if pageContextMenus.isEmpty {
             if let host = contextMenuHostView, let interaction = contextMenuInteraction {
@@ -1185,81 +760,11 @@ final class ApplePlatformBridge: NSObject,
         while let presented = top.presentedViewController { top = presented }
         return top
     }
-}
-
-extension ApplePlatformBridge: UIContextMenuInteractionDelegate {
-    func contextMenuInteraction(
-        _ interaction: UIContextMenuInteraction,
-        configurationForMenuAtLocation location: CGPoint
-    ) -> UIContextMenuConfiguration? {
-        guard let region = pageContextMenus.first(where: { $0.rect.contains(location) }) else {
-            activePreviewRegion = nil
-            return nil
-        }
-        activePreviewRegion = region
-        return UIContextMenuConfiguration(
-            identifier: NSNumber(value: region.pageIndex),
-            previewProvider: nil
-        ) { [weak self] _ in
-            let menuActions = region.actions.map { spec in
-                UIAction(
-                    title: spec.title,
-                    image: UIImage(systemName: spec.sfSymbol),
-                    attributes: spec.destructive ? .destructive : []
-                ) { [weak self] _ in
-                    self?.emitPageContextMenuAction(pageIndex: region.pageIndex, actionIndex: spec.index)
-                }
-            }
-            return UIMenu(title: "", children: menuActions)
-        }
-    }
-
-    func contextMenuInteraction(
-        _ interaction: UIContextMenuInteraction,
-        previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
-    ) -> UITargetedPreview? {
-        targetedPreview(for: interaction)
-    }
-
-    func contextMenuInteraction(
-        _ interaction: UIContextMenuInteraction,
-        previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration
-    ) -> UITargetedPreview? {
-        targetedPreview(for: interaction)
-    }
-
-    private func targetedPreview(for interaction: UIContextMenuInteraction) -> UITargetedPreview? {
-        guard let view = interaction.view,
-              let region = activePreviewRegion,
-              let snapshot = view.resizableSnapshotView(
-                from: region.rect,
-                afterScreenUpdates: false,
-                withCapInsets: .zero
-              ) else {
-            return nil
-        }
-        snapshot.frame = CGRect(origin: .zero, size: region.rect.size)
-        snapshot.layer.cornerRadius = 12
-        snapshot.layer.cornerCurve = .continuous
-        snapshot.clipsToBounds = true
-
-        let params = UIPreviewParameters()
-        params.backgroundColor = .clear
-        params.visiblePath = UIBezierPath(
-            roundedRect: snapshot.bounds,
-            cornerRadius: 12
-        )
-        let target = UIPreviewTarget(
-            container: view,
-            center: CGPoint(x: region.rect.midX, y: region.rect.midY)
-        )
-        return UITargetedPreview(view: snapshot, parameters: params, target: target)
-    }
 
     // MARK: - Native Apple VisionKit Overlay
 
     @MainActor
-    private func dismissVisionOverlay() {
+    override func dismissVisionOverlay() {
         #if canImport(VisionKit)
         visionAnalysisTask?.cancel()
         visionAnalysisTask = nil
@@ -1275,7 +780,7 @@ extension ApplePlatformBridge: UIContextMenuInteractionDelegate {
     }
 
     @MainActor
-    private func presentVisionOverlay(
+    override func presentVisionOverlay(
         imageData: Data,
         rect: CGRect,
         mode: String,
@@ -1355,6 +860,76 @@ extension ApplePlatformBridge: UIContextMenuInteractionDelegate {
         #else
         completion("unsupported")
         #endif
+    }
+}
+
+extension ApplePlatformBridge: UIContextMenuInteractionDelegate {
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        configurationForMenuAtLocation location: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard let region = pageContextMenus.first(where: { $0.rect.contains(location) }) else {
+            activePreviewRegion = nil
+            return nil
+        }
+        activePreviewRegion = region
+        return UIContextMenuConfiguration(
+            identifier: NSNumber(value: region.pageIndex),
+            previewProvider: nil
+        ) { [weak self] _ in
+            let menuActions = region.actions.map { spec in
+                UIAction(
+                    title: spec.title,
+                    image: UIImage(systemName: spec.sfSymbol),
+                    attributes: spec.destructive ? .destructive : []
+                ) { [weak self] _ in
+                    self?.emitPageContextMenuAction(pageIndex: region.pageIndex, actionIndex: spec.index)
+                }
+            }
+            return UIMenu(title: "", children: menuActions)
+        }
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        previewForHighlightingMenuWithConfiguration configuration: UIContextMenuConfiguration
+    ) -> UITargetedPreview? {
+        targetedPreview(for: interaction)
+    }
+
+    func contextMenuInteraction(
+        _ interaction: UIContextMenuInteraction,
+        previewForDismissingMenuWithConfiguration configuration: UIContextMenuConfiguration
+    ) -> UITargetedPreview? {
+        targetedPreview(for: interaction)
+    }
+
+    private func targetedPreview(for interaction: UIContextMenuInteraction) -> UITargetedPreview? {
+        guard let view = interaction.view,
+              let region = activePreviewRegion,
+              let snapshot = view.resizableSnapshotView(
+                from: region.rect,
+                afterScreenUpdates: false,
+                withCapInsets: .zero
+              ) else {
+            return nil
+        }
+        snapshot.frame = CGRect(origin: .zero, size: region.rect.size)
+        snapshot.layer.cornerRadius = 12
+        snapshot.layer.cornerCurve = .continuous
+        snapshot.clipsToBounds = true
+
+        let params = UIPreviewParameters()
+        params.backgroundColor = .clear
+        params.visiblePath = UIBezierPath(
+            roundedRect: snapshot.bounds,
+            cornerRadius: 12
+        )
+        let target = UIPreviewTarget(
+            container: view,
+            center: CGPoint(x: region.rect.midX, y: region.rect.midY)
+        )
+        return UITargetedPreview(view: snapshot, parameters: params, target: target)
     }
 }
 

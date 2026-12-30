@@ -864,8 +864,6 @@ class _FakeLockSystemApi extends SystemIntegrationApi {
   @override
   Future<void> syncHostPreferences(HostSyncedPreferences prefs) async {}
   @override
-  Future<void> setBlockScreenCapture(bool enabled) async {}
-  @override
   Future<void> updateNowPlaying(HostNowPlayingMetadata metadata) async {}
   @override
   Future<void> clearNowPlaying() async {}

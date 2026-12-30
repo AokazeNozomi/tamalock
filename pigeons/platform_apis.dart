@@ -3,10 +3,7 @@ import 'package:pigeon/pigeon.dart';
 @ConfigurePigeon(
   PigeonOptions(
     dartOut: 'lib/platform/generated/platform_apis.g.dart',
-    swiftOut: [
-      'ios/Runner/PlatformApis.g.swift',
-      'macos/Runner/PlatformApis.g.swift',
-    ],
+    swiftOut: 'apple/SharedRunner/PlatformApis.g.swift',
     swiftOptions: SwiftOptions(
       errorClassName: 'TamalockPigeonError',
       fileSpecificClassNameComponent: 'PlatformApis',
@@ -230,9 +227,6 @@ abstract class SystemIntegrationApi {
 
   @async
   void syncHostPreferences(HostSyncedPreferences prefs);
-
-  @async
-  void setBlockScreenCapture(bool enabled);
 
   @async
   void updateNowPlaying(HostNowPlayingMetadata metadata);

@@ -24,18 +24,19 @@ final class TamalockAppleBridgeTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let store = AppGroupPreferencesStore(defaults: defaults)
-        XCTAssertTrue(store.write(key: "pref.glassOpticalProfile", value: "clear"))
         XCTAssertTrue(store.write(key: "pref.themeMode", value: "dark"))
+        XCTAssertFalse(store.write(key: "pref.glassOpticalProfile", value: "clear"))
         XCTAssertFalse(store.write(key: "pref.unknownKey", value: "nope"))
 
         let snapshot = store.readAll()
-        XCTAssertEqual(snapshot["pref.glassOpticalProfile"] as? String, "clear")
+        XCTAssertEqual(snapshot.count, 1)
         XCTAssertEqual(snapshot["pref.themeMode"] as? String, "dark")
+        XCTAssertNil(snapshot["pref.glassOpticalProfile"])
         XCTAssertNil(snapshot["pref.unknownKey"])
         XCTAssertNil(defaults.object(forKey: "pref.unknownKey"))
 
-        XCTAssertTrue(store.write(key: "pref.glassOpticalProfile", value: nil))
-        XCTAssertNil(store.readAll()["pref.glassOpticalProfile"])
+        XCTAssertTrue(store.write(key: "pref.themeMode", value: nil))
+        XCTAssertNil(store.readAll()["pref.themeMode"])
     }
 
     func testAppleTempStagingGuardCleanupValidationAndDedup() throws {
@@ -149,6 +150,30 @@ final class TamalockAppleBridgeTests: XCTestCase {
                 return
             }
         }
+    }
+
+    func testComicSessionRegistryLockEpochInvalidation() throws {
+        let registry = ComicSessionRegistry()
+        let epochBefore = registry.currentLockEpoch
+        XCTAssertEqual(registry.activeSessionCount, 0)
+
+        registry.closeAll()
+        XCTAssertGreaterThan(registry.currentLockEpoch, epochBefore)
+
+        XCTAssertThrowsError(
+            try registry.openSession(
+                bytes: Data([0x52, 0x61, 0x72, 0x21]),
+                fileExtension: "cbr",
+                title: "test",
+                expectedEpoch: epochBefore
+            )
+        ) { error in
+            guard case TamalockError.boxLocked("comic") = error else {
+                XCTFail("Expected boxLocked(\"comic\"), got \(error)")
+                return
+            }
+        }
+        XCTAssertEqual(registry.activeSessionCount, 0)
     }
 
     func testResolveEnvironmentMatchesCloudSyncKindToICloudAvailability() throws {

@@ -139,10 +139,15 @@ class TamalockPlatformBridge implements BiometricPqSeedStore {
     cleanupDirPath: cleanupDirPath,
   );
 
-  Future<ComicSessionManifest> openComicSession({
-    required String boxId,
-    required String itemId,
-  }) => appleMedia.openComicSession(boxId: boxId, itemId: itemId);
+  Future<ComicSessionManifest> openComicArchive({
+    required Uint8List bytes,
+    required String fileExtension,
+    required String title,
+  }) => appleMedia.openComicArchive(
+    bytes: bytes,
+    fileExtension: fileExtension,
+    title: title,
+  );
 
   Future<Uint8List> readComicPage({
     required String sessionId,

@@ -1161,7 +1161,6 @@ typedef struct {
   void (*set_box_label)(const gchar* box_id, const gchar* name, TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
   void (*delete_box_label)(const gchar* box_id, TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
   void (*sync_host_preferences)(TamalockPigeonHostSyncedPreferences* prefs, TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
-  void (*set_block_screen_capture)(gboolean enabled, TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
   void (*update_now_playing)(TamalockPigeonHostNowPlayingMetadata* metadata, TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
   void (*clear_now_playing)(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, gpointer user_data);
 } TamalockPigeonSystemIntegrationApiVTable;
@@ -1381,25 +1380,6 @@ void tamalock_pigeon_system_integration_api_respond_sync_host_preferences(Tamalo
  * Responds with an error to SystemIntegrationApi.syncHostPreferences. 
  */
 void tamalock_pigeon_system_integration_api_respond_error_sync_host_preferences(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, const gchar* code, const gchar* message, FlValue* details);
-
-/**
- * tamalock_pigeon_system_integration_api_respond_set_block_screen_capture:
- * @response_handle: a #TamalockPigeonSystemIntegrationApiResponseHandle.
- *
- * Responds to SystemIntegrationApi.setBlockScreenCapture. 
- */
-void tamalock_pigeon_system_integration_api_respond_set_block_screen_capture(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle);
-
-/**
- * tamalock_pigeon_system_integration_api_respond_error_set_block_screen_capture:
- * @response_handle: a #TamalockPigeonSystemIntegrationApiResponseHandle.
- * @code: error code.
- * @message: error message.
- * @details: (allow-none): error details or %NULL.
- *
- * Responds with an error to SystemIntegrationApi.setBlockScreenCapture. 
- */
-void tamalock_pigeon_system_integration_api_respond_error_set_block_screen_capture(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, const gchar* code, const gchar* message, FlValue* details);
 
 /**
  * tamalock_pigeon_system_integration_api_respond_update_now_playing:

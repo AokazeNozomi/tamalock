@@ -3675,45 +3675,6 @@ static TamalockPigeonSystemIntegrationApiSyncHostPreferencesResponse* tamalock_p
   return self;
 }
 
-G_DECLARE_FINAL_TYPE(TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponse, tamalock_pigeon_system_integration_api_set_block_screen_capture_response, TAMALOCK_PIGEON, SYSTEM_INTEGRATION_API_SET_BLOCK_SCREEN_CAPTURE_RESPONSE, GObject)
-
-struct _TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponse {
-  GObject parent_instance;
-
-  FlValue* value;
-};
-
-G_DEFINE_TYPE(TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponse, tamalock_pigeon_system_integration_api_set_block_screen_capture_response, G_TYPE_OBJECT)
-
-static void tamalock_pigeon_system_integration_api_set_block_screen_capture_response_dispose(GObject* object) {
-  TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponse* self = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_SET_BLOCK_SCREEN_CAPTURE_RESPONSE(object);
-  g_clear_pointer(&self->value, fl_value_unref);
-  G_OBJECT_CLASS(tamalock_pigeon_system_integration_api_set_block_screen_capture_response_parent_class)->dispose(object);
-}
-
-static void tamalock_pigeon_system_integration_api_set_block_screen_capture_response_init(TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponse* self) {
-}
-
-static void tamalock_pigeon_system_integration_api_set_block_screen_capture_response_class_init(TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponseClass* klass) {
-  G_OBJECT_CLASS(klass)->dispose = tamalock_pigeon_system_integration_api_set_block_screen_capture_response_dispose;
-}
-
-static TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponse* tamalock_pigeon_system_integration_api_set_block_screen_capture_response_new() {
-  TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponse* self = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_SET_BLOCK_SCREEN_CAPTURE_RESPONSE(g_object_new(tamalock_pigeon_system_integration_api_set_block_screen_capture_response_get_type(), nullptr));
-  self->value = fl_value_new_list();
-  fl_value_append_take(self->value, fl_value_new_null());
-  return self;
-}
-
-static TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponse* tamalock_pigeon_system_integration_api_set_block_screen_capture_response_new_error(const gchar* code, const gchar* message, FlValue* details) {
-  TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponse* self = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API_SET_BLOCK_SCREEN_CAPTURE_RESPONSE(g_object_new(tamalock_pigeon_system_integration_api_set_block_screen_capture_response_get_type(), nullptr));
-  self->value = fl_value_new_list();
-  fl_value_append_take(self->value, fl_value_new_string(code));
-  fl_value_append_take(self->value, fl_value_new_string(message != nullptr ? message : ""));
-  fl_value_append_take(self->value, details != nullptr ? fl_value_ref(details) : fl_value_new_null());
-  return self;
-}
-
 G_DECLARE_FINAL_TYPE(TamalockPigeonSystemIntegrationApiUpdateNowPlayingResponse, tamalock_pigeon_system_integration_api_update_now_playing_response, TAMALOCK_PIGEON, SYSTEM_INTEGRATION_API_UPDATE_NOW_PLAYING_RESPONSE, GObject)
 
 struct _TamalockPigeonSystemIntegrationApiUpdateNowPlayingResponse {
@@ -3959,19 +3920,6 @@ static void tamalock_pigeon_system_integration_api_sync_host_preferences_cb(FlBa
   self->vtable->sync_host_preferences(prefs, handle, self->user_data);
 }
 
-static void tamalock_pigeon_system_integration_api_set_block_screen_capture_cb(FlBasicMessageChannel* channel, FlValue* message_, FlBasicMessageChannelResponseHandle* response_handle, gpointer user_data) {
-  TamalockPigeonSystemIntegrationApi* self = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API(user_data);
-
-  if (self->vtable == nullptr || self->vtable->set_block_screen_capture == nullptr) {
-    return;
-  }
-
-  FlValue* value0 = fl_value_get_list_value(message_, 0);
-  gboolean enabled = fl_value_get_bool(value0);
-  g_autoptr(TamalockPigeonSystemIntegrationApiResponseHandle) handle = tamalock_pigeon_system_integration_api_response_handle_new(channel, response_handle);
-  self->vtable->set_block_screen_capture(enabled, handle, self->user_data);
-}
-
 static void tamalock_pigeon_system_integration_api_update_now_playing_cb(FlBasicMessageChannel* channel, FlValue* message_, FlBasicMessageChannelResponseHandle* response_handle, gpointer user_data) {
   TamalockPigeonSystemIntegrationApi* self = TAMALOCK_PIGEON_SYSTEM_INTEGRATION_API(user_data);
 
@@ -4031,9 +3979,6 @@ void tamalock_pigeon_system_integration_api_set_method_handlers(FlBinaryMessenge
   g_autofree gchar* sync_host_preferences_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncHostPreferences%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) sync_host_preferences_channel = fl_basic_message_channel_new(messenger, sync_host_preferences_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(sync_host_preferences_channel, tamalock_pigeon_system_integration_api_sync_host_preferences_cb, g_object_ref(api_data), g_object_unref);
-  g_autofree gchar* set_block_screen_capture_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.setBlockScreenCapture%s", dot_suffix);
-  g_autoptr(FlBasicMessageChannel) set_block_screen_capture_channel = fl_basic_message_channel_new(messenger, set_block_screen_capture_channel_name, FL_MESSAGE_CODEC(codec));
-  fl_basic_message_channel_set_message_handler(set_block_screen_capture_channel, tamalock_pigeon_system_integration_api_set_block_screen_capture_cb, g_object_ref(api_data), g_object_unref);
   g_autofree gchar* update_now_playing_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.updateNowPlaying%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) update_now_playing_channel = fl_basic_message_channel_new(messenger, update_now_playing_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(update_now_playing_channel, tamalock_pigeon_system_integration_api_update_now_playing_cb, g_object_ref(api_data), g_object_unref);
@@ -4076,9 +4021,6 @@ void tamalock_pigeon_system_integration_api_clear_method_handlers(FlBinaryMessen
   g_autofree gchar* sync_host_preferences_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncHostPreferences%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) sync_host_preferences_channel = fl_basic_message_channel_new(messenger, sync_host_preferences_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(sync_host_preferences_channel, nullptr, nullptr, nullptr);
-  g_autofree gchar* set_block_screen_capture_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.setBlockScreenCapture%s", dot_suffix);
-  g_autoptr(FlBasicMessageChannel) set_block_screen_capture_channel = fl_basic_message_channel_new(messenger, set_block_screen_capture_channel_name, FL_MESSAGE_CODEC(codec));
-  fl_basic_message_channel_set_message_handler(set_block_screen_capture_channel, nullptr, nullptr, nullptr);
   g_autofree gchar* update_now_playing_channel_name = g_strdup_printf("dev.flutter.pigeon.tamalock.SystemIntegrationApi.updateNowPlaying%s", dot_suffix);
   g_autoptr(FlBasicMessageChannel) update_now_playing_channel = fl_basic_message_channel_new(messenger, update_now_playing_channel_name, FL_MESSAGE_CODEC(codec));
   fl_basic_message_channel_set_message_handler(update_now_playing_channel, nullptr, nullptr, nullptr);
@@ -4244,22 +4186,6 @@ void tamalock_pigeon_system_integration_api_respond_error_sync_host_preferences(
   g_autoptr(GError) error = nullptr;
   if (!fl_basic_message_channel_respond(response_handle->channel, response_handle->response_handle, response->value, &error)) {
     g_warning("Failed to send response to %s.%s: %s", "SystemIntegrationApi", "syncHostPreferences", error->message);
-  }
-}
-
-void tamalock_pigeon_system_integration_api_respond_set_block_screen_capture(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle) {
-  g_autoptr(TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponse) response = tamalock_pigeon_system_integration_api_set_block_screen_capture_response_new();
-  g_autoptr(GError) error = nullptr;
-  if (!fl_basic_message_channel_respond(response_handle->channel, response_handle->response_handle, response->value, &error)) {
-    g_warning("Failed to send response to %s.%s: %s", "SystemIntegrationApi", "setBlockScreenCapture", error->message);
-  }
-}
-
-void tamalock_pigeon_system_integration_api_respond_error_set_block_screen_capture(TamalockPigeonSystemIntegrationApiResponseHandle* response_handle, const gchar* code, const gchar* message, FlValue* details) {
-  g_autoptr(TamalockPigeonSystemIntegrationApiSetBlockScreenCaptureResponse) response = tamalock_pigeon_system_integration_api_set_block_screen_capture_response_new_error(code, message, details);
-  g_autoptr(GError) error = nullptr;
-  if (!fl_basic_message_channel_respond(response_handle->channel, response_handle->response_handle, response->value, &error)) {
-    g_warning("Failed to send response to %s.%s: %s", "SystemIntegrationApi", "setBlockScreenCapture", error->message);
   }
 }
 

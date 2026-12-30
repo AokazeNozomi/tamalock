@@ -919,7 +919,6 @@ protocol SystemIntegrationApi {
   func setBoxLabel(boxId: String, name: String) async throws
   func deleteBoxLabel(boxId: String) async throws
   func syncHostPreferences(prefs: HostSyncedPreferences) async throws
-  func setBlockScreenCapture(enabled: Bool) async throws
   func updateNowPlaying(metadata: HostNowPlayingMetadata) async throws
   func clearNowPlaying() async throws
 }
@@ -1097,23 +1096,6 @@ class SystemIntegrationApiSetup {
       }
     } else {
       syncHostPreferencesChannel.setMessageHandler(nil)
-    }
-    let setBlockScreenCaptureChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.tamalock.SystemIntegrationApi.setBlockScreenCapture\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
-    if let api = api {
-      setBlockScreenCaptureChannel.setMessageHandler { message, reply in
-        let args = message as! [Any?]
-        let enabledArg = args[0] as! Bool
-        Task { @MainActor in
-          do {
-            try await api.setBlockScreenCapture(enabled: enabledArg)
-            reply(wrapResult(nil))
-          } catch {
-            reply(wrapError(error))
-          }
-        }
-      }
-    } else {
-      setBlockScreenCaptureChannel.setMessageHandler(nil)
     }
     let updateNowPlayingChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.tamalock.SystemIntegrationApi.updateNowPlaying\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {

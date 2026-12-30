@@ -23,7 +23,7 @@ public final class AppleVaultBridgeCore: @unchecked Sendable {
     public let biometricStore: KeychainBiometricKeyStore
     public let sessionStore: SharedSessionKeyStore
     public let darwinNotifier: VaultDarwinNotifier
-    public let comicCoordinator: ComicSessionCoordinator
+    public let comicSessions: ComicSessionRegistry
     public let pdfStore: PdfSessionStore
     public let preferencesStore: AppGroupPreferencesStore
     public let nowPlaying: AppleNowPlayingController
@@ -41,10 +41,7 @@ public final class AppleVaultBridgeCore: @unchecked Sendable {
         self.biometricStore = KeychainBiometricKeyStore()
         self.sessionStore = SharedSessionKeyStore()
         self.darwinNotifier = VaultDarwinNotifier()
-        self.comicCoordinator = ComicSessionCoordinator(
-            biometricStore: biometricStore,
-            sessionStore: sessionStore
-        )
+        self.comicSessions = ComicSessionRegistry()
         self.pdfStore = PdfSessionStore()
         self.preferencesStore = AppGroupPreferencesStore(suiteName: appGroupId)
         self.nowPlaying = AppleNowPlayingController(onCommand: onRemoteCommand)
@@ -118,10 +115,11 @@ public final class AppleVaultBridgeCore: @unchecked Sendable {
         sessionStateLock.lock()
         lastKnownActiveBoxIds.remove(lowerBoxId)
         sessionStateLock.unlock()
-        // PdfSessionStore is not box-scoped (Pigeon pdfOpenFromBytes carries no boxId),
-        // so clearAll() fails closed to avoid retaining a locked box's PDF in memory.
+        // Neither PdfSessionStore nor ComicSessionRegistry is box-scoped
+        // (openComicArchive / pdfOpenFromBytes carry no boxId), so close all to
+        // fail closed and never retain a locked box's media in memory or temp.
         pdfStore.clearAll()
-        comicCoordinator.closeAndLock(boxId: boxId)
+        comicSessions.closeAll()
         FileProviderDomainSync.shared.notifyBoxLocked(boxId: boxId, boxName: boxName)
         var remaining = Set(sessionStore.activeUnlockedBoxIds().map { $0.lowercased() })
         remaining.remove(lowerBoxId)
@@ -139,7 +137,7 @@ public final class AppleVaultBridgeCore: @unchecked Sendable {
         lastKnownActiveBoxIds.removeAll()
         sessionStateLock.unlock()
         pdfStore.clearAll()
-        comicCoordinator.closeAndLockAll()
+        comicSessions.closeAll()
         FileProviderDomainSync.shared.notifyAllBoxesLocked(descriptors: descriptors)
         AppleTempStagingGuard.purgeAllTempStaging()
         DispatchQueue.main.async { [nowPlaying] in
@@ -154,13 +152,13 @@ public final class AppleVaultBridgeCore: @unchecked Sendable {
         let revoked = lastKnownActiveBoxIds.subtracting(activeLower)
         lastKnownActiveBoxIds = activeLower
         sessionStateLock.unlock()
-        comicCoordinator.reconcileRevoked(activeBoxIdsLowercased: activeLower)
         if !revoked.isEmpty {
             pdfStore.clearAll()
+            comicSessions.closeAll()
         }
         if active.isEmpty {
             pdfStore.clearAll()
-            comicCoordinator.closeAndLockAll()
+            comicSessions.closeAll()
             DispatchQueue.main.async { [nowPlaying] in
                 nowPlaying.clear()
             }
@@ -174,7 +172,7 @@ public final class AppleVaultBridgeCore: @unchecked Sendable {
         lastKnownActiveBoxIds.removeAll()
         sessionStateLock.unlock()
         pdfStore.clearAll()
-        comicCoordinator.closeAndLockAll()
+        comicSessions.closeAll()
         AppleTempStagingGuard.purgeAllTempStaging()
         DispatchQueue.main.async { [nowPlaying] in
             nowPlaying.clear()

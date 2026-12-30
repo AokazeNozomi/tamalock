@@ -156,10 +156,6 @@ class LinuxPlatformBridge {
       TamalockPigeonHostSyncedPreferences* prefs,
       TamalockPigeonSystemIntegrationApiResponseHandle* response_handle,
       gpointer user_data);
-  static void OnSetBlockScreenCapture(
-      gboolean enabled,
-      TamalockPigeonSystemIntegrationApiResponseHandle* response_handle,
-      gpointer user_data);
   static void OnUpdateNowPlaying(
       TamalockPigeonHostNowPlayingMetadata* metadata,
       TamalockPigeonSystemIntegrationApiResponseHandle* response_handle,

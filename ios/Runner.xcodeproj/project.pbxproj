@@ -28,8 +28,9 @@
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
 		A1B2C3012F0000010000001A /* ApplePlatformBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3012F00000100000019 /* ApplePlatformBridge.swift */; };
-		A1B2C3012F00000100000051 /* PlatformApis.g.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3012F00000100000050 /* PlatformApis.g.swift */; };
-		A1B2C3012F00000100000053 /* AppleMediaApi.g.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3012F00000100000052 /* AppleMediaApi.g.swift */; };
+		A1B2C3012F00000100000061 /* PlatformApis.g.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3012F00000100000060 /* PlatformApis.g.swift */; };
+		A1B2C3012F00000100000063 /* AppleMediaApi.g.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3012F00000100000062 /* AppleMediaApi.g.swift */; };
+		A1B2C3012F00000100000065 /* ApplePlatformBridgeBase.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3012F00000100000064 /* ApplePlatformBridgeBase.swift */; };
 		A1B2C3012F00000100000006 /* PrivacyOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3012F00000100000005 /* PrivacyOverlay.swift */; };
 		A1B2C3012F00000100000031 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3012F00000100000030 /* PrivacyInfo.xcprivacy */; };
 		A1B2C3012F00000100000032 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3012F00000100000030 /* PrivacyInfo.xcprivacy */; };
@@ -134,8 +135,9 @@
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1B2C3012F00000100000019 /* ApplePlatformBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplePlatformBridge.swift; sourceTree = "<group>"; };
-		A1B2C3012F00000100000050 /* PlatformApis.g.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlatformApis.g.swift; sourceTree = "<group>"; };
-		A1B2C3012F00000100000052 /* AppleMediaApi.g.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMediaApi.g.swift; sourceTree = "<group>"; };
+		A1B2C3012F00000100000060 /* PlatformApis.g.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PlatformApis.g.swift; path = ../apple/SharedRunner/PlatformApis.g.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3012F00000100000062 /* AppleMediaApi.g.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppleMediaApi.g.swift; path = ../apple/SharedRunner/AppleMediaApi.g.swift; sourceTree = SOURCE_ROOT; };
+		A1B2C3012F00000100000064 /* ApplePlatformBridgeBase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ApplePlatformBridgeBase.swift; path = ../apple/SharedRunner/ApplePlatformBridgeBase.swift; sourceTree = SOURCE_ROOT; };
 		A1B2C3012F00000100000005 /* PrivacyOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyOverlay.swift; sourceTree = "<group>"; };
 		A1B2C3012F00000100000007 /* Runner.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Runner.entitlements; sourceTree = "<group>"; };
 		A1B2C3012F00000100000030 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -312,8 +314,9 @@
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				A1B2C3012F00000100000019 /* ApplePlatformBridge.swift */,
-				A1B2C3012F00000100000050 /* PlatformApis.g.swift */,
-				A1B2C3012F00000100000052 /* AppleMediaApi.g.swift */,
+				A1B2C3012F00000100000060 /* PlatformApis.g.swift */,
+				A1B2C3012F00000100000062 /* AppleMediaApi.g.swift */,
+				A1B2C3012F00000100000064 /* ApplePlatformBridgeBase.swift */,
 				A1B2C3012F00000100000005 /* PrivacyOverlay.swift */,
 				A1B2C3012F00000100000007 /* Runner.entitlements */,
 				A1B2C3012F00000100000030 /* PrivacyInfo.xcprivacy */,
@@ -678,8 +681,9 @@
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				A1B2C3012F0000010000001A /* ApplePlatformBridge.swift in Sources */,
-				A1B2C3012F00000100000051 /* PlatformApis.g.swift in Sources */,
-				A1B2C3012F00000100000053 /* AppleMediaApi.g.swift in Sources */,
+				A1B2C3012F00000100000061 /* PlatformApis.g.swift in Sources */,
+				A1B2C3012F00000100000063 /* AppleMediaApi.g.swift in Sources */,
+				A1B2C3012F00000100000065 /* ApplePlatformBridgeBase.swift in Sources */,
 				A1B2C3012F00000100000006 /* PrivacyOverlay.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

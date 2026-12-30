@@ -217,53 +217,12 @@ struct HostComicPageEntry: Hashable, CustomStringConvertible {
 }
 
 /// Generated class from Pigeon that represents data sent in messages.
-struct HostComicChapterEntry: Hashable, CustomStringConvertible {
-  var title: String
-  var startPageIndex: Int64
-
-
-  // swift-format-ignore: AlwaysUseLowerCamelCase
-  static func fromList(_ pigeonVar_list: [Any?]) -> HostComicChapterEntry? {
-    let title = pigeonVar_list[0] as! String
-    let startPageIndex = pigeonVar_list[1] as! Int64
-
-    return HostComicChapterEntry(
-      title: title,
-      startPageIndex: startPageIndex
-    )
-  }
-  func toList() -> [Any?] {
-    return [
-      title,
-      startPageIndex,
-    ]
-  }
-  static func == (lhs: HostComicChapterEntry, rhs: HostComicChapterEntry) -> Bool {
-    if Swift.type(of: lhs) != Swift.type(of: rhs) {
-      return false
-    }
-    return AppleMediaPigeonInternal.deepEquals(lhs.title, rhs.title) && AppleMediaPigeonInternal.deepEquals(lhs.startPageIndex, rhs.startPageIndex)
-  }
-
-  func hash(into hasher: inout Hasher) {
-    hasher.combine("HostComicChapterEntry")
-    AppleMediaPigeonInternal.deepHash(value: title, hasher: &hasher)
-    AppleMediaPigeonInternal.deepHash(value: startPageIndex, hasher: &hasher)
-  }
-
-  public var description: String {
-    return "HostComicChapterEntry(title: \(String(describing: title)), startPageIndex: \(String(describing: startPageIndex)))"
-  }
-}
-
-/// Generated class from Pigeon that represents data sent in messages.
 struct HostComicSessionManifest: Hashable, CustomStringConvertible {
   var sessionId: String
   var title: String
   var format: String
   var pageCount: Int64
   var pages: [HostComicPageEntry]
-  var chapters: [HostComicChapterEntry]
 
 
   // swift-format-ignore: AlwaysUseLowerCamelCase
@@ -273,15 +232,13 @@ struct HostComicSessionManifest: Hashable, CustomStringConvertible {
     let format = pigeonVar_list[2] as! String
     let pageCount = pigeonVar_list[3] as! Int64
     let pages = pigeonVar_list[4] as! [HostComicPageEntry]
-    let chapters = pigeonVar_list[5] as! [HostComicChapterEntry]
 
     return HostComicSessionManifest(
       sessionId: sessionId,
       title: title,
       format: format,
       pageCount: pageCount,
-      pages: pages,
-      chapters: chapters
+      pages: pages
     )
   }
   func toList() -> [Any?] {
@@ -291,14 +248,13 @@ struct HostComicSessionManifest: Hashable, CustomStringConvertible {
       format,
       pageCount,
       pages,
-      chapters,
     ]
   }
   static func == (lhs: HostComicSessionManifest, rhs: HostComicSessionManifest) -> Bool {
     if Swift.type(of: lhs) != Swift.type(of: rhs) {
       return false
     }
-    return AppleMediaPigeonInternal.deepEquals(lhs.sessionId, rhs.sessionId) && AppleMediaPigeonInternal.deepEquals(lhs.title, rhs.title) && AppleMediaPigeonInternal.deepEquals(lhs.format, rhs.format) && AppleMediaPigeonInternal.deepEquals(lhs.pageCount, rhs.pageCount) && AppleMediaPigeonInternal.deepEquals(lhs.pages, rhs.pages) && AppleMediaPigeonInternal.deepEquals(lhs.chapters, rhs.chapters)
+    return AppleMediaPigeonInternal.deepEquals(lhs.sessionId, rhs.sessionId) && AppleMediaPigeonInternal.deepEquals(lhs.title, rhs.title) && AppleMediaPigeonInternal.deepEquals(lhs.format, rhs.format) && AppleMediaPigeonInternal.deepEquals(lhs.pageCount, rhs.pageCount) && AppleMediaPigeonInternal.deepEquals(lhs.pages, rhs.pages)
   }
 
   func hash(into hasher: inout Hasher) {
@@ -308,11 +264,10 @@ struct HostComicSessionManifest: Hashable, CustomStringConvertible {
     AppleMediaPigeonInternal.deepHash(value: format, hasher: &hasher)
     AppleMediaPigeonInternal.deepHash(value: pageCount, hasher: &hasher)
     AppleMediaPigeonInternal.deepHash(value: pages, hasher: &hasher)
-    AppleMediaPigeonInternal.deepHash(value: chapters, hasher: &hasher)
   }
 
   public var description: String {
-    return "HostComicSessionManifest(sessionId: \(String(describing: sessionId)), title: \(String(describing: title)), format: \(String(describing: format)), pageCount: \(String(describing: pageCount)), pages: \(String(describing: pages)), chapters: \(String(describing: chapters)))"
+    return "HostComicSessionManifest(sessionId: \(String(describing: sessionId)), title: \(String(describing: title)), format: \(String(describing: format)), pageCount: \(String(describing: pageCount)), pages: \(String(describing: pages)))"
   }
 }
 
@@ -552,18 +507,16 @@ private class AppleMediaPigeonCodecReader: FlutterStandardReader {
     case 129:
       return HostComicPageEntry.fromList(self.readValue() as! [Any?])
     case 130:
-      return HostComicChapterEntry.fromList(self.readValue() as! [Any?])
-    case 131:
       return HostComicSessionManifest.fromList(self.readValue() as! [Any?])
-    case 132:
+    case 131:
       return HostPdfPageInfo.fromList(self.readValue() as! [Any?])
-    case 133:
+    case 132:
       return HostPdfDocumentInfo.fromList(self.readValue() as! [Any?])
-    case 134:
+    case 133:
       return HostPageContextMenuAction.fromList(self.readValue() as! [Any?])
-    case 135:
+    case 134:
       return HostPageContextMenuRegion.fromList(self.readValue() as! [Any?])
-    case 136:
+    case 135:
       return HostVisionCapabilities.fromList(self.readValue() as! [Any?])
     default:
       return super.readValue(ofType: type)
@@ -576,26 +529,23 @@ private class AppleMediaPigeonCodecWriter: FlutterStandardWriter {
     if let value = value as? HostComicPageEntry {
       super.writeByte(129)
       super.writeValue(value.toList())
-    } else if let value = value as? HostComicChapterEntry {
+    } else if let value = value as? HostComicSessionManifest {
       super.writeByte(130)
       super.writeValue(value.toList())
-    } else if let value = value as? HostComicSessionManifest {
+    } else if let value = value as? HostPdfPageInfo {
       super.writeByte(131)
       super.writeValue(value.toList())
-    } else if let value = value as? HostPdfPageInfo {
+    } else if let value = value as? HostPdfDocumentInfo {
       super.writeByte(132)
       super.writeValue(value.toList())
-    } else if let value = value as? HostPdfDocumentInfo {
+    } else if let value = value as? HostPageContextMenuAction {
       super.writeByte(133)
       super.writeValue(value.toList())
-    } else if let value = value as? HostPageContextMenuAction {
+    } else if let value = value as? HostPageContextMenuRegion {
       super.writeByte(134)
       super.writeValue(value.toList())
-    } else if let value = value as? HostPageContextMenuRegion {
-      super.writeByte(135)
-      super.writeValue(value.toList())
     } else if let value = value as? HostVisionCapabilities {
-      super.writeByte(136)
+      super.writeByte(135)
       super.writeValue(value.toList())
     } else {
       super.writeValue(value)
@@ -620,7 +570,7 @@ class AppleMediaPigeonCodec: FlutterStandardMessageCodec, @unchecked Sendable {
 
 /// Generated protocol from Pigeon that represents a handler of messages from Flutter.
 protocol AppleMediaApi {
-  func openComicSession(boxId: String, itemId: String) async throws -> HostComicSessionManifest
+  func openComicArchive(bytes: FlutterStandardTypedData, fileExtension: String, title: String) async throws -> HostComicSessionManifest
   func readComicPage(sessionId: String, pageIndex: Int64) async throws -> FlutterStandardTypedData
   func closeComicSession(sessionId: String) async throws
   func pdfOpenFromBytes(bytes: FlutterStandardTypedData) async throws -> HostPdfDocumentInfo?
@@ -638,15 +588,16 @@ class AppleMediaApiSetup {
   /// Sets up an instance of `AppleMediaApi` to handle messages through the `binaryMessenger`.
   static func setUp(binaryMessenger: FlutterBinaryMessenger, api: AppleMediaApi?, messageChannelSuffix: String = "") {
     let channelSuffix = messageChannelSuffix.count > 0 ? ".\(messageChannelSuffix)" : ""
-    let openComicSessionChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.tamalock.AppleMediaApi.openComicSession\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
+    let openComicArchiveChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.tamalock.AppleMediaApi.openComicArchive\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {
-      openComicSessionChannel.setMessageHandler { message, reply in
+      openComicArchiveChannel.setMessageHandler { message, reply in
         let args = message as! [Any?]
-        let boxIdArg = args[0] as! String
-        let itemIdArg = args[1] as! String
+        let bytesArg = args[0] as! FlutterStandardTypedData
+        let fileExtensionArg = args[1] as! String
+        let titleArg = args[2] as! String
         Task { @MainActor in
           do {
-            let result = try await api.openComicSession(boxId: boxIdArg, itemId: itemIdArg)
+            let result = try await api.openComicArchive(bytes: bytesArg, fileExtension: fileExtensionArg, title: titleArg)
             reply(wrapResult(result))
           } catch {
             reply(wrapError(error))
@@ -654,7 +605,7 @@ class AppleMediaApiSetup {
         }
       }
     } else {
-      openComicSessionChannel.setMessageHandler(nil)
+      openComicArchiveChannel.setMessageHandler(nil)
     }
     let readComicPageChannel = FlutterBasicMessageChannel(name: "dev.flutter.pigeon.tamalock.AppleMediaApi.readComicPage\(channelSuffix)", binaryMessenger: binaryMessenger, codec: codec)
     if let api = api {

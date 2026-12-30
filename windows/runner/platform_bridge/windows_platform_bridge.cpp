@@ -1487,16 +1487,6 @@ void WindowsPlatformBridge::SyncHostPreferences(
   result(std::nullopt);
 }
 
-void WindowsPlatformBridge::SetBlockScreenCapture(
-    bool enabled,
-    std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
-        result) {
-  if (privacy_guard_ != nullptr) {
-    privacy_guard_->SetBlockScreenCapture(enabled);
-  }
-  result(std::nullopt);
-}
-
 void WindowsPlatformBridge::UpdateNowPlaying(
     const tamalock_pigeon::HostNowPlayingMetadata& metadata,
     std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>

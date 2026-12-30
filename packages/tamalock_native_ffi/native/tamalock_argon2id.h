@@ -15,6 +15,12 @@ extern "C" {
 #endif
 
 /*
+ * Securely zeroes memory in a manner resistant to compiler dead-store
+ * elimination.
+ */
+TAMALOCK_EXPORT void tamalock_secure_zero(void* ptr, size_t len);
+
+/*
  * Computes RFC 9106 Argon2id (version 0x13) raw hash.
  * Returns 0 on success, non-zero error code on invalid parameters or OOM.
  */

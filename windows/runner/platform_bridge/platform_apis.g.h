@@ -601,9 +601,6 @@ class SystemIntegrationApi {
   virtual void SyncHostPreferences(
     const HostSyncedPreferences& prefs,
     std::function<void(std::optional<FlutterError> reply)> result) = 0;
-  virtual void SetBlockScreenCapture(
-    bool enabled,
-    std::function<void(std::optional<FlutterError> reply)> result) = 0;
   virtual void UpdateNowPlaying(
     const HostNowPlayingMetadata& metadata,
     std::function<void(std::optional<FlutterError> reply)> result) = 0;

@@ -20,53 +20,38 @@ public struct ComicPageDescriptor: Codable, Equatable, Sendable {
     }
 }
 
-public struct ComicChapterDescriptor: Codable, Equatable, Sendable {
-    public let title: String
-    public let startPageIndex: Int
-
-    public init(title: String, startPageIndex: Int) {
-        self.title = title
-        self.startPageIndex = startPageIndex
-    }
-}
-
 public struct ComicSessionManifest: Codable, Equatable, Sendable {
     public let sessionId: String
     public let title: String
     public let format: String
     public let pageCount: Int
     public let pages: [ComicPageDescriptor]
-    public let chapters: [ComicChapterDescriptor]
 
     public init(
         sessionId: String,
         title: String,
         format: String,
         pageCount: Int,
-        pages: [ComicPageDescriptor],
-        chapters: [ComicChapterDescriptor] = []
+        pages: [ComicPageDescriptor]
     ) {
         self.sessionId = sessionId
         self.title = title
         self.format = format
         self.pageCount = pageCount
         self.pages = pages
-        self.chapters = chapters
     }
 }
 
 /// Decodes encrypted CBR/RAR and CB7/7z comic archives on demand in the main
 /// Apple Runner process (keeps `SWCompression` and `UnrarKit` out of app extensions).
-/// 7z stays 100% in memory; RAR uses an ephemeral temp file purged on close.
+/// 7z stays 100% in memory; RAR uses an opaque 0600 ephemeral temp file zeroized and purged on close/error/lock.
 public final class ComicArchiveSession: @unchecked Sendable {
     private enum Backing {
         case memoryImages(entries: [(name: String, data: Data)])
-        case rar(archive: URKArchive, filenames: [String], tempFileURL: URL)
+        case rar(archive: URKArchive, filenames: [String], tempFileURL: URL, tempDirURL: URL)
     }
 
     public let sessionId: String
-    public let boxId: String
-    public let itemId: String
     public let title: String
     public let format: String
     public let pages: [ComicPageDescriptor]
@@ -78,53 +63,62 @@ public final class ComicArchiveSession: @unchecked Sendable {
     private static let maxPageBytes = 32 * 1024 * 1024 // 32 MiB per page
     private static let maxSessionArchiveBytes = 256 * 1024 * 1024 // 256 MiB total
     private static let maxPageCount = 10_000
+    private static let zeroChunkSize = 1024 * 1024
 
     public static func open(
-        vault: VaultManager,
-        boxId: String,
-        itemId: String,
-        fileName: String
+        bytes: Data,
+        fileExtension: String,
+        title: String
     ) throws -> ComicArchiveSession {
-        let url = URL(fileURLWithPath: fileName)
-        let ext = url.pathExtension.lowercased()
-        let stem = url.deletingPathExtension().lastPathComponent
-        let title = stem.isEmpty ? fileName : stem
+        let ext = AppleTempStagingGuard.sanitizeExtension(
+            fileExtension.trimmingCharacters(in: CharacterSet(charactersIn: ".")),
+            fallback: ""
+        )
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = trimmedTitle.isEmpty ? "Comic" : trimmedTitle
         let sessionId = UUID().uuidString.lowercased()
+
+        guard !bytes.isEmpty, bytes.count <= maxSessionArchiveBytes else {
+            throw TamalockError.corruptedContainer("Comic archive exceeds maximum safe size.")
+        }
 
         switch ext {
         case "cb7", "7z":
-            let header = try vault.readItemHeader(boxId: boxId, itemId: itemId)
-            guard header.plaintextSize <= UInt64(maxSessionArchiveBytes) else {
-                throw TamalockError.corruptedContainer("Comic archive exceeds maximum safe size.")
-            }
-            let data = try vault.readItemData(boxId: boxId, itemId: itemId)
-            let entries = try extractSevenZipImages(from: data)
+            let entries = try extractSevenZipImages(from: bytes)
             let pages = buildDescriptors(from: entries)
             return ComicArchiveSession(
                 sessionId: sessionId,
-                boxId: boxId,
-                itemId: itemId,
-                title: title,
+                title: resolvedTitle,
                 format: ext.uppercased(),
                 pages: pages,
                 backing: .memoryImages(entries: entries)
             )
 
         case "cbr", "rar":
-            let header = try vault.readItemHeader(boxId: boxId, itemId: itemId)
-            guard header.plaintextSize <= UInt64(maxSessionArchiveBytes) else {
-                throw TamalockError.corruptedContainer("RAR/CBR archive exceeds maximum safe size.")
-            }
-            let tempDir = FileManager.default.temporaryDirectory
+            let fm = FileManager.default
+            let tempDir = fm.temporaryDirectory
                 .appendingPathComponent("tamalock_comic_\(sessionId)", isDirectory: true)
-            // Use an opaque temp filename so plaintext item names never touch disk.
-            let tempFile = try vault.exportItemToOpaqueTempFile(
-                boxId: boxId,
-                itemId: itemId,
-                in: tempDir,
-                fileExtension: ext
-            )
+            let tempFile = tempDir.appendingPathComponent("archive.\(ext)")
             do {
+                try fm.createDirectory(
+                    at: tempDir,
+                    withIntermediateDirectories: true,
+                    attributes: [.posixPermissions: 0o700]
+                )
+                var rv = URLResourceValues()
+                rv.isExcludedFromBackup = true
+                var mutableDir = tempDir
+                try? mutableDir.setResourceValues(rv)
+
+                var attrs: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
+                #if os(iOS)
+                attrs[.protectionKey] = FileProtectionType.complete
+                #endif
+                guard fm.createFile(atPath: tempFile.path, contents: bytes, attributes: attrs) else {
+                    throw TamalockError.storageError("Failed to stage comic archive.")
+                }
+                BundlePaths.applyFileProtection(to: tempFile)
+
                 let archive = try URKArchive(url: tempFile)
                 let infos = try archive.listFileInfo()
                 guard infos.count <= maxPageCount else {
@@ -161,15 +155,13 @@ public final class ComicArchiveSession: @unchecked Sendable {
                 }
                 return ComicArchiveSession(
                     sessionId: sessionId,
-                    boxId: boxId,
-                    itemId: itemId,
-                    title: title,
+                    title: resolvedTitle,
                     format: ext.uppercased(),
                     pages: pages,
-                    backing: .rar(archive: archive, filenames: cappedNames, tempFileURL: tempDir)
+                    backing: .rar(archive: archive, filenames: cappedNames, tempFileURL: tempFile, tempDirURL: tempDir)
                 )
             } catch {
-                try? FileManager.default.removeItem(at: tempDir)
+                zeroizeAndRemove(fileURL: tempFile, dirURL: tempDir)
                 throw TamalockError.corruptedContainer("Failed to read RAR/CBR archive: \(error.localizedDescription)")
             }
 
@@ -180,16 +172,12 @@ public final class ComicArchiveSession: @unchecked Sendable {
 
     private init(
         sessionId: String,
-        boxId: String,
-        itemId: String,
         title: String,
         format: String,
         pages: [ComicPageDescriptor],
         backing: Backing
     ) {
         self.sessionId = sessionId
-        self.boxId = boxId
-        self.itemId = itemId
         self.title = title
         self.format = format
         self.pages = pages
@@ -206,8 +194,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
             title: title,
             format: format,
             pageCount: pages.count,
-            pages: pages,
-            chapters: []
+            pages: pages
         )
     }
 
@@ -215,7 +202,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !closed else {
-            throw TamalockError.boxLocked(boxId)
+            throw TamalockError.boxLocked("comic")
         }
         guard index >= 0 && index < pages.count else {
             throw TamalockError.invalidArgument("Page index \(index) out of range.")
@@ -225,7 +212,7 @@ public final class ComicArchiveSession: @unchecked Sendable {
         case .memoryImages(let entries):
             return entries[index].data
 
-        case .rar(let archive, let filenames, _):
+        case .rar(let archive, let filenames, _, _):
             return try Self.extractRarEntryBounded(
                 archive: archive,
                 filename: filenames[index],
@@ -247,10 +234,32 @@ public final class ComicArchiveSession: @unchecked Sendable {
                 CryptoPrimitives.secureZero(&entries[i].data)
             }
             entries.removeAll(keepingCapacity: false)
-        } else if case .rar(_, _, let tempDir) = previousBacking {
+        } else if case .rar(_, _, let tempFile, let tempDir) = previousBacking {
             previousBacking = nil
-            try? FileManager.default.removeItem(at: tempDir)
+            Self.zeroizeAndRemove(fileURL: tempFile, dirURL: tempDir)
         }
+    }
+
+    private static func zeroizeAndRemove(fileURL: URL, dirURL: URL) {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: fileURL.path),
+           let handle = try? FileHandle(forUpdating: fileURL) {
+            let fileSize = (try? handle.seekToEnd()) ?? 0
+            try? handle.seek(toOffset: 0)
+            let zeros = Data(count: zeroChunkSize)
+            var remaining = fileSize
+            while remaining > 0 {
+                let toWrite = Int(min(remaining, UInt64(zeroChunkSize)))
+                if toWrite == zeroChunkSize {
+                    handle.write(zeros)
+                } else {
+                    handle.write(zeros.prefix(toWrite))
+                }
+                remaining -= UInt64(toWrite)
+            }
+            try? handle.close()
+        }
+        try? fm.removeItem(at: dirURL)
     }
 
     // MARK: - Archive Cover Thumbnail Helper for Runner Staging
@@ -413,58 +422,55 @@ public final class ComicArchiveSession: @unchecked Sendable {
     }
 }
 
-/// Thread-safe registry of open comic reading sessions, auto-closing sessions when a box locks.
+/// Thread-safe registry of open comic reading sessions with lock-epoch
+/// invalidation (mirrors `PdfSessionStore`: fail-closed on any box/global lock).
 public final class ComicSessionRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var sessions: [String: ComicArchiveSession] = [:]
-    private var boxLockEpochs: [String: UInt64] = [:]
-    private var globalLockEpoch: UInt64 = 0
+    private var lockEpoch: UInt64 = 0
 
     public init() {}
 
-    public func openSession(
-        vault: VaultManager,
-        boxId: String,
-        itemId: String
-    ) throws -> ComicSessionManifest {
-        let canonicalBoxId = boxId.lowercased()
+    public var currentLockEpoch: UInt64 {
         lock.lock()
-        let startBoxEpoch = boxLockEpochs[canonicalBoxId] ?? 0
-        let startGlobalEpoch = globalLockEpoch
+        defer { lock.unlock() }
+        return lockEpoch
+    }
+
+    public var activeSessionCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return sessions.count
+    }
+
+    public func openSession(
+        bytes: Data,
+        fileExtension: String,
+        title: String,
+        expectedEpoch: UInt64? = nil
+    ) throws -> ComicSessionManifest {
+        lock.lock()
+        let startEpoch = expectedEpoch ?? lockEpoch
+        if lockEpoch != startEpoch {
+            lock.unlock()
+            throw TamalockError.boxLocked("comic")
+        }
         lock.unlock()
 
-        let item = try vault.getItem(boxId: canonicalBoxId, itemId: itemId)
         let session = try ComicArchiveSession.open(
-            vault: vault,
-            boxId: canonicalBoxId,
-            itemId: itemId,
-            fileName: item.name
+            bytes: bytes,
+            fileExtension: fileExtension,
+            title: title
         )
         lock.lock()
-        let lockedDuringOpen =
-            (boxLockEpochs[canonicalBoxId] ?? 0) != startBoxEpoch
-            || globalLockEpoch != startGlobalEpoch
-            || !vault.isBoxUnlocked(boxId: canonicalBoxId)
-        if lockedDuringOpen {
+        guard lockEpoch == startEpoch else {
             lock.unlock()
             session.close()
-            throw TamalockError.boxLocked(canonicalBoxId)
+            throw TamalockError.boxLocked("comic")
         }
         sessions[session.sessionId] = session
         lock.unlock()
         return session.manifest
-    }
-
-    public func boxId(forSessionId sessionId: String) -> String? {
-        lock.lock()
-        defer { lock.unlock() }
-        return sessions[sessionId]?.boxId
-    }
-
-    public func activeBoxIds() -> Set<String> {
-        lock.lock()
-        defer { lock.unlock() }
-        return Set(sessions.values.map { $0.boxId.lowercased() })
     }
 
     public func pageData(sessionId: String, pageIndex: Int) throws -> Data {
@@ -484,21 +490,9 @@ public final class ComicSessionRegistry: @unchecked Sendable {
         session?.close()
     }
 
-    public func closeSessions(forBoxId boxId: String) {
-        let canonical = boxId.lowercased()
-        lock.lock()
-        boxLockEpochs[canonical, default: 0] &+= 1
-        let matching = sessions.values.filter { $0.boxId.lowercased() == canonical }
-        for s in matching {
-            sessions.removeValue(forKey: s.sessionId)
-        }
-        lock.unlock()
-        for s in matching { s.close() }
-    }
-
     public func closeAll() {
         lock.lock()
-        globalLockEpoch &+= 1
+        lockEpoch &+= 1
         let all = Array(sessions.values)
         sessions.removeAll()
         lock.unlock()

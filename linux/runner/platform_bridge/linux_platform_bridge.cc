@@ -463,8 +463,6 @@ LinuxPlatformBridge::LinuxPlatformBridge(FlBinaryMessenger* messenger,
             /*delete_box_label=*/&LinuxPlatformBridge::OnDeleteBoxLabel,
             /*sync_host_preferences=*/
             &LinuxPlatformBridge::OnSyncHostPreferences,
-            /*set_block_screen_capture=*/
-            &LinuxPlatformBridge::OnSetBlockScreenCapture,
             /*update_now_playing=*/&LinuxPlatformBridge::OnUpdateNowPlaying,
             /*clear_now_playing=*/&LinuxPlatformBridge::OnClearNowPlaying,
         };
@@ -830,14 +828,6 @@ void LinuxPlatformBridge::OnSyncHostPreferences(
     TamalockPigeonSystemIntegrationApiResponseHandle* response_handle,
     gpointer /*user_data*/) {
   tamalock_pigeon_system_integration_api_respond_sync_host_preferences(
-      response_handle);
-}
-
-void LinuxPlatformBridge::OnSetBlockScreenCapture(
-    gboolean /*enabled*/,
-    TamalockPigeonSystemIntegrationApiResponseHandle* response_handle,
-    gpointer /*user_data*/) {
-  tamalock_pigeon_system_integration_api_respond_set_block_screen_capture(
       response_handle);
 }
 

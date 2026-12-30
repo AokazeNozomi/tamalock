@@ -952,7 +952,6 @@ interface SystemIntegrationApi {
   suspend fun setBoxLabel(boxId: String, name: String)
   suspend fun deleteBoxLabel(boxId: String)
   suspend fun syncHostPreferences(prefs: HostSyncedPreferences)
-  suspend fun setBlockScreenCapture(enabled: Boolean)
   suspend fun updateNowPlaying(metadata: HostNowPlayingMetadata)
   suspend fun clearNowPlaying()
 
@@ -1149,26 +1148,6 @@ interface SystemIntegrationApi {
             CoroutineScope(Dispatchers.Main).launch {
               val wrapped: List<Any?> = try {
                 api.syncHostPreferences(prefsArg)
-                listOf(null)
-              } catch (exception: Throwable) {
-                PlatformApisPigeonUtils.wrapError(exception)
-              }
-              reply.reply(wrapped)
-            }
-          }
-        } else {
-          channel.setMessageHandler(null)
-        }
-      }
-      run {
-        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.tamalock.SystemIntegrationApi.setBlockScreenCapture$separatedMessageChannelSuffix", codec)
-        if (api != null) {
-          channel.setMessageHandler { message, reply ->
-            val args = message as List<Any?>
-            val enabledArg = args[0] as Boolean
-            CoroutineScope(Dispatchers.Main).launch {
-              val wrapped: List<Any?> = try {
-                api.setBlockScreenCapture(enabledArg)
                 listOf(null)
               } catch (exception: Throwable) {
                 PlatformApisPigeonUtils.wrapError(exception)

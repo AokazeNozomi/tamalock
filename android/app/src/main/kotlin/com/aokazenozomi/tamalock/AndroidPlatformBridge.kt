@@ -922,14 +922,6 @@ class AndroidPlatformBridge(
         }
     }
 
-    override suspend fun setBlockScreenCapture(enabled: Boolean) {
-        activity.getSharedPreferences(PREFS_APP, Activity.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_PREF_BLOCK_SCREEN_CAPTURE, enabled)
-            .apply()
-        applyBlockScreenCapture(enabled)
-    }
-
     override suspend fun updateNowPlaying(metadata: HostNowPlayingMetadata) {
         MediaPlaybackService.updateNowPlaying(
             context = activity.applicationContext,

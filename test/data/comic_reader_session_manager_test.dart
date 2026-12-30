@@ -10,19 +10,34 @@ import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 import '../fakes/test_media_fixtures.dart';
 
 class _RecordingAppleMediaApi extends AppleMediaApi {
-  _RecordingAppleMediaApi({this.pdfDocumentToReturn, this.onPdfOpen});
+  _RecordingAppleMediaApi({
+    this.pdfDocumentToReturn,
+    this.onPdfOpen,
+    this.comicManifestToReturn,
+    this.onComicOpen,
+  });
 
   final HostPdfDocumentInfo? pdfDocumentToReturn;
   final void Function()? onPdfOpen;
+  final HostComicSessionManifest? comicManifestToReturn;
+  final void Function()? onComicOpen;
   final List<String> calls = [];
   final List<String> closedPdfSessionIds = [];
+  final List<String> closedComicSessionIds = [];
+  String? lastComicExt;
+  String? lastComicTitle;
 
   @override
-  Future<HostComicSessionManifest> openComicSession(
-    String boxId,
-    String itemId,
+  Future<HostComicSessionManifest> openComicArchive(
+    Uint8List bytes,
+    String fileExtension,
+    String title,
   ) async {
-    calls.add('openComicSession');
+    calls.add('openComicArchive');
+    lastComicExt = fileExtension;
+    lastComicTitle = title;
+    onComicOpen?.call();
+    if (comicManifestToReturn != null) return comicManifestToReturn!;
     throw StateError('Should not be called');
   }
 
@@ -35,6 +50,7 @@ class _RecordingAppleMediaApi extends AppleMediaApi {
   @override
   Future<void> closeComicSession(String sessionId) async {
     calls.add('closeComicSession');
+    closedComicSessionIds.add(sessionId);
   }
 
   @override
@@ -188,7 +204,7 @@ void main() {
           ),
           throwsA(isA<StateError>()),
         );
-        expect(api.calls.contains('openComicSession'), isFalse);
+        expect(api.calls.contains('openComicArchive'), isFalse);
         if (!Platform.isIOS && !Platform.isMacOS) {
           expect(api.calls, isEmpty);
         }
@@ -285,6 +301,50 @@ void main() {
           manager.readPage(sessionId: 'pdfkit-locked', pageIndex: 0),
           throwsA(isA<StateError>()),
         );
+      },
+      skip: !Platform.isIOS && !Platform.isMacOS,
+    );
+
+    test(
+      'Apple openComicArchive passes decrypted bytes and closes if locked mid-open',
+      () async {
+        final ctx = await createFastTestStore(prefix: 'tamalock_cbr_lock_');
+        final session = await ctx.store.createBox(name: 'Comics', password: 'pw');
+        final item = (await ctx.store.importBytesChecked(
+          boxId: session.boxId,
+          bytes: Uint8List.fromList([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01]),
+          name: 'vol1.cbr',
+          kind: VaultItemKind.comic,
+          mimeType: 'application/vnd.comicbook-rar',
+        )).record;
+        final api = _RecordingAppleMediaApi(
+          comicManifestToReturn: HostComicSessionManifest(
+            sessionId: 'comic-locked',
+            title: 'vol1',
+            format: 'CBR',
+            pageCount: 1,
+            pages: [HostComicPageEntry(index: 0, name: '001.png')],
+          ),
+          onComicOpen: () => ctx.store.lockBox(session.boxId),
+        );
+        final manager = ComicReaderSessionManager(
+          bridge: TamalockPlatformBridge(
+            appleMedia: AppleMediaClient(api: api),
+          ),
+        );
+        addTearDown(manager.dispose);
+
+        await expectLater(
+          manager.openSession(
+            store: ctx.store,
+            boxId: session.boxId,
+            itemId: item.id,
+          ),
+          throwsA(isA<Exception>()),
+        );
+        expect(api.lastComicExt, 'cbr');
+        expect(api.lastComicTitle, 'vol1');
+        expect(api.closedComicSessionIds, ['comic-locked']);
       },
       skip: !Platform.isIOS && !Platform.isMacOS,
     );

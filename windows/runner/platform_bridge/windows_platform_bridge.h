@@ -174,10 +174,6 @@ class WindowsPlatformBridge : public tamalock_pigeon::VaultEnvironmentApi,
       const tamalock_pigeon::HostSyncedPreferences& prefs,
       std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
           result) override;
-  void SetBlockScreenCapture(
-      bool enabled,
-      std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>
-          result) override;
   void UpdateNowPlaying(
       const tamalock_pigeon::HostNowPlayingMetadata& metadata,
       std::function<void(std::optional<tamalock_pigeon::FlutterError> reply)>

@@ -1560,9 +1560,10 @@ class _FakeVisionAppleMediaApi extends AppleMediaApi {
   String nextStatus = 'active';
 
   @override
-  Future<HostComicSessionManifest> openComicSession(
-    String boxId,
-    String itemId,
+  Future<HostComicSessionManifest> openComicArchive(
+    Uint8List bytes,
+    String fileExtension,
+    String title,
   ) async => throw UnimplementedError();
 
   @override

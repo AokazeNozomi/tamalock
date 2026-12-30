@@ -78,8 +78,6 @@ class _RecordingSystemApi extends SystemIntegrationApi {
   }
 
   @override
-  Future<void> setBlockScreenCapture(bool enabled) async {}
-  @override
   Future<void> updateNowPlaying(HostNowPlayingMetadata metadata) async {}
   @override
   Future<void> clearNowPlaying() async {}

@@ -257,10 +257,37 @@ final class ComicReaderSessionManager {
     }
 
     // 4. Fallback to native platform bridge for Apple Swift CBR / CB7
-    final manifest = await _bridge.openComicSession(
+    const maxComicArchiveBytes = 256 * 1024 * 1024;
+    final totalSize = await store.readItemPlaintextSize(
       boxId: boxId,
       itemId: itemId,
     );
+    if (totalSize > maxComicArchiveBytes) {
+      throw VaultCryptoException(
+        'corrupted_container',
+        t.vault.errors.comicTooLarge,
+      );
+    }
+    final archiveBytes = await store.readItemBytes(
+      boxId: boxId,
+      itemId: itemId,
+      maxPlaintextBytes: maxComicArchiveBytes,
+    );
+    final ComicSessionManifest manifest;
+    try {
+      if (!store.isUnlocked(boxId)) {
+        throw VaultCryptoException('box_locked', 'Box $boxId is locked.');
+      }
+      manifest = await _bridge.openComicArchive(
+        bytes: archiveBytes,
+        fileExtension: ext,
+        title:
+            rec?.name.replaceAll(RegExp(r'\.[^.]+$'), '') ??
+            t.vault.comicFallbackTitle,
+      );
+    } finally {
+      PqCrypto.zeroize(archiveBytes);
+    }
     if (!store.isUnlocked(boxId)) {
       await _bridge.closeComicSession(manifest.sessionId);
       throw VaultCryptoException('box_locked', 'Box $boxId is locked.');

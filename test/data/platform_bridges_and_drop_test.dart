@@ -135,10 +135,11 @@ class _FakeSystemIntegrationApi extends SystemIntegrationApi {
   @override
   Future<void> deleteBoxLabel(String boxId) async {}
   @override
-  Future<void> syncHostPreferences(HostSyncedPreferences prefs) async {}
-  @override
-  Future<void> setBlockScreenCapture(bool enabled) async {
-    screenCaptureStates.add(enabled);
+  Future<void> syncHostPreferences(HostSyncedPreferences prefs) async {
+    final block = prefs.blockScreenCapture;
+    if (block != null) {
+      screenCaptureStates.add(block);
+    }
   }
 
   @override

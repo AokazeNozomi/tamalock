@@ -496,13 +496,8 @@ class SystemIntegrationClient {
     }
   }
 
-  Future<void> setBlockScreenCapture(bool enabled) async {
-    try {
-      await _api.setBlockScreenCapture(enabled);
-    } on Object catch (e) {
-      if (!_isChannelUnavailable(e) && e is! PlatformException) rethrow;
-    }
-  }
+  Future<void> setBlockScreenCapture(bool enabled) =>
+      syncHostPreferences(blockScreenCapture: enabled);
 
   Future<void> updateNowPlaying({
     required String title,
@@ -546,11 +541,12 @@ class AppleMediaClient {
 
   final AppleMediaApi _api;
 
-  Future<ComicSessionManifest> openComicSession({
-    required String boxId,
-    required String itemId,
+  Future<ComicSessionManifest> openComicArchive({
+    required Uint8List bytes,
+    required String fileExtension,
+    required String title,
   }) async {
-    final dto = await _api.openComicSession(boxId, itemId);
+    final dto = await _api.openComicArchive(bytes, fileExtension, title);
     return ComicSessionManifest(
       sessionId: dto.sessionId,
       title: dto.title,
@@ -564,10 +560,6 @@ class AppleMediaClient {
             width: p.width,
             height: p.height,
           ),
-      ],
-      chapters: [
-        for (final c in dto.chapters)
-          ComicChapterEntry(title: c.title, startPageIndex: c.startPageIndex),
       ],
     );
   }
