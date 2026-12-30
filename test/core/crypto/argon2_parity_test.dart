@@ -36,8 +36,10 @@ String _normalizeHeader(String source, String guardName) {
 }
 
 void main() {
-  const ffiSourcePath = 'packages/tamalock_native_ffi/native/tamalock_argon2id.c';
-  const ffiHeaderPath = 'packages/tamalock_native_ffi/native/tamalock_argon2id.h';
+  const ffiSourcePath =
+      'packages/tamalock_native_ffi/native/tamalock_argon2id.c';
+  const ffiHeaderPath =
+      'packages/tamalock_native_ffi/native/tamalock_argon2id.h';
   const swiftSourcePath =
       'ios/Packages/TamalockCore/Sources/CArgon2/tamalock_argon2.c';
   const swiftHeaderPath =
@@ -48,10 +50,14 @@ void main() {
       final ffiSource = File(ffiSourcePath).readAsStringSync();
       final swiftSource = File(swiftSourcePath).readAsStringSync();
 
-      final normalizedFfi =
-          _normalizeCBody(ffiSource, '#include "tamalock_argon2id.h"');
-      final normalizedSwift =
-          _normalizeCBody(swiftSource, '#include "tamalock_argon2.h"');
+      final normalizedFfi = _normalizeCBody(
+        ffiSource,
+        '#include "tamalock_argon2id.h"',
+      );
+      final normalizedSwift = _normalizeCBody(
+        swiftSource,
+        '#include "tamalock_argon2.h"',
+      );
 
       expect(
         normalizedSwift,
@@ -79,11 +85,12 @@ void main() {
       final jsonMap =
           jsonDecode(await vectorsFile.readAsString()) as Map<String, dynamic>;
       final argon = jsonMap['argon2id'] as Map<String, dynamic>;
-      final password =
-          Uint8List.fromList(utf8.encode(argon['password'] as String));
+      final password = Uint8List.fromList(
+        utf8.encode(argon['password'] as String),
+      );
       final salt = _hexToBytes(argon['saltHex'] as String);
-      final cases =
-          (argon['cases'] as List<dynamic>).cast<Map<String, dynamic>>();
+      final cases = (argon['cases'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
       expect(cases, isNotEmpty);
 
       for (final c in cases) {

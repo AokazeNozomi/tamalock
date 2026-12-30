@@ -2,32 +2,6 @@ import 'package:dart_mappable/dart_mappable.dart';
 
 part 'subtitle_models.mapper.dart';
 
-/// Origin of a subtitle or synchronized lyrics track.
-@MappableEnum(defaultValue: SubtitleSourceKind.sidecar)
-enum SubtitleSourceKind {
-  /// Embedded inside the video container (MP4/MOV legible tracks or MKV tracks).
-  @MappableValue('embedded')
-  embedded('embedded'),
-
-  /// Auto-matched encrypted sibling file in the same folder (matching stem).
-  @MappableValue('sidecar')
-  sidecar('sidecar'),
-
-  /// Explicitly imported and encrypted inside the `.tamalock` vault.
-  @MappableValue('imported')
-  imported('imported');
-
-  const SubtitleSourceKind(this.wireValue);
-  final String wireValue;
-
-  static SubtitleSourceKind fromWire(String value) {
-    return SubtitleSourceKind.values.firstWhere(
-      (e) => e.wireValue == value,
-      orElse: () => SubtitleSourceKind.sidecar,
-    );
-  }
-}
-
 /// ASS `[V4+ Styles]` definition (or default cinema style for SRT/VTT/LRC).
 ///
 /// Colors are stored as pure-Dart 32-bit `0xAARRGGBB` integers so `lib/core/`
@@ -141,47 +115,6 @@ class SubtitleCue {
       if (outAlpha < alpha) alpha = outAlpha;
     }
     return alpha;
-  }
-}
-
-class VideoCaptionTrack {
-  const VideoCaptionTrack({
-    required this.id,
-    required this.label,
-    required this.source,
-    this.formatBadge,
-    this.languageCode,
-    this.vaultItemId,
-    this.cues = const [],
-  });
-
-  final String id;
-  final String label;
-  final SubtitleSourceKind source;
-  final String? formatBadge;
-  final String? languageCode;
-  final String? vaultItemId;
-  final List<SubtitleCue> cues;
-
-  List<SubtitleCue> activeCuesAt(Duration position) {
-    if (cues.isEmpty) return const [];
-    final active = <SubtitleCue>[];
-    for (final cue in cues) {
-      if (cue.start > position) break;
-      if (cue.end >= position) {
-        active.add(cue);
-      }
-    }
-    if (active.length > 1) {
-      active.sort((a, b) => a.layer.compareTo(b.layer));
-    }
-    return active;
-  }
-
-  String? cueTextAt(Duration position) {
-    final active = activeCuesAt(position);
-    if (active.isEmpty) return null;
-    return active.map((c) => c.plainText).join('\n');
   }
 }
 

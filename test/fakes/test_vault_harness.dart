@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -755,4 +756,53 @@ Widget wrapRiverpodGlass(
     overrides: overrides,
     child: TranslationProvider(child: app),
   );
+}
+
+/// Wraps a widget under test in [UncontrolledProviderScope], [GlassTheme],
+/// [TranslationProvider], and [MaterialApp] bound to an existing [container].
+Widget wrapContainerGlass(
+  ProviderContainer container,
+  Widget child, {
+  ThemeMode themeMode = ThemeMode.dark,
+  GlassOpticalProfile profile = GlassOpticalProfile.regular,
+}) => UncontrolledProviderScope(
+  container: container,
+  child: GlassTheme(
+    data: GlassThemeData(
+      profile: profile,
+      respectSystemAccessibility: true,
+      accentColor: AppTheme.accentBlue,
+    ),
+    child: TranslationProvider(
+      child: MaterialApp(
+        themeMode: themeMode,
+        theme: AppTheme.lightTheme(),
+        darkTheme: AppTheme.darkTheme(),
+        home: child,
+      ),
+    ),
+  ),
+);
+
+/// Pumps frames in [step] increments until [predicate] returns `true` or
+/// [timeout] elapses, throwing [TimeoutException] instead of silently passing.
+Future<void> pumpUntil(
+  WidgetTester tester,
+  bool Function() predicate, {
+  Duration timeout = const Duration(seconds: 5),
+  Duration step = const Duration(milliseconds: 20),
+  String? reason,
+}) async {
+  assert(step > Duration.zero, 'pumpUntil step must be positive.');
+  var elapsed = Duration.zero;
+  while (!predicate()) {
+    if (elapsed >= timeout) {
+      throw TimeoutException(
+        reason ?? 'Condition not satisfied within $timeout.',
+        timeout,
+      );
+    }
+    await tester.pump(step);
+    elapsed += step;
+  }
 }

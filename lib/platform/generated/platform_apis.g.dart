@@ -10,9 +10,9 @@ import 'package:flutter/services.dart';
 import 'package:meta/meta.dart' show immutable, protected, visibleForTesting;
 
 Object? _extractReplyValueOrThrow(
-    List<Object?>? replyList,
-    String channelName, {
-    required bool isNullValid,
+  List<Object?>? replyList,
+  String channelName, {
+  required bool isNullValid,
 }) {
   if (replyList == null) {
     throw PlatformException(
@@ -34,8 +34,11 @@ Object? _extractReplyValueOrThrow(
   return replyList.firstOrNull;
 }
 
-
-List<Object?> wrapResponse({Object? result, PlatformException? error, bool empty = false}) {
+List<Object?> wrapResponse({
+  Object? result,
+  PlatformException? error,
+  bool empty = false,
+}) {
   if (empty) {
     return <Object?>[];
   }
@@ -44,6 +47,7 @@ List<Object?> wrapResponse({Object? result, PlatformException? error, bool empty
   }
   return <Object?>[error.code, error.message, error.details];
 }
+
 bool _deepEquals(Object? a, Object? b) {
   if (identical(a, b)) {
     return true;
@@ -56,8 +60,9 @@ bool _deepEquals(Object? a, Object? b) {
   }
   if (a is List && b is List) {
     return a.length == b.length &&
-        a.indexed
-            .every(((int, dynamic) item) => _deepEquals(item.$2, b[item.$1]));
+        a.indexed.every(
+          ((int, dynamic) item) => _deepEquals(item.$2, b[item.$1]),
+        );
   }
   if (a is Map && b is Map) {
     if (a.length != b.length) {
@@ -105,7 +110,6 @@ int _deepHash(Object? value) {
   }
   return value.hashCode;
 }
-
 
 class HostVaultEnvironment {
   HostVaultEnvironment({
@@ -177,7 +181,8 @@ class HostVaultEnvironment {
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostVaultEnvironment decode(Object result) {
     result as List<Object?>;
@@ -209,7 +214,30 @@ class HostVaultEnvironment {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(biometryKind, other.biometryKind) && _deepEquals(isICloudAvailable, other.isICloudAvailable) && _deepEquals(localBoxesPath, other.localBoxesPath) && _deepEquals(icloudBoxesPath, other.icloudBoxesPath) && _deepEquals(syncedBoxesPath, other.syncedBoxesPath) && _deepEquals(deviceId, other.deviceId) && _deepEquals(cloudSyncKind, other.cloudSyncKind) && _deepEquals(supportsSyncedFolderConfig, other.supportsSyncedFolderConfig) && _deepEquals(supportsPhotoLibrary, other.supportsPhotoLibrary) && _deepEquals(supportsCamera, other.supportsCamera) && _deepEquals(supportsDeletePhotoOriginals, other.supportsDeletePhotoOriginals) && _deepEquals(supportsFoldPostures, other.supportsFoldPostures) && _deepEquals(supportsScreenCaptureBlock, other.supportsScreenCaptureBlock) && _deepEquals(supportsVisionOverlay, other.supportsVisionOverlay) && _deepEquals(supportsNativePageLift, other.supportsNativePageLift);
+    return _deepEquals(biometryKind, other.biometryKind) &&
+        _deepEquals(isICloudAvailable, other.isICloudAvailable) &&
+        _deepEquals(localBoxesPath, other.localBoxesPath) &&
+        _deepEquals(icloudBoxesPath, other.icloudBoxesPath) &&
+        _deepEquals(syncedBoxesPath, other.syncedBoxesPath) &&
+        _deepEquals(deviceId, other.deviceId) &&
+        _deepEquals(cloudSyncKind, other.cloudSyncKind) &&
+        _deepEquals(
+          supportsSyncedFolderConfig,
+          other.supportsSyncedFolderConfig,
+        ) &&
+        _deepEquals(supportsPhotoLibrary, other.supportsPhotoLibrary) &&
+        _deepEquals(supportsCamera, other.supportsCamera) &&
+        _deepEquals(
+          supportsDeletePhotoOriginals,
+          other.supportsDeletePhotoOriginals,
+        ) &&
+        _deepEquals(supportsFoldPostures, other.supportsFoldPostures) &&
+        _deepEquals(
+          supportsScreenCaptureBlock,
+          other.supportsScreenCaptureBlock,
+        ) &&
+        _deepEquals(supportsVisionOverlay, other.supportsVisionOverlay) &&
+        _deepEquals(supportsNativePageLift, other.supportsNativePageLift);
   }
 
   @override
@@ -272,7 +300,8 @@ class HostStagedImportFile {
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostStagedImportFile decode(Object result) {
     result as List<Object?>;
@@ -299,7 +328,16 @@ class HostStagedImportFile {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(path, other.path) && _deepEquals(name, other.name) && _deepEquals(kind, other.kind) && _deepEquals(mimeType, other.mimeType) && _deepEquals(assetId, other.assetId) && _deepEquals(width, other.width) && _deepEquals(height, other.height) && _deepEquals(durationSeconds, other.durationSeconds) && _deepEquals(thumbnailBytes, other.thumbnailBytes) && _deepEquals(deleteAfterImport, other.deleteAfterImport);
+    return _deepEquals(path, other.path) &&
+        _deepEquals(name, other.name) &&
+        _deepEquals(kind, other.kind) &&
+        _deepEquals(mimeType, other.mimeType) &&
+        _deepEquals(assetId, other.assetId) &&
+        _deepEquals(width, other.width) &&
+        _deepEquals(height, other.height) &&
+        _deepEquals(durationSeconds, other.durationSeconds) &&
+        _deepEquals(thumbnailBytes, other.thumbnailBytes) &&
+        _deepEquals(deleteAfterImport, other.deleteAfterImport);
   }
 
   @override
@@ -313,31 +351,23 @@ class HostStagedImportFile {
 }
 
 class HostBoxDomain {
-  HostBoxDomain({
-    required this.id,
-    required this.name,
-  });
+  HostBoxDomain({required this.id, required this.name});
 
   String id;
 
   String name;
 
   List<Object?> _toList() {
-    return <Object?>[
-      id,
-      name,
-    ];
+    return <Object?>[id, name];
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostBoxDomain decode(Object result) {
     result as List<Object?>;
-    return HostBoxDomain(
-      id: result[0]! as String,
-      name: result[1]! as String,
-    );
+    return HostBoxDomain(id: result[0]! as String, name: result[1]! as String);
   }
 
   @override
@@ -363,24 +393,19 @@ class HostBoxDomain {
 }
 
 class HostDecryptedFile {
-  HostDecryptedFile({
-    required this.name,
-    required this.bytes,
-  });
+  HostDecryptedFile({required this.name, required this.bytes});
 
   String name;
 
   Uint8List bytes;
 
   List<Object?> _toList() {
-    return <Object?>[
-      name,
-      bytes,
-    ];
+    return <Object?>[name, bytes];
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostDecryptedFile decode(Object result) {
     result as List<Object?>;
@@ -426,15 +451,12 @@ class HostSyncedPreferences {
   String? syncedFolderPath;
 
   List<Object?> _toList() {
-    return <Object?>[
-      themeMode,
-      blockScreenCapture,
-      syncedFolderPath,
-    ];
+    return <Object?>[themeMode, blockScreenCapture, syncedFolderPath];
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostSyncedPreferences decode(Object result) {
     result as List<Object?>;
@@ -454,7 +476,9 @@ class HostSyncedPreferences {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(themeMode, other.themeMode) && _deepEquals(blockScreenCapture, other.blockScreenCapture) && _deepEquals(syncedFolderPath, other.syncedFolderPath);
+    return _deepEquals(themeMode, other.themeMode) &&
+        _deepEquals(blockScreenCapture, other.blockScreenCapture) &&
+        _deepEquals(syncedFolderPath, other.syncedFolderPath);
   }
 
   @override
@@ -505,7 +529,8 @@ class HostNowPlayingMetadata {
   }
 
   Object encode() {
-    return _toList();  }
+    return _toList();
+  }
 
   static HostNowPlayingMetadata decode(Object result) {
     result as List<Object?>;
@@ -529,7 +554,13 @@ class HostNowPlayingMetadata {
     if (identical(this, other)) {
       return true;
     }
-    return _deepEquals(title, other.title) && _deepEquals(artist, other.artist) && _deepEquals(durationSeconds, other.durationSeconds) && _deepEquals(positionSeconds, other.positionSeconds) && _deepEquals(isPlaying, other.isPlaying) && _deepEquals(playbackRate, other.playbackRate) && _deepEquals(artworkBytes, other.artworkBytes);
+    return _deepEquals(title, other.title) &&
+        _deepEquals(artist, other.artist) &&
+        _deepEquals(durationSeconds, other.durationSeconds) &&
+        _deepEquals(positionSeconds, other.positionSeconds) &&
+        _deepEquals(isPlaying, other.isPlaying) &&
+        _deepEquals(playbackRate, other.playbackRate) &&
+        _deepEquals(artworkBytes, other.artworkBytes);
   }
 
   @override
@@ -542,7 +573,6 @@ class HostNowPlayingMetadata {
   }
 }
 
-
 class _PigeonCodec extends StandardMessageCodec {
   const _PigeonCodec();
   @override
@@ -550,22 +580,22 @@ class _PigeonCodec extends StandardMessageCodec {
     if (value is int) {
       buffer.putUint8(4);
       buffer.putInt64(value);
-    }    else if (value is HostVaultEnvironment) {
+    } else if (value is HostVaultEnvironment) {
       buffer.putUint8(129);
       writeValue(buffer, value.encode());
-    }    else if (value is HostStagedImportFile) {
+    } else if (value is HostStagedImportFile) {
       buffer.putUint8(130);
       writeValue(buffer, value.encode());
-    }    else if (value is HostBoxDomain) {
+    } else if (value is HostBoxDomain) {
       buffer.putUint8(131);
       writeValue(buffer, value.encode());
-    }    else if (value is HostDecryptedFile) {
+    } else if (value is HostDecryptedFile) {
       buffer.putUint8(132);
       writeValue(buffer, value.encode());
-    }    else if (value is HostSyncedPreferences) {
+    } else if (value is HostSyncedPreferences) {
       buffer.putUint8(133);
       writeValue(buffer, value.encode());
-    }    else if (value is HostNowPlayingMetadata) {
+    } else if (value is HostNowPlayingMetadata) {
       buffer.putUint8(134);
       writeValue(buffer, value.encode());
     } else {
@@ -599,20 +629,21 @@ class VaultEnvironmentApi {
   /// available for dependency injection. If it is left null, the default
   /// BinaryMessenger will be used which routes to the host platform.
   VaultEnvironmentApi({
-      BinaryMessenger? binaryMessenger, 
-      String messageChannelSuffix = '', 
-      })
-      : pigeonVar_binaryMessenger = binaryMessenger,
-        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+    BinaryMessenger? binaryMessenger,
+    String messageChannelSuffix = '',
+  }) : pigeonVar_binaryMessenger = binaryMessenger,
+       pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty
+           ? '.$messageChannelSuffix'
+           : '';
 
   final BinaryMessenger? pigeonVar_binaryMessenger;
   static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
 
   final String pigeonVar_messageChannelSuffix;
 
-
   Future<HostVaultEnvironment> getEnvironment() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.VaultEnvironmentApi.getEnvironment$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.VaultEnvironmentApi.getEnvironment$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -621,11 +652,10 @@ class VaultEnvironmentApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
     return pigeonVar_replyValue! as HostVaultEnvironment;
   }
 }
@@ -635,69 +665,75 @@ class BiometricKeystoreApi {
   /// available for dependency injection. If it is left null, the default
   /// BinaryMessenger will be used which routes to the host platform.
   BiometricKeystoreApi({
-      BinaryMessenger? binaryMessenger, 
-      String messageChannelSuffix = '', 
-      })
-      : pigeonVar_binaryMessenger = binaryMessenger,
-        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+    BinaryMessenger? binaryMessenger,
+    String messageChannelSuffix = '',
+  }) : pigeonVar_binaryMessenger = binaryMessenger,
+       pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty
+           ? '.$messageChannelSuffix'
+           : '';
 
   final BinaryMessenger? pigeonVar_binaryMessenger;
   static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
 
   final String pigeonVar_messageChannelSuffix;
 
-
   Future<Uint8List> createSeed96(String account) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.BiometricKeystoreApi.createSeed96$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.BiometricKeystoreApi.createSeed96$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[account]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[account],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
     return pigeonVar_replyValue! as Uint8List;
   }
 
   Future<Uint8List> fetchSeed96(String account, String reason) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.BiometricKeystoreApi.fetchSeed96$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.BiometricKeystoreApi.fetchSeed96$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[account, reason]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[account, reason],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
     return pigeonVar_replyValue! as Uint8List;
   }
 
   Future<void> deleteSeed96(String account) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.BiometricKeystoreApi.deleteSeed96$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.BiometricKeystoreApi.deleteSeed96$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[account]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[account],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 }
 
@@ -706,38 +742,42 @@ class MediaImportApi {
   /// available for dependency injection. If it is left null, the default
   /// BinaryMessenger will be used which routes to the host platform.
   MediaImportApi({
-      BinaryMessenger? binaryMessenger, 
-      String messageChannelSuffix = '', 
-      })
-      : pigeonVar_binaryMessenger = binaryMessenger,
-        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+    BinaryMessenger? binaryMessenger,
+    String messageChannelSuffix = '',
+  }) : pigeonVar_binaryMessenger = binaryMessenger,
+       pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty
+           ? '.$messageChannelSuffix'
+           : '';
 
   final BinaryMessenger? pigeonVar_binaryMessenger;
   static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
 
   final String pigeonVar_messageChannelSuffix;
 
-
   Future<List<HostStagedImportFile>> pickPhotos(bool deleteOriginals) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.MediaImportApi.pickPhotos$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.MediaImportApi.pickPhotos$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[deleteOriginals]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[deleteOriginals],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
-    return (pigeonVar_replyValue! as List<Object?>).cast<HostStagedImportFile>();
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>)
+        .cast<HostStagedImportFile>();
   }
 
   Future<List<HostStagedImportFile>> captureFromCamera() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.MediaImportApi.captureFromCamera$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.MediaImportApi.captureFromCamera$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -746,52 +786,58 @@ class MediaImportApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
-    return (pigeonVar_replyValue! as List<Object?>).cast<HostStagedImportFile>();
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>)
+        .cast<HostStagedImportFile>();
   }
 
   Future<bool> deletePhotoAssets(List<String> assetIds) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.MediaImportApi.deletePhotoAssets$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.MediaImportApi.deletePhotoAssets$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[assetIds]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[assetIds],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
     return pigeonVar_replyValue! as bool;
   }
 
   Future<List<HostStagedImportFile>> pickFiles(bool allowMultiple) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.MediaImportApi.pickFiles$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.MediaImportApi.pickFiles$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[allowMultiple]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[allowMultiple],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
-    return (pigeonVar_replyValue! as List<Object?>).cast<HostStagedImportFile>();
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>)
+        .cast<HostStagedImportFile>();
   }
 
   Future<List<HostStagedImportFile>> readClipboardForImport() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.MediaImportApi.readClipboardForImport$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.MediaImportApi.readClipboardForImport$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -800,16 +846,17 @@ class MediaImportApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
-    return (pigeonVar_replyValue! as List<Object?>).cast<HostStagedImportFile>();
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as List<Object?>)
+        .cast<HostStagedImportFile>();
   }
 
   Future<String?> pickBundle() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.MediaImportApi.pickBundle$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.MediaImportApi.pickBundle$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -818,16 +865,16 @@ class MediaImportApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
     return pigeonVar_replyValue as String?;
   }
 
   Future<String?> pickSyncedFolder() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.MediaImportApi.pickSyncedFolder$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.MediaImportApi.pickSyncedFolder$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -836,65 +883,77 @@ class MediaImportApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
     return pigeonVar_replyValue as String?;
   }
 
-  Future<bool> exportBundle(String sourcePath, String suggestedName, String? authorizedSyncedRoot) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.MediaImportApi.exportBundle$pigeonVar_messageChannelSuffix';
+  Future<bool> exportBundle(
+    String sourcePath,
+    String suggestedName,
+    String? authorizedSyncedRoot,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.MediaImportApi.exportBundle$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[sourcePath, suggestedName, authorizedSyncedRoot]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[sourcePath, suggestedName, authorizedSyncedRoot],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
     return pigeonVar_replyValue! as bool;
   }
 
   Future<bool> shareDecryptedFiles(List<HostDecryptedFile> files) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.MediaImportApi.shareDecryptedFiles$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.MediaImportApi.shareDecryptedFiles$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[files]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[files],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
     return pigeonVar_replyValue! as bool;
   }
 
-  Future<bool> shareStagedFiles(List<String> paths, String cleanupDirPath) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.MediaImportApi.shareStagedFiles$pigeonVar_messageChannelSuffix';
+  Future<bool> shareStagedFiles(
+    List<String> paths,
+    String cleanupDirPath,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.MediaImportApi.shareStagedFiles$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[paths, cleanupDirPath]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[paths, cleanupDirPath],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
     return pigeonVar_replyValue! as bool;
   }
 }
@@ -904,37 +963,40 @@ class SystemIntegrationApi {
   /// available for dependency injection. If it is left null, the default
   /// BinaryMessenger will be used which routes to the host platform.
   SystemIntegrationApi({
-      BinaryMessenger? binaryMessenger, 
-      String messageChannelSuffix = '', 
-      })
-      : pigeonVar_binaryMessenger = binaryMessenger,
-        pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+    BinaryMessenger? binaryMessenger,
+    String messageChannelSuffix = '',
+  }) : pigeonVar_binaryMessenger = binaryMessenger,
+       pigeonVar_messageChannelSuffix = messageChannelSuffix.isNotEmpty
+           ? '.$messageChannelSuffix'
+           : '';
 
   final BinaryMessenger? pigeonVar_binaryMessenger;
   static const MessageCodec<Object?> pigeonChannelCodec = _PigeonCodec();
 
   final String pigeonVar_messageChannelSuffix;
 
-
   Future<void> syncDomains(List<HostBoxDomain> boxes) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncDomains$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncDomains$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[boxes]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[boxes],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
   Future<List<String>?> listUnlockedSessionBoxIds() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.listUnlockedSessionBoxIds$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.listUnlockedSessionBoxIds$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -943,67 +1005,77 @@ class SystemIntegrationApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
     return (pigeonVar_replyValue as List<Object?>?)?.cast<String>();
   }
 
-  Future<void> syncSessionUnlock(String boxId, String boxName, Uint8List masterKeyBytes) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncSessionUnlock$pigeonVar_messageChannelSuffix';
+  Future<void> syncSessionUnlock(
+    String boxId,
+    String boxName,
+    Uint8List masterKeyBytes,
+  ) async {
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncSessionUnlock$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[boxId, boxName, masterKeyBytes]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[boxId, boxName, masterKeyBytes],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
   Future<void> syncSessionLock(String boxId, String boxName) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncSessionLock$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncSessionLock$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[boxId, boxName]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[boxId, boxName],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
   Future<void> syncSessionLockAll(List<HostBoxDomain> boxes) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncSessionLockAll$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncSessionLockAll$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[boxes]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[boxes],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
   Future<Map<String, String>> getBoxLabels() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.getBoxLabels$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.getBoxLabels$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -1012,16 +1084,17 @@ class SystemIntegrationApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: false,
-    )
-    ;
-    return (pigeonVar_replyValue! as Map<Object?, Object?>).cast<String, String>();
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: false,
+    );
+    return (pigeonVar_replyValue! as Map<Object?, Object?>)
+        .cast<String, String>();
   }
 
   Future<String?> readLegacyBoxLabelsJson() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.readLegacyBoxLabelsJson$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.readLegacyBoxLabelsJson$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -1030,84 +1103,92 @@ class SystemIntegrationApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     final Object? pigeonVar_replyValue = _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
     return pigeonVar_replyValue as String?;
   }
 
   Future<void> setBoxLabel(String boxId, String name) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.setBoxLabel$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.setBoxLabel$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[boxId, name]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[boxId, name],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
   Future<void> deleteBoxLabel(String boxId) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.deleteBoxLabel$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.deleteBoxLabel$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[boxId]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[boxId],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
   Future<void> syncHostPreferences(HostSyncedPreferences prefs) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncHostPreferences$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.syncHostPreferences$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[prefs]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[prefs],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
   Future<void> updateNowPlaying(HostNowPlayingMetadata metadata) async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.updateNowPlaying$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.updateNowPlaying$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
       binaryMessenger: pigeonVar_binaryMessenger,
     );
-    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[metadata]);
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(
+      <Object?>[metadata],
+    );
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 
   Future<void> clearNowPlaying() async {
-    final pigeonVar_channelName = 'dev.flutter.pigeon.tamalock.SystemIntegrationApi.clearNowPlaying$pigeonVar_messageChannelSuffix';
+    final pigeonVar_channelName =
+        'dev.flutter.pigeon.tamalock.SystemIntegrationApi.clearNowPlaying$pigeonVar_messageChannelSuffix';
     final pigeonVar_channel = BasicMessageChannel<Object?>(
       pigeonVar_channelName,
       pigeonChannelCodec,
@@ -1116,11 +1197,10 @@ class SystemIntegrationApi {
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
     final pigeonVar_replyList = await pigeonVar_sendFuture as List<Object?>?;
     _extractReplyValueOrThrow(
-        pigeonVar_replyList,
-        pigeonVar_channelName,
-        isNullValid: true,
-    )
-    ;
+      pigeonVar_replyList,
+      pigeonVar_channelName,
+      isNullValid: true,
+    );
   }
 }
 
@@ -1139,16 +1219,20 @@ abstract class NativeHostEventsApi {
 
   void onUnlockBoxRequested(String boxId);
 
-  static void setUp(NativeHostEventsApi? api, {
+  static void setUp(
+    NativeHostEventsApi? api, {
     BinaryMessenger? binaryMessenger,
     String messageChannelSuffix = '',
-  }) 
-{
-    messageChannelSuffix = messageChannelSuffix.isNotEmpty ? '.$messageChannelSuffix' : '';
+  }) {
+    messageChannelSuffix = messageChannelSuffix.isNotEmpty
+        ? '.$messageChannelSuffix'
+        : '';
     {
       final pigeonVar_channel = BasicMessageChannel<Object?>(
-          'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onRemoteCommand$messageChannelSuffix', pigeonChannelCodec,
-          binaryMessenger: binaryMessenger);
+        'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onRemoteCommand$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
       if (api == null) {
         pigeonVar_channel.setMessageHandler(null);
       } else {
@@ -1161,16 +1245,20 @@ abstract class NativeHostEventsApi {
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);
-          }          catch (e) {
-            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
           }
         });
       }
     }
     {
       final pigeonVar_channel = BasicMessageChannel<Object?>(
-          'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onPageContextMenuAction$messageChannelSuffix', pigeonChannelCodec,
-          binaryMessenger: binaryMessenger);
+        'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onPageContextMenuAction$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
       if (api == null) {
         pigeonVar_channel.setMessageHandler(null);
       } else {
@@ -1183,16 +1271,20 @@ abstract class NativeHostEventsApi {
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);
-          }          catch (e) {
-            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
           }
         });
       }
     }
     {
       final pigeonVar_channel = BasicMessageChannel<Object?>(
-          'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onVaultStateChanged$messageChannelSuffix', pigeonChannelCodec,
-          binaryMessenger: binaryMessenger);
+        'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onVaultStateChanged$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
       if (api == null) {
         pigeonVar_channel.setMessageHandler(null);
       } else {
@@ -1202,16 +1294,20 @@ abstract class NativeHostEventsApi {
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);
-          }          catch (e) {
-            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
           }
         });
       }
     }
     {
       final pigeonVar_channel = BasicMessageChannel<Object?>(
-          'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onHingeFolded$messageChannelSuffix', pigeonChannelCodec,
-          binaryMessenger: binaryMessenger);
+        'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onHingeFolded$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
       if (api == null) {
         pigeonVar_channel.setMessageHandler(null);
       } else {
@@ -1221,16 +1317,20 @@ abstract class NativeHostEventsApi {
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);
-          }          catch (e) {
-            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
           }
         });
       }
     }
     {
       final pigeonVar_channel = BasicMessageChannel<Object?>(
-          'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onOsSessionLocked$messageChannelSuffix', pigeonChannelCodec,
-          binaryMessenger: binaryMessenger);
+        'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onOsSessionLocked$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
       if (api == null) {
         pigeonVar_channel.setMessageHandler(null);
       } else {
@@ -1240,16 +1340,20 @@ abstract class NativeHostEventsApi {
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);
-          }          catch (e) {
-            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
           }
         });
       }
     }
     {
       final pigeonVar_channel = BasicMessageChannel<Object?>(
-          'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onUnlockBoxRequested$messageChannelSuffix', pigeonChannelCodec,
-          binaryMessenger: binaryMessenger);
+        'dev.flutter.pigeon.tamalock.NativeHostEventsApi.onUnlockBoxRequested$messageChannelSuffix',
+        pigeonChannelCodec,
+        binaryMessenger: binaryMessenger,
+      );
       if (api == null) {
         pigeonVar_channel.setMessageHandler(null);
       } else {
@@ -1261,8 +1365,10 @@ abstract class NativeHostEventsApi {
             return wrapResponse(empty: true);
           } on PlatformException catch (e) {
             return wrapResponse(error: e);
-          }          catch (e) {
-            return wrapResponse(error: PlatformException(code: 'error', message: e.toString()));
+          } catch (e) {
+            return wrapResponse(
+              error: PlatformException(code: 'error', message: e.toString()),
+            );
           }
         });
       }

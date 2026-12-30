@@ -8,56 +8,6 @@
 
 part of 'subtitle_models.dart';
 
-class SubtitleSourceKindMapper extends EnumMapper<SubtitleSourceKind> {
-  SubtitleSourceKindMapper._();
-
-  static SubtitleSourceKindMapper? _instance;
-  static SubtitleSourceKindMapper ensureInitialized() {
-    if (_instance == null) {
-      MapperContainer.globals.use(_instance = SubtitleSourceKindMapper._());
-    }
-    return _instance!;
-  }
-
-  static SubtitleSourceKind fromValue(dynamic value) {
-    ensureInitialized();
-    return MapperContainer.globals.fromValue(value);
-  }
-
-  @override
-  SubtitleSourceKind decode(dynamic value) {
-    switch (value) {
-      case 'embedded':
-        return SubtitleSourceKind.embedded;
-      case 'sidecar':
-        return SubtitleSourceKind.sidecar;
-      case 'imported':
-        return SubtitleSourceKind.imported;
-      default:
-        return SubtitleSourceKind.values[1];
-    }
-  }
-
-  @override
-  dynamic encode(SubtitleSourceKind self) {
-    switch (self) {
-      case SubtitleSourceKind.embedded:
-        return 'embedded';
-      case SubtitleSourceKind.sidecar:
-        return 'sidecar';
-      case SubtitleSourceKind.imported:
-        return 'imported';
-    }
-  }
-}
-
-extension SubtitleSourceKindMapperExtension on SubtitleSourceKind {
-  dynamic toValue() {
-    SubtitleSourceKindMapper.ensureInitialized();
-    return MapperContainer.globals.toValue<SubtitleSourceKind>(this);
-  }
-}
-
 class SubtitleStyleMapper extends ClassMapperBase<SubtitleStyle> {
   SubtitleStyleMapper._();
 

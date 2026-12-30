@@ -30,7 +30,9 @@ void main() {
       final jsonMap =
           jsonDecode(await vectorsFile.readAsString()) as Map<String, dynamic>;
       final argon = jsonMap['argon2id'] as Map<String, dynamic>;
-      final password = Uint8List.fromList(utf8.encode(argon['password'] as String));
+      final password = Uint8List.fromList(
+        utf8.encode(argon['password'] as String),
+      );
       final salt = _hexToBytes(argon['saltHex'] as String);
       final cases = (argon['cases'] as List<dynamic>)
           .cast<Map<String, dynamic>>();
@@ -49,59 +51,101 @@ void main() {
         expect(
           _bytesToHex(out!),
           v['expectedHex'],
-          reason: 'm=${v['memoryKiB']} t=${v['iterations']} p=${v['parallelism']}',
+          reason:
+              'm=${v['memoryKiB']} t=${v['iterations']} p=${v['parallelism']}',
         );
       }
     });
 
-    test('Native C11 Argon2id production preset (64 MiB, t=3, p=4) runs quickly', () async {
-      final sw = Stopwatch()..start();
-      final out = await TamalockNativeArgon2id.deriveKey(
-        password: Uint8List.fromList(utf8.encode('correct-horse-battery-staple')),
-        salt: Uint8List(32),
-        memoryKiB: 65536,
-        iterations: 3,
-        parallelism: 4,
-        hashLength: 32,
-      );
-      sw.stop();
-      expect(out, isNotNull);
-      expect(out!.length, 32);
-      // Production 64 MiB native C Argon2id should complete well under 1.5s.
-      expect(sw.elapsedMilliseconds, lessThan(1500));
-    });
+    test(
+      'Native C11 Argon2id production preset (64 MiB, t=3, p=4) runs quickly',
+      () async {
+        final sw = Stopwatch()..start();
+        final out = await TamalockNativeArgon2id.deriveKey(
+          password: Uint8List.fromList(
+            utf8.encode('correct-horse-battery-staple'),
+          ),
+          salt: Uint8List(32),
+          memoryKiB: 65536,
+          iterations: 3,
+          parallelism: 4,
+          hashLength: 32,
+        );
+        sw.stop();
+        expect(out, isNotNull);
+        expect(out!.length, 32);
+        // Production 64 MiB native C Argon2id should complete well under 1.5s.
+        expect(sw.elapsedMilliseconds, lessThan(1500));
+      },
+    );
 
-    test('HEIF container sniffer & pure-Dart RGBA->PNG encoder work cleanly', () {
-      final fakeHeic = Uint8List.fromList([
-        0, 0, 0, 24,
-        0x66, 0x74, 0x79, 0x70, // ftyp
-        0x68, 0x65, 0x69, 0x63, // heic
-      ]);
-      expect(TamalockHeifFfi.isHeifContainer(fakeHeic), isTrue);
-      expect(
-        TamalockHeifFfi.isHeifContainer(Uint8List.fromList([0x89, 0x50, 0x4E, 0x47, 0, 0, 0, 0, 0, 0, 0, 0])),
-        isFalse,
-      );
+    test(
+      'HEIF container sniffer & pure-Dart RGBA->PNG encoder work cleanly',
+      () {
+        final fakeHeic = Uint8List.fromList([
+          0, 0, 0, 24,
+          0x66, 0x74, 0x79, 0x70, // ftyp
+          0x68, 0x65, 0x69, 0x63, // heic
+        ]);
+        expect(TamalockHeifFfi.isHeifContainer(fakeHeic), isTrue);
+        expect(
+          TamalockHeifFfi.isHeifContainer(
+            Uint8List.fromList([
+              0x89,
+              0x50,
+              0x4E,
+              0x47,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+            ]),
+          ),
+          isFalse,
+        );
 
-      final rgba = Uint8List.fromList([
-        255, 0, 0, 255, // red
-        0, 255, 0, 255, // green
-        0, 0, 255, 255, // blue
-        255, 255, 255, 255, // white
-      ]);
-      final png = encodeRgbaToPng(width: 2, height: 2, rgba: rgba);
-      expect(png.sublist(0, 8), const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-      expect(png.length, greaterThan(40));
+        final rgba = Uint8List.fromList([
+          255, 0, 0, 255, // red
+          0, 255, 0, 255, // green
+          0, 0, 255, 255, // blue
+          255, 255, 255, 255, // white
+        ]);
+        final png = encodeRgbaToPng(width: 2, height: 2, rgba: rgba);
+        expect(png.sublist(0, 8), const [
+          0x89,
+          0x50,
+          0x4E,
+          0x47,
+          0x0D,
+          0x0A,
+          0x1A,
+          0x0A,
+        ]);
+        expect(png.length, greaterThan(40));
 
-      final fastPng = encodeRgbaToPng(
-        width: 2,
-        height: 2,
-        rgba: rgba,
-        compressionLevel: 1,
-      );
-      expect(fastPng.sublist(0, 8), const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-      expect(fastPng.length, greaterThan(40));
-    });
+        final fastPng = encodeRgbaToPng(
+          width: 2,
+          height: 2,
+          rgba: rgba,
+          compressionLevel: 1,
+        );
+        expect(fastPng.sublist(0, 8), const [
+          0x89,
+          0x50,
+          0x4E,
+          0x47,
+          0x0D,
+          0x0A,
+          0x1A,
+          0x0A,
+        ]);
+        expect(fastPng.length, greaterThan(40));
+      },
+    );
 
     test('TamalockArchiveFfi handles Shift-JIS/CP932 filenames & streaming coverOnly', () {
       final ffiArchive = TamalockArchiveFfi.tryLoad();
@@ -117,10 +161,19 @@ void main() {
         ...utf8.encode('_10.jpg'),
       ]);
       final tarBytes = _buildUstarTar([
-        (nameBytes: utf8.encode('page_10.jpg'), data: Uint8List.fromList([10, 10, 10])),
+        (
+          nameBytes: utf8.encode('page_10.jpg'),
+          data: Uint8List.fromList([10, 10, 10]),
+        ),
         (nameBytes: shiftJisName, data: Uint8List.fromList([0xAA, 0xBB])),
-        (nameBytes: utf8.encode('page_2.jpg'), data: Uint8List.fromList([2, 2, 2, 2])),
-        (nameBytes: utf8.encode('page_100.jpg'), data: Uint8List(4096)..fillRange(0, 4096, 0x77)),
+        (
+          nameBytes: utf8.encode('page_2.jpg'),
+          data: Uint8List.fromList([2, 2, 2, 2]),
+        ),
+        (
+          nameBytes: utf8.encode('page_100.jpg'),
+          data: Uint8List(4096)..fillRange(0, 4096, 0x77),
+        ),
       ]);
 
       final allPages = ffiArchive.extractImagePages(tarBytes);

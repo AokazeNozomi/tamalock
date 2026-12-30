@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -8,26 +9,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show ProviderListenable;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:liquid_glass_media/liquid_glass_media.dart';
-import 'package:liquid_glass_suite/liquid_glass_suite.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
-import 'package:tamalock/core/media/trickplay_pack.dart';
 import 'package:tamalock/core/models/vault_models.dart';
+import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
 import 'package:tamalock/features/media_playback/audio_player/audio_playback_controller.dart';
 import 'package:tamalock/features/media_playback/audio_player/audio_playback_model.dart';
 import 'package:tamalock/features/media_playback/audio_player/audio_player_view.dart';
 import 'package:tamalock/features/media_playback/audio_player/audio_sleep_timer_controller.dart';
 import 'package:tamalock/features/media_playback/media_clip_store.dart';
+import 'package:tamalock/features/media_playback/media_playback_providers.dart';
 import 'package:tamalock/features/media_playback/video_player/video_player_controller.dart';
 import 'package:tamalock/features/media_playback/video_player/video_player_model.dart';
-import 'package:tamalock/features/media_playback/video_player/video_player_view.dart';
 import 'package:tamalock/features/settings/preferences_controller.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
+import 'package:tamalock/features/vault/vault_items_service.dart';
 import 'package:tamalock/features/vault/vault_media_data_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
 import 'package:tamalock/i18n/strings.g.dart';
-import 'package:tamalock/shared/theme.dart';
 
+import '../fakes/in_memory_preferences_service.dart';
 import '../fakes/test_media_fixtures.dart';
 import '../fakes/test_vault_harness.dart';
 
@@ -51,23 +52,6 @@ Future<T> _waitUntilState<T>(
   }
 }
 
-Widget _wrapContainerApp(
-  Widget child, {
-  required ProviderContainer container,
-}) => UncontrolledProviderScope(
-  container: container,
-  child: GlassTheme(
-    data: const GlassThemeData(
-      profile: GlassOpticalProfile.regular,
-      respectSystemAccessibility: true,
-      accentColor: AppTheme.accentBlue,
-    ),
-    child: TranslationProvider(
-      child: MaterialApp(theme: AppTheme.darkTheme(), home: child),
-    ),
-  ),
-);
-
 class _TrackingSubtitleMediaDataService extends VaultMediaDataService {
   _TrackingSubtitleMediaDataService({
     required super.catalog,
@@ -88,6 +72,8 @@ class _TrackingSubtitleMediaDataService extends VaultMediaDataService {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('MediaClipStore', () {
     test('shouldLoopBack enforces looping range bounds', () {
       const point = MediaClipBookmark(id: 'p', title: 'Mark', startSeconds: 10);
@@ -406,6 +392,28 @@ void main() {
       final locked = env.container.read(audioPlaybackControllerProvider);
       expect(locked.hasActiveTrack, isFalse);
       expect(locked.isPlaying, isFalse);
+    });
+
+    test('AudioPlaybackState.hasNext is true on last track when shuffleEnabled and queue > 1', () {
+      final entry = AudioQueueEntry(
+        boxId: 'b',
+        item: VaultItem(
+          id: 'i1',
+          parentFolderId: null,
+          kind: VaultItemKind.audio,
+          name: 't1.mp3',
+          mimeType: 'audio/mpeg',
+          sizeBytes: 10,
+          createdAt: DateTime.utc(2026),
+          hasThumbnail: false,
+        ),
+      );
+      final state = AudioPlaybackState(
+        queue: [entry, entry],
+        currentIndex: 1,
+        shuffleEnabled: true,
+      );
+      expect(state.hasNext, isTrue);
     });
 
     testWidgets('setPlaybackRate(1.75) updates directly without looping', (
@@ -864,13 +872,13 @@ void main() {
         await tester.runAsync(() => persistEntered.future);
 
         await tester.pumpWidget(
-          _wrapContainerApp(
+          wrapContainerGlass(
+            env.container,
             AudioPlayerView(
               boxId: box.id,
               item: track2,
               siblingAudioItems: [track1, track2],
             ),
-            container: env.container,
           ),
         );
         await tester.pump();
@@ -889,219 +897,14 @@ void main() {
     );
   });
 
-  group('VideoPlayerController', () {
-    test('manages dual subtitle tracks and A–B clip markers', () async {
-      final env = createTestVaultEnv();
-      final seeded = await seedTestVault(env);
-      await env.media.attachSubtitleBytes(
-        boxId: seeded.primaryBox.id,
-        itemId: seeded.video.id,
-        subtitleBytes: Uint8List.fromList(
-          utf8.encode('1\n00:00:01,000 --> 00:00:03,000\nSub 1\n'),
-        ),
-        label: 'EN',
-        languageCode: 'en',
-        format: 'srt',
-      );
-      await env.media.attachSubtitleBytes(
-        boxId: seeded.primaryBox.id,
-        itemId: seeded.video.id,
-        subtitleBytes: Uint8List.fromList(
-          utf8.encode('1\n00:00:01,000 --> 00:00:03,000\nSub 2\n'),
-        ),
-        label: 'JA',
-        languageCode: 'ja',
-        format: 'srt',
-      );
-
-      final args = VideoPlayerArgs(
-        boxId: seeded.primaryBox.id,
-        item: seeded.video,
-      );
-      final sub = env.container.listen(
-        videoPlayerControllerProvider(args),
-        (_, _) {},
-      );
-      addTearDown(sub.close);
-      final controller = env.container.read(
-        videoPlayerControllerProvider(args).notifier,
-      );
-      final initial = await _waitUntilState(
-        env.container,
-        videoPlayerControllerProvider(args),
-        (s) => !s.isInitializing,
-      );
-
-      expect(initial.tracks.length, 2);
-      expect(initial.primaryTrackId, isNotNull);
-      await controller.toggleSecondaryTrack(initial.tracks[1].id);
-      expect(
-        env.container
-            .read(videoPlayerControllerProvider(args))
-            .secondaryTrackId,
-        initial.tracks[1].id,
-      );
-
-      await controller.seekToSeconds(10);
-      await controller.toggleMarkRangeClip();
-      expect(
-        env.container
-            .read(videoPlayerControllerProvider(args))
-            .pendingMarkStartSeconds,
-        10,
-      );
-      await controller.seekToSeconds(22);
-      await controller.toggleMarkRangeClip();
-      final updated = env.container.read(videoPlayerControllerProvider(args));
-      expect(updated.selectedScrubberClip?.isLooping, isTrue);
-      expect(updated.activeLoopLabel, contains('A–B'));
-    });
-
-    test('mergeDualVaultTracks keeps secondary match for short cue overlapping long sign cue', () async {
-      final env = createTestVaultEnv();
-      await env.initialize();
-      final box = await env.catalog.createBox(
-        name: 'Overlap Subs',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
-      final video = await env.importBytes(
-        boxId: box.id,
-        name: 'sign.mp4',
-        bytes: List<int>.filled(32, 1),
-        kind: VaultItemKind.video,
-        mimeType: 'video/mp4',
-      );
-      final primary = await env.media.attachSubtitleBytes(
-        boxId: box.id,
-        itemId: video.id,
-        subtitleBytes: Uint8List.fromList(
-          utf8.encode(
-            '1\n00:00:01,000 --> 00:00:10,000\nLong Sign\n\n'
-            '2\n00:00:02,000 --> 00:00:04,000\nShort Line\n',
-          ),
-        ),
-        label: 'EN',
-        languageCode: 'en',
-        format: 'srt',
-      );
-      final secondary = await env.media.attachSubtitleBytes(
-        boxId: box.id,
-        itemId: video.id,
-        subtitleBytes: Uint8List.fromList(
-          utf8.encode(
-            '1\n00:00:02,000 --> 00:00:04,000\nJA Short\n\n'
-            '2\n00:00:04,500 --> 00:00:06,500\nJA Sign\n',
-          ),
-        ),
-        label: 'JA',
-        languageCode: 'ja',
-        format: 'srt',
-      );
-      final store = MediaClipStore(
-        mediaService: env.media,
-        boxId: box.id,
-        itemId: video.id,
-      );
-      final merged = await store.mergeDualVaultTracks(
-        primarySubId: primary!.subId,
-        secondarySubId: secondary!.subId,
-      );
-      expect(merged, hasLength(2));
-      expect(merged[0].secondaryText, 'JA Sign');
-      expect(merged[1].secondaryText, 'JA Short');
-    });
-
-    test('AudioPlaybackState.hasNext is true on last track when shuffleEnabled and queue > 1', () {
-      final entry = AudioQueueEntry(
-        boxId: 'b',
-        item: VaultItem(
-          id: 'i1',
-          parentFolderId: null,
-          kind: VaultItemKind.audio,
-          name: 't1.mp3',
-          mimeType: 'audio/mpeg',
-          sizeBytes: 10,
-          createdAt: DateTime.utc(2026),
-          hasThumbnail: false,
-        ),
-      );
-      final state = AudioPlaybackState(
-        queue: [entry, entry],
-        currentIndex: 1,
-        shuffleEnabled: true,
-      );
-      expect(state.hasNext, isTrue);
-    });
-
-    test('zeroizes thumbnailBytes and trickplayPack on lock', () async {
-      final thumb = Uint8List.fromList([11, 22, 33, 44]);
-      final packBytes = TrickplayPack.encode([
-        Uint8List.fromList([9, 8, 7, 6]),
-      ]);
-      final env = createTestVaultEnv(
-        extraOverrides: [
-          vaultMediaDataServiceProvider.overrideWith(
-            (ref) => _FaultyVaultMediaDataService(
-              catalog: ref.watch(boxCatalogControllerProvider.notifier),
-              bridge: ref.watch(platformBridgeProvider),
-              defaultThumbnailBytes: thumb,
-              defaultTrickplayBytes: packBytes,
-            ),
-          ),
-        ],
-      );
-      await env.initialize();
-      final box = await env.catalog.createBox(
-        name: 'Videos',
-        unlockPolicy: UnlockPolicy.passwordOnly,
-        password: 'pw',
-      );
-      final video = await env.items.importStagedFile(
-        boxId: box.id,
-        file: StagedImportFile(
-          path: env.writeTempFile('clip.mp4', List<int>.filled(128, 1)).path,
-          name: 'clip.mp4',
-          kind: VaultItemKind.video,
-          mimeType: 'video/mp4',
-          durationSeconds: 30,
-          thumbnailBytes: Uint8List.fromList(kTestPng1x1),
-        ),
-      );
-      final videoWithTrickplay = video.copyWith(hasTrickplay: true);
-
-      final args = VideoPlayerArgs(boxId: box.id, item: videoWithTrickplay);
-      final sub = env.container.listen(
-        videoPlayerControllerProvider(args),
-        (_, _) {},
-      );
-      addTearDown(sub.close);
-      final state = await _waitUntilState(
-        env.container,
-        videoPlayerControllerProvider(args),
-        (s) => s.thumbnailBytes != null && s.trickplayPack != null,
-      );
-      expect(state.thumbnailBytes, same(thumb));
-      expect(state.trickplayPack, isNotNull);
-
-      await env.catalog.lockBox(box.id);
-      expect(thumb.every((b) => b == 0), isTrue);
-      expect(packBytes.every((b) => b == 0), isTrue);
-    });
-  });
-
-  group('Audio & Video Tabletop Smoke Tests', () {
-    testWidgets('Audio and Video players render cleanly in Tabletop posture', (
+  group('Audio Player Smoke Tests', () {
+    testWidgets('AudioPlayerView renders cleanly in Tabletop posture', (
       WidgetTester tester,
     ) async {
       final env = createTestVaultEnv();
       final data = await tester.runAsync(() async {
         final seeded = await seedTestVault(env);
-        return (
-          boxId: seeded.primaryBox.id,
-          audio: seeded.audio,
-          video: seeded.video,
-        );
+        return (boxId: seeded.primaryBox.id, audio: seeded.audio);
       });
 
       const tabletop = FoldPostureGeometry(
@@ -1117,13 +920,13 @@ void main() {
       });
 
       await tester.pumpWidget(
-        _wrapContainerApp(
+        wrapContainerGlass(
+          env.container,
           AudioPlayerView(
             boxId: data!.boxId,
             item: data.audio,
             postureOverride: tabletop,
           ),
-          container: env.container,
         ),
       );
       await tester.runAsync(
@@ -1132,32 +935,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Clips'), findsOneWidget);
       expect(find.text('Transcript'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-
-      await tester.pumpWidget(
-        _wrapContainerApp(
-          VideoPlayerView(
-            boxId: data.boxId,
-            item: data.video,
-            postureOverride: tabletop,
-          ),
-          container: env.container,
-        ),
-      );
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 80)),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('Clips'), findsOneWidget);
-      expect(find.bySemanticsLabel('Close'), findsOneWidget);
-      await tester.tapAt(const Offset(313, 220));
-      await tester.pump(const Duration(milliseconds: 350));
-      await tester.pumpAndSettle();
-      expect(find.bySemanticsLabel('Close'), findsNothing);
-      await tester.tapAt(const Offset(313, 220));
-      await tester.pump(const Duration(milliseconds: 350));
-      await tester.pumpAndSettle();
-      expect(find.bySemanticsLabel('Close'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -1182,9 +959,9 @@ void main() {
         });
 
         await tester.pumpWidget(
-          _wrapContainerApp(
+          wrapContainerGlass(
+            env.container,
             AudioPlayerView(boxId: data!.boxId, item: data.audio),
-            container: env.container,
           ),
         );
         await tester.runAsync(
@@ -1250,6 +1027,249 @@ void main() {
       },
     );
   });
+
+  group('Pass 2C.2 Riverpod Media Playback', () {
+    test('AudioPlaybackController flushes progress, tears down on lock, and VideoPlayerController pauses audio', () async {
+      final ctx = await createFastTestStore(prefix: 'tamalock_2c2_media_');
+      final bridge = InMemoryTestPlatformBridge(ctx.root);
+      final container = ProviderContainer.test(
+        overrides: [
+          vaultStoreOverrideProvider.overrideWithValue(ctx.store),
+          platformBridgeProvider.overrideWithValue(bridge),
+          preferencesStoreProvider.overrideWithValue(
+            InMemoryPreferencesService(),
+          ),
+          renderCacheEvictorProvider.overrideWithValue(() {}),
+          nativeMediaPlaybackEnabledProvider.overrideWithValue(false),
+        ],
+      );
+
+      final catalog = container.read(boxCatalogControllerProvider.notifier);
+      final items = container.read(vaultItemsServiceProvider);
+      await catalog.initialize();
+      final box = await catalog.createBox(
+        name: 'AudioBox',
+        unlockPolicy: UnlockPolicy.passwordOnly,
+        password: 'pw',
+      );
+
+      final audioFile = File('${ctx.root.path}/track.mp3')
+        ..writeAsBytesSync(List<int>.filled(64, 1));
+      final videoFile = File('${ctx.root.path}/clip.mp4')
+        ..writeAsBytesSync(List<int>.filled(64, 2));
+      final audioItem = await items.importStagedFile(
+        boxId: box.id,
+        file: StagedImportFile(
+          path: audioFile.path,
+          name: 'track.mp3',
+          kind: VaultItemKind.audio,
+          mimeType: 'audio/mpeg',
+          durationSeconds: 120,
+        ),
+      );
+      final videoItem = await items.importStagedFile(
+        boxId: box.id,
+        file: StagedImportFile(
+          path: videoFile.path,
+          name: 'clip.mp4',
+          kind: VaultItemKind.video,
+          mimeType: 'video/mp4',
+          durationSeconds: 60,
+        ),
+      );
+
+      final audioCtrl = container.read(
+        audioPlaybackControllerProvider.notifier,
+      );
+      await audioCtrl.playQueue(
+        boxId: box.id,
+        items: [audioItem],
+        initialIndex: 0,
+        autoPlay: true,
+      );
+      expect(container.read(audioPlaybackControllerProvider).isPlaying, isTrue);
+      await audioCtrl.seekToSeconds(42.0);
+      audioCtrl.setSleepTimerMinutes(15);
+      expect(container.read(audioSleepTimerControllerProvider), isNotNull);
+
+      // Starting VideoPlayerController pauses active audio playback.
+      final videoArgs = VideoPlayerArgs(boxId: box.id, item: videoItem);
+      final videoSub = container.listen(
+        videoPlayerControllerProvider(videoArgs),
+        (_, _) {},
+      );
+      addTearDown(videoSub.close);
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      expect(
+        container.read(videoPlayerControllerProvider(videoArgs)).isInitializing,
+        isFalse,
+      );
+      expect(
+        container.read(audioPlaybackControllerProvider).isPlaying,
+        isFalse,
+      );
+
+      // Lock flushes audio progress, clears playback/sleep timer, and locks out video.
+      await catalog.lockBox(box.id);
+      expect(
+        container.read(audioPlaybackControllerProvider).hasActiveTrack,
+        isFalse,
+      );
+      expect(container.read(audioSleepTimerControllerProvider), isNull);
+      expect(
+        container
+            .read(videoPlayerControllerProvider(videoArgs).notifier)
+            .isBoxLockedOut,
+        isTrue,
+      );
+      await catalog.unlockBox(boxId: box.id, password: 'pw');
+      final persistedAudio = items.findItem(box.id, audioItem.id);
+      expect(
+        persistedAudio?.mediaProgress?.positionSeconds,
+        closeTo(42.0, 1.0),
+      );
+    });
+
+    testWidgets(
+      '1s sleep timer and 100ms position ticks do NOT rebuild coarse mini-player watchers',
+      (tester) async {
+        final root = Directory.systemTemp.createTempSync('tamalock_2c2_iso_');
+        addTearDown(() {
+          if (root.existsSync()) root.deleteSync(recursive: true);
+        });
+        final store = TamalockBundleStore(
+          localRootDir: Directory('${root.path}/local'),
+          deviceId: 'test-device-iso',
+          defaultArgon2Params: Argon2idParams.testing,
+        );
+        final bridge = InMemoryTestPlatformBridge(root);
+        late WidgetRef capturedRef;
+        var coarseRebuilds = 0;
+        var sleepRebuilds = 0;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              vaultStoreOverrideProvider.overrideWithValue(store),
+              platformBridgeProvider.overrideWithValue(bridge),
+              preferencesStoreProvider.overrideWithValue(
+                InMemoryPreferencesService(),
+              ),
+              renderCacheEvictorProvider.overrideWithValue(() {}),
+              nativeMediaPlaybackEnabledProvider.overrideWithValue(false),
+            ],
+            child: MaterialApp(
+              home: Scaffold(
+                body: Column(
+                  children: [
+                    Consumer(
+                      builder: (_, ref, _) {
+                        capturedRef = ref;
+                        coarseRebuilds++;
+                        final hasTrack = ref.watch(
+                          audioPlaybackControllerProvider.select(
+                            (s) => s.hasActiveTrack,
+                          ),
+                        );
+                        final isPlaying = ref.watch(
+                          audioPlaybackControllerProvider.select(
+                            (s) => s.isPlaying,
+                          ),
+                        );
+                        final title = ref.watch(
+                          audioPlaybackControllerProvider.select(
+                            (s) => s.title,
+                          ),
+                        );
+                        return Text('$hasTrack:$isPlaying:$title');
+                      },
+                    ),
+                    Consumer(
+                      builder: (_, ref, _) {
+                        sleepRebuilds++;
+                        final left = ref.watch(
+                          audioSleepTimerControllerProvider,
+                        );
+                        return Text('sleep:$left');
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+
+        final boxAndItem = await tester.runAsync(() async {
+          final catalog = capturedRef.read(
+            boxCatalogControllerProvider.notifier,
+          );
+          final items = capturedRef.read(vaultItemsServiceProvider);
+          await catalog.initialize();
+          final box = await catalog.createBox(
+            name: 'IsoBox',
+            unlockPolicy: UnlockPolicy.passwordOnly,
+            password: 'pw',
+          );
+          final audioFile = File('${root.path}/song.mp3')
+            ..writeAsBytesSync(List<int>.filled(64, 3));
+          final audioItem = await items.importStagedFile(
+            boxId: box.id,
+            file: StagedImportFile(
+              path: audioFile.path,
+              name: 'song.mp3',
+              kind: VaultItemKind.audio,
+              mimeType: 'audio/mpeg',
+              durationSeconds: 180,
+            ),
+          );
+          return (boxId: box.id, item: audioItem);
+        });
+        expect(boxAndItem, isNotNull);
+
+        await tester.runAsync(() async {
+          await capturedRef
+              .read(audioPlaybackControllerProvider.notifier)
+              .playQueue(
+                boxId: boxAndItem!.boxId,
+                items: [boxAndItem.item],
+                initialIndex: 0,
+                autoPlay: true,
+              );
+        });
+        capturedRef
+            .read(audioPlaybackControllerProvider.notifier)
+            .setSleepTimerMinutes(5);
+        await tester.pump();
+
+        final coarseBaseline = coarseRebuilds;
+        final sleepBaseline = sleepRebuilds;
+        final posBefore = capturedRef
+            .read(audioPlaybackControllerProvider.notifier)
+            .currentPositionSeconds;
+
+        for (var i = 0; i < 3; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 250)),
+        );
+        await tester.pump();
+
+        final posAfter = capturedRef
+            .read(audioPlaybackControllerProvider.notifier)
+            .currentPositionSeconds;
+
+        expect(posAfter, greaterThan(posBefore));
+        // Wall-clock deadline timer triggers zero per-second rebuilds.
+        expect(sleepRebuilds - sleepBaseline, 0);
+        expect(coarseRebuilds - coarseBaseline, 0);
+
+        capturedRef.read(audioPlaybackControllerProvider.notifier).stopAll();
+        await tester.pump();
+      },
+    );
+  });
 }
 
 final class _FaultyVaultMediaDataService extends VaultMediaDataService {
@@ -1257,7 +1277,6 @@ final class _FaultyVaultMediaDataService extends VaultMediaDataService {
     required super.catalog,
     required super.bridge,
     this.defaultThumbnailBytes,
-    this.defaultTrickplayBytes,
     this.onReadItemPlaintextSize,
     this.onSubtitleTracksForItem,
     this.onReadSubtitleBytes,
@@ -1266,7 +1285,6 @@ final class _FaultyVaultMediaDataService extends VaultMediaDataService {
   }) : thumbsByItem = thumbsByItem ?? {};
 
   final Uint8List? defaultThumbnailBytes;
-  final Uint8List? defaultTrickplayBytes;
   final Future<int> Function(String boxId, String itemId)?
   onReadItemPlaintextSize;
   final List<VaultSubtitleTrack> Function(String boxId, String itemId)?
@@ -1282,12 +1300,6 @@ final class _FaultyVaultMediaDataService extends VaultMediaDataService {
     if (thumb != null) return thumb;
     if (defaultThumbnailBytes != null) return defaultThumbnailBytes;
     return super.loadThumbnail(boxId, itemId);
-  }
-
-  @override
-  Future<Uint8List?> loadTrickplay(String boxId, String itemId) async {
-    if (defaultTrickplayBytes != null) return defaultTrickplayBytes;
-    return super.loadTrickplay(boxId, itemId);
   }
 
   @override

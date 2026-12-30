@@ -15,24 +15,6 @@ abstract interface class PreferencesStore {
   Future<void> save(AppPreferences preferences);
 }
 
-/// In-memory [PreferencesStore] implementation for unit and widget tests.
-class InMemoryPreferencesStore implements PreferencesStore {
-  InMemoryPreferencesStore([AppPreferences initial = const AppPreferences()])
-    : _preferences = initial;
-
-  AppPreferences _preferences;
-
-  AppPreferences get current => _preferences;
-
-  @override
-  Future<AppPreferences> load() async => _preferences;
-
-  @override
-  Future<void> save(AppPreferences preferences) async {
-    _preferences = preferences;
-  }
-}
-
 /// Persists [AppPreferences] as `dart_mappable` JSON in `SharedPreferencesAsync`
 /// with one-time migration from legacy `prefs.json` and optional host sync for
 /// Apple `PrivacyOverlay` / Android `FLAG_SECURE` + `DocumentsProvider`.

@@ -16,29 +16,6 @@ abstract interface class BoxLabelStore {
   Future<void> deleteLabel(String boxId);
 }
 
-/// In-memory [BoxLabelStore] implementation for unit and widget tests.
-class InMemoryBoxLabelStore implements BoxLabelStore {
-  InMemoryBoxLabelStore([BoxLabels initial = const BoxLabels()])
-    : _labels = initial;
-
-  BoxLabels _labels;
-
-  BoxLabels get current => _labels;
-
-  @override
-  Future<BoxLabels> load() async => _labels;
-
-  @override
-  Future<void> setLabel(String boxId, String name) async {
-    _labels = _labels.withLabel(boxId, name);
-  }
-
-  @override
-  Future<void> deleteLabel(String boxId) async {
-    _labels = _labels.withoutLabel(boxId);
-  }
-}
-
 /// Persists [BoxLabels] in `FlutterSecureStorage` on Windows (Credential
 /// Manager / DPAPI) and Linux (`libsecret`) with one-time migration from legacy
 /// host storage, while delegating to [SystemIntegrationClient] on Apple and

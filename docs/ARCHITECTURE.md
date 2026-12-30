@@ -7,15 +7,38 @@ Tamalock uses a single Dart vault core paired with minimal native platform bridg
 ```text
 tamalock/
 ├── lib/
-│   ├── core/                     # Hybrid PQ vault engine (Argon2id, ML-KEM-1024/X25519, TML2, CRDT metadata)
-│   │   └── documents/            # Offline HTML/document sanitization (`offline_document_sanitizer.dart`)
-│   ├── data/                     # Local vault repository, preferences, platform bridges, drop/share & loopback media services
-│   ├── domain/                   # Domain models, repository contracts (`repositories/vault_repository.dart`) & use cases
-│   ├── reader/                   # Encrypted CBZ/CBR/CB7/PDF readers & ASS/SRT/VTT/LRC subtitle parser
-│   ├── theme/                    # Monochrome Liquid Glass Light + Dark ThemeData
-│   └── ui/                       # Adaptive Flutter shell, workspace, readers, media players & settings
+│   ├── app/                      # App shell & auto_route navigation (`app_router.dart`, `app_shell.dart`)
+│   ├── core/                     # Pure Dart hybrid PQ vault engine (Argon2id, ML-KEM-1024/X25519, TML2, CRDT metadata)
+│   │   ├── cache/                # Byte-budget & zeroizing LRU caches
+│   │   ├── crypto/               # Post-quantum crypto, manifest & chunked cipher
+│   │   ├── io/                   # File handles & background `IoWorker`
+│   │   ├── media/                # CBZ reader, trickplay, audio metadata, `offline_document_sanitizer.dart` & `subtitles/`
+│   │   ├── models/               # Vault, preferences, labels & media reader models
+│   │   ├── storage/              # Bundle store, lock coordinator, key slots & metadata mutators
+│   │   └── vault/                # Metadata CRDT log & in-memory vault index
+│   ├── features/                 # Feature-first MVC + Riverpod 3 modules
+│   │   ├── box_auth/             # Create & unlock box sheets/controllers
+│   │   ├── box_browser/          # Collection filter, masonry/grid browser & selection dock
+│   │   ├── box_settings/         # Box metadata & password change flows
+│   │   ├── file_viewer/          # Offline sanitized HTML & document viewer
+│   │   ├── manga_reader/         # Encrypted comic/manga/PDF reader wiring
+│   │   ├── media_gallery/        # Filtered media gallery view
+│   │   ├── media_playback/       # `audio_player/`, `video_player/` & encrypted media session
+│   │   ├── photo_viewer/         # Photo stage & adaptive viewer layouts
+│   │   ├── settings/             # App preferences & Liquid Glass optical profile
+│   │   ├── share_target/         # Incoming share sheet & controller
+│   │   ├── vault/                # Vault catalog, services, metadata sync & comic session manager
+│   │   ├── work/                 # Background import/transfer runners & progress
+│   │   └── workspace/            # Split-view sidebar, welcome view & item routing
+│   ├── i18n/                     # `slang` generated `strings.g.dart` (configured solely in `build.yaml`)
+│   ├── platform/                 # `TamalockPlatformBridge`, typed Pigeon clients (`generated/`), `EncryptedMediaLoopbackServer`, `DesktopDropService`, `VaultExternalDragExporter`
+│   └── shared/                   # `error_formatter.dart`, `localized_labels.dart` & Liquid Glass `theme.dart`
 ├── packages/
 │   └── tamalock_native_ffi/      # Native C11 Argon2id, in-memory libarchive (CBR/CB7) & libheif bindings
+├── pigeons/                      # Pigeon API specs (`platform_apis.dart`, `apple_media_api.dart`)
+├── tool/                         # Codegen helpers (`generate_pigeon.dart` runs both specs + `patch_pigeon_linux_gobject.dart`)
+├── apple/
+│   └── SharedRunner/             # Shared Apple bridge (`PlatformApis.g.swift`, `AppleMediaApi.g.swift`, `ApplePlatformBridgeBase.swift`)
 ├── ios/
 │   ├── Packages/TamalockCore/    # Minimal Swift mirror (crypto + .tamalock I/O + TamalockGlassUI + runner-only TamalockAppleBridge)
 │   ├── Runner/                   # iOS/iPadOS host app, ApplePlatformBridge, opaque PrivacyOverlay
@@ -23,9 +46,11 @@ tamalock/
 │   ├── TamalockFileProviderUI/   # Inline biometric/password unlock sheet for Files picker
 │   └── TamalockShareExtension/   # Save to Tamalock share sheet
 ├── macos/                        # macOS host app + Finder FileProvider, FileProviderUI & Share Extension
-├── android/                      # Kotlin bridge, StrongBox/TEE biometrics, SAF DocumentsProvider, foldables
-├── windows/                      # Win32/C++ bridge, Windows Hello/DPAPI, single-instance IPC, SMTC
-├── linux/                        # GTK3/C++ bridge, XDG Portals, fprintd/libsecret, D-Bus auto-lock, MPRIS2
+├── android/                      # Kotlin bridge (`crypto/`, `dragdrop/`, `media/`, `transfer/`), StrongBox/TEE biometrics, SAF DocumentsProvider, foldables
+├── windows/
+│   └── runner/platform_bridge/   # Modular Win32/C++ helpers, Windows Hello/DPAPI, single-instance IPC, SMTC
+├── linux/
+│   └── runner/platform_bridge/   # Modular GTK3/C++ helpers, XDG Portals, fprintd/libsecret, D-Bus auto-lock, MPRIS2
 └── test/vectors/                 # Cross-language golden vectors (Dart ↔ Swift ↔ Kotlin parity)
 ```
 
@@ -38,7 +63,7 @@ Every box generates a fresh 256-bit random **Box Master Key (`BMK`)**. `BMK` is 
 
 | Slot Kind (`wireValue`) | Cryptographic Construction | Purpose |
 | --- | --- | --- |
-| `password_argon2id` | RFC 9106 **Argon2id** (`m = 64 MiB`, `t = 3`, `p = 4`, 32-byte salt, 32-byte KEK) implemented in portable C11 (`tamalock_argon2id.c`) with volatile zeroization | Primary cross-platform password unlock |
+| `password_argon2id` | RFC 9106 **Argon2id** (`m = 64 MiB`, `t = 3`, `p = 4`, 32-byte salt, 32-byte KEK) implemented in a canonical portable C11 source shared (byte-identical body verified by `test/core/crypto/argon2_parity_test.dart`) across `packages/tamalock_native_ffi/native/tamalock_argon2id.c` and `ios/Packages/TamalockCore/Sources/CArgon2/tamalock_argon2.c` with volatile zeroization | Primary cross-platform password unlock |
 | `hybrid_mlkem1024_x25519` | NIST FIPS 203 **ML-KEM-1024** + RFC 7748 **X25519** hybrid encapsulation combined via `HKDF-SHA-512(ikm: ss_pq \|\| ss_x, salt: slotSalt, info: "tamalock.v2.hybrid.mlkem1024+x25519" \|\| ct_pq \|\| epk_x)` | Hardware-backed biometric unlock per device (compact 96-byte deterministic seed sealed in platform hardware keystore) |
 
 - Changing a box password re-wraps `BMK` in the password slot without re-encrypting stored media blobs.
@@ -89,8 +114,8 @@ Every item blob (`items/<uuid>.tmi`) uses a fixed-chunk AEAD container enabling 
 
 ## 3. Zero-Plaintext Media Playback & Readers
 
-- **Video & Lossless Audio**: `EncryptedMediaLoopbackServer` serves decrypted byte ranges directly from RAM over `127.0.0.1` using a 256-bit cryptographically random per-session path token (`/video/<token>/<id>`) and strict origin validation, feeding `media_kit` (`libmpv` + `libass`) with O(1) seeking and zero temporary plaintext files. Locking a box immediately invalidates active sessions.
-- **Comics, Manga & PDF**: Encrypted CBZ/ZIP, CBR/RAR, CB7/7z, and PDF documents decode on demand in memory (`libarchive`/`SWCompression`/`UnrarKit`/`pdfrx_engine`) with adaptive single-page, double-page, wide-spread isolation, RTL/LTR/Webtoon modes, and foldable Tabletop/Book Pose layouts.
+- **Video & Lossless Audio**: `EncryptedMediaLoopbackServer` serves decrypted byte ranges directly from RAM over `127.0.0.1` using a 256-bit cryptographically random per-session path token (`/media/<token>/<id>`) and strict origin validation, feeding `media_kit` (`libmpv` + `libass`) with O(1) seeking and zero temporary plaintext files. Locking a box immediately invalidates active sessions.
+- **Comics, Manga & PDF**: Encrypted CBZ/ZIP, CBR/RAR, CB7/7z, and PDF documents decode on demand in memory (`libarchive`/`SWCompression`/`UnrarKit`/`pdfrx_engine`) with adaptive single-page, double-page, wide-spread isolation, RTL/LTR/Webtoon modes, and foldable Tabletop/Book Pose layouts. On Apple platforms, CBR/CB7 archives are decrypted in Dart and sent as bytes via `openComicArchive` to the Swift bridge (`ComicSessionRegistry`), where `lockEpoch` guards reject concurrent opens and invalidate sessions on lock.
 
 ---
 

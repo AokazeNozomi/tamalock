@@ -7,7 +7,7 @@ import 'package:tamalock/features/vault/comic_reader_session_manager.dart';
 import 'package:tamalock/platform/generated/apple_media_api.g.dart';
 import 'package:tamalock/platform/tamalock_platform_bridge.dart';
 
-import '../fakes/test_media_fixtures.dart';
+import '../../fakes/test_media_fixtures.dart';
 
 class _RecordingAppleMediaApi extends AppleMediaApi {
   _RecordingAppleMediaApi({
@@ -305,48 +305,42 @@ void main() {
       skip: !Platform.isIOS && !Platform.isMacOS,
     );
 
-    test(
-      'Apple openComicArchive passes decrypted bytes and closes if locked mid-open',
-      () async {
-        final ctx = await createFastTestStore(prefix: 'tamalock_cbr_lock_');
-        final session = await ctx.store.createBox(name: 'Comics', password: 'pw');
-        final item = (await ctx.store.importBytesChecked(
-          boxId: session.boxId,
-          bytes: Uint8List.fromList([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01]),
-          name: 'vol1.cbr',
-          kind: VaultItemKind.comic,
-          mimeType: 'application/vnd.comicbook-rar',
-        )).record;
-        final api = _RecordingAppleMediaApi(
-          comicManifestToReturn: HostComicSessionManifest(
-            sessionId: 'comic-locked',
-            title: 'vol1',
-            format: 'CBR',
-            pageCount: 1,
-            pages: [HostComicPageEntry(index: 0, name: '001.png')],
-          ),
-          onComicOpen: () => ctx.store.lockBox(session.boxId),
-        );
-        final manager = ComicReaderSessionManager(
-          bridge: TamalockPlatformBridge(
-            appleMedia: AppleMediaClient(api: api),
-          ),
-        );
-        addTearDown(manager.dispose);
+    test('Apple openComicArchive passes decrypted bytes and closes if locked mid-open', () async {
+      final ctx = await createFastTestStore(prefix: 'tamalock_cbr_lock_');
+      final session = await ctx.store.createBox(name: 'Comics', password: 'pw');
+      final item = (await ctx.store.importBytesChecked(
+        boxId: session.boxId,
+        bytes: Uint8List.fromList([0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01]),
+        name: 'vol1.cbr',
+        kind: VaultItemKind.comic,
+        mimeType: 'application/vnd.comicbook-rar',
+      )).record;
+      final api = _RecordingAppleMediaApi(
+        comicManifestToReturn: HostComicSessionManifest(
+          sessionId: 'comic-locked',
+          title: 'vol1',
+          format: 'CBR',
+          pageCount: 1,
+          pages: [HostComicPageEntry(index: 0, name: '001.png')],
+        ),
+        onComicOpen: () => ctx.store.lockBox(session.boxId),
+      );
+      final manager = ComicReaderSessionManager(
+        bridge: TamalockPlatformBridge(appleMedia: AppleMediaClient(api: api)),
+      );
+      addTearDown(manager.dispose);
 
-        await expectLater(
-          manager.openSession(
-            store: ctx.store,
-            boxId: session.boxId,
-            itemId: item.id,
-          ),
-          throwsA(isA<Exception>()),
-        );
-        expect(api.lastComicExt, 'cbr');
-        expect(api.lastComicTitle, 'vol1');
-        expect(api.closedComicSessionIds, ['comic-locked']);
-      },
-      skip: !Platform.isIOS && !Platform.isMacOS,
-    );
+      await expectLater(
+        manager.openSession(
+          store: ctx.store,
+          boxId: session.boxId,
+          itemId: item.id,
+        ),
+        throwsA(isA<Exception>()),
+      );
+      expect(api.lastComicExt, 'cbr');
+      expect(api.lastComicTitle, 'vol1');
+      expect(api.closedComicSessionIds, ['comic-locked']);
+    }, skip: !Platform.isIOS && !Platform.isMacOS);
   });
 }
