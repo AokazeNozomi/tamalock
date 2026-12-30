@@ -54,29 +54,32 @@ final class Argon2idParams {
     'hashLength': hashLength,
   };
 
-  factory Argon2idParams.fromJson(Map<String, dynamic> json) {
-    final memoryKiB = (json['memoryKiB'] as num).toInt();
-    final iterations = (json['iterations'] as num).toInt();
-    final parallelism = (json['parallelism'] as num).toInt();
-    final hashLength = (json['hashLength'] as num? ?? 32).toInt();
-    if (memoryKiB < 1024 ||
-        memoryKiB > 262144 ||
-        iterations < 1 ||
-        iterations > 16 ||
-        parallelism < 1 ||
-        parallelism > 16 ||
-        hashLength != 32) {
-      throw const VaultCryptoException(
-        'invalid_argument',
+  /// Validates that Argon2id parameters stay within safe memory/CPU bounds.
+  void validate({String errorCode = 'invalid_argument'}) {
+    if (memoryKiB < PqCrypto.minArgon2MemoryKiB ||
+        memoryKiB > PqCrypto.maxArgon2MemoryKiB ||
+        iterations < PqCrypto.minArgon2Iterations ||
+        iterations > PqCrypto.maxArgon2Iterations ||
+        parallelism < PqCrypto.minArgon2Parallelism ||
+        parallelism > PqCrypto.maxArgon2Parallelism ||
+        hashLength != PqCrypto.keyLength ||
+        memoryKiB < 8 * parallelism) {
+      throw VaultCryptoException(
+        errorCode,
         'Argon2id parameters out of safe bounds.',
       );
     }
-    return Argon2idParams(
-      memoryKiB: memoryKiB,
-      iterations: iterations,
-      parallelism: parallelism,
-      hashLength: hashLength,
+  }
+
+  factory Argon2idParams.fromJson(Map<String, dynamic> json) {
+    final params = Argon2idParams(
+      memoryKiB: (json['memoryKiB'] as num).toInt(),
+      iterations: (json['iterations'] as num).toInt(),
+      parallelism: (json['parallelism'] as num).toInt(),
+      hashLength: (json['hashLength'] as num? ?? 32).toInt(),
     );
+    params.validate(errorCode: 'invalid_argument');
+    return params;
   }
 
   @override
@@ -283,16 +286,8 @@ abstract final class PqCrypto {
 
   /// Validates untrusted Argon2id parameters from a manifest to prevent OOM/CPU DoS.
   static void validateArgon2Params(Argon2idParams params, int saltLength) {
-    if (params.memoryKiB < minArgon2MemoryKiB ||
-        params.memoryKiB > maxArgon2MemoryKiB ||
-        params.iterations < minArgon2Iterations ||
-        params.iterations > maxArgon2Iterations ||
-        params.parallelism < minArgon2Parallelism ||
-        params.parallelism > maxArgon2Parallelism ||
-        params.hashLength != keyLength ||
-        saltLength < 16 ||
-        saltLength > 64 ||
-        params.memoryKiB < 8 * params.parallelism) {
+    params.validate(errorCode: 'corrupted_container');
+    if (saltLength < 16 || saltLength > 64) {
       throw const VaultCryptoException(
         'corrupted_container',
         'Untrusted or out-of-bounds Argon2id parameters.',
@@ -534,24 +529,25 @@ abstract final class PqCrypto {
     } finally {
       if (pqRandomCopy != null) zeroize(pqRandomCopy);
     }
-    final ephemPair = x25519EphemeralSeed32Override != null
-        ? await _x25519.newKeyPairFromSeed(x25519EphemeralSeed32Override)
-        : await _x25519.newKeyPair();
-    final ephemPub = Uint8List.fromList(
-      (await ephemPair.extractPublicKey()).bytes,
-    );
-    final xSecret = await _x25519.sharedSecretKey(
-      keyPair: ephemPair,
-      remotePublicKey: SimplePublicKey(
-        recipientX25519Pub,
-        type: KeyPairType.x25519,
-      ),
-    );
-    final xSs = Uint8List.fromList(await xSecret.extractBytes());
-    xSecret.destroy();
-    ephemPair.destroy();
+    SimpleKeyPair? ephemPair;
+    SecretKey? xSecret;
+    Uint8List? xSs;
     Uint8List? kek;
     try {
+      ephemPair = x25519EphemeralSeed32Override != null
+          ? await _x25519.newKeyPairFromSeed(x25519EphemeralSeed32Override)
+          : await _x25519.newKeyPair();
+      final ephemPub = Uint8List.fromList(
+        (await ephemPair.extractPublicKey()).bytes,
+      );
+      xSecret = await _x25519.sharedSecretKey(
+        keyPair: ephemPair,
+        remotePublicKey: SimplePublicKey(
+          recipientX25519Pub,
+          type: KeyPairType.x25519,
+        ),
+      );
+      xSs = Uint8List.fromList(await xSecret.extractBytes());
       kek = await deriveHybridKek(
         pqSharedSecret: pqEnc.sharedSecret,
         x25519SharedSecret: xSs,
@@ -574,7 +570,9 @@ abstract final class PqCrypto {
       );
     } finally {
       pqEnc.zeroizeSecret();
-      zeroize(xSs);
+      xSecret?.destroy();
+      ephemPair?.destroy();
+      if (xSs != null) zeroize(xSs);
       if (kek != null) zeroize(kek);
     }
   }
@@ -669,7 +667,11 @@ abstract final class PqCrypto {
       gcmNonceLength + box.cipherText.length + gcmTagLength,
     );
     out.setRange(0, gcmNonceLength, nonce);
-    out.setRange(gcmNonceLength, gcmNonceLength + box.cipherText.length, box.cipherText);
+    out.setRange(
+      gcmNonceLength,
+      gcmNonceLength + box.cipherText.length,
+      box.cipherText,
+    );
     out.setRange(
       gcmNonceLength + box.cipherText.length,
       out.length,

@@ -87,7 +87,7 @@ final class FileProviderEnumerator: NSObject, NSFileProviderEnumerator {
             return false
         }
         do {
-            try vault.restoreUnlockedSession(boxId: boxId, masterKey: masterKey)
+            try vault.ensureUnlockedSession(boxId: boxId, masterKey: masterKey)
             return true
         } catch {
             return false

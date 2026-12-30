@@ -1,0 +1,33 @@
+{
+  "backdrop": {
+    "header": "Backdrop",
+    "dark": "Dark",
+    "light": "Light",
+    "grid": "Grid"
+  },
+  "renameTitle": "Rename File",
+  "deleteTitle": "Delete File?",
+  "deleteMessage": "\"$name\" will be permanently removed from this box.",
+  "externalLink": {
+    "title": "External Link",
+    "message": "This file is offline. Confirm you want to leave Tamalock to inspect:\n$url",
+    "copyUrl": "Copy URL"
+  },
+  "infoLabel": "$name info",
+  "metaSummary": "$size · $ext",
+  "fileFallbackFormat": "FILE",
+  "preview": "Preview",
+  "raw": "Raw",
+  "findInFile": "Find in File",
+  "findInFileHint": "Find in file…",
+  "fileOptions": "File Options",
+  "wordWrap": "Word Wrap",
+  "disableWordWrap": "Disable Word Wrap",
+  "matchZero": "0",
+  "previousMatch": "Previous Match",
+  "nextMatch": "Next Match",
+  "closeFind": "Close Find",
+  "exceedsPreviewLimit": "$size exceeds the 16 MiB in-RAM preview limit.",
+  "invalidInlineSvg": "Invalid inline SVG",
+  "externalMediaBlocked": "External media blocked"
+}

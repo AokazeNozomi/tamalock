@@ -5,13 +5,6 @@ import Foundation
 public final class AppGroupPreferencesStore: @unchecked Sendable {
     public static let allowedPrefKeys: [String] = [
         "pref.themeMode",
-        "pref.glassOpticalProfile",
-        "pref.autoLockOnBackground",
-        "pref.lockOnFold",
-        "pref.deleteOriginalsByDefault",
-        "pref.mangaPagesGridColumns",
-        "pref.showMediaInfoOnLockScreen",
-        "pref.readerDefaultsJson",
     ]
 
     public static let allowedPrefKeySet: Set<String> = Set(allowedPrefKeys)

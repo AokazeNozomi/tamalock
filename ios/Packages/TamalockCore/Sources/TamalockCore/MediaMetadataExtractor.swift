@@ -34,7 +34,7 @@ public enum MediaMetadataExtractor {
         case .audio:
             return extractAudio(url: url)
         case .comic:
-            let cover = ComicArchiveSession.extractCoverThumbnail(
+            let cover = ComicCoverExtractor.extractCoverThumbnail(
                 from: url,
                 maxPixelSize: maxThumbnailPixelSize
             )

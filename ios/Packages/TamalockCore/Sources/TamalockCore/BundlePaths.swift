@@ -55,6 +55,18 @@ public struct BundlePaths: @unchecked Sendable {
         return name
     }
 
+    /// Sanitizes an untrusted file extension strictly to ASCII alphanumeric
+    /// characters (`[A-Za-z0-9]`), lowercased, returning `fallback` when empty.
+    public static func sanitizeFileExtension(_ raw: String, fallback: String = "bin") -> String {
+        let cleanedBytes: [UInt8] = raw.utf8.compactMap { b in
+            if b >= 0x41 && b <= 0x5A { return b + 0x20 } // A-Z -> a-z
+            if (b >= 0x30 && b <= 0x39) || (b >= 0x61 && b <= 0x7A) { return b } // 0-9, a-z
+            return nil
+        }
+        guard !cleanedBytes.isEmpty else { return fallback }
+        return String(decoding: cleanedBytes, as: UTF8.self)
+    }
+
     /// Resolves a sanitized filename inside `directory` and verifies strict containment.
     public static func safeChildURL(
         in directory: URL,

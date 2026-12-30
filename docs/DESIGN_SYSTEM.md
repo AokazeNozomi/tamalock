@@ -19,7 +19,7 @@ Standard Liquid Glass controls come directly from **`liquid_glass_suite`** power
 - **Adaptive & Fold Kit (`adaptive_fold_kit`)**: `AdaptiveLayoutSpec`, `AdaptiveGlassColors`, `FoldPostureGeometry`, `HingeSplitDeckLayout`, `StudioAdaptiveBackdrop`, `GlassIcon`, `GlassTitlePill`, `GlassPinchColumnZoom`, `GlassDropZone`, `GlassEmptyState`, `GlassFloatingProgressPill`, `MinimalistMasonryGrid`, `FannedFolderCard`, `GlassSelectionHalo`, `VisionActionControl`, `showFoldAwareGlassModal`, `showGlassConfirmDialog`, `showGlassTextPromptDialog`.
 - **Media Kit (`liquid_glass_media`)**: `LiquidGlassVideoScrubber`, `CompactVideoTransportDock`, `AudioStudioCrystalDock`, `MediaTransportRow`, `MediaDockWingPill`, `SyncedLyricsView`, `DualCaptionsMenu`, `ClipBookmarksPopoverContent`, `MediaActionPlatter`, `MediaSplitDeck`.
 - **Manga Reader Kit (`manga_reader_kit`)**: `AdaptiveMangaReader`, `ComicPageSource`, `SpreadLayoutEngine`, `LiquidGlassBookLeafScrubber`, `LiquidGlassVerticalBookLeafRail`, `ReaderSettingsPopoverContent`, `ReaderTitlePill`, `TabletopReaderDeck`, `MangaPageContextMenuHost`, `PageOverlaySlot`.
-- **Tamalock App UI (`lib/ui/`)**: Strictly domain wiring (ViewModels, repositories, vault forms, platform bridges). Never hand-roll glass containers, switches, popovers, modal sheets, menus, or dialogs inside `lib/ui/`.
+- **Tamalock App UI (`lib/features/`)**: Strictly domain wiring (ViewModels, repositories, vault forms, platform bridges). Never hand-roll glass containers, switches, popovers, modal sheets, menus, or dialogs inside `lib/features/`.
 
 ### Optical Profiles (`GlassOpticalProfile`)
 
@@ -59,7 +59,7 @@ Every screen, popover, modal, and control MUST satisfy all seven principles (WWD
 
 ## 3. Adaptive Semantic Tokens (`AdaptiveGlassColors`)
 
-Defined in `package:adaptive_fold_kit/theme/adaptive_glass_colors.dart` (from [`AokazeNozomi/liquid_glass_suite`](https://github.com/AokazeNozomi/liquid_glass_suite)) and registered as a `ThemeExtension` in `lib/theme/app_theme.dart`:
+Defined in `package:adaptive_fold_kit/theme/adaptive_glass_colors.dart` (from [`AokazeNozomi/liquid_glass_suite`](https://github.com/AokazeNozomi/liquid_glass_suite)) and registered as a `ThemeExtension` in `lib/shared/theme.dart`:
 
 | Token | Dark (`AdaptiveGlassColors.dark`) | Light (`AdaptiveGlassColors.light`) | Role |
 | --- | --- | --- | --- |

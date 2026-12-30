@@ -1,0 +1,65 @@
+{
+  "clips": {
+    "markDefault": "Mark $time",
+    "rangeDefault": "Clip $number",
+    "header": "CLIPS",
+    "loop": "Loop",
+    "ab": "A–B",
+    "abRange": "A–B $range",
+    "endAb": "End A–B",
+    "clip": "Clip"
+  },
+  "nowPlaying": {
+    "privacyTitle": "Tamalock Audio",
+    "privacyArtist": "Encrypted Vault"
+  },
+  "repeat": {
+    "off": "off",
+    "all": "all",
+    "one": "one",
+    "label": "Repeat: $mode"
+  },
+  "audio": {
+    "sleepTimerBadge": "${minutes}m",
+    "shuffle": "Shuffle",
+    "previousTrack": "Previous Track",
+    "nextTrack": "Next Track",
+    "upNext": "Up Next",
+    "sleepTimer": "Sleep Timer",
+    "sleepTimerMinutes": "$minutes min",
+    "sleepTimer15": "Sleep Timer (15m)",
+    "cancelSleepTimer": "Cancel Sleep Timer",
+    "transcriptionUnavailable": "On-device transcription is not available on this device.",
+    "summary(plural, param=count)": {
+      "one": "$duration · $count Clip",
+      "other": "$duration · $count Clips"
+    }
+  },
+  "video": {
+    "embeddedTrackFallback": "Track $id",
+    "embeddedBadge": "EMB",
+    "embeddedAudioFallback": "Audio $id",
+    "subtitlesFallback": "Subtitles",
+    "previousVideo": "Previous Video",
+    "back10s": "Back 10s",
+    "pause": "Pause",
+    "play": "Play",
+    "forward10s": "Forward 10s",
+    "nextVideo": "Next Video",
+    "deleteTitle": "Delete Video?",
+    "deleteMessage": "\"$name\" will be permanently removed from this box.",
+    "importSubtitleHint": "Import an .srt, .vtt, or .ass subtitle track below.",
+    "fastForward2x": "2×",
+    "seekForward": "+${seconds}s",
+    "seekBackward": "${seconds}s",
+    "clipCount(plural, param=count)": {
+      "one": "$count Clip",
+      "other": "$count Clips"
+    },
+    "trackCount(plural, param=count)": {
+      "one": "$count Track",
+      "other": "$count Tracks"
+    }
+  },
+  "infoLabel": "$title info"
+}

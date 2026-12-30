@@ -12,10 +12,7 @@ import 'dart:typed_data';
 ///   of the pack buffer
 /// - concatenated encoded image frames (JPEG / PNG)
 final class TrickplayPack {
-  const TrickplayPack._(
-    this._backingBuffer, {
-    required this.frames,
-  });
+  const TrickplayPack._(this._backingBuffer, {required this.frames});
 
   static const int headerSize = 8;
   static const int entrySize = 8;

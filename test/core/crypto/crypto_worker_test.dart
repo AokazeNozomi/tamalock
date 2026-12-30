@@ -85,7 +85,7 @@ void main() {
         deviceId: deviceId,
       );
       expect(reopened.ops.length, 1);
-      expect(reopened.toJson(), log.toJson());
+      expect(reopened.toMap(), log.toMap());
     });
 
     test('idle auto-shutdown and transparent respawn', () async {
@@ -165,53 +165,57 @@ void main() {
       }
     });
 
-    test('dispose during startup handshake does not permanently disable worker', () async {
-      final worker = CryptoWorker(idleTimeout: const Duration(seconds: 5));
-      addTearDown(worker.dispose);
+    test(
+      'dispose during startup handshake does not permanently disable worker',
+      () async {
+        final worker = CryptoWorker(idleTimeout: const Duration(seconds: 5));
+        addTearDown(worker.dispose);
 
-      final key = Uint8List.fromList(List<int>.generate(32, (i) => i + 1));
-      final noncePrefix = Uint8List.fromList([1, 2, 3, 4]);
-      final uuidBytes = Uint8List.fromList(List<int>.generate(16, (i) => i));
-      final plain = Uint8List.fromList(utf8.encode('hello worker'));
+        final key = Uint8List.fromList(List<int>.generate(32, (i) => i + 1));
+        final noncePrefix = Uint8List.fromList([1, 2, 3, 4]);
+        final uuidBytes = Uint8List.fromList(List<int>.generate(16, (i) => i));
+        final plain = Uint8List.fromList(utf8.encode('hello worker'));
 
-      final firstOp = worker.encryptChunks(
-        fileKey: Uint8List.fromList(key),
-        noncePrefix: Uint8List.fromList(noncePrefix),
-        uuidBytes: Uint8List.fromList(uuidBytes),
-        plaintext: Uint8List.fromList(plain),
-        chunkSize: 64 * 1024,
-        startChunkIndex: 0,
-        totalChunks: 1,
-      );
-      await worker.dispose();
-      try {
-        await firstOp;
-      } catch (_) {}
+        final firstOp = worker.encryptChunks(
+          fileKey: Uint8List.fromList(key),
+          noncePrefix: Uint8List.fromList(noncePrefix),
+          uuidBytes: Uint8List.fromList(uuidBytes),
+          plaintext: Uint8List.fromList(plain),
+          chunkSize: 64 * 1024,
+          startChunkIndex: 0,
+          totalChunks: 1,
+        );
+        await worker.dispose();
+        await expectLater(
+          firstOp.timeout(const Duration(seconds: 2)),
+          throwsA(anything),
+        );
 
-      final encrypted = await worker.encryptChunks(
-        fileKey: Uint8List.fromList(key),
-        noncePrefix: Uint8List.fromList(noncePrefix),
-        uuidBytes: Uint8List.fromList(uuidBytes),
-        plaintext: Uint8List.fromList(plain),
-        chunkSize: 64 * 1024,
-        startChunkIndex: 0,
-        totalChunks: 1,
-      );
-      final decrypted = await worker.decryptChunks(
-        fileKey: Uint8List.fromList(key),
-        noncePrefix: Uint8List.fromList(noncePrefix),
-        uuidBytes: Uint8List.fromList(uuidBytes),
-        encryptedBlocks: encrypted,
-        chunkSize: 64 * 1024,
-        plaintextSize: plain.length,
-        firstChunk: 0,
-        lastChunk: 0,
-        totalChunks: 1,
-        sliceOffsetInFirstChunk: 0,
-        outputLength: plain.length,
-      );
-      expect(decrypted, equals(plain));
-      expect(worker.isRunning, isTrue);
-    });
+        final encrypted = await worker.encryptChunks(
+          fileKey: Uint8List.fromList(key),
+          noncePrefix: Uint8List.fromList(noncePrefix),
+          uuidBytes: Uint8List.fromList(uuidBytes),
+          plaintext: Uint8List.fromList(plain),
+          chunkSize: 64 * 1024,
+          startChunkIndex: 0,
+          totalChunks: 1,
+        );
+        final decrypted = await worker.decryptChunks(
+          fileKey: Uint8List.fromList(key),
+          noncePrefix: Uint8List.fromList(noncePrefix),
+          uuidBytes: Uint8List.fromList(uuidBytes),
+          encryptedBlocks: encrypted,
+          chunkSize: 64 * 1024,
+          plaintextSize: plain.length,
+          firstChunk: 0,
+          lastChunk: 0,
+          totalChunks: 1,
+          sliceOffsetInFirstChunk: 0,
+          outputLength: plain.length,
+        );
+        expect(decrypted, equals(plain));
+        expect(worker.isRunning, isTrue);
+      },
+    );
   });
 }

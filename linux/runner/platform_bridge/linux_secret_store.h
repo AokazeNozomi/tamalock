@@ -1,12 +1,12 @@
 #ifndef TAMALOCK_LINUX_SECRET_STORE_H_
 #define TAMALOCK_LINUX_SECRET_STORE_H_
 
-#include <flutter_linux/flutter_linux.h>
-
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <map>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,10 +40,15 @@ struct BiometricSeedResult {
 class LinuxSecretStore {
  public:
   LinuxSecretStore();
-  ~LinuxSecretStore() = default;
+  ~LinuxSecretStore();
 
   LinuxSecretStore(const LinuxSecretStore&) = delete;
   LinuxSecretStore& operator=(const LinuxSecretStore&) = delete;
+
+  // Cancels any in-flight fingerprint verification (e.g., on bridge teardown)
+  // and prevents new verifications from starting. Safe to call multiple times
+  // from any thread without blocking on D-Bus.
+  void Shutdown();
 
   // Ensures $XDG_DATA_HOME/tamalock/boxes exists with 0700 permissions.
   std::string GetLocalBoxesPath();
@@ -65,16 +70,9 @@ class LinuxSecretStore {
                                          const std::string& reason);
   bool DeleteBiometricSeed(const std::string& account);
 
-  // Box labels stored strictly via libsecret (fail closed with zero plaintext
-  // disk fallback). Intended to be invoked from worker threads.
-  std::map<std::string, std::string> GetBoxLabels();
-  bool SetBoxLabel(const std::string& box_id, const std::string& name);
-  bool DeleteBoxLabel(const std::string& box_id);
-
-  // Atomic 0600 JSON preferences stored in $XDG_CONFIG_HOME/tamalock/prefs.json.
-  // Caller owns returned FlValue* (map).
-  FlValue* GetPrefs();
-  bool SetPref(const std::string& key, FlValue* value);
+  // One-time migration helper returning raw legacy JSON from libsecret
+  // (parsed in Dart; zero C++ JSON parser).
+  std::optional<std::string> ReadLegacyBoxLabelsJson() const;
 
  private:
   std::string GetDataDir() const;
@@ -89,8 +87,7 @@ class LinuxSecretStore {
                           std::string* base64_seed_out);
   bool ClearSeedMaterial(const std::string& account);
 
-  bool LookupBoxLabelsFromSecretService(
-      std::map<std::string, std::string>* out) const;
+  struct VerifyCancelState;
 
   // Protects only local config/data filesystem operations (never held across
   // blocking libsecret or D-Bus calls).
@@ -98,9 +95,9 @@ class LinuxSecretStore {
   // Serializes live fprintd verification attempts (overlapping attempts fail
   // fast via std::try_to_lock).
   mutable std::mutex fprint_mutex_;
-  // Serializes read-modify-write updates to the libsecret box labels slot on
-  // worker threads without ever contending with `mutex_`.
-  mutable std::mutex labels_mutex_;
+  std::atomic<bool> shutting_down_{false};
+  mutable std::mutex cancel_mutex_;
+  mutable std::shared_ptr<VerifyCancelState> active_cancel_;
   mutable std::once_flag legacy_scrub_once_;
 };
 

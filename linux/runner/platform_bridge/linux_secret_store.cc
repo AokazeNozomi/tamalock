@@ -16,12 +16,9 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <variant>
 
 namespace tamalock {
 
@@ -78,13 +75,6 @@ constexpr size_t kMaxAccountLength = 128;
 
 #if defined(TAMALOCK_HAS_LIBSECRET) && TAMALOCK_HAS_LIBSECRET
 constexpr size_t kBiometricSeedBytes = 96;
-
-std::string ToLowerAscii(std::string s) {
-  std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
-    return static_cast<char>(std::tolower(c));
-  });
-  return s;
-}
 #endif
 
 // Validates biometric account identifiers against ^[A-Za-z0-9._:@-]{1,128}$.
@@ -258,346 +248,6 @@ std::string GenerateUuidV4() {
   return std::string(out);
 }
 
-// ---------------------------------------------------------------------------
-// Minimal self-contained flat JSON parser & serializer (zero extra deps)
-// ---------------------------------------------------------------------------
-
-using JsonScalar =
-    std::variant<std::monostate, bool, int64_t, double, std::string>;
-
-std::string EscapeJsonString(const std::string& input) {
-  std::string out;
-  out.reserve(input.size() + 2);
-  out.push_back('"');
-  for (unsigned char c : input) {
-    switch (c) {
-      case '"':
-        out += "\\\"";
-        break;
-      case '\\':
-        out += "\\\\";
-        break;
-      case '\b':
-        out += "\\b";
-        break;
-      case '\f':
-        out += "\\f";
-        break;
-      case '\n':
-        out += "\\n";
-        break;
-      case '\r':
-        out += "\\r";
-        break;
-      case '\t':
-        out += "\\t";
-        break;
-      default:
-        if (c < 0x20) {
-          char hex[7];
-          std::snprintf(hex, sizeof(hex), "\\u%04x", static_cast<unsigned>(c));
-          out += hex;
-        } else {
-          out.push_back(static_cast<char>(c));
-        }
-        break;
-    }
-  }
-  out.push_back('"');
-  return out;
-}
-
-class FlatJsonParser {
- public:
-  explicit FlatJsonParser(const std::string& text) : text_(text) {}
-
-  bool ParseObject(std::map<std::string, JsonScalar>* out) {
-    out->clear();
-    SkipWs();
-    if (!Consume('{')) return false;
-    SkipWs();
-    if (Peek() == '}') {
-      ++pos_;
-      SkipWs();
-      return pos_ == text_.size();
-    }
-    while (pos_ < text_.size()) {
-      SkipWs();
-      std::string key;
-      if (!ParseString(&key)) return false;
-      SkipWs();
-      if (!Consume(':')) return false;
-      SkipWs();
-      JsonScalar val;
-      if (!ParseValue(&val)) return false;
-      (*out)[std::move(key)] = std::move(val);
-      SkipWs();
-      if (Consume(',')) continue;
-      if (Consume('}')) {
-        SkipWs();
-        return pos_ == text_.size();
-      }
-      return false;
-    }
-    return false;
-  }
-
- private:
-  void SkipWs() {
-    while (pos_ < text_.size() &&
-           (text_[pos_] == ' ' || text_[pos_] == '\t' || text_[pos_] == '\n' ||
-            text_[pos_] == '\r')) {
-      ++pos_;
-    }
-  }
-
-  char Peek() const { return pos_ < text_.size() ? text_[pos_] : '\0'; }
-
-  bool Consume(char ch) {
-    if (Peek() == ch) {
-      ++pos_;
-      return true;
-    }
-    return false;
-  }
-
-  void AppendUtf8(uint32_t cp, std::string* out) {
-    if (cp <= 0x7f) {
-      out->push_back(static_cast<char>(cp));
-    } else if (cp <= 0x7ff) {
-      out->push_back(static_cast<char>(0xc0 | (cp >> 6)));
-      out->push_back(static_cast<char>(0x80 | (cp & 0x3f)));
-    } else if (cp <= 0xffff) {
-      out->push_back(static_cast<char>(0xe0 | (cp >> 12)));
-      out->push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
-      out->push_back(static_cast<char>(0x80 | (cp & 0x3f)));
-    } else if (cp <= 0x10ffff) {
-      out->push_back(static_cast<char>(0xf0 | (cp >> 18)));
-      out->push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3f)));
-      out->push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3f)));
-      out->push_back(static_cast<char>(0x80 | (cp & 0x3f)));
-    }
-  }
-
-  bool ParseHex4(uint32_t* out) {
-    if (pos_ + 4 > text_.size()) return false;
-    uint32_t val = 0;
-    for (int i = 0; i < 4; ++i) {
-      const char c = text_[pos_++];
-      val <<= 4;
-      if (c >= '0' && c <= '9') {
-        val |= static_cast<uint32_t>(c - '0');
-      } else if (c >= 'a' && c <= 'f') {
-        val |= static_cast<uint32_t>(10 + c - 'a');
-      } else if (c >= 'A' && c <= 'F') {
-        val |= static_cast<uint32_t>(10 + c - 'A');
-      } else {
-        return false;
-      }
-    }
-    *out = val;
-    return true;
-  }
-
-  bool ParseString(std::string* out) {
-    if (!Consume('"')) return false;
-    out->clear();
-    while (pos_ < text_.size()) {
-      const char c = text_[pos_++];
-      if (c == '"') return true;
-      if (static_cast<unsigned char>(c) < 0x20) {
-        return false;  // RFC 8259 forbids unescaped control characters.
-      }
-      if (c == '\\') {
-        if (pos_ >= text_.size()) return false;
-        const char esc = text_[pos_++];
-        switch (esc) {
-          case '"':
-          case '\\':
-          case '/':
-            out->push_back(esc);
-            break;
-          case 'b':
-            out->push_back('\b');
-            break;
-          case 'f':
-            out->push_back('\f');
-            break;
-          case 'n':
-            out->push_back('\n');
-            break;
-          case 'r':
-            out->push_back('\r');
-            break;
-          case 't':
-            out->push_back('\t');
-            break;
-          case 'u': {
-            uint32_t cp = 0;
-            if (!ParseHex4(&cp)) return false;
-            if (cp == 0) {
-              return false;  // Reject NUL codepoint to avoid C-string truncation.
-            }
-            if (cp >= 0xD800 && cp <= 0xDBFF) {
-              // High surrogate must be followed immediately by a low surrogate.
-              if (pos_ + 6 > text_.size() || text_[pos_] != '\\' ||
-                  text_[pos_ + 1] != 'u') {
-                return false;
-              }
-              pos_ += 2;
-              uint32_t low = 0;
-              if (!ParseHex4(&low) || low < 0xDC00 || low > 0xDFFF) {
-                return false;
-              }
-              const uint32_t combined =
-                  0x10000U + (((cp - 0xD800U) << 10) | (low - 0xDC00U));
-              AppendUtf8(combined, out);
-            } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
-              // Reject lone low surrogate.
-              return false;
-            } else {
-              AppendUtf8(cp, out);
-            }
-            break;
-          }
-          default:
-            return false;
-        }
-      } else {
-        out->push_back(c);
-      }
-    }
-    return false;
-  }
-
-  bool ParseValue(JsonScalar* out) {
-    const char c = Peek();
-    if (c == '"') {
-      std::string s;
-      if (!ParseString(&s)) return false;
-      *out = std::move(s);
-      return true;
-    }
-    if (text_.compare(pos_, 4, "true") == 0) {
-      pos_ += 4;
-      *out = true;
-      return true;
-    }
-    if (text_.compare(pos_, 5, "false") == 0) {
-      pos_ += 5;
-      *out = false;
-      return true;
-    }
-    if (text_.compare(pos_, 4, "null") == 0) {
-      pos_ += 4;
-      *out = std::monostate{};
-      return true;
-    }
-    if (c == '-' || (c >= '0' && c <= '9')) {
-      const size_t start = pos_;
-      bool is_float = false;
-      if (text_[pos_] == '-') ++pos_;
-      const size_t int_start = pos_;
-      while (pos_ < text_.size() &&
-             std::isdigit(static_cast<unsigned char>(text_[pos_]))) {
-        ++pos_;
-      }
-      if (pos_ == int_start) {
-        return false;  // Require at least one integer digit.
-      }
-      if (pos_ < text_.size() && text_[pos_] == '.') {
-        is_float = true;
-        ++pos_;
-        const size_t frac_start = pos_;
-        while (pos_ < text_.size() &&
-               std::isdigit(static_cast<unsigned char>(text_[pos_]))) {
-          ++pos_;
-        }
-        if (pos_ == frac_start) {
-          return false;  // Require at least one fractional digit after '.'.
-        }
-      }
-      if (pos_ < text_.size() && (text_[pos_] == 'e' || text_[pos_] == 'E')) {
-        is_float = true;
-        ++pos_;
-        if (pos_ < text_.size() && (text_[pos_] == '+' || text_[pos_] == '-')) {
-          ++pos_;
-        }
-        const size_t exp_start = pos_;
-        while (pos_ < text_.size() &&
-               std::isdigit(static_cast<unsigned char>(text_[pos_]))) {
-          ++pos_;
-        }
-        if (pos_ == exp_start) {
-          return false;  // Require at least one exponent digit.
-        }
-      }
-      const std::string token = text_.substr(start, pos_ - start);
-      char* endptr = nullptr;
-      if (is_float) {
-        errno = 0;
-        const double d = g_ascii_strtod(token.c_str(), &endptr);
-        if (endptr == token.c_str() || *endptr != '\0' || errno == ERANGE ||
-            !std::isfinite(d)) {
-          return false;
-        }
-        *out = d;
-      } else {
-        errno = 0;
-        const long long v = std::strtoll(token.c_str(), &endptr, 10);
-        if (endptr == token.c_str() || *endptr != '\0' || errno == ERANGE) {
-          return false;
-        }
-        *out = static_cast<int64_t>(v);
-      }
-      return true;
-    }
-    return false;
-  }
-
-  const std::string& text_;
-  size_t pos_ = 0;
-};
-
-std::string SerializeFlatJson(const std::map<std::string, JsonScalar>& map) {
-  std::string out = "{\n";
-  size_t idx = 0;
-  for (const auto& [k, v] : map) {
-    out += "  ";
-    out += EscapeJsonString(k);
-    out += ": ";
-    if (std::holds_alternative<std::monostate>(v)) {
-      out += "null";
-    } else if (std::holds_alternative<bool>(v)) {
-      out += std::get<bool>(v) ? "true" : "false";
-    } else if (std::holds_alternative<int64_t>(v)) {
-      out += std::to_string(std::get<int64_t>(v));
-    } else if (std::holds_alternative<double>(v)) {
-      char num_buf[G_ASCII_DTOSTR_BUF_SIZE];
-      const double d = std::get<double>(v);
-      if (std::isfinite(d)) {
-        g_ascii_dtostr(num_buf, sizeof(num_buf), d);
-        out += num_buf;
-        if (std::strchr(num_buf, '.') == nullptr &&
-            std::strchr(num_buf, 'e') == nullptr &&
-            std::strchr(num_buf, 'E') == nullptr) {
-          out += ".0";
-        }
-      } else {
-        out += "0.0";
-      }
-    } else if (std::holds_alternative<std::string>(v)) {
-      out += EscapeJsonString(std::get<std::string>(v));
-    }
-    if (++idx < map.size()) {
-      out.push_back(',');
-    }
-    out.push_back('\n');
-  }
-  out += "}\n";
-  return out;
-}
-
 #if defined(TAMALOCK_HAS_LIBSECRET) && TAMALOCK_HAS_LIBSECRET
 const SecretSchema* GetBiometricSeedSchema() {
   static SecretSchema schema = []() {
@@ -633,7 +283,18 @@ struct FprintVerifyContext {
   bool matched = false;
   bool finished = false;
   std::string failure_reason;
+
+  ~FprintVerifyContext() {
+    if (loop != nullptr) {
+      g_main_loop_unref(loop);
+      loop = nullptr;
+    }
+  }
 };
+
+void DestroyVerifyContextRef(gpointer user_data) {
+  delete static_cast<std::shared_ptr<FprintVerifyContext>*>(user_data);
+}
 
 void OnFprintVerifyStatus(GDBusConnection* /*connection*/,
                           const gchar* /*sender_name*/,
@@ -642,8 +303,11 @@ void OnFprintVerifyStatus(GDBusConnection* /*connection*/,
                           const gchar* /*signal_name*/,
                           GVariant* parameters,
                           gpointer user_data) {
-  auto* ctx = static_cast<FprintVerifyContext*>(user_data);
-  if (!ctx || !parameters) return;
+  auto* ctx_ref =
+      static_cast<std::shared_ptr<FprintVerifyContext>*>(user_data);
+  if (!ctx_ref || !(*ctx_ref) || !parameters) return;
+  FprintVerifyContext& ctx = **ctx_ref;
+  if (ctx.finished) return;
 
   const gchar* result = nullptr;
   gboolean done = FALSE;
@@ -653,36 +317,61 @@ void OnFprintVerifyStatus(GDBusConnection* /*connection*/,
   g_variant_get(parameters, "(&sb)", &result, &done);
 
   if (g_strcmp0(result, "verify-match") == 0) {
-    ctx->matched = true;
-    ctx->finished = true;
-    g_main_loop_quit(ctx->loop);
+    ctx.matched = true;
+    ctx.finished = true;
+    if (ctx.loop != nullptr) {
+      g_main_loop_quit(ctx.loop);
+    }
   } else if (done) {
-    ctx->matched = false;
-    ctx->finished = true;
-    ctx->failure_reason =
+    ctx.matched = false;
+    ctx.finished = true;
+    ctx.failure_reason =
         (result != nullptr && result[0] != '\0') ? result : "verify-failed";
-    g_main_loop_quit(ctx->loop);
+    if (ctx.loop != nullptr) {
+      g_main_loop_quit(ctx.loop);
+    }
   }
 }
 
 gboolean OnFprintVerifyTimeout(gpointer user_data) {
-  auto* ctx = static_cast<FprintVerifyContext*>(user_data);
-  if (ctx && !ctx->finished) {
-    ctx->matched = false;
-    ctx->finished = true;
-    ctx->failure_reason = "Fingerprint verification timed out.";
-    g_main_loop_quit(ctx->loop);
+  auto* ctx_ref =
+      static_cast<std::shared_ptr<FprintVerifyContext>*>(user_data);
+  if (ctx_ref && *ctx_ref && !(*ctx_ref)->finished) {
+    FprintVerifyContext& ctx = **ctx_ref;
+    ctx.matched = false;
+    ctx.finished = true;
+    ctx.failure_reason = "Fingerprint verification timed out.";
+    if (ctx.loop != nullptr) {
+      g_main_loop_quit(ctx.loop);
+    }
+  }
+  return G_SOURCE_REMOVE;
+}
+
+gboolean OnFprintVerifyCancelled(GCancellable* /*cancellable*/,
+                                 gpointer user_data) {
+  auto* ctx_ref =
+      static_cast<std::shared_ptr<FprintVerifyContext>*>(user_data);
+  if (ctx_ref && *ctx_ref && !(*ctx_ref)->finished) {
+    FprintVerifyContext& ctx = **ctx_ref;
+    ctx.matched = false;
+    ctx.finished = true;
+    ctx.failure_reason = "Fingerprint verification cancelled.";
+    if (ctx.loop != nullptr) {
+      g_main_loop_quit(ctx.loop);
+    }
   }
   return G_SOURCE_REMOVE;
 }
 
 bool GetDefaultFprintDevicePath(GDBusConnection* system_bus,
+                                GCancellable* cancellable,
                                 std::string* device_path_out) {
   g_autoptr(GError) error = nullptr;
   g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
       system_bus, "net.reactivated.Fprint", "/net/reactivated/Fprint/Manager",
       "net.reactivated.Fprint.Manager", "GetDefaultDevice", nullptr,
-      G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, &error);
+      G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 2000, cancellable, &error);
   if (!reply) {
     return false;
   }
@@ -697,7 +386,33 @@ bool GetDefaultFprintDevicePath(GDBusConnection* system_bus,
 
 }  // namespace
 
+struct LinuxSecretStore::VerifyCancelState {
+  GCancellable* cancellable = nullptr;
+
+  VerifyCancelState() : cancellable(g_cancellable_new()) {}
+  ~VerifyCancelState() { g_clear_object(&cancellable); }
+
+  VerifyCancelState(const VerifyCancelState&) = delete;
+  VerifyCancelState& operator=(const VerifyCancelState&) = delete;
+};
+
 LinuxSecretStore::LinuxSecretStore() = default;
+
+LinuxSecretStore::~LinuxSecretStore() {
+  Shutdown();
+}
+
+void LinuxSecretStore::Shutdown() {
+  shutting_down_.store(true, std::memory_order_release);
+  std::shared_ptr<VerifyCancelState> cancel_state;
+  {
+    std::lock_guard<std::mutex> lock(cancel_mutex_);
+    cancel_state = active_cancel_;
+  }
+  if (cancel_state && cancel_state->cancellable != nullptr) {
+    g_cancellable_cancel(cancel_state->cancellable);
+  }
+}
 
 std::string LinuxSecretStore::GetDataDir() const {
   const char* base_raw = g_get_user_data_dir();
@@ -780,7 +495,7 @@ bool LinuxSecretStore::HasEnrolledFingerprint() const {
   }
 
   std::string device_path;
-  if (!GetDefaultFprintDevicePath(system_bus, &device_path)) {
+  if (!GetDefaultFprintDevicePath(system_bus, nullptr, &device_path)) {
     return false;
   }
 
@@ -810,17 +525,41 @@ bool LinuxSecretStore::VerifyLiveFingerprint(std::string* error_out) const {
     return false;
   }
 
+  auto cancel_state = std::make_shared<VerifyCancelState>();
+  {
+    std::lock_guard<std::mutex> lock(cancel_mutex_);
+    if (shutting_down_.load(std::memory_order_acquire)) {
+      *error_out = "Fingerprint verification cancelled.";
+      return false;
+    }
+    active_cancel_ = cancel_state;
+  }
+  struct ScopedActiveCancelReset {
+    std::mutex* mutex;
+    std::shared_ptr<VerifyCancelState>* slot;
+    ~ScopedActiveCancelReset() {
+      std::lock_guard<std::mutex> lock(*mutex);
+      slot->reset();
+    }
+  } reset_active_cancel{&cancel_mutex_, &active_cancel_};
+
   g_autoptr(GError) bus_err = nullptr;
-  g_autoptr(GDBusConnection) system_bus =
-      g_bus_get_sync(G_BUS_TYPE_SYSTEM, nullptr, &bus_err);
+  g_autoptr(GDBusConnection) system_bus = g_bus_get_sync(
+      G_BUS_TYPE_SYSTEM, cancel_state->cancellable, &bus_err);
   if (!system_bus) {
-    *error_out = "System D-Bus is unavailable for fingerprint verification.";
+    *error_out = g_cancellable_is_cancelled(cancel_state->cancellable)
+                     ? "Fingerprint verification cancelled."
+                     : "System D-Bus is unavailable for fingerprint "
+                       "verification.";
     return false;
   }
 
   std::string device_path;
-  if (!GetDefaultFprintDevicePath(system_bus, &device_path)) {
-    *error_out = "No fprintd fingerprint device is available.";
+  if (!GetDefaultFprintDevicePath(system_bus, cancel_state->cancellable,
+                                  &device_path)) {
+    *error_out = g_cancellable_is_cancelled(cancel_state->cancellable)
+                     ? "Fingerprint verification cancelled."
+                     : "No fprintd fingerprint device is available.";
     return false;
   }
 
@@ -828,10 +567,13 @@ bool LinuxSecretStore::VerifyLiveFingerprint(std::string* error_out) const {
   g_autoptr(GVariant) claim_reply = g_dbus_connection_call_sync(
       system_bus, "net.reactivated.Fprint", device_path.c_str(),
       "net.reactivated.Fprint.Device", "Claim", g_variant_new("(s)", ""),
-      nullptr, G_DBUS_CALL_FLAGS_NONE, 5000, nullptr, &claim_err);
+      nullptr, G_DBUS_CALL_FLAGS_NONE, 5000, cancel_state->cancellable,
+      &claim_err);
   if (!claim_reply) {
-    *error_out = claim_err ? claim_err->message
-                           : "Failed to claim fingerprint reader.";
+    *error_out = g_cancellable_is_cancelled(cancel_state->cancellable)
+                     ? "Fingerprint verification cancelled."
+                     : (claim_err ? claim_err->message
+                                  : "Failed to claim fingerprint reader.");
     return false;
   }
 
@@ -841,44 +583,64 @@ bool LinuxSecretStore::VerifyLiveFingerprint(std::string* error_out) const {
   g_main_context_push_thread_default(thread_ctx);
   GMainLoop* loop = g_main_loop_new(thread_ctx, FALSE);
 
-  FprintVerifyContext verify_ctx;
-  verify_ctx.loop = loop;
+  auto verify_ctx = std::make_shared<FprintVerifyContext>();
+  verify_ctx->loop = g_main_loop_ref(loop);
 
   const guint sub_id = g_dbus_connection_signal_subscribe(
       system_bus, "net.reactivated.Fprint", "net.reactivated.Fprint.Device",
       "VerifyStatus", device_path.c_str(), nullptr, G_DBUS_SIGNAL_FLAGS_NONE,
-      OnFprintVerifyStatus, &verify_ctx, nullptr);
+      OnFprintVerifyStatus, new std::shared_ptr<FprintVerifyContext>(verify_ctx),
+      DestroyVerifyContextRef);
 
   GSource* timeout_src =
       g_timeout_source_new_seconds(kFprintVerifyTimeoutSeconds);
-  g_source_set_callback(timeout_src, OnFprintVerifyTimeout, &verify_ctx,
-                        nullptr);
+  g_source_set_callback(timeout_src, OnFprintVerifyTimeout,
+                        new std::shared_ptr<FprintVerifyContext>(verify_ctx),
+                        DestroyVerifyContextRef);
   g_source_attach(timeout_src, thread_ctx);
+
+  GSource* cancel_src = g_cancellable_source_new(cancel_state->cancellable);
+  g_source_set_callback(cancel_src, G_SOURCE_FUNC(OnFprintVerifyCancelled),
+                        new std::shared_ptr<FprintVerifyContext>(verify_ctx),
+                        DestroyVerifyContextRef);
+  g_source_attach(cancel_src, thread_ctx);
 
   g_autoptr(GError) start_err = nullptr;
   g_autoptr(GVariant) start_reply = g_dbus_connection_call_sync(
       system_bus, "net.reactivated.Fprint", device_path.c_str(),
       "net.reactivated.Fprint.Device", "VerifyStart",
       g_variant_new("(s)", "any"), nullptr, G_DBUS_CALL_FLAGS_NONE, 5000,
-      nullptr, &start_err);
+      cancel_state->cancellable, &start_err);
 
   if (!start_reply) {
-    *error_out = start_err ? start_err->message
-                           : "Failed to start fingerprint verification.";
+    *error_out = g_cancellable_is_cancelled(cancel_state->cancellable)
+                     ? "Fingerprint verification cancelled."
+                     : (start_err ? start_err->message
+                                  : "Failed to start fingerprint verification.");
+  } else if (g_cancellable_is_cancelled(cancel_state->cancellable)) {
+    verify_ctx->matched = false;
+    verify_ctx->finished = true;
+    verify_ctx->failure_reason = "Fingerprint verification cancelled.";
+    *error_out = verify_ctx->failure_reason;
   } else {
     g_main_loop_run(loop);
-    if (!verify_ctx.matched) {
-      *error_out = verify_ctx.failure_reason.empty()
+    if (!verify_ctx->matched) {
+      *error_out = verify_ctx->failure_reason.empty()
                        ? "Fingerprint verification failed."
-                       : verify_ctx.failure_reason;
+                       : verify_ctx->failure_reason;
     }
   }
 
+  g_source_destroy(cancel_src);
+  g_source_unref(cancel_src);
   g_source_destroy(timeout_src);
   g_source_unref(timeout_src);
-  g_dbus_connection_signal_unsubscribe(system_bus, sub_id);
+  if (sub_id != 0) {
+    g_dbus_connection_signal_unsubscribe(system_bus, sub_id);
+  }
 
-  // Best-effort VerifyStop and Release regardless of outcome.
+  // Best-effort VerifyStop and Release regardless of outcome (including
+  // cancellation, so the fingerprint reader is not left claimed).
   g_autoptr(GVariant) stop_reply = g_dbus_connection_call_sync(
       system_bus, "net.reactivated.Fprint", device_path.c_str(),
       "net.reactivated.Fprint.Device", "VerifyStop", nullptr, nullptr,
@@ -895,7 +657,7 @@ bool LinuxSecretStore::VerifyLiveFingerprint(std::string* error_out) const {
   g_main_context_pop_thread_default(thread_ctx);
   g_main_context_unref(thread_ctx);
 
-  return verify_ctx.matched;
+  return verify_ctx->matched;
 }
 
 bool LinuxSecretStore::StoreSeedMaterial(const std::string& account,
@@ -1076,205 +838,28 @@ bool LinuxSecretStore::DeleteBiometricSeed(const std::string& account) {
   return ClearSeedMaterial(account);
 }
 
-bool LinuxSecretStore::LookupBoxLabelsFromSecretService(
-    std::map<std::string, std::string>* out) const {
-  out->clear();
+std::optional<std::string> LinuxSecretStore::ReadLegacyBoxLabelsJson() const {
   ScrubLegacyPlaintextFallbacks();
 #if defined(TAMALOCK_HAS_LIBSECRET) && TAMALOCK_HAS_LIBSECRET
   g_autoptr(GError) err = nullptr;
   gchar* raw = secret_password_lookup_sync(
       GetBoxLabelsSchema(), nullptr, &err, "slot", "all",
       static_cast<const gchar*>(nullptr));
-  if (err != nullptr) {
+  if (err != nullptr || raw == nullptr) {
     if (raw != nullptr) {
       secret_password_free(raw);
     }
-    return false;
+    return std::nullopt;
   }
-  if (raw == nullptr) {
-    return true;  // No labels stored yet.
-  }
-
   std::string json(raw);
   secret_password_free(raw);
-  std::map<std::string, JsonScalar> parsed;
-  FlatJsonParser parser(json);
-  const bool parsed_ok = parser.ParseObject(&parsed);
-  SecureZeroize(json.data(), json.size());
-  if (!parsed_ok) {
-    return false;
+  if (json.empty()) {
+    return std::nullopt;
   }
-
-  for (const auto& [k, v] : parsed) {
-    if (std::holds_alternative<std::string>(v)) {
-      (*out)[ToLowerAscii(k)] = std::get<std::string>(v);
-    }
-  }
-  return true;
+  return json;
 #else
-  return false;
+  return std::nullopt;
 #endif
-}
-
-std::map<std::string, std::string> LinuxSecretStore::GetBoxLabels() {
-  std::map<std::string, std::string> labels;
-  // Never hold mutex_ across blocking libsecret D-Bus calls.
-  if (!LookupBoxLabelsFromSecretService(&labels)) {
-    return {};
-  }
-  return labels;
-}
-
-bool LinuxSecretStore::SetBoxLabel(const std::string& box_id,
-                                   const std::string& name) {
-  if (box_id.empty() || name.empty()) return false;
-#if defined(TAMALOCK_HAS_LIBSECRET) && TAMALOCK_HAS_LIBSECRET
-  std::lock_guard<std::mutex> lock(labels_mutex_);
-  std::map<std::string, std::string> labels;
-  if (!LookupBoxLabelsFromSecretService(&labels)) {
-    return false;
-  }
-  labels[ToLowerAscii(box_id)] = name;
-
-  std::map<std::string, JsonScalar> scalars;
-  for (const auto& [k, v] : labels) {
-    scalars[k] = v;
-  }
-  std::string json = SerializeFlatJson(scalars);
-
-  g_autoptr(GError) err = nullptr;
-  const gboolean stored = secret_password_store_sync(
-      GetBoxLabelsSchema(), SECRET_COLLECTION_DEFAULT, "Tamalock Vault Labels",
-      json.c_str(), nullptr, &err, "slot", "all",
-      static_cast<const gchar*>(nullptr));
-  SecureZeroize(json.data(), json.size());
-  return stored != FALSE;
-#else
-  ScrubLegacyPlaintextFallbacks();
-  return false;
-#endif
-}
-
-bool LinuxSecretStore::DeleteBoxLabel(const std::string& box_id) {
-  if (box_id.empty()) return false;
-#if defined(TAMALOCK_HAS_LIBSECRET) && TAMALOCK_HAS_LIBSECRET
-  std::lock_guard<std::mutex> lock(labels_mutex_);
-  std::map<std::string, std::string> labels;
-  if (!LookupBoxLabelsFromSecretService(&labels)) {
-    return false;
-  }
-  const std::string key = ToLowerAscii(box_id);
-  if (labels.erase(key) == 0) {
-    return true;
-  }
-
-  std::map<std::string, JsonScalar> scalars;
-  for (const auto& [k, v] : labels) {
-    scalars[k] = v;
-  }
-  std::string json = SerializeFlatJson(scalars);
-
-  g_autoptr(GError) err = nullptr;
-  const gboolean stored = secret_password_store_sync(
-      GetBoxLabelsSchema(), SECRET_COLLECTION_DEFAULT, "Tamalock Vault Labels",
-      json.c_str(), nullptr, &err, "slot", "all",
-      static_cast<const gchar*>(nullptr));
-  SecureZeroize(json.data(), json.size());
-  return stored != FALSE;
-#else
-  ScrubLegacyPlaintextFallbacks();
-  return false;
-#endif
-}
-
-FlValue* LinuxSecretStore::GetPrefs() {
-  std::lock_guard<std::mutex> lock(mutex_);
-  g_autoptr(FlValue) result = fl_value_new_map();
-  const std::string config_dir = GetConfigDir();
-  if (config_dir.empty()) {
-    return g_steal_pointer(&result);
-  }
-
-  std::string content;
-  if (ReadFileToString(config_dir + "/prefs.json", &content) !=
-      ReadFileStatus::kOk) {
-    return g_steal_pointer(&result);
-  }
-
-  std::map<std::string, JsonScalar> parsed;
-  FlatJsonParser parser(content);
-  if (!parser.ParseObject(&parsed)) {
-    return g_steal_pointer(&result);
-  }
-
-  for (const auto& [k, v] : parsed) {
-    if (std::holds_alternative<bool>(v)) {
-      fl_value_set_string_take(
-          result, k.c_str(),
-          fl_value_new_bool(std::get<bool>(v) ? TRUE : FALSE));
-    } else if (std::holds_alternative<int64_t>(v)) {
-      fl_value_set_string_take(result, k.c_str(),
-                               fl_value_new_int(std::get<int64_t>(v)));
-    } else if (std::holds_alternative<double>(v)) {
-      fl_value_set_string_take(result, k.c_str(),
-                               fl_value_new_float(std::get<double>(v)));
-    } else if (std::holds_alternative<std::string>(v)) {
-      fl_value_set_string_take(
-          result, k.c_str(),
-          fl_value_new_string(std::get<std::string>(v).c_str()));
-    }
-  }
-  return g_steal_pointer(&result);
-}
-
-bool LinuxSecretStore::SetPref(const std::string& key, FlValue* value) {
-  if (key.empty()) return false;
-  std::lock_guard<std::mutex> lock(mutex_);
-
-  const std::string config_dir = GetConfigDir();
-  if (config_dir.empty()) return false;
-
-  const std::string prefs_path = config_dir + "/prefs.json";
-  std::map<std::string, JsonScalar> parsed;
-  std::string content;
-  const ReadFileStatus status = ReadFileToString(prefs_path, &content);
-  if (status == ReadFileStatus::kError) {
-    // Refuse to overwrite an existing unreadable/symlinked prefs file.
-    return false;
-  }
-  if (status == ReadFileStatus::kOk) {
-    FlatJsonParser parser(content);
-    if (!parser.ParseObject(&parsed)) {
-      // Refuse to overwrite an existing prefs file that failed to parse.
-      return false;
-    }
-  }
-
-  if (value == nullptr || fl_value_get_type(value) == FL_VALUE_TYPE_NULL) {
-    parsed.erase(key);
-  } else {
-    switch (fl_value_get_type(value)) {
-      case FL_VALUE_TYPE_BOOL:
-        parsed[key] = (fl_value_get_bool(value) != FALSE);
-        break;
-      case FL_VALUE_TYPE_INT:
-        parsed[key] = static_cast<int64_t>(fl_value_get_int(value));
-        break;
-      case FL_VALUE_TYPE_FLOAT: {
-        const double f = fl_value_get_float(value);
-        if (!std::isfinite(f)) return false;
-        parsed[key] = f;
-        break;
-      }
-      case FL_VALUE_TYPE_STRING:
-        parsed[key] = std::string(fl_value_get_string(value));
-        break;
-      default:
-        return false;
-    }
-  }
-
-  return AtomicWriteFile0600(prefs_path, SerializeFlatJson(parsed));
 }
 
 }  // namespace tamalock

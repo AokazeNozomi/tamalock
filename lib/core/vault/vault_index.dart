@@ -1,8 +1,6 @@
-import 'dart:collection';
-import 'dart:typed_data';
-
-import '../crypto/pq_crypto.dart';
 import 'metadata_log.dart';
+
+export '../cache/ram_byte_budget_lru_cache.dart' show RamThumbnailLruCache;
 
 /// Encrypted folder node materialized strictly in RAM while unlocked.
 final class VaultFolderRecord {
@@ -58,6 +56,36 @@ final class VaultItemRecord {
   final String? attachedToItemId;
   final Map<String, dynamic> exif;
   final String? contentSha256;
+
+  /// Builds an [UpsertItemOp] copying every field of this record, applying only
+  /// the explicitly provided overrides.
+  UpsertItemOp toUpsertOp({
+    required String opId,
+    required HlcTimestamp timestamp,
+    String? name,
+    String? parentFolderId,
+    bool updateParent = false,
+    bool? hasTrickplay,
+    String? contentSha256,
+  }) => UpsertItemOp(
+    opId: opId,
+    timestamp: timestamp,
+    targetId: id,
+    itemKind: kind,
+    name: name ?? this.name,
+    mimeType: mimeType,
+    sizeBytes: sizeBytes,
+    createdAtMs: createdAtMs,
+    parentFolderId: updateParent ? parentFolderId : this.parentFolderId,
+    width: width,
+    height: height,
+    durationSeconds: durationSeconds,
+    hasThumbnail: hasThumbnail,
+    hasTrickplay: hasTrickplay ?? this.hasTrickplay,
+    attachedToItemId: attachedToItemId,
+    exif: exif,
+    contentSha256: contentSha256 ?? this.contentSha256,
+  );
 }
 
 /// User-created collection materialized strictly in RAM while unlocked.
@@ -236,65 +264,8 @@ final class LwwTable<K, V> {
   void clear() => _map.clear();
 }
 
-/// Bounded LRU RAM cache for decrypted thumbnails & trickplay sprites.
-/// Explicitly zeroizes every cached buffer on eviction or [wipe].
-final class RamThumbnailLruCache {
-  RamThumbnailLruCache({this.maxBytes = 64 * 1024 * 1024});
-
-  final int maxBytes;
-  final LinkedHashMap<String, Uint8List> _entries = LinkedHashMap();
-  int _currentBytes = 0;
-
-  int get currentBytes => _currentBytes;
-  int get length => _entries.length;
-
-  Uint8List? get(String key) {
-    final val = _entries.remove(key);
-    if (val == null) return null;
-    _entries[key] = val;
-    return val;
-  }
-
-  void put(String key, Uint8List bytes) {
-    final copy = Uint8List.fromList(bytes);
-    remove(key);
-    if (copy.length > maxBytes) {
-      PqCrypto.zeroize(copy);
-      return;
-    }
-    _entries[key] = copy;
-    _currentBytes += copy.length;
-    while (_currentBytes > maxBytes && _entries.isNotEmpty) {
-      final oldestVal = _entries.remove(_entries.keys.first)!;
-      _currentBytes -= oldestVal.length;
-      PqCrypto.zeroize(oldestVal);
-    }
-  }
-
-  void remove(String key) {
-    final existing = _entries.remove(key);
-    if (existing != null) {
-      _currentBytes -= existing.length;
-      PqCrypto.zeroize(existing);
-    }
-  }
-
-  void wipe() {
-    for (final buf in _entries.values) {
-      PqCrypto.zeroize(buf);
-    }
-    _entries.clear();
-    _currentBytes = 0;
-  }
-}
-
 /// Reason why an index item matched a [VaultIndexInMemory.searchWithReasons] query.
-enum VaultIndexSearchMatchReason {
-  itemName,
-  folderName,
-  collection,
-  bookmark,
-}
+enum VaultIndexSearchMatchReason { itemName, folderName, collection, bookmark }
 
 /// RAM-only deterministic CRDT/LWW vault index & search engine.
 final class VaultIndexInMemory {
@@ -311,10 +282,9 @@ final class VaultIndexInMemory {
   final LwwTable<String, List<String>> _manualOrders = LwwTable();
   Set<String>? _activeCollectionIdsCache;
 
-  Set<String> get _activeCollectionIds =>
-      _activeCollectionIdsCache ??= {
-        for (final c in _collections.activeValues) c.id,
-      };
+  Set<String> get _activeCollectionIds => _activeCollectionIdsCache ??= {
+    for (final c in _collections.activeValues) c.id,
+  };
 
   /// Rebuilds the index deterministically from all decrypted device logs.
   void rebuildFromLogs(Iterable<EncryptedMetadataLog> logs) {
@@ -554,9 +524,7 @@ final class VaultIndexInMemory {
   /// attached sidecar items (`attachedToItemId != null`).
   Map<String, int> collectionItemCounts() {
     final activeCols = _activeCollectionIds;
-    final counts = <String, int>{
-      for (final id in activeCols) id: 0,
-    };
+    final counts = <String, int>{for (final id in activeCols) id: 0};
     if (activeCols.isEmpty) return counts;
     for (final item in _items.activeValues) {
       if (item.attachedToItemId != null) continue;
@@ -607,11 +575,13 @@ final class VaultIndexInMemory {
         ..sort((a, b) => a.startMs.compareTo(b.startMs));
 
   List<SubtitleTrackRecord> subtitlesForItem(String itemId) =>
-      _subtitles.activeValues.where((s) => s.itemId == itemId).toList()
-        ..sort((a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()));
+      _subtitles.activeValues.where((s) => s.itemId == itemId).toList()..sort(
+        (a, b) => a.label.toLowerCase().compareTo(b.label.toLowerCase()),
+      );
 
   List<String> manualOrderForFolder(String? parentFolderId) =>
-      _manualOrders.get(parentFolderId?.toLowerCase() ?? '__root__') ?? const [];
+      _manualOrders.get(parentFolderId?.toLowerCase() ?? '__root__') ??
+      const [];
 
   /// Collects all descendant folder IDs and item IDs under [folderId] for
   /// complete recursive folder deletion.
@@ -635,18 +605,37 @@ final class VaultIndexInMemory {
       itemsChanged = false;
       for (final i in _items.activeValues) {
         if (itemIds.contains(i.id)) continue;
-        if ((i.parentFolderId != null && folderIds.contains(i.parentFolderId)) ||
-            (i.attachedToItemId != null && itemIds.contains(i.attachedToItemId))) {
+        if (i.parentFolderId != null && folderIds.contains(i.parentFolderId)) {
           itemIds.add(i.id);
           itemsChanged = true;
         }
       }
     }
+    itemIds.addAll(collectAttachedItems(itemIds));
     final subIds = _subtitles.activeValues
         .where((s) => itemIds.contains(s.itemId))
         .map((s) => s.subId)
         .toSet();
     return (folderIds: folderIds, itemIds: itemIds, subIds: subIds);
+  }
+
+  /// Transitively collects active items attached via `attachedToItemId` to any
+  /// item in [seedItemIds].
+  Set<String> collectAttachedItems(Set<String> seedItemIds) {
+    final result = Set<String>.from(seedItemIds);
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final item in _items.activeValues) {
+        if (result.contains(item.id)) continue;
+        if (item.attachedToItemId != null &&
+            result.contains(item.attachedToItemId)) {
+          result.add(item.id);
+          changed = true;
+        }
+      }
+    }
+    return result;
   }
 
   /// RAM-only substring search returning both matching folders and typed
@@ -663,7 +652,8 @@ final class VaultIndexInMemory {
         folders: allFolders,
         items: [
           for (final item in allItems)
-            (item: item, reason: VaultIndexSearchMatchReason.itemName),
+            if (item.attachedToItemId == null)
+              (item: item, reason: VaultIndexSearchMatchReason.itemName),
         ],
       );
     }
@@ -694,7 +684,9 @@ final class VaultIndexInMemory {
         continue;
       }
       if (matchedColIds.isNotEmpty &&
-          collectionIdsForItem(item.id).intersection(matchedColIds).isNotEmpty) {
+          collectionIdsForItem(item.id)
+              .intersection(matchedColIds)
+              .isNotEmpty) {
         items.add((item: item, reason: VaultIndexSearchMatchReason.collection));
         continue;
       }

@@ -1,5 +1,5 @@
-import CoreFoundation
 import Foundation
+import notify
 
 /// Cross-process Darwin notification broadcaster (`com.aokazenozomi.tamalock.vaultStateChanged`)
 /// linking the main Tamalock app, Share Extensions, and FileProvider Extensions so:
@@ -8,13 +8,9 @@ import Foundation
 public final class VaultDarwinNotifier: @unchecked Sendable {
     public static let vaultStateChangedName = "com.aokazenozomi.tamalock.vaultStateChanged"
 
-    private final class WeakBox {
-        weak var target: VaultDarwinNotifier?
-        init(_ target: VaultDarwinNotifier) { self.target = target }
-    }
-
     private let notificationName: String
-    private var observerToken: UnsafeMutableRawPointer?
+    private let queue = DispatchQueue(label: "com.aokazenozomi.tamalock.darwinNotifier")
+    private var notifyToken: Int32 = NOTIFY_TOKEN_INVALID
     private var callback: (() -> Void)?
     private let lock = NSLock()
 
@@ -29,14 +25,7 @@ public final class VaultDarwinNotifier: @unchecked Sendable {
     public static func postVaultStateChanged(
         name: String = VaultDarwinNotifier.vaultStateChangedName
     ) {
-        let center = CFNotificationCenterGetDarwinNotifyCenter()
-        CFNotificationCenterPostNotification(
-            center,
-            CFNotificationName(name as CFString),
-            nil,
-            nil,
-            true
-        )
+        _ = name.withCString { notify_post($0) }
     }
 
     public func startObserving(_ handler: @escaping () -> Void) {
@@ -45,22 +34,18 @@ public final class VaultDarwinNotifier: @unchecked Sendable {
         stopObservingLocked()
         callback = handler
 
-        let retained = Unmanaged.passRetained(WeakBox(self)).toOpaque()
-        observerToken = retained
-
-        let center = CFNotificationCenterGetDarwinNotifyCenter()
-        CFNotificationCenterAddObserver(
-            center,
-            retained,
-            { _, observer, _, _, _ in
-                guard let observer else { return }
-                let box = Unmanaged<WeakBox>.fromOpaque(observer).takeUnretainedValue()
-                box.target?.invokeCallback()
-            },
-            notificationName as CFString,
-            nil,
-            .deliverImmediately
-        )
+        var token: Int32 = NOTIFY_TOKEN_INVALID
+        let status = notificationName.withCString { cName in
+            notify_register_dispatch(cName, &token, queue) { [weak self] _ in
+                self?.invokeCallback()
+            }
+        }
+        if status == NOTIFY_STATUS_OK {
+            notifyToken = token
+        } else {
+            notifyToken = NOTIFY_TOKEN_INVALID
+            callback = nil
+        }
     }
 
     public func stopObserving() {
@@ -70,16 +55,10 @@ public final class VaultDarwinNotifier: @unchecked Sendable {
     }
 
     private func stopObservingLocked() {
-        guard let token = observerToken else { return }
-        let center = CFNotificationCenterGetDarwinNotifyCenter()
-        CFNotificationCenterRemoveObserver(
-            center,
-            token,
-            CFNotificationName(notificationName as CFString),
-            nil
-        )
-        Unmanaged<WeakBox>.fromOpaque(token).release()
-        observerToken = nil
+        if notifyToken != NOTIFY_TOKEN_INVALID {
+            _ = notify_cancel(notifyToken)
+            notifyToken = NOTIFY_TOKEN_INVALID
+        }
         callback = nil
     }
 

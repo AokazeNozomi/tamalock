@@ -329,8 +329,8 @@ jobs:
           flutter test `
             test/core/storage/atomic_file_io_test.dart `
             test/core/storage/tamalock_bundle_store_test.dart `
-            test/data/encrypted_media_server_test.dart `
-            test/data/external_drag_exporter_test.dart
+            test/platform/encrypted_media_server_test.dart `
+            test/platform/external_drag_exporter_test.dart
 
       - name: Build Windows release
         run: flutter build windows --release

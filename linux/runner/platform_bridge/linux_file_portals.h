@@ -12,6 +12,9 @@
 #include <string>
 #include <vector>
 
+#include "platform_bridge/linux_media_metadata.h"
+#include "platform_bridge/platform_apis.g.h"
+
 namespace tamalock {
 
 struct DecryptedFilePayload {
@@ -20,6 +23,12 @@ struct DecryptedFilePayload {
 };
 
 struct PortalRuntimeState;
+
+// Converts a vector of StagedFileInfo structs into a newly allocated FlValue
+// list of TamalockPigeonHostStagedImportFile custom objects for Pigeon
+// MediaImportApi responses. Caller owns the returned FlValue* (use
+// g_autoptr(FlValue)).
+FlValue* StagedFilesToPigeonFlValue(const std::vector<StagedFileInfo>& files);
 
 // Owns and tracks active GTK3 native / XDG Desktop Portal file dialogs,
 // pending share cleanup directories, and in-memory decrypted export payloads
@@ -39,42 +48,49 @@ class LinuxFilePortals {
   void Shutdown();
 
   // Opens a native / XDG Desktop Portal folder picker for Synced Folder config.
-  void PickSyncedFolder(GtkWindow* parent, FlMethodCall* method_call);
+  void PickSyncedFolder(
+      GtkWindow* parent,
+      TamalockPigeonMediaImportApiResponseHandle* response_handle);
 
-  // Opens a native / XDG Desktop Portal file picker and returns StagedImportFile
-  // maps with GdkPixbuf EXIF-oriented dimensions and bounded 480px thumbnails.
+  // Opens a native / XDG Desktop Portal file picker and returns
+  // HostStagedImportFile DTOs with GdkPixbuf EXIF-oriented dimensions and
+  // bounded 480px thumbnails.
   void PickFiles(GtkWindow* parent,
                  bool allow_multiple,
-                 FlMethodCall* method_call);
+                 TamalockPigeonMediaImportApiResponseHandle* response_handle);
 
   // Opens a native / XDG Desktop Portal folder picker to select an existing
   // .tamalock bundle directory.
-  void PickBundle(GtkWindow* parent, FlMethodCall* method_call);
+  void PickBundle(GtkWindow* parent,
+                  TamalockPigeonMediaImportApiResponseHandle* response_handle);
 
   // Opens a folder picker and atomically copies the allowlisted contents of a
   // validated .tamalock bundle (direct *.tamalock child of |authorized_roots|,
   // rejecting symlinks and self-overwrite/self-nesting) to
   // <dest>/<suggestedName>.tamalock.
-  void ExportBundle(GtkWindow* parent,
-                    std::string source_path,
-                    std::string suggested_name,
-                    std::vector<std::string> authorized_roots,
-                    FlMethodCall* method_call);
+  void ExportBundle(
+      GtkWindow* parent,
+      std::string source_path,
+      std::string suggested_name,
+      std::vector<std::string> authorized_roots,
+      TamalockPigeonMediaImportApiResponseHandle* response_handle);
 
   // Presents a SAVE (single file) or SELECT_FOLDER (multiple files) portal
   // dialog to export decrypted bytes, zeroizing in-memory buffers on completion
   // or shutdown.
-  void ShareDecryptedFiles(GtkWindow* parent,
-                           std::vector<DecryptedFilePayload> files,
-                           FlMethodCall* method_call);
+  void ShareDecryptedFiles(
+      GtkWindow* parent,
+      std::vector<DecryptedFilePayload> files,
+      TamalockPigeonMediaImportApiResponseHandle* response_handle);
 
   // Presents a SAVE / SELECT_FOLDER portal dialog for pre-decrypted staged
   // files and guarantees recursive deletion of cleanup_dir_path in all outcomes
   // (including app shutdown while the dialog is open).
-  void ShareStagedFiles(GtkWindow* parent,
-                        std::vector<std::string> paths,
-                        std::string cleanup_dir_path,
-                        FlMethodCall* method_call);
+  void ShareStagedFiles(
+      GtkWindow* parent,
+      std::vector<std::string> paths,
+      std::string cleanup_dir_path,
+      TamalockPigeonMediaImportApiResponseHandle* response_handle);
 
   // Best-effort cleanup of current-user-owned tamalock_* ephemeral staging
   // entries in tmpdir. Safe to run on a background worker thread.

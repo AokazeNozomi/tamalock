@@ -1,0 +1,101 @@
+{
+  "appName": "Tamalock",
+  "errors": {
+    "incorrectPassword": "Incorrect password.",
+    "boxLocked": "Unlock this box first.",
+    "boxNotFound": "Box could not be found.",
+    "biometricAuthFailed": "Biometric authentication failed."
+  },
+  "common": {
+    "cancel": "Cancel",
+    "save": "Save",
+    "create": "Create",
+    "rename": "Rename",
+    "renameEllipsis": "Rename…",
+    "delete": "Delete",
+    "done": "Done",
+    "back": "Back",
+    "close": "Close",
+    "retry": "Retry",
+    "all": "All",
+    "off": "Off",
+    "available": "Available",
+    "unavailable": "Unavailable",
+    "unknownDash": "—",
+    "boxFallback": "Box",
+    "lockedBox": "Locked Box",
+    "export": "Export",
+    "exportEllipsis": "Export…",
+    "share": "Share",
+    "open": "Open",
+    "info": "Info",
+    "move": "Move",
+    "name": "Name",
+    "size": "Size",
+    "dimensions": "Dimensions",
+    "dimensionsFormat": "$width × $height",
+    "format": "Format",
+    "duration": "Duration",
+    "type": "Type",
+    "password": "Password",
+    "settings": "Settings",
+    "showSidebar": "Show Sidebar",
+    "hideSidebar": "Hide Sidebar",
+    "newFolder": "New Folder",
+    "folderName": "Folder Name",
+    "newCollection": "New Collection",
+    "collectionName": "Collection Name",
+    "collections": "Collections",
+    "boxSettings": "Box Settings",
+    "lockBox": "Lock Box",
+    "newBox": "New Box",
+    "unlock": "Unlock",
+    "encryption": "Encryption",
+    "photoLibrary": "Photo Library",
+    "camera": "Camera",
+    "files": "Files",
+    "breadcrumbSeparator": " › ",
+    "indexCounter": "$current / $total",
+    "rateFormat": "${rate}×"
+  },
+  "localDevice": {
+    "device": "On This Device",
+    "mac": "On This Mac",
+    "iPad": "On This iPad",
+    "iPhone": "On This iPhone",
+    "tablet": "On This Tablet",
+    "phone": "On This Phone",
+    "pc": "On This PC",
+    "computer": "On This Computer"
+  },
+  "biometry": {
+    "faceId": "Face ID",
+    "touchId": "Touch ID",
+    "opticId": "Optic ID",
+    "fingerprint": "Fingerprint",
+    "faceUnlock": "Face Unlock",
+    "windowsHello": "Windows Hello",
+    "generic": "Biometrics"
+  },
+  "storage": {
+    "iCloud": "iCloud",
+    "syncedFolder": "Synced Folder"
+  },
+  "unlockPolicy": {
+    "password": "Password",
+    "biometricOrPassword": "$biometry · Password"
+  },
+  "sort": {
+    "newest": "Newest",
+    "oldest": "Oldest",
+    "recentlyViewed": "Recently Viewed",
+    "nameAsc": "Name A–Z",
+    "nameDesc": "Name Z–A",
+    "largest": "Size",
+    "manual": "Manual"
+  },
+  "progress": {
+    "stopping": "Stopping ($completed of $total saved)…",
+    "encrypting": "Encrypting $current of $total…"
+  }
+}

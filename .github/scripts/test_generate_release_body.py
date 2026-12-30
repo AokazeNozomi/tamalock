@@ -34,9 +34,9 @@ def _init_temp_repo(root: Path) -> None:
 
 class GenerateReleaseBodyTests(unittest.TestCase):
     def test_tier1_changelog_sections_for_released_tags(self) -> None:
-        repo_root = _SCRIPT_PATH.parents[2]
-        changelog = repo_root / "CHANGELOG.md"
+        changelog = _SCRIPT_PATH.parents[2] / "CHANGELOG.md"
         expected_snippets = {
+            "v0.6.0": "Architecture Overhaul",
             "v0.5.1": "directional slide transitions",
             "v0.5.0": "finger-tracking manga page turns",
             "v0.4.1": "Pinned the floating sidebar toggle",
@@ -52,22 +52,35 @@ class GenerateReleaseBodyTests(unittest.TestCase):
             "Tamalock-0.5.1-linux-x86_64.tar.gz",
             "SHA256SUMS.txt",
         ]
-        for tag, snippet in expected_snippets.items():
-            body = mod.generate_release_body(
-                tag=tag,
-                repo="AokazeNozomi/tamalock",
-                assets=assets,
-                changelog_path=changelog,
-                repo_root=repo_root,
-            )
-            self.assertIn("### What's Changed", body)
-            self.assertIn(snippet, body)
-            self.assertIn("### Downloads", body)
-            if tag == "v0.1.0":
-                self.assertIn("/commits/v0.1.0", body)
-            else:
-                self.assertIn(f"...{tag}", body)
-                self.assertIn("**Full Changelog**: https://github.com/AokazeNozomi/tamalock/compare/", body)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_temp_repo(root)
+            for tag in ("v0.1.0", "v0.4.1", "v0.5.0", "v0.5.1", "v0.5.3", "v0.6.0"):
+                marker = root / "version.txt"
+                marker.write_text(f"{tag}\n", encoding="utf-8")
+                _git(root, "add", "version.txt")
+                _git(root, "commit", "-m", f"Release {tag}")
+                _git(root, "tag", "-a", tag, "-m", f"Release {tag}")
+
+            for tag, snippet in expected_snippets.items():
+                body = mod.generate_release_body(
+                    tag=tag,
+                    repo="AokazeNozomi/tamalock",
+                    assets=assets,
+                    changelog_path=changelog,
+                    repo_root=root,
+                )
+                self.assertIn("### What's Changed", body)
+                self.assertIn(snippet, body)
+                self.assertIn("### Downloads", body)
+                if tag == "v0.1.0":
+                    self.assertIn("/commits/v0.1.0", body)
+                else:
+                    self.assertIn(f"...{tag}", body)
+                    self.assertIn(
+                        "**Full Changelog**: https://github.com/AokazeNozomi/tamalock/compare/",
+                        body,
+                    )
 
     def test_tier2_annotated_tag_message_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:tamalock/reader/cross_platform_pdf_reader.dart';
-import 'package:tamalock/reader/encrypted_cbz_reader.dart';
+import 'package:tamalock/core/media/encrypted_cbz_reader.dart';
+import 'package:tamalock/platform/cross_platform_pdf_reader.dart';
 
 import '../../fakes/test_media_fixtures.dart';
 
@@ -12,18 +12,15 @@ void main() {
 
   group('EncryptedCbzReader', () {
     test('parses chapters, natural sort, ComicInfo & deflate pages', () async {
-      final zipBytes = buildMinimalTestZip(
-        {
-          'ComicInfo.xml': Uint8List.fromList(
-            utf8.encode('<ComicInfo><Title>Akira Vol. 1</Title></ComicInfo>'),
-          ),
-          'Ch02/page_10.png': buildFakePngWithDimensions(1200, 1800),
-          'Ch02/page_2.png': buildFakePngWithDimensions(2400, 1800),
-          'Ch01/page_1.png': buildFakePngWithDimensions(1200, 1800),
-          '__MACOSX/._hidden.png': buildFakePngWithDimensions(10, 10),
-        },
-        deflate: true,
-      );
+      final zipBytes = buildMinimalTestZip({
+        'ComicInfo.xml': Uint8List.fromList(
+          utf8.encode('<ComicInfo><Title>Akira Vol. 1</Title></ComicInfo>'),
+        ),
+        'Ch02/page_10.png': buildFakePngWithDimensions(1200, 1800),
+        'Ch02/page_2.png': buildFakePngWithDimensions(2400, 1800),
+        'Ch01/page_1.png': buildFakePngWithDimensions(1200, 1800),
+        '__MACOSX/._hidden.png': buildFakePngWithDimensions(10, 10),
+      }, deflate: true);
 
       final reader = await EncryptedCbzReader.open(
         totalSize: zipBytes.length,
@@ -71,6 +68,41 @@ void main() {
         throwsA(isA<FormatException>()),
       );
     });
+
+    test(
+      'supports all 11 image/gif formats and total-order naturalCompare',
+      () async {
+        final zipBytes = buildMinimalTestZip({
+          '01.heic': kTestPng1x1,
+          '02.heif': kTestPng1x1,
+          '03.tif': kTestPng1x1,
+          '04.tiff': kTestPng1x1,
+          '05.gif': kTestPng1x1,
+          '06.avif': kTestPng1x1,
+          'a01_2.jpg': kTestPng1x1,
+          'a1_02.jpg': kTestPng1x1,
+        });
+
+        final reader = await EncryptedCbzReader.open(
+          totalSize: zipBytes.length,
+          readRange: (offset, length) async {
+            final end = (offset + length).clamp(offset, zipBytes.length);
+            return Uint8List.sublistView(zipBytes, offset, end);
+          },
+        );
+        expect(reader.pages.length, 8);
+        final cmpAB = EncryptedCbzReader.naturalCompare(
+          'a01_2.jpg',
+          'a1_02.jpg',
+        );
+        final cmpBA = EncryptedCbzReader.naturalCompare(
+          'a1_02.jpg',
+          'a01_2.jpg',
+        );
+        expect(cmpAB, isNot(0));
+        expect(cmpAB, equals(-cmpBA));
+      },
+    );
   });
 
   group('CrossPlatformPdfReader', () {
@@ -87,10 +119,16 @@ void main() {
         expect(reader.pages.single.height, closeTo(300, 1));
         final png = await reader.renderPagePng(0, maxPixelDimension: 256);
         expect(png, isNotNull);
-        expect(
-          png!.sublist(0, 8),
-          const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
-        );
+        expect(png!.sublist(0, 8), const [
+          0x89,
+          0x50,
+          0x4E,
+          0x47,
+          0x0D,
+          0x0A,
+          0x1A,
+          0x0A,
+        ]);
       } finally {
         await reader.close();
       }

@@ -5,21 +5,80 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tamalock/core/crypto/pq_crypto.dart';
 import 'package:tamalock/core/storage/tamalock_bundle_store.dart';
-import 'package:tamalock/data/repositories/local_vault_repository.dart';
-import 'package:tamalock/data/services/tamalock_platform_bridge.dart';
-import 'package:tamalock/domain/models/vault_models.dart';
+import 'package:tamalock/platform/tamalock_platform_bridge.dart';
+import 'package:tamalock/core/models/vault_models.dart';
 
 /// Shared valid 1x1 RGB PNG fixture bytes (67 bytes).
 final Uint8List kTestPng1x1 = Uint8List.fromList(const <int>[
-  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-  0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-  0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-  0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
-  0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41,
-  0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
-  0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
-  0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
-  0x44, 0xAE, 0x42, 0x60, 0x82,
+  0x89,
+  0x50,
+  0x4E,
+  0x47,
+  0x0D,
+  0x0A,
+  0x1A,
+  0x0A,
+  0x00,
+  0x00,
+  0x00,
+  0x0D,
+  0x49,
+  0x48,
+  0x44,
+  0x52,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x00,
+  0x00,
+  0x00,
+  0x01,
+  0x08,
+  0x02,
+  0x00,
+  0x00,
+  0x00,
+  0x90,
+  0x77,
+  0x53,
+  0xDE,
+  0x00,
+  0x00,
+  0x00,
+  0x0C,
+  0x49,
+  0x44,
+  0x41,
+  0x54,
+  0x08,
+  0xD7,
+  0x63,
+  0xF8,
+  0xCF,
+  0xC0,
+  0x00,
+  0x00,
+  0x03,
+  0x01,
+  0x01,
+  0x00,
+  0x18,
+  0xDD,
+  0x8D,
+  0xB0,
+  0x00,
+  0x00,
+  0x00,
+  0x00,
+  0x49,
+  0x45,
+  0x4E,
+  0x44,
+  0xAE,
+  0x42,
+  0x60,
+  0x82,
 ]);
 
 /// Base64-encoded 1x1 transparent PNG fixture.
@@ -85,21 +144,34 @@ Uint8List buildMinimalTestZip(
   return out.toBytes();
 }
 
-/// Builds a fake PNG header carrying explicit pixel dimensions for sniff tests.
+/// Builds a spec-valid minimal PNG containing explicit IHDR pixel dimensions
+/// and an IEND chunk so header+footer validators (`image_size_getter`) accept it.
 Uint8List buildFakePngWithDimensions(int width, int height) {
-  final b = Uint8List(32);
-  b[0] = 0x89;
-  b[1] = 0x50;
-  b[2] = 0x4E;
-  b[3] = 0x47;
-  b[4] = 0x0D;
-  b[5] = 0x0A;
-  b[6] = 0x1A;
-  b[7] = 0x0A;
-  final bd = ByteData.sublistView(b);
-  bd.setUint32(16, width, Endian.big);
-  bd.setUint32(20, height, Endian.big);
-  return b;
+  final ihdr = BytesBuilder()
+    ..add(const [0x00, 0x00, 0x00, 0x0D])
+    ..add(ascii.encode('IHDR'))
+    ..add(u32be(width))
+    ..add(u32be(height))
+    ..add(const [8, 2, 0, 0, 0])
+    ..add(const [0, 0, 0, 0]);
+  return (BytesBuilder()
+        ..add(const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        ..add(ihdr.toBytes())
+        ..add(const [
+          0x00,
+          0x00,
+          0x00,
+          0x00,
+          0x49,
+          0x45,
+          0x4E,
+          0x44,
+          0xAE,
+          0x42,
+          0x60,
+          0x82,
+        ]))
+      .toBytes();
 }
 
 /// Minimal valid 1-page PDF 1.4 document strictly in memory for PDFium tests.
@@ -223,18 +295,17 @@ Uint8List buildM4aWithTags({
       .toBytes();
 }
 
-Uint8List buildId3v23WithExtendedHeader({required String title}) {
+Uint8List buildId3v24WithExtendedHeader({required String title}) {
   final extHeader = BytesBuilder()
-    ..add(u32be(6))
-    ..add(const [0x00, 0x00])
-    ..add(u32be(0));
+    ..add(syncSafeBytes(10))
+    ..add(const [1, 0, 0, 0, 0, 0]);
   final frameBody = BytesBuilder()
     ..addByte(3)
     ..add(utf8.encode(title));
   final frameBodyBytes = frameBody.toBytes();
   final frame = BytesBuilder()
     ..add(ascii.encode('TIT2'))
-    ..add(u32be(frameBodyBytes.length))
+    ..add(syncSafeBytes(frameBodyBytes.length))
     ..add(const [0x00, 0x00])
     ..add(frameBodyBytes);
   final payload = BytesBuilder()
@@ -243,7 +314,7 @@ Uint8List buildId3v23WithExtendedHeader({required String title}) {
   final payloadBytes = payload.toBytes();
   return (BytesBuilder()
         ..add(ascii.encode('ID3'))
-        ..addByte(3)
+        ..addByte(4)
         ..addByte(0)
         ..addByte(0x40)
         ..add(syncSafeBytes(payloadBytes.length))
@@ -257,12 +328,15 @@ Uint8List buildOggPage({
   required int pageSeq,
   required Uint8List body,
   required List<int> lacingTable,
+  int granulePosition = 0,
 }) {
+  final granule = Uint8List(8);
+  ByteData.sublistView(granule).setUint64(0, granulePosition, Endian.little);
   return (BytesBuilder()
         ..add(ascii.encode('OggS'))
         ..addByte(0)
         ..addByte(headerType)
-        ..add(Uint8List(8))
+        ..add(granule)
         ..add(u32le(serial))
         ..add(u32le(pageSeq))
         ..add(Uint8List(4))
@@ -273,6 +347,17 @@ Uint8List buildOggPage({
 }
 
 Uint8List buildOggOpusWithComments(List<String> comments) {
+  final opusHead =
+      (BytesBuilder()
+            ..add(ascii.encode('OpusHead'))
+            ..addByte(1) // version
+            ..addByte(2) // channels
+            ..add(const [0x38, 0x01]) // pre-skip 312
+            ..add(u32le(48000)) // input sample rate
+            ..add(const [0, 0]) // output gain
+            ..addByte(0)) // channel mapping family
+          .toBytes();
+
   final packet = BytesBuilder()..add(ascii.encode('OpusTags'));
   final vendor = utf8.encode('test');
   packet
@@ -286,13 +371,37 @@ Uint8List buildOggOpusWithComments(List<String> comments) {
       ..add(bytes);
   }
   final body = packet.toBytes();
-  return buildOggPage(
-    headerType: 0,
-    serial: 0,
-    pageSeq: 0,
-    body: body,
-    lacingTable: [body.length],
-  );
+  final eosFrame = Uint8List.fromList(const [0xF8]);
+  return (BytesBuilder()
+        ..add(
+          buildOggPage(
+            headerType: 0x02,
+            serial: 1,
+            pageSeq: 0,
+            body: opusHead,
+            lacingTable: [opusHead.length],
+          ),
+        )
+        ..add(
+          buildOggPage(
+            headerType: 0x00,
+            serial: 1,
+            pageSeq: 1,
+            body: body,
+            lacingTable: [body.length],
+          ),
+        )
+        ..add(
+          buildOggPage(
+            headerType: 0x04,
+            serial: 1,
+            pageSeq: 2,
+            body: eosFrame,
+            lacingTable: [eosFrame.length],
+            granulePosition: 960,
+          ),
+        ))
+      .toBytes();
 }
 
 List<int> buildFlacPictureBlock(Uint8List imageBytes) {
@@ -315,21 +424,35 @@ Uint8List buildTwoPageOggVorbisWithPicture({
   required String title,
   required Uint8List artworkBytes,
 }) {
+  final vorbisIdent =
+      (BytesBuilder()
+            ..add(const [0x01, 0x76, 0x6F, 0x72, 0x62, 0x69, 0x73])
+            ..add(u32le(0)) // vorbis version
+            ..addByte(2) // channels
+            ..add(u32le(44100)) // sample rate
+            ..add(u32le(0)) // bitrate max
+            ..add(u32le(128000)) // bitrate nominal
+            ..add(u32le(0)) // bitrate min
+            ..addByte(0xB8) // blocksize
+            ..addByte(0x01)) // framing
+          .toBytes();
+
   final picBlock = Uint8List.fromList(buildFlacPictureBlock(artworkBytes));
   final picComment = ascii.encode(
     'METADATA_BLOCK_PICTURE=${base64Encode(picBlock)}',
   );
   final titleComment = utf8.encode('TITLE=$title');
 
-  final packet = (BytesBuilder()
-        ..add(const [0x03, 0x76, 0x6F, 0x72, 0x62, 0x69, 0x73])
-        ..add(u32le(0))
-        ..add(u32le(2))
-        ..add(u32le(titleComment.length))
-        ..add(titleComment)
-        ..add(u32le(picComment.length))
-        ..add(picComment))
-      .toBytes();
+  final packet =
+      (BytesBuilder()
+            ..add(const [0x03, 0x76, 0x6F, 0x72, 0x62, 0x69, 0x73])
+            ..add(u32le(0))
+            ..add(u32le(2))
+            ..add(u32le(titleComment.length))
+            ..add(titleComment)
+            ..add(u32le(picComment.length))
+            ..add(picComment))
+          .toBytes();
 
   final page1Body = Uint8List.sublistView(packet, 0, 255);
   final page2Body = Uint8List.sublistView(packet, 255);
@@ -347,6 +470,15 @@ Uint8List buildTwoPageOggVorbisWithPicture({
             headerType: 0x02,
             serial: 0x12345678,
             pageSeq: 0,
+            body: vorbisIdent,
+            lacingTable: [vorbisIdent.length],
+          ),
+        )
+        ..add(
+          buildOggPage(
+            headerType: 0x00,
+            serial: 0x12345678,
+            pageSeq: 1,
             body: page1Body,
             lacingTable: const [255],
           ),
@@ -355,9 +487,19 @@ Uint8List buildTwoPageOggVorbisWithPicture({
           buildOggPage(
             headerType: 0x01,
             serial: 0x12345678,
-            pageSeq: 1,
+            pageSeq: 2,
             body: page2Body,
             lacingTable: page2Lacing,
+          ),
+        )
+        ..add(
+          buildOggPage(
+            headerType: 0x04,
+            serial: 0x12345678,
+            pageSeq: 3,
+            body: Uint8List(0),
+            lacingTable: const [0],
+            granulePosition: 44100,
           ),
         ))
       .toBytes();
@@ -371,7 +513,6 @@ class RealLoopbackHttpOverrides extends HttpOverrides {}
 class InMemoryTestPlatformBridge extends TamalockPlatformBridge {
   InMemoryTestPlatformBridge(
     this.rootDir, {
-    super.channel,
     this.deviceId = 'test-device-01',
     this.pickedBundlePath,
   });
@@ -454,36 +595,4 @@ Future<({Directory root, TamalockBundleStore store})> createFastTestStore({
     defaultArgon2Params: Argon2idParams.testing,
   );
   return (root: root, store: store);
-}
-
-/// Creates a temp directory, [TamalockBundleStore], and initialized
-/// [LocalVaultRepository] using [Argon2idParams.testing] with [addTearDown].
-Future<
-  ({
-    Directory root,
-    TamalockBundleStore store,
-    LocalVaultRepository repo,
-    InMemoryTestPlatformBridge bridge,
-  })
->
-createFastTestRepo({
-  String prefix = 'tamalock_repo_',
-  String deviceId = 'test-device-01',
-  bool withICloud = false,
-  Directory? syncedRootDir,
-}) async {
-  final ctx = await createFastTestStore(
-    prefix: prefix,
-    deviceId: deviceId,
-    withICloud: withICloud,
-    syncedRootDir: syncedRootDir,
-  );
-  final bridge = InMemoryTestPlatformBridge(ctx.root, deviceId: deviceId);
-  final repo = LocalVaultRepository(
-    platformBridge: bridge,
-    storeOverride: ctx.store,
-  );
-  await repo.initialize();
-  addTearDown(repo.dispose);
-  return (root: ctx.root, store: ctx.store, repo: repo, bridge: bridge);
 }

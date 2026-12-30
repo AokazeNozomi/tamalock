@@ -2,50 +2,32 @@ import AppKit
 import FlutterMacOS
 import TamalockAppleBridge
 import TamalockCore
-import MediaPlayer
 import UniformTypeIdentifiers
-#if canImport(Vision)
-import Vision
-#endif
 #if canImport(VisionKit)
 import VisionKit
 #endif
 
-/// Thin native macOS platform bridge (`com.aokazenozomi.tamalock/platform`)
-/// delegating Keychain PQ seeds, session/label custody, Darwin vault sync,
-/// FileProvider domain sync, comic archive sessions, and media metadata to
-/// shared `TamalockCore` while providing AppKit pickers, PDFKit, Now Playing,
-/// and VisionKit overlays.
-final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
-  private static let channelName = "com.aokazenozomi.tamalock/platform"
-  private static let appGroupId = VaultManager.appGroupIdentifier
+/// Native macOS Pigeon host bridge subclassing `ApplePlatformBridgeBase` and
+/// implementing `MediaImportApi` and macOS VisionKit overlays.
+/// Also retains the static staging helpers used by `MainFlutterWindow`'s
+/// `com.aokazenozomi.tamalock/desktop_drop` handler.
+final class ApplePlatformBridgeMac: ApplePlatformBridgeBase, MediaImportApi {
   private static let instanceLock = NSLock()
-  private static weak var activeInstance: ApplePlatformBridgeMac?
+  private static var activeInstance: ApplePlatformBridgeMac?
+
+  static let maxImportBatchCount = 512
+  static let maxPasteboardImageBytes = 64 * 1024 * 1024
 
   private weak var hostWindow: NSWindow?
-  private var methodChannel: FlutterMethodChannel?
-  private let biometricStore = KeychainBiometricKeyStore()
-  private let sessionStore = SharedSessionKeyStore()
-  private let darwinNotifier = VaultDarwinNotifier()
-  private lazy var comicCoordinator = ComicSessionCoordinator(
-    biometricStore: biometricStore,
-    sessionStore: sessionStore
-  )
-  private let preferencesStore = AppGroupPreferencesStore(suiteName: appGroupId)
-  private let pdfStore = PdfSessionStore()
-  private let workQueue = DispatchQueue(label: "com.aokazenozomi.tamalock.platform.mac", qos: .userInitiated)
-  private let sessionStateLock = NSLock()
-  private var lastKnownActiveBoxIds: Set<String> = []
-  private var remoteCommandsConfigured = false
-#if canImport(VisionKit)
+  #if canImport(VisionKit)
   private var visionContainerImageView: NSImageView?
   private var visionOverlayView: ImageAnalysisOverlayView?
   private var visionAnalysisTask: Task<Void, Never>?
-#endif
+  #endif
 
   init(window: NSWindow?) {
     self.hostWindow = window
-    super.init()
+    super.init(queueLabel: "com.aokazenozomi.tamalock.platform.mac")
   }
 
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -53,29 +35,18 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
   }
 
   static func register(with registrar: FlutterPluginRegistrar, window: NSWindow?) {
-    let channel = FlutterMethodChannel(
-      name: channelName,
-      binaryMessenger: registrar.messenger
-    )
+    let messenger = registrar.messenger
     let instance = ApplePlatformBridgeMac(window: window)
-    instance.methodChannel = channel
+    instance.registerSharedApis(messenger: messenger, mediaImportApi: instance)
+
     instanceLock.lock()
     activeInstance = instance
     instanceLock.unlock()
-    instance.darwinNotifier.startObserving { [weak instance, weak channel] in
-      instance?.workQueue.async {
-        instance?.reconcileRevokedNativeSessions()
-        DispatchQueue.main.async {
-          channel?.invokeMethod("vaultStateChanged", arguments: nil)
-        }
-      }
-    }
-    registrar.addMethodCallDelegate(instance, channel: channel)
   }
 
   /// Thread-safe hook invoked when macOS sleeps, switches sessions, or locks
   /// the screen. Tears down all active native sessions and notifies Flutter via
-  /// `osSessionLocked` so Dart immediately wipes in-memory keys.
+  /// `onOsSessionLocked` so Dart immediately wipes in-memory keys.
   static func notifyOsSessionLocked() {
     instanceLock.lock()
     let instance = activeInstance
@@ -87,499 +58,184 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
   }
 
-  private func handleOsSessionLocked() {
-    sessionStateLock.lock()
-    lastKnownActiveBoxIds.removeAll()
-    sessionStateLock.unlock()
-    pdfStore.clearAll()
-    comicCoordinator.closeAndLockAll()
-    Self.purgeAllTempStaging()
+  override func handleSessionDidLock(remainingActiveBoxIds: Set<String>) {
     DispatchQueue.main.async { [weak self] in
-      guard let self else { return }
-      (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
-      self.handleClearNowPlaying()
-      Task { @MainActor [weak self] in
-        self?.dismissVisionOverlay()
-      }
-      self.methodChannel?.invokeMethod("osSessionLocked", arguments: nil)
+      (self?.hostWindow as? MainFlutterWindow)?.cancelExternalDrags(
+        keepingActiveBoxIds: remainingActiveBoxIds
+      )
     }
+    super.handleSessionDidLock(remainingActiveBoxIds: remainingActiveBoxIds)
   }
 
-  private func reconcileRevokedNativeSessions() {
-    let active = sessionStore.activeUnlockedBoxIds()
-    let activeLower = Set(active.map { $0.lowercased() })
-    sessionStateLock.lock()
-    let revoked = lastKnownActiveBoxIds.subtracting(activeLower)
-    lastKnownActiveBoxIds = activeLower
-    sessionStateLock.unlock()
-    comicCoordinator.reconcileRevoked(activeBoxIdsLowercased: activeLower)
+  override func handleAllSessionsDidLock() {
+    DispatchQueue.main.async { [weak self] in
+      (self?.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
+    }
+    super.handleAllSessionsDidLock()
+  }
+
+  override func handleSessionsReconciled(revoked: Set<String>, active: Set<String>) {
     if !revoked.isEmpty {
-      pdfStore.clearAll()
       DispatchQueue.main.async { [weak self] in
         (self?.hostWindow as? MainFlutterWindow)?.cancelExternalDrags(
-          keepingActiveBoxIds: activeLower
+          keepingActiveBoxIds: active
         )
       }
     }
     if active.isEmpty {
-      pdfStore.clearAll()
-      comicCoordinator.closeAndLockAll()
       DispatchQueue.main.async { [weak self] in
-        guard let self else { return }
-        (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
-        self.handleClearNowPlaying()
+        (self?.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
       }
-      Task { @MainActor in self.dismissVisionOverlay() }
-      Self.purgeAllTempStaging()
     }
+    super.handleSessionsReconciled(revoked: revoked, active: active)
   }
 
-  func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
-    let args = call.arguments as? [String: Any] ?? [:]
+  override func handleOsSessionLockedOnMain() {
+    (hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
+    super.handleOsSessionLockedOnMain()
+  }
 
-    switch call.method {
-    case "getEnvironment":
-      runAsync(result) { try self.buildEnvironment() }
+  private static func toDropDictionary(_ desc: AppleStagedImportDescriptor) -> [String: Any] {
+    var map: [String: Any] = [
+      "path": desc.path,
+      "name": desc.name,
+      "kind": desc.kind,
+      "mimeType": desc.mimeType,
+      "deleteAfterImport": desc.deleteAfterImport,
+    ]
+    if let assetId = desc.assetId { map["assetId"] = assetId }
+    if let w = desc.width { map["width"] = w }
+    if let h = desc.height { map["height"] = h }
+    if let d = desc.durationSeconds { map["durationSeconds"] = d }
+    if let t = desc.thumbnailBytes { map["thumbnailBytes"] = FlutterStandardTypedData(bytes: t) }
+    return map
+  }
 
-    case "biometricSeedCreate":
-      runAsync(result) {
-        guard let account = args["account"] as? String, !account.isEmpty else {
-          throw TamalockError.invalidArgument("Missing account.")
-        }
-        let seed = try self.biometricStore.createSecret(account: account)
-        return FlutterStandardTypedData(bytes: seed)
-      }
+  // MARK: - MediaImportApi
 
-    case "biometricSeedFetch":
-      runAsync(result) {
-        guard let account = args["account"] as? String, !account.isEmpty else {
-          throw TamalockError.invalidArgument("Missing account.")
-        }
-        let reason = (args["reason"] as? String) ?? "Unlock Tamalock"
-        let seed = try self.biometricStore.fetchSecret(account: account, reason: reason)
-        return FlutterStandardTypedData(bytes: seed)
-      }
-
-    case "biometricSeedDelete":
-      if let account = args["account"] as? String, !account.isEmpty {
-        biometricStore.deleteSecret(account: account)
-      }
-      result(nil)
-
-    case "syncDomains":
-      let raw = args["boxes"] as? [[String: Any]] ?? []
-      let descriptors: [(id: String, name: String)] = raw.compactMap { entry in
-        guard let id = entry["id"] as? String, let name = entry["name"] as? String else { return nil }
-        return (id: id, name: name)
-      }
-      FileProviderDomainSync.shared.syncDomainDescriptors(descriptors)
-      result(nil)
-
-    case "syncSessionUnlock":
-      guard let boxId = args["boxId"] as? String,
-            let boxName = args["boxName"] as? String,
-            let typed = args["masterKeyBytes"] as? FlutterStandardTypedData else {
-        result(flutterError(TamalockError.invalidArgument("Missing syncSessionUnlock args.")))
-        return
-      }
-      runAsync(result) {
-        FileProviderDomainSync.shared.notifyBoxUnlocked(
-          boxId: boxId,
-          boxName: boxName,
-          masterKeyData: typed.data
-        )
-        self.sessionStateLock.lock()
-        self.lastKnownActiveBoxIds.insert(boxId.lowercased())
-        self.sessionStateLock.unlock()
-        return nil
-      }
-
-    case "listUnlockedSessionBoxIds":
-      runAsync(result) {
-        Array(self.sessionStore.activeUnlockedBoxIds())
-      }
-
-    case "syncSessionLock":
-      guard let boxId = args["boxId"] as? String else {
-        result(flutterError(TamalockError.invalidArgument("Missing boxId.")))
-        return
-      }
-      let boxName = (args["boxName"] as? String) ?? "Box"
-      runAsync(result) {
-        let lowerBoxId = boxId.lowercased()
-        self.sessionStateLock.lock()
-        self.lastKnownActiveBoxIds.remove(lowerBoxId)
-        self.sessionStateLock.unlock()
-        self.pdfStore.clearAll()
-        self.comicCoordinator.closeAndLock(boxId: boxId)
-        FileProviderDomainSync.shared.notifyBoxLocked(boxId: boxId, boxName: boxName)
-        var activeIds = Set(self.sessionStore.activeUnlockedBoxIds().map { $0.lowercased() })
-        activeIds.remove(lowerBoxId)
-        DispatchQueue.main.async { [weak self] in
-          guard let self else { return }
-          (self.hostWindow as? MainFlutterWindow)?.cancelExternalDrags(
-            keepingActiveBoxIds: activeIds
-          )
-          self.handleClearNowPlaying()
-        }
-        Task { @MainActor in self.dismissVisionOverlay() }
-        Self.purgeAllTempStaging()
-        return nil
-      }
-
-    case "syncSessionLockAll":
-      let raw = args["boxes"] as? [[String: Any]] ?? []
-      let descriptors: [(id: String, name: String)] = raw.compactMap { entry in
-        guard let id = entry["id"] as? String, let name = entry["name"] as? String else { return nil }
-        return (id: id, name: name)
-      }
-      runAsync(result) {
-        self.sessionStateLock.lock()
-        self.lastKnownActiveBoxIds.removeAll()
-        self.sessionStateLock.unlock()
-        self.pdfStore.clearAll()
-        self.comicCoordinator.closeAndLockAll()
-        DispatchQueue.main.async { [weak self] in
-          guard let self else { return }
-          (self.hostWindow as? MainFlutterWindow)?.cancelAllActiveExternalDrags()
-          self.handleClearNowPlaying()
-        }
-        Task { @MainActor in self.dismissVisionOverlay() }
-        FileProviderDomainSync.shared.notifyAllBoxesLocked(descriptors: descriptors)
-        Self.purgeAllTempStaging()
-        return nil
-      }
-
-    case "getBoxLabels":
-      runAsync(result) {
-        self.sessionStore.loadAllBoxLabels()
-      }
-
-    case "setBoxLabel":
-      guard let boxId = args["boxId"] as? String,
-            let name = args["name"] as? String,
-            !boxId.isEmpty,
-            !name.isEmpty else {
-        result(flutterError(TamalockError.invalidArgument("Missing box label args.")))
-        return
-      }
-      runAsync(result) {
-        self.sessionStore.storeBoxLabel(name, forBoxId: boxId)
-        return nil
-      }
-
-    case "deleteBoxLabel":
-      runAsync(result) {
-        if let boxId = args["boxId"] as? String, !boxId.isEmpty {
-          self.sessionStore.removeBoxLabel(forBoxId: boxId)
-        }
-        return nil
-      }
-
-    case "getPrefs":
-      result(preferencesStore.readAll())
-
-    case "setPref":
-      guard let key = args["key"] as? String else {
-        result(flutterError(TamalockError.invalidArgument("Missing pref key.")))
-        return
-      }
-      preferencesStore.write(key: key, value: args["value"])
-      result(nil)
-
-    case "pickPhotos":
+  func pickPhotos(deleteOriginals _: Bool) async throws -> [HostStagedImportFile] {
+    await withCheckedContinuation { continuation in
       DispatchQueue.main.async {
         self.presentOpenPanel(
           mediaOnly: true,
           allowMultiple: true,
-          canChooseDirectories: false,
-          result: result
-        )
+          canChooseDirectories: false
+        ) { files in
+          continuation.resume(returning: files)
+        }
       }
+    }
+  }
 
-    case "deletePhotoAssets":
-      result(false)
+  func captureFromCamera() async throws -> [HostStagedImportFile] {
+    []
+  }
 
-    case "pickFiles":
-      let allowMultiple = (args["allowMultiple"] as? Bool) ?? true
+  func deletePhotoAssets(assetIds _: [String]) async throws -> Bool {
+    false
+  }
+
+  func pickFiles(allowMultiple: Bool) async throws -> [HostStagedImportFile] {
+    await withCheckedContinuation { continuation in
       DispatchQueue.main.async {
         self.presentOpenPanel(
           mediaOnly: false,
           allowMultiple: allowMultiple,
-          canChooseDirectories: true,
-          result: result
-        )
+          canChooseDirectories: true
+        ) { files in
+          continuation.resume(returning: files)
+        }
       }
+    }
+  }
 
-    case "readClipboardForImport":
+  func readClipboardForImport() async throws -> [HostStagedImportFile] {
+    await withCheckedContinuation { continuation in
       DispatchQueue.main.async {
         let pb = NSPasteboard.general
         if let urls = pb.readObjects(
           forClasses: [NSURL.self],
           options: [.urlReadingFileURLsOnly: true]
         ) as? [URL], !urls.isEmpty {
-          self.workQueue.async {
-            let staged = Self.stageUrlsForImport(urls, deleteAfterImport: false)
-            DispatchQueue.main.async { result(staged) }
+          self.core.workQueue.async {
+            let staged = Self.stageUrlsForImportDescriptors(urls, deleteAfterImport: false)
+              .map(Self.toHostStagedFile)
+            DispatchQueue.main.async { continuation.resume(returning: staged) }
           }
           return
         }
         let payloads = Self.extractPasteboardImagePayloads(from: pb)
         guard !payloads.isEmpty else {
-          result([[String: Any]]())
+          continuation.resume(returning: [])
           return
         }
-        self.workQueue.async {
-          let staged = Self.stageImagePayloadsForImport(payloads, namePrefix: "Pasted")
-          DispatchQueue.main.async { result(staged) }
+        self.core.workQueue.async {
+          let staged = Self.stageImagePayloadsForImportDescriptors(payloads, namePrefix: "Pasted")
+            .map(Self.toHostStagedFile)
+          DispatchQueue.main.async { continuation.resume(returning: staged) }
         }
       }
+    }
+  }
 
-    case "pickBundle":
+  func pickBundle() async throws -> String? {
+    await withCheckedContinuation { continuation in
       DispatchQueue.main.async {
-        self.presentBundlePicker(result: result)
+        self.presentBundlePicker { path in
+          continuation.resume(returning: path)
+        }
       }
+    }
+  }
 
-    case "exportBundle":
-      guard let sourcePath = args["sourcePath"] as? String,
-            let suggestedName = args["suggestedName"] as? String else {
-        result(flutterError(TamalockError.invalidArgument("Missing exportBundle args.")))
-        return
-      }
+  func pickSyncedFolder() async throws -> String? {
+    nil
+  }
+
+  func exportBundle(
+    sourcePath: String,
+    suggestedName: String,
+    authorizedSyncedRoot _: String?
+  ) async throws -> Bool {
+    await withCheckedContinuation { continuation in
       DispatchQueue.main.async {
         self.presentExportBundlePanel(
           sourcePath: sourcePath,
-          suggestedName: suggestedName,
-          result: result
-        )
-      }
-
-    case "shareDecryptedFiles":
-      let files = args["files"] as? [[String: Any]] ?? []
-      DispatchQueue.main.async {
-        self.presentSaveDecryptedFiles(files: files, result: result)
-      }
-
-    case "shareStagedFiles":
-      guard let paths = args["paths"] as? [String], !paths.isEmpty else {
-        result(flutterError(TamalockError.invalidArgument("Missing staged share paths.")))
-        return
-      }
-      let cleanupDir = args["cleanupDirPath"] as? String
-      DispatchQueue.main.async {
-        self.presentSaveStagedFiles(paths: paths, cleanupDirPath: cleanupDir, result: result)
-      }
-
-    case "pdfOpenFromBytes":
-      runAsync(result) {
-        guard let typed = args["bytes"] as? FlutterStandardTypedData else {
-          throw TamalockError.invalidArgument("Missing PDF bytes.")
+          suggestedName: suggestedName
+        ) { ok in
+          continuation.resume(returning: ok)
         }
-        return try self.pdfStore.open(data: typed.data)
       }
+    }
+  }
 
-    case "pdfRenderPage":
-      runAsync(result) {
-        guard let sessionId = args["sessionId"] as? String,
-              let pageIndex = (args["pageIndex"] as? NSNumber)?.intValue else {
-          throw TamalockError.invalidArgument("Missing PDF render args.")
-        }
-        let maxDim = (args["maxPixelDimension"] as? NSNumber)?.intValue ?? 2048
-        let data = try self.pdfStore.renderPage(sessionId: sessionId, pageIndex: pageIndex, maxDim: maxDim)
-        return FlutterStandardTypedData(bytes: data)
-      }
-
-    case "pdfClose":
-      if let sessionId = args["sessionId"] as? String {
-        pdfStore.close(sessionId: sessionId)
-      }
-      result(nil)
-
-    case "openComicSession":
-      runAsync(result) {
-        guard let boxId = args["boxId"] as? String,
-              let itemId = args["itemId"] as? String else {
-          throw TamalockError.invalidArgument("Missing boxId or itemId.")
-        }
-        return try self.comicCoordinator.openSession(boxId: boxId, itemId: itemId)
-      }
-
-    case "readComicPage":
-      runAsync(result) {
-        guard let sessionId = args["sessionId"] as? String,
-              let pageIndex = (args["pageIndex"] as? NSNumber)?.intValue else {
-          throw TamalockError.invalidArgument("Missing sessionId or pageIndex.")
-        }
-        return FlutterStandardTypedData(
-          bytes: try self.comicCoordinator.readPage(sessionId: sessionId, pageIndex: pageIndex)
-        )
-      }
-
-    case "closeComicSession":
-      if let sessionId = args["sessionId"] as? String {
-        comicCoordinator.closeSession(sessionId)
-      }
-      result(nil)
-
-    case "updateNowPlaying":
+  func shareDecryptedFiles(files: [HostDecryptedFile]) async throws -> Bool {
+    await withCheckedContinuation { continuation in
       DispatchQueue.main.async {
-        self.handleUpdateNowPlaying(args: args)
-        result(nil)
+        self.presentSaveDecryptedFiles(files: files) { ok in
+          continuation.resume(returning: ok)
+        }
       }
+    }
+  }
 
-    case "clearNowPlaying":
+  func shareStagedFiles(paths: [String], cleanupDirPath: String) async throws -> Bool {
+    await withCheckedContinuation { continuation in
       DispatchQueue.main.async {
-        self.handleClearNowPlaying()
-        result(nil)
+        self.presentSaveStagedFiles(paths: paths, cleanupDirPath: cleanupDirPath) { ok in
+          continuation.resume(returning: ok)
+        }
       }
-
-    case "setPageContextMenus":
-      result(nil)
-
-    case "visionIsSupported":
-      Task { @MainActor in
-        result(self.isVisionKitSupported())
-      }
-
-    case "visionDetectCapabilities":
-      guard let typed = args["bytes"] as? FlutterStandardTypedData else {
-        result(["hasSubject": false, "hasText": false])
-        return
-      }
-      Task { @MainActor in
-        let caps = await self.detectVisionCapabilities(imageData: typed.data)
-        result(["hasSubject": caps.hasSubject, "hasText": caps.hasText])
-      }
-
-    case "visionPresentOverlay":
-      guard let typed = args["bytes"] as? FlutterStandardTypedData,
-            let mode = args["mode"] as? String,
-            let left = (args["x"] as? NSNumber)?.doubleValue,
-            let top = (args["y"] as? NSNumber)?.doubleValue,
-            let width = (args["width"] as? NSNumber)?.doubleValue,
-            let height = (args["height"] as? NSNumber)?.doubleValue else {
-        result("error")
-        return
-      }
-      let rect = CGRect(x: left, y: top, width: width, height: height)
-      Task { @MainActor in
-        self.presentVisionOverlay(imageData: typed.data, rect: rect, mode: mode, result: result)
-      }
-
-    case "visionDismissOverlay":
-      Task { @MainActor in
-        self.dismissVisionOverlay()
-        result(nil)
-      }
-
-    case "showDictionaryLookup":
-      let term = ((args["term"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      Task { @MainActor in
-        result(self.presentNativeDictionary(term: term))
-      }
-
-    default:
-      result(FlutterMethodNotImplemented)
     }
   }
 
-  // MARK: - Environment (Parity with TamalockCore & iOS)
-
-  private func buildEnvironment() throws -> [String: Any] {
-    try AppleVaultEnvironmentResolver.resolveEnvironment(
-      biometricStore: biometricStore,
-      appGroupId: Self.appGroupId,
-      allowTempFallback: true
-    )
-  }
-
-  // MARK: - macOS Now Playing & Remote Commands
-
-  private func ensureRemoteCommands() {
-    guard !remoteCommandsConfigured else { return }
-    remoteCommandsConfigured = true
-    let center = MPRemoteCommandCenter.shared()
-    center.playCommand.isEnabled = true
-    center.playCommand.addTarget { [weak self] _ in
-      self?.methodChannel?.invokeMethod("remoteCommand", arguments: ["command": "play"])
-      return .success
-    }
-    center.pauseCommand.isEnabled = true
-    center.pauseCommand.addTarget { [weak self] _ in
-      self?.methodChannel?.invokeMethod("remoteCommand", arguments: ["command": "pause"])
-      return .success
-    }
-    center.togglePlayPauseCommand.isEnabled = true
-    center.togglePlayPauseCommand.addTarget { [weak self] _ in
-      self?.methodChannel?.invokeMethod("remoteCommand", arguments: ["command": "toggle"])
-      return .success
-    }
-    center.skipBackwardCommand.isEnabled = true
-    center.skipBackwardCommand.preferredIntervals = [10]
-    center.skipBackwardCommand.addTarget { [weak self] _ in
-      self?.methodChannel?.invokeMethod("remoteCommand", arguments: ["command": "skipBackward"])
-      return .success
-    }
-    center.skipForwardCommand.isEnabled = true
-    center.skipForwardCommand.preferredIntervals = [10]
-    center.skipForwardCommand.addTarget { [weak self] _ in
-      self?.methodChannel?.invokeMethod("remoteCommand", arguments: ["command": "skipForward"])
-      return .success
-    }
-    center.changePlaybackPositionCommand.isEnabled = true
-    center.changePlaybackPositionCommand.addTarget { [weak self] event in
-      if let posEvent = event as? MPChangePlaybackPositionCommandEvent {
-        self?.methodChannel?.invokeMethod(
-          "remoteCommand",
-          arguments: ["command": "seek", "positionSeconds": posEvent.positionTime]
-        )
-        return .success
-      }
-      return .commandFailed
-    }
-  }
-
-  private func handleUpdateNowPlaying(args: [String: Any]) {
-    ensureRemoteCommands()
-    let title = (args["title"] as? String) ?? "Tamalock Audio"
-    let artist = args["artist"] as? String
-    let duration = (args["durationSeconds"] as? NSNumber)?.doubleValue ?? 0
-    let position = (args["positionSeconds"] as? NSNumber)?.doubleValue ?? 0
-    let isPlaying = (args["isPlaying"] as? Bool) ?? false
-    let rate = (args["playbackRate"] as? NSNumber)?.doubleValue ?? 1.0
-
-    var info: [String: Any] = [
-      MPMediaItemPropertyTitle: title,
-      MPMediaItemPropertyPlaybackDuration: duration,
-      MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
-      MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? rate : 0.0,
-    ]
-    if let artist, !artist.isEmpty {
-      info[MPMediaItemPropertyArtist] = artist
-    }
-    if let typed = args["artworkBytes"] as? FlutterStandardTypedData,
-       let img = NSImage(data: typed.data)
-    {
-      info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
-    }
-    let center = MPNowPlayingInfoCenter.default()
-    center.nowPlayingInfo = info
-    center.playbackState = isPlaying ? .playing : .paused
-  }
-
-  private func handleClearNowPlaying() {
-    let center = MPNowPlayingInfoCenter.default()
-    center.nowPlayingInfo = nil
-    center.playbackState = .stopped
-  }
-
-  // MARK: - Native NSOpenPanel / NSSavePanel Pickers & Unified Metadata Extraction
+  // MARK: - Native NSOpenPanel / NSSavePanel Pickers
 
   private func presentOpenPanel(
     mediaOnly: Bool,
     allowMultiple: Bool,
     canChooseDirectories: Bool,
-    result: @escaping FlutterResult
+    completion: @escaping ([HostStagedImportFile]) -> Void
   ) {
     let panel = NSOpenPanel()
     panel.allowsMultipleSelection = allowMultiple
@@ -591,13 +247,14 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
     let finish: (NSApplication.ModalResponse) -> Void = { response in
       guard response == .OK else {
-        result([[String: Any]]())
+        completion([])
         return
       }
       let urls = panel.urls
-      self.workQueue.async {
-        let staged = Self.stageUrlsForImport(urls)
-        DispatchQueue.main.async { result(staged) }
+      self.core.workQueue.async {
+        let staged = Self.stageUrlsForImportDescriptors(urls, deleteAfterImport: false)
+          .map(Self.toHostStagedFile)
+        DispatchQueue.main.async { completion(staged) }
       }
     }
 
@@ -608,7 +265,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
   }
 
-  private func presentBundlePicker(result: @escaping FlutterResult) {
+  private func presentBundlePicker(completion: @escaping (String?) -> Void) {
     let panel = NSOpenPanel()
     panel.allowsMultipleSelection = false
     panel.canChooseFiles = true
@@ -619,10 +276,10 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
     let finish: (NSApplication.ModalResponse) -> Void = { response in
       guard response == .OK, let url = panel.url else {
-        result(nil)
+        completion(nil)
         return
       }
-      result(url.path)
+      completion(url.path)
     }
     if let win = hostWindow ?? NSApp.keyWindow {
       panel.beginSheetModal(for: win, completionHandler: finish)
@@ -634,12 +291,15 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
   private func presentExportBundlePanel(
     sourcePath: String,
     suggestedName: String,
-    result: @escaping FlutterResult
+    completion: @escaping (Bool) -> Void
   ) {
     let sourceURL = URL(fileURLWithPath: sourcePath)
-    workQueue.async {
-      guard AppleTempStagingGuard.isAuthorizedBundleSource(sourceURL, appGroupId: Self.appGroupId) else {
-        DispatchQueue.main.async { result(false) }
+    core.workQueue.async {
+      guard AppleTempStagingGuard.isAuthorizedBundleSource(
+        sourceURL,
+        appGroupId: self.core.appGroupId
+      ) else {
+        DispatchQueue.main.async { completion(false) }
         return
       }
       DispatchQueue.main.async {
@@ -649,24 +309,21 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
         panel.canCreateDirectories = true
         let finish: (NSApplication.ModalResponse) -> Void = { response in
           guard response == .OK, let dest = panel.url else {
-            result(false)
+            completion(false)
             return
           }
-          self.workQueue.async {
+          self.core.workQueue.async {
             do {
-              guard AppleTempStagingGuard.isAuthorizedBundleSource(sourceURL, appGroupId: Self.appGroupId), !BundlePaths.isSymbolicLink(dest) else {
-                DispatchQueue.main.async { result(false) }
-                return
-              }
-              let srcStd = sourceURL.standardizedFileURL.resolvingSymlinksInPath().path
-              let dstParentStd = dest.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().path
-              let dstEffective = (dstParentStd as NSString).appendingPathComponent(dest.lastPathComponent)
-              let dstStd = dest.standardizedFileURL.resolvingSymlinksInPath().path
-              guard dstEffective != srcStd,
-                    !dstEffective.hasPrefix(srcStd + "/"),
-                    dstStd != srcStd,
-                    !dstStd.hasPrefix(srcStd + "/") else {
-                DispatchQueue.main.async { result(false) }
+              guard AppleTempStagingGuard.isAuthorizedBundleSource(
+                sourceURL,
+                appGroupId: self.core.appGroupId
+              ),
+                AppleTempStagingGuard.validateBundleExportDestination(
+                  sourceURL: sourceURL,
+                  destURL: dest
+                )
+              else {
+                DispatchQueue.main.async { completion(false) }
                 return
               }
 
@@ -703,9 +360,9 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
               } else {
                 try fm.moveItem(at: stagedBundle, to: dest)
               }
-              DispatchQueue.main.async { result(true) }
+              DispatchQueue.main.async { completion(true) }
             } catch {
-              DispatchQueue.main.async { result(false) }
+              DispatchQueue.main.async { completion(false) }
             }
           }
         }
@@ -719,34 +376,32 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
   }
 
   private func presentSaveDecryptedFiles(
-    files: [[String: Any]],
-    result: @escaping FlutterResult
+    files: [HostDecryptedFile],
+    completion: @escaping (Bool) -> Void
   ) {
     guard !files.isEmpty else {
-      result(false)
+      completion(false)
       return
     }
-    if files.count == 1,
-       let name = files[0]["name"] as? String,
-       let typed = files[0]["bytes"] as? FlutterStandardTypedData
-    {
+    if files.count == 1 {
+      let file = files[0]
       let panel = NSSavePanel()
-      panel.nameFieldStringValue = BundlePaths.sanitizeExportFilename(name, fallback: "item")
+      panel.nameFieldStringValue = BundlePaths.sanitizeExportFilename(file.name, fallback: "item")
       panel.canCreateDirectories = true
       let finish: (NSApplication.ModalResponse) -> Void = { response in
         guard response == .OK, let dest = panel.url else {
-          result(false)
+          completion(false)
           return
         }
-        self.workQueue.async {
+        self.core.workQueue.async {
           let ok: Bool
           do {
-            try typed.data.write(to: dest, options: .atomic)
+            try file.bytes.data.write(to: dest, options: .atomic)
             ok = true
           } catch {
             ok = false
           }
-          DispatchQueue.main.async { result(ok) }
+          DispatchQueue.main.async { completion(ok) }
         }
       }
       if let win = hostWindow ?? NSApp.keyWindow {
@@ -764,29 +419,26 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     panel.prompt = "Export Here"
     let finish: (NSApplication.ModalResponse) -> Void = { response in
       guard response == .OK, let folder = panel.url else {
-        result(false)
+        completion(false)
         return
       }
-      self.workQueue.async {
+      self.core.workQueue.async {
         var allOk = true
         var usedNames = Set<String>()
-        for (index, f) in files.enumerated() {
-          guard let name = f["name"] as? String,
-                let typed = f["bytes"] as? FlutterStandardTypedData
-          else { continue }
+        for (index, file) in files.enumerated() {
           let unique = AppleTempStagingGuard.deduplicateFilename(
-            name,
+            file.name,
             fallback: "item_\(index + 1)",
             usedLowercased: &usedNames
           )
           do {
             let dest = try BundlePaths.safeChildURL(in: folder, filename: unique)
-            try typed.data.write(to: dest, options: .atomic)
+            try file.bytes.data.write(to: dest, options: .atomic)
           } catch {
             allOk = false
           }
         }
-        DispatchQueue.main.async { result(allOk) }
+        DispatchQueue.main.async { completion(allOk) }
       }
     }
     if let win = hostWindow ?? NSApp.keyWindow {
@@ -796,18 +448,14 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
   }
 
-  static func purgeAllTempStaging() {
-    AppleTempStagingGuard.purgeAllTempStaging()
-  }
-
   private func presentSaveStagedFiles(
     paths: [String],
     cleanupDirPath: String?,
-    result: @escaping FlutterResult
+    completion: @escaping (Bool) -> Void
   ) {
     // Fail closed: require a validated temporary tamalock_share_* staging directory.
     guard let cleanupURL = AppleTempStagingGuard.validatedShareCleanupURL(cleanupDirPath) else {
-      result(false)
+      completion(false)
       return
     }
     let safeURLs = AppleTempStagingGuard.validatedStagedShareURLs(paths: paths, cleanupURL: cleanupURL)
@@ -816,7 +464,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
     guard !safeURLs.isEmpty else {
       finishCleanup()
-      result(false)
+      completion(false)
       return
     }
 
@@ -827,24 +475,22 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
       panel.canCreateDirectories = true
       let finish: (NSApplication.ModalResponse) -> Void = { response in
         guard response == .OK, let dest = panel.url else {
-          self.workQueue.async {
+          self.core.workQueue.async {
             finishCleanup()
-            DispatchQueue.main.async { result(false) }
+            DispatchQueue.main.async { completion(false) }
           }
           return
         }
-        self.workQueue.async {
+        self.core.workQueue.async {
           defer { finishCleanup() }
           let ok: Bool
           do {
-            let fm = FileManager.default
-            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-            try fm.copyItem(at: src, to: dest)
+            try Self.copyAtomically(from: src, to: dest)
             ok = true
           } catch {
             ok = false
           }
-          DispatchQueue.main.async { result(ok) }
+          DispatchQueue.main.async { completion(ok) }
         }
       }
       if let win = hostWindow ?? NSApp.keyWindow {
@@ -862,13 +508,13 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     panel.prompt = "Export Here"
     let finish: (NSApplication.ModalResponse) -> Void = { response in
       guard response == .OK, let folder = panel.url else {
-        self.workQueue.async {
+        self.core.workQueue.async {
           finishCleanup()
-          DispatchQueue.main.async { result(false) }
+          DispatchQueue.main.async { completion(false) }
         }
         return
       }
-      self.workQueue.async {
+      self.core.workQueue.async {
         defer { finishCleanup() }
         let fm = FileManager.default
         var allOk = true
@@ -881,13 +527,12 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
           )
           do {
             let dest = try BundlePaths.safeChildURL(in: folder, filename: unique)
-            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
-            try fm.copyItem(at: src, to: dest)
+            try Self.copyAtomically(from: src, to: dest, using: fm)
           } catch {
             allOk = false
           }
         }
-        DispatchQueue.main.async { result(allOk) }
+        DispatchQueue.main.async { completion(allOk) }
       }
     }
     if let win = hostWindow ?? NSApp.keyWindow {
@@ -897,12 +542,38 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
   }
 
-  static let maxImportBatchCount = 512
-  static let maxPasteboardImageBytes = 64 * 1024 * 1024
+  private static func copyAtomically(
+    from src: URL,
+    to dest: URL,
+    using fm: FileManager = .default
+  ) throws {
+    let parent = dest.deletingLastPathComponent()
+    let tempSibling = parent.appendingPathComponent(".tamalock_tmp_\(UUID().uuidString)")
+    var replaced = false
+    defer {
+      if !replaced {
+        try? fm.removeItem(at: tempSibling)
+      }
+    }
+    try fm.copyItem(at: src, to: tempSibling)
+    if fm.fileExists(atPath: dest.path) || BundlePaths.isSymbolicLink(dest) {
+      _ = try fm.replaceItemAt(dest, withItemAt: tempSibling)
+    } else {
+      try fm.moveItem(at: tempSibling, to: dest)
+    }
+    replaced = true
+  }
 
-  /// Recursively expands Finder-dropped or NSOpenPanel-picked URLs into
-  /// `StagedImportFile` dictionaries using shared `MediaMetadataExtractor`.
+  // MARK: - Staging Helpers (also used by MainFlutterWindow desktop_drop)
+
   static func stageUrlsForImport(_ urls: [URL], deleteAfterImport: Bool = false) -> [[String: Any]] {
+    stageUrlsForImportDescriptors(urls, deleteAfterImport: deleteAfterImport).map(toDropDictionary)
+  }
+
+  private static func stageUrlsForImportDescriptors(
+    _ urls: [URL],
+    deleteAfterImport: Bool = false
+  ) -> [AppleStagedImportDescriptor] {
     let fm = FileManager.default
     var fileUrls: [URL] = []
     let maxFiles = maxImportBatchCount
@@ -938,30 +609,14 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     }
 
     return fileUrls.map { url in
-      let (kind, mimeType) = MediaMetadataExtractor.inferKindAndMime(for: url)
-      let meta = MediaMetadataExtractor.extract(
+      AppleTempStagingGuard.extractStagedImport(
         url: url,
-        kind: kind,
-        maxThumbnailPixelSize: kind == .comic ? 540 : 720
+        displayName: url.lastPathComponent,
+        deleteAfterImport: deleteAfterImport
       )
-      var map: [String: Any] = [
-        "path": url.path,
-        "name": url.lastPathComponent,
-        "kind": kind.rawValue,
-        "mimeType": mimeType,
-        "deleteAfterImport": deleteAfterImport,
-      ]
-      if let w = meta.width { map["width"] = w }
-      if let h = meta.height { map["height"] = h }
-      if let d = meta.duration { map["durationSeconds"] = d }
-      if let t = meta.thumbnail { map["thumbnailBytes"] = FlutterStandardTypedData(bytes: t) }
-      return map
     }
   }
 
-  /// Extracts raw image payloads from `NSPasteboard` (preferring lossless/native
-  /// image types, converting TIFF-only payloads to PNG). Never reads plain text
-  /// strings or bare URLs.
   static func extractPasteboardImagePayloads(
     from pasteboard: NSPasteboard
   ) -> [(data: Data, ext: String, mime: String, suggestedName: String?)] {
@@ -1006,69 +661,49 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     return payloads
   }
 
-  /// Writes raw pasteboard/drop image payloads into a private `0700` staging
-  /// directory and extracts metadata via shared `MediaMetadataExtractor`.
   static func stageImagePayloadsForImport(
     _ payloads: [(data: Data, ext: String, mime: String, suggestedName: String?)],
     namePrefix: String = "Pasted"
   ) -> [[String: Any]] {
+    stageImagePayloadsForImportDescriptors(payloads, namePrefix: namePrefix).map(toDropDictionary)
+  }
+
+  private static func stageImagePayloadsForImportDescriptors(
+    _ payloads: [(data: Data, ext: String, mime: String, suggestedName: String?)],
+    namePrefix: String = "Pasted"
+  ) -> [AppleStagedImportDescriptor] {
     let capped = Array(payloads.prefix(maxImportBatchCount))
     guard !capped.isEmpty else { return [] }
 
     let fm = FileManager.default
-    let stageDir = fm.temporaryDirectory
-      .appendingPathComponent("tamalock_stage_\(UUID().uuidString)", isDirectory: true)
-    try? fm.createDirectory(
-      at: stageDir,
-      withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700]
-    )
-    var stageRv = URLResourceValues()
-    stageRv.isExcludedFromBackup = true
-    var mutableStageDir = stageDir
-    try? mutableStageDir.setResourceValues(stageRv)
+    let stageDir = AppleTempStagingGuard.createProtectedStageDirectory()
+    let stamp = AppleTempStagingGuard.makeImportTimestamp()
 
-    let formatter = DateFormatter()
-    formatter.locale = Locale(identifier: "en_US_POSIX")
-    formatter.dateFormat = "yyyyMMdd_HHmmss"
-    let stamp = formatter.string(from: Date())
-
-    var staged: [[String: Any]] = []
+    var staged: [AppleStagedImportDescriptor] = []
     for (index, payload) in capped.enumerated() {
       guard !payload.data.isEmpty, payload.data.count <= maxPasteboardImageBytes else { continue }
-      let cleanExt = payload.ext.lowercased().filter { $0.isLetter || $0.isNumber }
-      let ext = cleanExt.isEmpty ? "png" : cleanExt
+      let ext = AppleTempStagingGuard.sanitizeExtension(payload.ext, fallback: "png")
       let fileUrl = stageDir.appendingPathComponent("\(UUID().uuidString).\(ext)")
       do {
         try payload.data.write(to: fileUrl, options: .atomic)
         try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileUrl.path)
-        let fallbackName = capped.count > 1
-          ? "\(namePrefix)_\(stamp)_\(index + 1).\(ext)"
-          : "\(namePrefix)_\(stamp).\(ext)"
-        let rawName = payload.suggestedName?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sanitizedBase = (rawName?.isEmpty == false)
-          ? BundlePaths.sanitizeExportFilename(rawName!, fallback: fallbackName)
-          : fallbackName
-        let displayName = (sanitizedBase as NSString).pathExtension.isEmpty
-          ? "\(sanitizedBase).\(ext)"
-          : sanitizedBase
-        let meta = MediaMetadataExtractor.extract(
-          url: fileUrl,
-          kind: .photo,
-          maxThumbnailPixelSize: 720
+        let prefix = capped.count > 1 ? "\(namePrefix)_\(stamp)_\(index + 1)" : "\(namePrefix)_\(stamp)"
+        let fallbackName = "\(prefix).\(ext)"
+        let displayName = AppleTempStagingGuard.makeSanitizedImportName(
+          suggestedName: payload.suggestedName,
+          sourceFileName: nil,
+          ext: ext,
+          prefix: namePrefix,
+          stamp: capped.count > 1 ? "\(stamp)_\(index + 1)" : stamp
         )
-        var map: [String: Any] = [
-          "path": fileUrl.path,
-          "name": displayName,
-          "kind": VaultItemKind.photo.rawValue,
-          "mimeType": payload.mime,
-          "deleteAfterImport": true,
-        ]
-        if let w = meta.width { map["width"] = w }
-        if let h = meta.height { map["height"] = h }
-        if let d = meta.duration { map["durationSeconds"] = d }
-        if let t = meta.thumbnail { map["thumbnailBytes"] = FlutterStandardTypedData(bytes: t) }
-        staged.append(map)
+        let desc = AppleTempStagingGuard.extractStagedImport(
+          url: fileUrl,
+          displayName: displayName.isEmpty ? fallbackName : displayName,
+          kind: .photo,
+          mimeType: payload.mime,
+          deleteAfterImport: true
+        )
+        staged.append(desc)
       } catch {
         try? fm.removeItem(at: fileUrl)
       }
@@ -1080,60 +715,11 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     return staged
   }
 
-  // MARK: - Native macOS VisionKit (Subject Lift / Live Text) & Dictionary Look Up
+  // MARK: - Native macOS VisionKit Overlay
 
   @MainActor
-  private func isVisionKitSupported() -> Bool {
-#if canImport(VisionKit)
-    return ImageAnalyzer.isSupported
-#else
-    return false
-#endif
-  }
-
-  @MainActor
-  private func detectVisionCapabilities(
-    imageData: Data
-  ) async -> (hasSubject: Bool, hasText: Bool) {
-#if canImport(VisionKit)
-    guard ImageAnalyzer.isSupported, let nsImage = NSImage(data: imageData) else {
-      return (false, false)
-    }
-
-    async let textCheck: Bool = {
-      let analyzer = ImageAnalyzer()
-      let config = ImageAnalyzer.Configuration([.text])
-      guard let analysis = try? await analyzer.analyze(nsImage, orientation: .up, configuration: config) else {
-        return false
-      }
-      return analysis.hasResults(for: .text)
-    }()
-
-    async let subjectCheck: Bool = Task.detached(priority: .userInitiated) {
-#if canImport(Vision)
-      let request = VNGenerateForegroundInstanceMaskRequest()
-      let handler = VNImageRequestHandler(data: imageData, options: [:])
-      do {
-        try handler.perform([request])
-        if let observation = request.results?.first {
-          return !observation.allInstances.isEmpty
-        }
-      } catch {
-        return false
-      }
-#endif
-      return false
-    }.value
-
-    return await (subjectCheck, textCheck)
-#else
-    return (false, false)
-#endif
-  }
-
-  @MainActor
-  private func dismissVisionOverlay() {
-#if canImport(VisionKit)
+  override func dismissVisionOverlay() {
+    #if canImport(VisionKit)
     visionAnalysisTask?.cancel()
     visionAnalysisTask = nil
     visionOverlayView?.analysis = nil
@@ -1142,25 +728,25 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
     visionContainerImageView?.image = nil
     visionContainerImageView?.removeFromSuperview()
     visionContainerImageView = nil
-#endif
+    #endif
   }
 
   @MainActor
-  private func presentVisionOverlay(
+  override func presentVisionOverlay(
     imageData: Data,
     rect: CGRect,
     mode: String,
-    result: @escaping FlutterResult
+    completion: @escaping (String) -> Void
   ) {
     dismissVisionOverlay()
-#if canImport(VisionKit)
+    #if canImport(VisionKit)
     guard ImageAnalyzer.isSupported,
           let contentView = hostWindow?.contentView ?? NSApp.mainWindow?.contentView,
           let nsImage = NSImage(data: imageData),
           rect.width > 16,
           rect.height > 16
     else {
-      result(ImageAnalyzer.isSupported ? "error" : "unsupported")
+      completion(ImageAnalyzer.isSupported ? "error" : "unsupported")
       return
     }
 
@@ -1195,7 +781,7 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
       do {
         let analysis = try await analyzer.analyze(nsImage, orientation: .up, configuration: config)
         guard !Task.isCancelled, let overlay else {
-          result("cancelled")
+          completion("cancelled")
           return
         }
         overlay.analysis = analysis
@@ -1203,71 +789,30 @@ final class ApplePlatformBridgeMac: NSObject, FlutterPlugin {
           let subjects = await overlay.subjects
           if subjects.isEmpty {
             self?.dismissVisionOverlay()
-            result("no_content")
+            completion("no_content")
             return
           }
           overlay.highlightedSubjects = subjects
-          result("active")
+          completion("active")
         } else {
           if !analysis.hasResults(for: .text) {
             self?.dismissVisionOverlay()
-            result("no_content")
+            completion("no_content")
             return
           }
-          result("active")
+          completion("active")
         }
       } catch {
         if Task.isCancelled {
-          result("cancelled")
+          completion("cancelled")
         } else {
           self?.dismissVisionOverlay()
-          result("error")
+          completion("error")
         }
       }
     }
-#else
-    result("unsupported")
-#endif
-  }
-
-  @MainActor
-  private func presentNativeDictionary(term: String) -> Bool {
-    guard !term.isEmpty,
-          let contentView = hostWindow?.contentView ?? NSApp.mainWindow?.contentView
-    else {
-      return false
-    }
-    let attr = NSAttributedString(string: term)
-    let point = NSPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
-    contentView.showDefinition(for: attr, at: point)
-    return true
-  }
-
-  private func runAsync(_ result: @escaping FlutterResult, _ work: @escaping () throws -> Any?) {
-    workQueue.async {
-      do {
-        let value = try work()
-        DispatchQueue.main.async { result(value) }
-      } catch {
-        DispatchQueue.main.async { result(self.flutterError(error)) }
-      }
-    }
-  }
-
-  private func flutterError(_ error: Error) -> FlutterError {
-    let code: String
-    if let bridgeError = error as? TamalockError {
-      switch bridgeError {
-      case .invalidCredentials: code = "invalid_credentials"
-      case .biometricsUnavailable: code = "biometrics_unavailable"
-      case .biometricKeyMissing: code = "biometric_key_missing"
-      case .biometricAuthFailed: code = "biometric_auth_failed"
-      case .icloudUnavailable: code = "icloud_unavailable"
-      default: code = "tamalock_error"
-      }
-    } else {
-      code = "tamalock_error"
-    }
-    return FlutterError(code: code, message: error.localizedDescription, details: nil)
+    #else
+    completion("unsupported")
+    #endif
   }
 }

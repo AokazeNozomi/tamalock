@@ -1,23 +1,43 @@
 /*
  * Self-contained RFC 9106 Argon2id (v0x13) + RFC 7693 BLAKE2b in portable C11.
- * Zero external dependencies; explicit volatile zeroization of sensitive state.
+ * Zero external dependencies; explicit compiler-resistant zeroization of
+ * sensitive state on every exit path.
+ *
+ * Canonical copy: keep the implementation body below the #include line
+ * byte-identical between:
+ *   - packages/tamalock_native_ffi/native/tamalock_argon2id.c
+ *   - ios/Packages/TamalockCore/Sources/CArgon2/tamalock_argon2.c
  */
+
+#ifndef __STDC_WANT_LIB_EXT1__
+#define __STDC_WANT_LIB_EXT1__ 1
+#endif
 
 #include "tamalock_argon2id.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-static void secure_zero(void* ptr, size_t len) {
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
+TAMALOCK_EXPORT void tamalock_secure_zero(void* ptr, size_t len) {
+  if (!ptr || len == 0) return;
+#if defined(__STDC_LIB_EXT1__) || defined(__APPLE__)
+  (void)memset_s(ptr, len, 0, len);
+#elif defined(_WIN32)
+  SecureZeroMemory(ptr, len);
+#else
   volatile uint8_t* p = (volatile uint8_t*)ptr;
   while (len--) {
     *p++ = 0;
   }
+#endif
 }
 
-static inline uint32_t load32_le(const uint8_t* p) {
-  return ((uint32_t)p[0]) | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) |
-         ((uint32_t)p[3] << 24);
+static inline void secure_zero(void* ptr, size_t len) {
+  tamalock_secure_zero(ptr, len);
 }
 
 static inline void store32_le(uint8_t* p, uint32_t v) {
@@ -225,6 +245,7 @@ static void blake2b_long(uint8_t* out, size_t outlen, const uint8_t* in,
 #define ARGON2_SYNC_POINTS 4
 #define ARGON2_TYPE_ID 2
 #define ARGON2_VERSION 0x13
+#define ARGON2_MAX_M_COST 262144ULL
 
 typedef struct {
   uint64_t v[ARGON2_QWORDS_IN_BLOCK];
@@ -314,14 +335,14 @@ static uint32_t index_alpha(uint32_t pass, uint32_t slice, uint32_t index,
     } else if (same_lane) {
       reference_area_size = slice * segment_length + index - 1;
     } else {
-      reference_area_size = slice * segment_length + ((index == 0) ? (-1U) : 0);
+      reference_area_size = slice * segment_length - ((index == 0) ? 1U : 0U);
     }
   } else {
     if (same_lane) {
       reference_area_size = lane_length - segment_length + index - 1;
     } else {
       reference_area_size =
-          lane_length - segment_length + ((index == 0) ? (-1U) : 0);
+          lane_length - segment_length - ((index == 0) ? 1U : 0U);
     }
   }
 
@@ -362,20 +383,33 @@ TAMALOCK_EXPORT int32_t tamalock_argon2id_hash_raw(
     size_t hashlen) {
   if (!hash || hashlen < 4 || hashlen > 1024) return -1;
   if (!pwd && pwdlen > 0) return -2;
-  if (pwdlen > 1024 * 1024) return -2;
+  if (pwdlen > 1024U * 1024U) return -2;
   if (!salt || saltlen < 8 || saltlen > 1024) return -3;
   if (t_cost < 1 || t_cost > 16 || parallelism < 1 || parallelism > 16) return -4;
-  if (m_cost < 8 * parallelism || m_cost > 262144) return -5;
-
-  uint32_t memory_blocks = m_cost;
-  if (memory_blocks < 2 * ARGON2_SYNC_POINTS * parallelism) {
-    memory_blocks = 2 * ARGON2_SYNC_POINTS * parallelism;
+  /* Overflow-safe 64-bit checks to prevent heap buffer overflows, division by
+   * zero, or OOM DoS from untrusted manifests. */
+  if ((uint64_t)m_cost < 8ULL * (uint64_t)parallelism ||
+      (uint64_t)m_cost > ARGON2_MAX_M_COST) {
+    return -5;
   }
-  uint32_t segment_length = memory_blocks / (parallelism * ARGON2_SYNC_POINTS);
-  uint32_t lane_length = segment_length * ARGON2_SYNC_POINTS;
-  memory_blocks = lane_length * parallelism;
 
-  block_t* memory = (block_t*)calloc(memory_blocks, sizeof(block_t));
+  const uint64_t sync_points64 = ARGON2_SYNC_POINTS;
+  const uint64_t denom = (uint64_t)parallelism * sync_points64;
+  if (denom == 0) return -4;
+  uint64_t segment_length64 = (uint64_t)m_cost / denom;
+  if (segment_length64 < 2) return -5;
+  uint64_t lane_length64 = segment_length64 * sync_points64;
+  uint64_t memory_blocks64 = lane_length64 * (uint64_t)parallelism;
+  if (memory_blocks64 == 0 || memory_blocks64 > ARGON2_MAX_M_COST ||
+      memory_blocks64 > (uint64_t)(SIZE_MAX / sizeof(block_t))) {
+    return -5;
+  }
+
+  uint32_t segment_length = (uint32_t)segment_length64;
+  uint32_t lane_length = (uint32_t)lane_length64;
+  uint32_t memory_blocks = (uint32_t)memory_blocks64;
+
+  block_t* memory = (block_t*)calloc((size_t)memory_blocks, sizeof(block_t));
   if (!memory) return -6;
 
   /* Initial hash H0 (64 bytes) */
@@ -410,6 +444,7 @@ TAMALOCK_EXPORT int32_t tamalock_argon2id_hash_raw(
     load_block(&memory[l * lane_length + 1], block_bytes);
   }
   secure_zero(h0_seed, sizeof(h0_seed));
+  secure_zero(block_bytes, sizeof(block_bytes));
 
   block_t zero_block;
   memset(&zero_block, 0, sizeof(zero_block));
@@ -432,7 +467,8 @@ TAMALOCK_EXPORT int32_t tamalock_argon2id_hash_raw(
           input_block.v[5] = ARGON2_TYPE_ID;
         }
         uint32_t starting_index = (pass == 0 && slice == 0) ? 2 : 0;
-        uint32_t curr_offset = lane * lane_length + slice * segment_length + starting_index;
+        uint32_t curr_offset =
+            lane * lane_length + slice * segment_length + starting_index;
         uint32_t prev_offset = (curr_offset % lane_length == 0)
                                    ? (curr_offset + lane_length - 1)
                                    : (curr_offset - 1);
@@ -487,6 +523,7 @@ TAMALOCK_EXPORT int32_t tamalock_argon2id_hash_raw(
   secure_zero(&final_block, sizeof(final_block));
   secure_zero(&input_block, sizeof(input_block));
   secure_zero(&address_block, sizeof(address_block));
+  secure_zero(&zero_block, sizeof(zero_block));
   secure_zero(block_bytes, sizeof(block_bytes));
   secure_zero(memory, (size_t)memory_blocks * sizeof(block_t));
   free(memory);

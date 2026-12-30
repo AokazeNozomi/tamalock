@@ -297,7 +297,9 @@ abstract final class MlKem1024 {
       final reencoded = _byteEncode(decoded, 12);
       for (var j = 0; j < 384; j++) {
         if (slice[j] != reencoded[j]) {
-          throw ArgumentError('Invalid ML-KEM-1024 encapsulation key encoding.');
+          throw ArgumentError(
+            'Invalid ML-KEM-1024 encapsulation key encoding.',
+          );
         }
       }
     }
@@ -352,13 +354,23 @@ abstract final class MlKem1024 {
       dkPke.setRange(i * 384, (i + 1) * 384, _byteEncode(sHat[i], 12));
     }
 
+    gIn.fillRange(0, gIn.length, 0);
+    gOut.fillRange(0, gOut.length, 0);
+    for (final poly in sHat) {
+      poly.fillRange(0, poly.length, 0);
+    }
+    for (final poly in eHat) {
+      poly.fillRange(0, poly.length, 0);
+    }
+
     return (ekPke, dkPke);
   }
 
   static Uint8List _kpkeEncrypt(Uint8List ekPke, Uint8List m, Uint8List r) {
     final tHat = List<Int32List>.generate(
       k,
-      (i) => _byteDecode(Uint8List.sublistView(ekPke, i * 384, (i + 1) * 384), 12),
+      (i) =>
+          _byteDecode(Uint8List.sublistView(ekPke, i * 384, (i + 1) * 384), 12),
     );
     final rho = Uint8List.sublistView(ekPke, 384 * k, 384 * k + 32);
 
@@ -447,7 +459,8 @@ abstract final class MlKem1024 {
 
     final sHat = List<Int32List>.generate(
       k,
-      (i) => _byteDecode(Uint8List.sublistView(dkPke, i * 384, (i + 1) * 384), 12),
+      (i) =>
+          _byteDecode(Uint8List.sublistView(dkPke, i * 384, (i + 1) * 384), 12),
     );
 
     var sDotU = Int32List(n);
@@ -460,7 +473,17 @@ abstract final class MlKem1024 {
     for (var j = 0; j < n; j++) {
       mBits[j] = _compress(w[j], 1);
     }
-    return _byteEncode(mBits, 1);
+    final out = _byteEncode(mBits, 1);
+    for (final poly in sHat) {
+      poly.fillRange(0, poly.length, 0);
+    }
+    for (final poly in u) {
+      poly.fillRange(0, poly.length, 0);
+    }
+    sDotU.fillRange(0, sDotU.length, 0);
+    w.fillRange(0, w.length, 0);
+    mBits.fillRange(0, mBits.length, 0);
+    return out;
   }
 
   // -------------------------------------------------------------------------
@@ -636,4 +659,3 @@ abstract final class MlKem1024 {
     return out;
   }
 }
-

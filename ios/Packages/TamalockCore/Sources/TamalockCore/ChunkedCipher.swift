@@ -181,15 +181,17 @@ public enum ChunkedCipher {
             output.append(sealed.tag)
         } else {
             for index in 0..<totalChunks {
-                let start = index * cs
-                let end = min(start + cs, plaintext.count)
-                let sealed = try ctx.sealChunk(
-                    plaintext.subdata(in: start..<end),
-                    index: UInt64(index),
-                    isFinal: index == totalChunks - 1
-                )
-                output.append(sealed.ciphertext)
-                output.append(sealed.tag)
+                try autoreleasepool {
+                    let start = index * cs
+                    let end = min(start + cs, plaintext.count)
+                    let sealed = try ctx.sealChunk(
+                        plaintext.subdata(in: start..<end),
+                        index: UInt64(index),
+                        isFinal: index == totalChunks - 1
+                    )
+                    output.append(sealed.ciphertext)
+                    output.append(sealed.tag)
+                }
             }
         }
         return output
@@ -221,18 +223,20 @@ public enum ChunkedCipher {
         var cursor = ChunkedHeader.headerSize
 
         for index in 0..<totalChunks {
-            let plainLen = min(cs, Int(header.plaintextSize) - index * cs)
-            let ct = encryptedData.subdata(in: cursor..<(cursor + plainLen))
-            let tag = encryptedData.subdata(in: (cursor + plainLen)..<(cursor + plainLen + ChunkedHeader.tagSize))
-            cursor += plainLen + ChunkedHeader.tagSize
-            var dec = try ctx.openChunk(
-                ciphertext: ct,
-                tag: tag,
-                index: UInt64(index),
-                isFinal: index == totalChunks - 1
-            )
-            defer { CryptoPrimitives.secureZero(&dec) }
-            plaintext.append(dec)
+            try autoreleasepool {
+                let plainLen = min(cs, Int(header.plaintextSize) - index * cs)
+                let ct = encryptedData.subdata(in: cursor..<(cursor + plainLen))
+                let tag = encryptedData.subdata(in: (cursor + plainLen)..<(cursor + plainLen + ChunkedHeader.tagSize))
+                cursor += plainLen + ChunkedHeader.tagSize
+                var dec = try ctx.openChunk(
+                    ciphertext: ct,
+                    tag: tag,
+                    index: UInt64(index),
+                    isFinal: index == totalChunks - 1
+                )
+                defer { CryptoPrimitives.secureZero(&dec) }
+                plaintext.append(dec)
+            }
         }
         return plaintext
     }
@@ -429,16 +433,18 @@ public enum ChunkedCipher {
         let cs = UInt64(header.chunkSize)
         let totalChunks = header.chunkCount
         for index in 0..<totalChunks {
-            let plainLen = Int(min(cs, header.plaintextSize - index * cs))
-            let block = try readExact(from: reader, count: plainLen + ChunkedHeader.tagSize)
-            var dec = try ctx.openChunk(
-                ciphertext: block.prefix(plainLen),
-                tag: block.suffix(ChunkedHeader.tagSize),
-                index: index,
-                isFinal: index == totalChunks - 1
-            )
-            defer { CryptoPrimitives.secureZero(&dec) }
-            out.append(dec)
+            try autoreleasepool {
+                let plainLen = Int(min(cs, header.plaintextSize - index * cs))
+                let block = try readExact(from: reader, count: plainLen + ChunkedHeader.tagSize)
+                var dec = try ctx.openChunk(
+                    ciphertext: block.prefix(plainLen),
+                    tag: block.suffix(ChunkedHeader.tagSize),
+                    index: index,
+                    isFinal: index == totalChunks - 1
+                )
+                defer { CryptoPrimitives.secureZero(&dec) }
+                out.append(dec)
+            }
         }
         return out
     }
@@ -490,16 +496,18 @@ public enum ChunkedCipher {
                 let cs = UInt64(header.chunkSize)
                 let totalChunks = header.chunkCount
                 for index in 0..<totalChunks {
-                    let plainLen = Int(min(cs, header.plaintextSize - index * cs))
-                    let block = try readExact(from: reader, count: plainLen + ChunkedHeader.tagSize)
-                    var decrypted = try ctx.openChunk(
-                        ciphertext: block.prefix(plainLen),
-                        tag: block.suffix(ChunkedHeader.tagSize),
-                        index: index,
-                        isFinal: index == totalChunks - 1
-                    )
-                    defer { CryptoPrimitives.secureZero(&decrypted) }
-                    try writer.write(contentsOf: decrypted)
+                    try autoreleasepool {
+                        let plainLen = Int(min(cs, header.plaintextSize - index * cs))
+                        let block = try readExact(from: reader, count: plainLen + ChunkedHeader.tagSize)
+                        var decrypted = try ctx.openChunk(
+                            ciphertext: block.prefix(plainLen),
+                            tag: block.suffix(ChunkedHeader.tagSize),
+                            index: index,
+                            isFinal: index == totalChunks - 1
+                        )
+                        defer { CryptoPrimitives.secureZero(&decrypted) }
+                        try writer.write(contentsOf: decrypted)
+                    }
                 }
             }
             try writer.synchronize()
@@ -564,25 +572,27 @@ public enum ChunkedCipher {
 
         var result = Data(capacity: bytesToReturn)
         for chunkIndex in firstChunk...lastChunk {
-            let chunkPlainStart = chunkIndex * cs
-            let chunkPlainLen = Int(min(cs, header.plaintextSize - chunkPlainStart))
-            try reader.seek(toOffset: UInt64(ChunkedHeader.headerSize) + chunkIndex * encryptedStride)
+            try autoreleasepool {
+                let chunkPlainStart = chunkIndex * cs
+                let chunkPlainLen = Int(min(cs, header.plaintextSize - chunkPlainStart))
+                try reader.seek(toOffset: UInt64(ChunkedHeader.headerSize) + chunkIndex * encryptedStride)
 
-            let encBlockLen = chunkPlainLen + ChunkedHeader.tagSize
-            guard let block = try reader.read(upToCount: encBlockLen),
-                  block.count == encBlockLen else {
-                throw TamalockError.corruptedContainer("Truncated chunk \(chunkIndex).")
+                let encBlockLen = chunkPlainLen + ChunkedHeader.tagSize
+                guard let block = try reader.read(upToCount: encBlockLen),
+                      block.count == encBlockLen else {
+                    throw TamalockError.corruptedContainer("Truncated chunk \(chunkIndex).")
+                }
+                var decrypted = try ctx.openChunk(
+                    ciphertext: block.prefix(chunkPlainLen),
+                    tag: block.suffix(ChunkedHeader.tagSize),
+                    index: chunkIndex,
+                    isFinal: chunkIndex == totalChunks - 1
+                )
+                defer { CryptoPrimitives.secureZero(&decrypted) }
+                let sliceStart = (chunkIndex == firstChunk) ? Int(offset - chunkPlainStart) : 0
+                let sliceEnd = (chunkIndex == lastChunk) ? Int(clampedEnd - chunkPlainStart) : chunkPlainLen
+                result.append(decrypted.subdata(in: sliceStart..<sliceEnd))
             }
-            var decrypted = try ctx.openChunk(
-                ciphertext: block.prefix(chunkPlainLen),
-                tag: block.suffix(ChunkedHeader.tagSize),
-                index: chunkIndex,
-                isFinal: chunkIndex == totalChunks - 1
-            )
-            defer { CryptoPrimitives.secureZero(&decrypted) }
-            let sliceStart = (chunkIndex == firstChunk) ? Int(offset - chunkPlainStart) : 0
-            let sliceEnd = (chunkIndex == lastChunk) ? Int(clampedEnd - chunkPlainStart) : chunkPlainLen
-            result.append(decrypted.subdata(in: sliceStart..<sliceEnd))
         }
         return result
     }

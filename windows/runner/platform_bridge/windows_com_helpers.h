@@ -7,9 +7,31 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <objbase.h>
 #include <unknwn.h>
 
 namespace tamalock {
+
+// RAII guard for COM multi-threaded apartment initialization on worker threads
+// that invoke WIC or Media Foundation APIs.
+class ScopedComMtaInit {
+ public:
+  ScopedComMtaInit() {
+    const HRESULT hr = ::CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    initialized_ = SUCCEEDED(hr);
+  }
+  ~ScopedComMtaInit() {
+    if (initialized_) {
+      ::CoUninitialize();
+    }
+  }
+
+  ScopedComMtaInit(const ScopedComMtaInit&) = delete;
+  ScopedComMtaInit& operator=(const ScopedComMtaInit&) = delete;
+
+ private:
+  bool initialized_ = false;
+};
 
 template <typename T>
 class ComPtr {

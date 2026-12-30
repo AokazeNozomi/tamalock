@@ -5,7 +5,7 @@ import '../crypto/pq_crypto.dart';
 import '../crypto/vault_uuid.dart';
 import '../vault/metadata_log.dart';
 import '../vault/vault_index.dart';
-import 'atomic_file_io.dart';
+import '../io/file_handles.dart';
 import 'bundle_paths.dart';
 
 /// Persists, loads, and compacts per-device encrypted `.tmm` CRDT metadata logs
@@ -87,7 +87,7 @@ final class VaultMetadataStore {
       }
       final Uint8List sealedBytes;
       try {
-        sealedBytes = await AtomicFileIo.readBoundedRegularFile(
+        sealedBytes = await NativeFileHandles.readBoundedRegularFile(
           entity,
           maxBytes: maxMetadataLogBytes,
         );

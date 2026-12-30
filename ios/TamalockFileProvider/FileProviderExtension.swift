@@ -210,7 +210,7 @@ final class FileProviderExtension: NSObject,
                 let ext = URL(fileURLWithPath: itemTemplate.filename).pathExtension.lowercased()
                 let kind = Self.classifyKind(ext: ext)
                 let mime = itemTemplate.contentType?.preferredMIMEType ?? "application/octet-stream"
-                let thumb = kind == .comic ? ComicArchiveSession.extractCoverThumbnail(from: url, maxPixelSize: 540) : nil
+                let thumb = kind == .comic ? ComicCoverExtractor.extractCoverThumbnail(from: url, maxPixelSize: 540) : nil
 
                 let imported = try vault.importFile(
                     into: self.boxId,

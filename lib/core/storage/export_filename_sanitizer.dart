@@ -23,7 +23,9 @@ abstract final class ExportFilenameSanitizer {
     String fallback = 'item',
     int maxUtf8Bytes = 180,
   }) {
-    var name = _trimExportEdges(raw.replaceAll(_illegalExportChars, '_').trim());
+    var name = _trimExportEdges(
+      raw.replaceAll(_illegalExportChars, '_').trim(),
+    );
     if (name.isEmpty || name == '.' || name == '..') {
       name = fallback;
     }

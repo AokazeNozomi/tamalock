@@ -1,0 +1,25 @@
+{
+  "sections": {
+    "general": "GENERAL",
+    "security": "SECURITY"
+  },
+  "renameBox": "Rename Box",
+  "boxName": "Box Name",
+  "location": "Location",
+  "changePassword": "Change Password",
+  "currentPassword": "Current Password",
+  "newPassword": "New Password",
+  "confirmPassword": "Confirm Password",
+  "updatePassword": "Update Password",
+  "passwordUpdated": "Password updated",
+  "enterCurrentPassword": "Enter your current password.",
+  "newPasswordTooShort": "New password must be at least 6 characters.",
+  "passwordsDoNotMatch": "Passwords do not match.",
+  "encryptionValue": "Post-Quantum",
+  "exportBox": "Export Box",
+  "deleteBox": "Delete Box",
+  "deleteBoxConfirm": {
+    "title": "Delete \"$boxName\"?",
+    "message": "Permanently deletes this encrypted box and all items inside. This cannot be undone."
+  }
+}

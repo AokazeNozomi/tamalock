@@ -18,9 +18,7 @@ final class VaultKeySlotManager {
   final BundlePaths paths;
   final BiometricPqSeedStore biometricStore;
 
-  Future<(Directory, VaultManifestV2)> loadManifestOrThrow(
-    String boxId,
-  ) async {
+  Future<(Directory, VaultManifestV2)> loadManifestOrThrow(String boxId) async {
     final safeBox = VaultUuid.requireSafeId(boxId, fieldName: 'boxId');
     final dir = await paths.locateBundleDir(safeBox);
     if (dir == null) {
@@ -83,8 +81,9 @@ final class VaultKeySlotManager {
     final slotId = VaultUuid.generateV4();
     final account = 'box.$boxId.pq.$slotId';
     final seed96 = await biometricStore.createSeed96(account);
-    final kp = await PqCrypto.generateHybridPqKeyPair(seed96: seed96);
+    HybridPqKeyPair? kp;
     try {
+      kp = await PqCrypto.generateHybridPqKeyPair(seed96: seed96);
       final wrapped = await PqCrypto.wrapMasterKeyHybridPq(
         masterKey: masterKey,
         recipientPqEk: kp.mlKem.encapsulationKey,
@@ -101,8 +100,13 @@ final class VaultKeySlotManager {
         pqCiphertext: wrapped.pqCiphertext,
         x25519EphemeralPublicKey: wrapped.x25519EphemeralPublicKey,
       );
+    } catch (_) {
+      try {
+        await biometricStore.deleteSeed96(account);
+      } catch (_) {}
+      rethrow;
     } finally {
-      kp.zeroize();
+      kp?.zeroize();
       PqCrypto.zeroize(seed96);
     }
   }
@@ -133,10 +137,7 @@ final class VaultKeySlotManager {
       }
       Uint8List? seed96;
       try {
-        seed96 = await biometricStore.fetchSeed96(
-          expectedAcct,
-          reason: reason,
-        );
+        seed96 = await biometricStore.fetchSeed96(expectedAcct, reason: reason);
         return await manifest.unlockWithHybridPqSeed(
           recipientSeed96: seed96,
           biometricAccount: expectedAcct,

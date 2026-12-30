@@ -1,0 +1,7 @@
+{
+  "pageLoadFailed": "Failed to load page $page",
+  "pageDecodeFailed": "Unable to decrypt or decode this page.",
+  "pagesRange": "Pages 1–$totalPages",
+  "pageFallback": "Page $page",
+  "openArchiveFailed": "Unable to open comic archive."
+}
