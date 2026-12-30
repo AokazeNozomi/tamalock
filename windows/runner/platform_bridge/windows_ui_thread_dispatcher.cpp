@@ -35,19 +35,16 @@ bool WindowsUiThreadDispatcher::Post(std::function<void()> callback) {
   if (!callback) {
     return false;
   }
-  HWND target_hwnd = nullptr;
-  UINT message_id = 0;
-  {
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!alive_.load(std::memory_order_acquire) || hwnd_ == nullptr ||
-        message_id_ == 0) {
-      return false;
-    }
-    queue_.push_back(std::move(callback));
-    target_hwnd = hwnd_;
-    message_id = message_id_;
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!alive_.load(std::memory_order_acquire) || hwnd_ == nullptr ||
+      message_id_ == 0) {
+    return false;
   }
-  return ::PostMessageW(target_hwnd, message_id, 0, 0) != FALSE;
+  if (::PostMessageW(hwnd_, message_id_, 0, 0) == FALSE) {
+    return false;
+  }
+  queue_.push_back(std::move(callback));
+  return true;
 }
 
 bool WindowsUiThreadDispatcher::PostWake() {

@@ -15,6 +15,7 @@ import 'package:tamalock/features/media_playback/video_player/video_player_contr
 import 'package:tamalock/features/media_playback/video_player/video_player_model.dart';
 import 'package:tamalock/features/media_playback/video_player/video_player_view.dart';
 import 'package:tamalock/features/vault/box_catalog_controller.dart';
+import 'package:tamalock/features/vault/vault_items_service.dart';
 import 'package:tamalock/features/vault/vault_media_data_service.dart';
 import 'package:tamalock/features/vault/vault_providers.dart';
 
@@ -221,6 +222,55 @@ void main() {
       expect(thumb.every((b) => b == 0), isTrue);
       expect(packBytes.every((b) => b == 0), isTrue);
     });
+
+    test('rolls back _deleted on failed deleteCurrent so onDispose persists progress', () async {
+      final env = createTestVaultEnv(
+        extraOverrides: [
+          vaultItemsServiceProvider.overrideWith(
+            (ref) => _FailingDeleteVaultItemsService(
+              catalog: ref.watch(boxCatalogControllerProvider.notifier),
+              bridge: ref.watch(platformBridgeProvider),
+            ),
+          ),
+        ],
+      );
+      final seeded = await seedTestVault(env);
+      final args = VideoPlayerArgs(
+        boxId: seeded.primaryBox.id,
+        item: seeded.video,
+      );
+      final sub = env.container.listen(
+        videoPlayerControllerProvider(args),
+        (_, _) {},
+      );
+      final controller = env.container.read(
+        videoPlayerControllerProvider(args).notifier,
+      );
+      await _waitUntilState(
+        env.container,
+        videoPlayerControllerProvider(args),
+        (s) => !s.isInitializing,
+      );
+
+      await controller.seekToSeconds(42.0, persist: false);
+      await expectLater(controller.deleteCurrent(), throwsA(isA<StateError>()));
+
+      final media = env.media;
+      sub.close();
+      // Wait for auto-dispose and onDispose's unawaited persistMediaProgress.
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      MediaPlaybackProgress? saved;
+      while (DateTime.now().isBefore(deadline)) {
+        saved = media.mediaProgressForItem(
+          seeded.primaryBox.id,
+          seeded.video.id,
+        );
+        if (saved != null) break;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(saved, isNotNull);
+      expect(saved!.positionSeconds, closeTo(42.0, 0.5));
+    });
   });
 
   group('Video Player Smoke Tests', () {
@@ -295,5 +345,20 @@ final class _StubVideoMediaDataService extends VaultMediaDataService {
   Future<Uint8List?> loadTrickplay(String boxId, String itemId) async {
     if (defaultTrickplayBytes != null) return defaultTrickplayBytes;
     return super.loadTrickplay(boxId, itemId);
+  }
+}
+
+final class _FailingDeleteVaultItemsService extends VaultItemsService {
+  const _FailingDeleteVaultItemsService({
+    required super.catalog,
+    required super.bridge,
+  });
+
+  @override
+  Future<void> deleteItem({
+    required String boxId,
+    required String itemId,
+  }) async {
+    throw StateError('delete failed');
   }
 }

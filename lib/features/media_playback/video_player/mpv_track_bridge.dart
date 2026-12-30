@@ -22,6 +22,7 @@ final class MpvTrackBridge {
     required this.isActive,
     required this.isCaptionGenCurrent,
     required this.onTracksUpdated,
+    this.vaultSubtitleLoadTimeout = const Duration(milliseconds: 1500),
   });
 
   final VaultMediaDataService mediaService;
@@ -32,12 +33,15 @@ final class MpvTrackBridge {
   final bool Function() isActive;
   final bool Function(int gen) isCaptionGenCurrent;
   final VoidCallback onTracksUpdated;
+  final Duration vaultSubtitleLoadTimeout;
 
   List<SubtitleTrack> _embeddedSubtitles = const [];
   List<AudioTrack> _embeddedAudioTracks = const [];
   final Map<String, String> _loadedVaultSidBySubId = {};
   final Set<String> _loadedVaultSids = {};
   final Map<String, Future<String?>> _inFlightVaultSubLoads = {};
+  Future<void> _vaultSubLoadTail = Future<void>.value();
+  int _resetEpoch = 0;
   String? _appliedAudioTrackId;
   bool _appliedInitialEmbeddedSub = false;
 
@@ -152,9 +156,7 @@ final class MpvTrackBridge {
         secondaryTrackId.substring(6),
       );
       if (!isCaptionGenCurrent(generation)) return;
-      if (sid != null) {
-        await setMpvProperty(player, 'secondary-sid', sid);
-      }
+      await setMpvProperty(player, 'secondary-sid', sid ?? 'no');
     }
   }
 
@@ -196,7 +198,35 @@ final class MpvTrackBridge {
     return future;
   }
 
-  Future<String?> loadVaultSubtitle(Player player, String subId) async {
+  Future<String?> loadVaultSubtitle(Player player, String subId) {
+    final epoch = _resetEpoch;
+    final previous = _vaultSubLoadTail;
+    final completer = Completer<void>();
+    _vaultSubLoadTail = completer.future;
+
+    Future<String?> run() async {
+      try {
+        await previous;
+        if (_resetEpoch != epoch || !isActive()) return null;
+        final cached = _loadedVaultSidBySubId[subId];
+        if (cached != null) return cached;
+        return await _loadVaultSubtitleSerialized(player, subId, epoch: epoch);
+      } finally {
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      }
+    }
+
+    return run();
+  }
+
+  Future<String?> _loadVaultSubtitleSerialized(
+    Player player,
+    String subId, {
+    required int epoch,
+  }) async {
+    if (_resetEpoch != epoch || !isActive()) return null;
     final server = getMediaServer();
     final track = mediaService
         .subtitleTracksForItem(boxId, itemId)
@@ -233,7 +263,8 @@ final class MpvTrackBridge {
                         !beforeIds.contains(t.id),
                   ),
             )
-            .timeout(const Duration(milliseconds: 1500));
+            .timeout(vaultSubtitleLoadTimeout);
+        nextTracksFuture.ignore();
 
         // 'cached' registers the RAM loopback track without hijacking sid.
         await platform.command(['sub-add', uri, 'cached', track.label]);
@@ -250,7 +281,7 @@ final class MpvTrackBridge {
                   t.id != 'auto' && t.id != 'no' && !beforeIds.contains(t.id),
             )
             .lastOrNull;
-        if (added != null && isActive()) {
+        if (added != null && _resetEpoch == epoch && isActive()) {
           _loadedVaultSidBySubId[subId] = added.id;
           _loadedVaultSids.add(added.id);
           final filtered = _embeddedSubtitles
@@ -277,6 +308,7 @@ final class MpvTrackBridge {
   }
 
   void reset() {
+    _resetEpoch++;
     _embeddedSubtitles = const [];
     _embeddedAudioTracks = const [];
     _loadedVaultSidBySubId.clear();

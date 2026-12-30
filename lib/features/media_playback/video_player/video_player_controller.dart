@@ -578,9 +578,14 @@ class VideoPlayerController extends _$VideoPlayerController {
 
   Future<void> deleteCurrent() async {
     _deleted = true;
-    await ref
-        .read(vaultItemsServiceProvider)
-        .deleteItem(boxId: args.boxId, itemId: args.item.id);
+    try {
+      await ref
+          .read(vaultItemsServiceProvider)
+          .deleteItem(boxId: args.boxId, itemId: args.item.id);
+    } catch (_) {
+      _deleted = false;
+      rethrow;
+    }
   }
 
   Future<void> selectPrimaryTrack(String? trackId) async {

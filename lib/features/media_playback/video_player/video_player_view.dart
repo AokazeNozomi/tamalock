@@ -175,8 +175,12 @@ class _VideoPlayerViewState extends ConsumerState<VideoPlayerView> {
       ),
     );
     if (!ok || !mounted) return;
-    await _controller.deleteCurrent();
-    if (!mounted) return;
+    var deleted = false;
+    await runVaultActionWithFeedback(context, () async {
+      await _controller.deleteCurrent();
+      deleted = true;
+    });
+    if (!deleted || !mounted) return;
     if (widget.onItemDeleted != null) {
       widget.onItemDeleted!();
     } else {
@@ -228,7 +232,9 @@ class _VideoPlayerViewState extends ConsumerState<VideoPlayerView> {
     final actions = VideoPlayerLayoutActions(
       onClose: () => Navigator.of(context).maybePop(),
       onMoreLanguages: _showUnavailableTranscriptionNotice,
-      onExport: controller.exportCurrent,
+      onExport: () => unawaited(
+        runVaultActionWithFeedback(context, controller.exportCurrent),
+      ),
       onDelete: _confirmDelete,
       onPreviousVideo: () => _switchToSibling(-1),
       onNextVideo: () => _switchToSibling(1),

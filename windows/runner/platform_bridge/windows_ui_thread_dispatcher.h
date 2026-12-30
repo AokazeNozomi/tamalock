@@ -42,8 +42,8 @@ class WindowsUiThreadDispatcher final {
   // Valid for the lifetime of this WindowsUiThreadDispatcher instance.
   const std::atomic<bool>* alive_ptr() const;
 
-  // Enqueues |callback| for execution during Drain() and posts |message_id|.
-  // Returns false if detached or PostMessageW fails.
+  // Posts |message_id| and enqueues |callback| for execution during Drain().
+  // Returns false without enqueueing |callback| if detached or PostMessageW fails.
   bool Post(std::function<void()> callback);
 
   // Posts |message_id| to the target HWND without enqueueing a callback.
