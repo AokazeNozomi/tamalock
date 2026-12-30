@@ -162,6 +162,7 @@ final class _PosixLibc {
         try {
           errnoFn = libc.lookupFunction<_PosixErrnoNative, _PosixErrnoDart>(
             errnoSymbol,
+            isLeaf: true,
           );
         } catch (_) {
           errnoFn = null;
@@ -520,7 +521,9 @@ abstract final class PosixFileHandles {
       pkg_ffi.calloc.free(ptr);
     }
     if (fd < 0) {
-      if (openErr == 2 /* ENOENT */ ) {
+      if (openErr == 2 /* ENOENT */ ||
+          FileSystemEntity.typeSync(file.path, followLinks: false) ==
+              FileSystemEntityType.notFound) {
         throw BoundedFileReadException(
           BoundedReadErrorKind.notFound,
           'File not found: ${file.path}',

@@ -178,6 +178,7 @@ final class _Win32Kernel32 {
           () => kernel32
               .lookupFunction<_Win32GetLastErrorNative, _Win32GetLastErrorDart>(
                 'GetLastError',
+                isLeaf: true,
               ),
         ),
         readFile: tryLookup(
@@ -616,7 +617,9 @@ abstract final class Win32FileHandles {
     }
     if (handle == -1 || handle == 0) {
       if (openErr == 2 /* ERROR_FILE_NOT_FOUND */ ||
-          openErr == 3 /* ERROR_PATH_NOT_FOUND */ ) {
+          openErr == 3 /* ERROR_PATH_NOT_FOUND */ ||
+          FileSystemEntity.typeSync(file.path, followLinks: false) ==
+              FileSystemEntityType.notFound) {
         throw BoundedFileReadException(
           BoundedReadErrorKind.notFound,
           'File not found: ${file.path}',

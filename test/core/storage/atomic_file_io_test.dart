@@ -618,5 +618,54 @@ void main() {
       expect(used2.length, 1800);
       expect(sw2.elapsedMilliseconds, lessThan(250));
     });
+
+    test('readBoundedRegularFile reports notFound for missing parent dir and notRegularFile for dangling symlink', () async {
+      final tempDir = await Directory.systemTemp.createTemp(
+        'tamalock_missing_sub_',
+      );
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+
+      final missingUnderMissingParent = File(
+        '${tempDir.path}/subs/missing.tms',
+      );
+      await expectLater(
+        NativeFileHandles.readBoundedRegularFile(
+          missingUnderMissingParent,
+          maxBytes: 1024,
+        ),
+        throwsA(
+          isA<BoundedFileReadException>().having(
+            (e) => e.kind,
+            'kind',
+            BoundedReadErrorKind.notFound,
+          ),
+        ),
+      );
+
+      final danglingLinkPath = '${tempDir.path}/dangling.tms';
+      try {
+        Link(danglingLinkPath).createSync('${tempDir.path}/does_not_exist');
+      } on FileSystemException {
+        if (Platform.isWindows) {
+          return;
+        }
+        rethrow;
+      }
+      await expectLater(
+        NativeFileHandles.readBoundedRegularFile(
+          File(danglingLinkPath),
+          maxBytes: 1024,
+        ),
+        throwsA(
+          isA<BoundedFileReadException>().having(
+            (e) => e.kind,
+            'kind',
+            BoundedReadErrorKind.notRegularFile,
+          ),
+        ),
+      );
+    });
   });
 }
