@@ -1,7 +1,7 @@
 name: tamalock
 description: "Post-quantum encrypted cross-platform vault for photos, videos, audio, and comics."
 publish_to: 'none'
-version: 0.5.3+10
+version: 0.6.0+11
 
 environment:
   sdk: ^3.14.3
@@ -22,23 +22,23 @@ dependencies:
     git:
       url: https://github.com/AokazeNozomi/liquid_glass_suite.git
       path: packages/liquid_glass_suite
-      ref: 01a2cfc1a1d10dfe7e214f2a97ffab658e831753 # PR #11 feat/live-clip-time-and-sf-symbols
+      ref: 52b9d6fc680c7881cf25ea4f8c174b2b39755b27
   liquid_glass_renderer: ^1.0.0-dev.3
   adaptive_fold_kit:
     git:
       url: https://github.com/AokazeNozomi/liquid_glass_suite.git
       path: packages/adaptive_fold_kit
-      ref: 01a2cfc1a1d10dfe7e214f2a97ffab658e831753 # PR #11 feat/live-clip-time-and-sf-symbols
+      ref: 52b9d6fc680c7881cf25ea4f8c174b2b39755b27
   liquid_glass_media:
     git:
       url: https://github.com/AokazeNozomi/liquid_glass_suite.git
       path: packages/liquid_glass_media
-      ref: 01a2cfc1a1d10dfe7e214f2a97ffab658e831753 # PR #11 feat/live-clip-time-and-sf-symbols
+      ref: 52b9d6fc680c7881cf25ea4f8c174b2b39755b27
   manga_reader_kit:
     git:
       url: https://github.com/AokazeNozomi/liquid_glass_suite.git
       path: packages/manga_reader_kit
-      ref: 01a2cfc1a1d10dfe7e214f2a97ffab658e831753 # PR #11 feat/live-clip-time-and-sf-symbols
+      ref: 52b9d6fc680c7881cf25ea4f8c174b2b39755b27
   media_kit: ^1.2.6
   media_kit_video: ^2.0.1
   # Native binary runtime bundle (libmpv/FFmpeg) required by media_kit.

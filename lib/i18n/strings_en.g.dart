@@ -1573,8 +1573,8 @@ class Translations$settings$version$en {
 	/// en: 'Version'
 	String get title => 'Version';
 
-	/// en: 'Tamalock 0.5.3'
-	String get value => 'Tamalock 0.5.3';
+	/// en: 'Tamalock 0.6.0'
+	String get value => 'Tamalock 0.6.0';
 }
 
 // Path: vault.errors
@@ -1983,7 +1983,7 @@ extension on Translations {
 			'settings.acknowledgements.title' => 'Acknowledgements',
 			'settings.acknowledgements.value' => 'Aidoku',
 			'settings.version.title' => 'Version',
-			'settings.version.value' => 'Tamalock 0.5.3',
+			'settings.version.value' => 'Tamalock 0.6.0',
 			'shareTarget.title' => 'Save to Tamalock',
 			'shareTarget.rootFolder' => 'Root',
 			'shareTarget.destinationFolder' => 'Destination Folder',

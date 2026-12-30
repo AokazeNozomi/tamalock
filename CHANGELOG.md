@@ -3,6 +3,13 @@
 All notable changes to **Tamalock** are documented in this file.
 Release descriptions in GitHub Releases are generated automatically from matching sections here via `.github/scripts/generate_release_body.py`.
 
+## [0.6.0]
+
+- **Architecture Overhaul**: Migrated state management to Riverpod 3 (`@riverpod`), navigation to typed `auto_route` with box-lockout guards, core models to `dart_mappable`, localization to per-feature `slang`, and native bridges to typed Pigeon APIs
+- **Native Modularization & Unified Crypto**: Unified canonical C11 Argon2id across Dart FFI and Apple SwiftPM, modularized Apple (`SharedRunner`), Android Kotlin, Windows C++, and Linux C++ platform bridges, and replaced `openComicSession` with memory-bounded `openComicArchive`
+- **Content Viewing & UX Upgrades**: Added standalone wide **New Collection** toolbar button, aligned 11-format comic/archive image support (including GIF, AVIF, HEIC, and TIFF), live playback timestamps in the Clip Bookmarks popover (`liquid_glass_suite` `52b9d6fc`), wall-clock sleep timer badge, and RAM-loopback encrypted subtitle streaming (zero disk writes)
+- **Reliability & Security Hardening**: Fixed multi-box work queue FIFO & unwind serialization, `MpvTrackBridge` serialized subtitle loading & `secondary-sid` reset, video delete rollback & feedback, `IoWorker` isolate lifecycle, WebVTT cue-ID parsing, Windows/Linux staging & dispatcher atomicity, and expanded Dart, Swift (real CB7/CBR), Android, and portable C++17 test suites
+
 ## [0.5.3]
 
 - Added whole-box SHA-256 duplicate import prevention across Dart and Swift `TamalockCore`, with lazy legacy hash backfill, duplicate skip SnackBar notices, sidecar/subtitle preservation on cross-box moves, and zero-plaintext storage

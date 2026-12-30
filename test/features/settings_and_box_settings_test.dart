@@ -344,7 +344,7 @@ void main() {
     );
 
     testWidgets(
-      'BoxSettingsView auto-pops when box is deleted externally and Settings About shows 0.5.3',
+      'BoxSettingsView auto-pops when box is deleted externally and Settings About shows 0.6.0',
       (WidgetTester tester) async {
         final env = createTestVaultEnv();
         final seeded = (await tester.runAsync(() => seedTestVault(env)))!;
@@ -391,11 +391,11 @@ void main() {
         );
         await tester.pumpAndSettle();
         await tester.scrollUntilVisible(
-          find.text('Tamalock 0.5.3'),
+          find.text('Tamalock 0.6.0'),
           300,
           scrollable: find.byType(Scrollable).first,
         );
-        expect(find.text('Tamalock 0.5.3'), findsOneWidget);
+        expect(find.text('Tamalock 0.6.0'), findsOneWidget);
         expect(find.text('Tamalock 2.0'), findsNothing);
       },
     );
